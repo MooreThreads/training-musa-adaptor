@@ -60,3 +60,45 @@ def test_jit_warmup_policy_default_noops(monkeypatch):
     original = Mock()
     assert _training._noop_set_jit_fusion_options(original)() is None
     original.assert_not_called()
+
+
+def test_jit_warmup_policy_core19_accepts_tp_size(monkeypatch):
+    """core_v0.19.0's training.py calls set_jit_fusion_options(tp_size=...)."""
+    monkeypatch.setattr(_training, "musa_available", lambda: True)
+    original = Mock()
+    wrapped = _training._noop_set_jit_fusion_options_core19(original)
+    assert wrapped(tp_size=2) is None
+    assert wrapped() is None
+    assert wrapped.__wrapped__ is original
+    original.assert_not_called()
+
+
+def test_jit_warmup_gates_split_at_core_0_19():
+    from packaging.specifiers import SpecifierSet
+    from packaging.version import Version
+
+    for target in ("training", "initialize"):
+        base = f"megatron.training.{'initialize.' if target == 'initialize' else ''}set-jit-fusion-options.noop"
+        gates = {
+            p.id: p.version_gates
+            for p in _training.PATCHES
+            if p.id in (base, base + ".core19")
+        }
+        assert len(gates) == 2, gates
+        for version, owner in (
+            ("0.16.1", base),
+            ("0.17.0", base),
+            ("0.18.0", base),
+            ("0.19.1", base + ".core19"),
+        ):
+            hits = [
+                pid
+                for pid, specs in gates.items()
+                if all(
+                    SpecifierSet(spec.split(" ", 1)[1], prereleases=True).contains(
+                        Version(version)
+                    )
+                    for spec in specs
+                )
+            ]
+            assert hits == [owner], (version, hits)

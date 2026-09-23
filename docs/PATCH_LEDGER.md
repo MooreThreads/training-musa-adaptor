@@ -125,8 +125,10 @@ core_v0.17/0.18/0.19 分支逐目标校准（接口在边界处明显变化的�
 | `megatron.training.checkpoint.host-barrier-context` | 同上 | 已实现 | ✅单元 |
 | `megatron.training.checkpoint.host-barrier-proxy` | 同上 | 已实现 | ✅单元 |
 | `megatron.training.get-device-arch-version.nvidia-scale` | `patches/megatron/device_arch.py` | 已实现 | ✅单元；⚠️ [09-22 修复待复验](REVIEW_2026-09-22.md) |
-| `megatron.training.initialize.set-jit-fusion-options.noop` | `patches/megatron/training.py` | 已实现 | ✅单元 |
-| `megatron.training.set-jit-fusion-options.noop` | 同上 | 已实现 | ✅单元 |
+| `megatron.training.initialize.set-jit-fusion-options.noop` | `patches/megatron/training.py` | 已实现（门控收窄为 core <0.19，见[core 0.17–0.19 契约核查](CORE019_PORT_2026-09-23.md)） | ✅单元 |
+| `megatron.training.set-jit-fusion-options.noop` | 同上 | 已实现（门控收窄为 core <0.19） | ✅单元 |
+| `megatron.training.initialize.set-jit-fusion-options.noop.core19` | 同上 | 新增（core≥0.19 变体：`set_jit_fusion_options(tp_size=None)`） | ✅单元；⚠️ 硬件与 0.19 sweep 待验收 |
+| `megatron.training.set-jit-fusion-options.noop.core19` | 同上 | 新增（core≥0.19 变体：training.py 以 `tp_size=` 调用） | ✅单元；⚠️ 硬件与 0.19 sweep 待验收 |
 | `megatron.training.overlap-flags.noop` | 同上 | 已实现 | ✅单元 |
 | `megatron.training.start-time.integer-microseconds` | `patches/megatron/control_collectives.py` | 已实现 | ✅单元 |
 | `megatron.training.profile.pytorch` | `patches/megatron/training.py` | 已实现 | ✅单元 |
