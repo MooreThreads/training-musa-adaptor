@@ -116,7 +116,8 @@ def test_apex_pair_is_installed_when_the_torch_op_is_unavailable(
         "applied",
         "applied",
         "skipped",
-        "applied",
+        "applied",  # the <0.19 dispatcher fallback
+        "skipped",  # its core19 variant (stub dispatcher has no mla keyword)
     ]
     assert _rope._is_apex_kernel(module.fused_apply_rotary_pos_emb)
     assert _rope._is_apex_kernel(module.fused_apply_rotary_pos_emb_thd)
@@ -156,7 +157,8 @@ def test_aten_binding_is_preferred_over_apex(engine, stub_module, monkeypatch):
         "skipped",
         "applied",
         "skipped",
-        "applied",
+        "applied",  # the <0.19 dispatcher fallback
+        "skipped",  # its core19 variant (stub dispatcher has no mla keyword)
     ]
     bound = module.fused_apply_rotary_pos_emb
     assert getattr(bound, "_tma_aten_rope", False)
@@ -408,7 +410,8 @@ def test_transformer_engine_kernels_are_never_replaced(engine, stub_module):
         "skipped",
         "skipped",
         "skipped",
-        "applied",
+        "applied",  # the <0.19 dispatcher fallback
+        "skipped",  # its core19 variant (stub dispatcher has no mla keyword)
     ]
     assert module.fused_apply_rotary_pos_emb is te_bshd
     assert module.fused_apply_rotary_pos_emb_thd is te_thd
@@ -429,7 +432,8 @@ def test_kernel_patches_decline_when_no_apex_kernels_are_available(
         "skipped",
         "skipped",
         "skipped",
-        "applied",
+        "applied",  # the <0.19 dispatcher fallback
+        "skipped",  # its core19 variant (stub dispatcher has no mla keyword)
     ]
     assert module.fused_apply_rotary_pos_emb is None
     assert module.fused_apply_rotary_pos_emb_thd is None
@@ -548,6 +552,95 @@ def test_unfused_route_passes_through_without_apex_kernels(
         == "unfused-result"
     )
     assert calls == [True]
+
+
+def _dispatcher_core19(engine, stub_module, monkeypatch, *, calls):
+    """The fallback trio against a core_v0.19.0-shaped dispatcher."""
+    _no_aten(monkeypatch)
+    _stub_apex(stub_module)
+
+    def dispatch(
+        t,
+        freqs,
+        config,
+        cu_seqlens=None,
+        mscale=1.0,
+        cp_group=None,
+        mla_rotary_interleaved=False,
+    ):
+        calls.append((config.apply_rope_fusion, mla_rotary_interleaved))
+        return "unfused-result"
+
+    module = _rope_utils(stub_module, dispatch=dispatch)
+    engine.register(_rope.PATCHES)
+    engine.install()
+    return module
+
+
+def test_core19_dispatcher_forwards_mla_rotary_interleaved(
+    engine, stub_module, monkeypatch
+):
+    """core_v0.19.0's MLA/DSA callers pass mla_rotary_interleaved by keyword."""
+    calls = []
+    module = _dispatcher_core19(engine, stub_module, monkeypatch, calls=calls)
+    statuses = {r["id"]: r["status"] for r in engine.report()["patches"]}
+    assert (
+        statuses["megatron.embeddings.rope-fusion.unfused-fallback.core19"] == "applied"
+    )
+    assert statuses["megatron.embeddings.rope-fusion.unfused-fallback"] == "skipped"
+
+    demoted = SimpleNamespace(apply_rope_fusion=True, rotary_interleaved=True)
+    assert (
+        module.apply_rotary_pos_emb(
+            object(), object(), config=demoted, mla_rotary_interleaved=True
+        )
+        == "unfused-result"
+    )
+    fused = SimpleNamespace(apply_rope_fusion=True, rotary_interleaved=False)
+    module.apply_rotary_pos_emb(
+        _FakeMusaTensor(), object(), config=fused, mla_rotary_interleaved=None
+    )
+    module.apply_rotary_pos_emb(_FakeMusaTensor(), object(), config=fused)
+    assert calls == [(False, True), (True, None), (True, False)]
+    assert demoted.apply_rope_fusion is True
+
+
+def test_pre_core19_dispatcher_keeps_the_base_wrapper(engine, stub_module, monkeypatch):
+    calls = []
+    _dispatcher(engine, stub_module, monkeypatch, calls=calls)
+    statuses = {r["id"]: r["status"] for r in engine.report()["patches"]}
+    assert statuses["megatron.embeddings.rope-fusion.unfused-fallback"] == "applied"
+    assert (
+        statuses["megatron.embeddings.rope-fusion.unfused-fallback.core19"] == "skipped"
+    )
+
+
+def test_dispatcher_gates_split_at_core_0_19():
+    from packaging.specifiers import SpecifierSet
+    from packaging.version import Version
+
+    gates = {
+        p.id: p.version_gates
+        for p in _rope.PATCHES
+        if p.id.startswith("megatron.embeddings.rope-fusion.unfused-fallback")
+    }
+    assert gates == {
+        "megatron.embeddings.rope-fusion.unfused-fallback": (
+            "megatron-core >=0.13,<0.19",
+        ),
+        "megatron.embeddings.rope-fusion.unfused-fallback.core19": (
+            "megatron-core >=0.19,<0.20",
+        ),
+    }
+    for version in ("0.13.0", "0.16.1", "0.17.0", "0.18.0", "0.19.1"):
+        hits = [
+            pid
+            for pid, specs in gates.items()
+            if SpecifierSet(specs[0].split(" ", 1)[1], prereleases=True).contains(
+                Version(version)
+            )
+        ]
+        assert len(hits) == 1, (version, hits)
 
 
 # --- hardware round --------------------------------------------------------

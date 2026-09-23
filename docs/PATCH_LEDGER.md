@@ -73,7 +73,8 @@ core_v0.17/0.18/0.19 分支逐目标校准（接口在边界处明显变化的�
 | `megatron.embeddings.fused-rope.aten` | `patches/megatron/rope.py` | 新增（torch 融合算子优先，apex 回退） | ✅单元 + ✅MUSA 数值（fp32/bf16 × interleaved 双模式、直通拆分、梯度，子进程对照 unfused 参考）+ ✅性能实测（bf16 3.4-4.9x vs apex、7.8-11.1x vs unfused，MTT S5000）；⚠️ thd 未接入（算子无 cu_seqlens 形态）；⚠️ [09-22 修复待复验](REVIEW_2026-09-22.md) |
 | `megatron.embeddings.fused-rope.apex` | `patches/megatron/rope.py` | 已实现（已验证） | ✅硬件 smoke；⚠️ [09-22 修复待复验](REVIEW_2026-09-22.md) |
 | `megatron.embeddings.fused-rope-thd.apex` | 同上 | 已实现（已验证） | ✅硬件 smoke；⚠️ [09-22 修复待复验](REVIEW_2026-09-22.md) |
-| `megatron.embeddings.rope-fusion.unfused-fallback` | 同上 | 已实现（已验证） | ✅硬件 smoke |
+| `megatron.embeddings.rope-fusion.unfused-fallback` | 同上 | 已实现（已验证；门控收窄为 core <0.19，见[core 0.17–0.19 契约核查](CORE019_PORT_2026-09-23.md)） | ✅硬件 smoke |
+| `megatron.embeddings.rope-fusion.unfused-fallback.core19` | 同上 | 新增（core≥0.19 变体：dispatcher 新增 `mla_rotary_interleaved`，MLA/DSA/absorbed-MLA/dynamic inference 调用方按关键字传入；降级逻辑与 <0.19 共用） | ✅单元；⚠️ 硬件与 0.19 sweep 待验收 |
 | `megatron.embeddings.fused-rope-thd.apex.core17` | 同上 | 新增（core≥0.17 变体：thd 调用点新增 interleaved=） | ✅单元（torch-free 桩）；⚠️ [09-22 修复待复验](REVIEW_2026-09-22.md) |
 | `megatron.ssm.gated-delta-rule.tilelang` | `patches/megatron/ssm.py` + `ops/gated_delta_rule.py` | 已实现（已验证） | ✅硬件 smoke 全链路；⚠️ [09-22 修复待复验](REVIEW_2026-09-22.md) |
 | `mcore_bridge.ssm.gated-delta-rule.tilelang` | `patches/mcore_bridge/ssm.py` | 已实现 | ✅单元；⚠️ mcore-bridge 未安装时真实桥接路径未跑（单元桩验证）；⚠️ [09-22 修复待复验](REVIEW_2026-09-22.md) |
