@@ -228,6 +228,26 @@ def test_subgroups_patches_target_the_megatron_callers():
     assert grid.rebind_prefixes == ("megatron",)
 
 
+def test_mimo_colocated_communicator_uses_the_same_proxy_from_core_0_18():
+    """core_v0.18.0 adds a third subgroup caller with its own dist global."""
+    from packaging.specifiers import SpecifierSet
+
+    mimo = {p.id: p for p in _distributed.PATCHES}[
+        "megatron.mimo-colocated-communicator.subgroups-backend"
+    ]
+    assert mimo.target == "megatron.core.models.mimo.comm.colocated_communicator:dist"
+    assert mimo.replace is _distributed._subgroups_distributed_proxy
+    assert mimo.rebind_prefixes == ("megatron",)
+    (gate,) = mimo.version_gates
+    spec = SpecifierSet(gate.split(" ", 1)[1], prereleases=True)
+    assert [
+        v for v in ("0.16.1", "0.17.0", "0.18.0", "0.19.1") if spec.contains(v)
+    ] == [
+        "0.18.0",
+        "0.19.1",
+    ]
+
+
 @pytest.mark.parametrize("device", ["cpu", "cuda"])
 def test_fsdp_prescale_preserves_non_musa_gradients(stub_module, device):
     original = Mock(return_value="PREMUL_SUM")

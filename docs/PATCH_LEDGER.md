@@ -140,6 +140,7 @@ core_v0.17/0.18/0.19 分支逐目标校准（接口在边界处明显变化的�
 | `megatron.fsdp.premul-sum.device-prescale` | `patches/megatron/distributed.py` | 已实现 | ✅单元；⚠️ [09-22 修复待复验](REVIEW_2026-09-22.md) |
 | `megatron.bridge-communicator.subgroups-backend` | 同上 | 已实现 | ✅单元 |
 | `megatron.hyper-comm-grid.subgroups-backend` | 同上 | 已实现 | ✅单元 |
+| `megatron.mimo-colocated-communicator.subgroups-backend` | 同上 | 新增（core≥0.18：`models/mimo/comm/colocated_communicator.py` 第三个 `new_subgroups_by_enumeration(backend='nccl')` 调用方，复用同一代理） | ✅单元；⚠️ 硬件与 0.19 sweep 待验收 |
 | `torch.distributed.clean-teardown` | 同上 | 已实现 | ✅单元 |
 | `megatron.offloading.resident-parameters` | `patches/megatron/offloading.py` | 已实现 | ✅单元 |
 | `transformer_engine.saved-tensors.offload-markers` | 同上 | 已实现 | ✅单元 |

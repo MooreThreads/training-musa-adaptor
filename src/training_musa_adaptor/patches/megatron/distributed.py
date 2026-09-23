@@ -270,4 +270,38 @@ PATCHES = (
             "subgroup cases with the patch disabled before deleting."
         ),
     ),
+    AttrPatch(
+        id="megatron.mimo-colocated-communicator.subgroups-backend",
+        rebind_prefixes=("megatron",),
+        target="megatron.core.models.mimo.comm.colocated_communicator:dist",
+        # megatron/core/models/mimo/comm/colocated_communicator.py (module-level
+        # dist global; new_subgroups_by_enumeration(..., backend='nccl') at
+        # lines 92 and 104) first appears in core_v0.18.0 (absent in
+        # core_v0.17.0) and is unchanged in core_v0.19.0, the newest release
+        # line in the checkout.
+        version_gates=("megatron-core >=0.18,<0.20",),
+        replace=_subgroups_distributed_proxy,
+        rationale=(
+            "ColocatedBridgeCommunicator builds its gather groups with "
+            "dist.new_subgroups_by_enumeration(ranks, backend='nccl'), the same "
+            "c10d-internal new_group bypass as the bridge communicator and "
+            "HyperCommGrid; its own module global was not bound, so the MIMO "
+            "colocated cases died with \"Distributed package doesn't have NCCL "
+            'built in" on MUSA.'
+        ),
+        strategy=(
+            "Bind this third module's torch.distributed global to the same "
+            "forwarding proxy; only the exact 'nccl' request is translated and "
+            "every other attribute forwards to the real namespace."
+        ),
+        upstream=(
+            "NVIDIA/Megatron-LM megatron/core/models/mimo/comm/"
+            "colocated_communicator.py (core_v0.18.0+)"
+        ),
+        remove_when=(
+            "Remove together with the bridge-communicator patch when torchada or "
+            "c10d translates this entry natively; re-run the MIMO colocated "
+            "communicator cases with the patch disabled before deleting."
+        ),
+    ),
 )
