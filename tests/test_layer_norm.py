@@ -160,11 +160,11 @@ def test_availability_flags_require_installed_fallback(
         ),
         (
             "megatron.te.norm.unfused-musa",
-            ("megatron-core >=0.9,<0.17", "transformer_engine >=2.0,<2.1"),
+            ("megatron-core >=0.9,<0.17.0rc0", "transformer_engine >=2.0,<2.1"),
         ),
         (
             "megatron.te.norm.unfused-musa.core17",
-            ("megatron-core >=0.17,<0.20", "transformer_engine >=2.0,<2.1"),
+            ("megatron-core >=0.17.0rc0,<0.20", "transformer_engine >=2.0,<2.1"),
         ),
     ],
 )
@@ -218,6 +218,8 @@ def test_te_norm_gates_split_at_core_0_17():
     }
     expected = {
         "0.16.1": "megatron.te.norm.unfused-musa",
+        "0.17.0rc0.dev5": "megatron.te.norm.unfused-musa",
+        "0.17.0rc0": "megatron.te.norm.unfused-musa.core17",
         "0.17.0": "megatron.te.norm.unfused-musa.core17",
         "0.18.0": "megatron.te.norm.unfused-musa.core17",
         "0.19.1": "megatron.te.norm.unfused-musa.core17",

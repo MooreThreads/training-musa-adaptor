@@ -345,7 +345,7 @@ def test_thd_core17_variant_keeps_the_0_17_call_contract(stub_module):
         for p in _rope.PATCHES
         if p.id == "megatron.embeddings.fused-rope-thd.apex.core17"
     )
-    assert patch.version_gates == ("megatron-core >=0.17,<0.20",)
+    assert patch.version_gates == ("megatron-core >=0.17.0rc0,<0.20",)
     assert patch.replace(Recorder("te-thd")) is None  # a TE-provided kernel always wins
 
     wrapper = patch.replace(None)
@@ -378,6 +378,8 @@ def test_thd_gates_tile_core_0_13_through_0_19_without_gaps_or_overlap():
         "0.14.0",
         "0.15.0",
         "0.16.1",
+        "0.17.0rc0.dev5",
+        "0.17.0rc0",
         "0.17.0",
         "0.18.0",
         "0.19.0",

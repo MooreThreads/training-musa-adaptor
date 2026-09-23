@@ -5,7 +5,8 @@
 
 门控策略：megatron 补丁全部声明 `megatron-core` 门控；上界按
 core_v0.17/0.18/0.19 分支逐目标校准（接口在边界处明显变化的拆分为独立
-变体补丁，目标被移除/改名的封在移除线），策略见
+变体补丁，目标被移除/改名的封在移除线；0.17 变体边界写作 `0.17.0rc0`，
+因上游 `core_v0.17.0` tag 报告该版本号），策略见
 `patches/megatron/__init__.py`。
 
 验证记号：✅硬件 = 真实 MUSA 栈验证；✅单元 = CPU/桩单元测试通过；
@@ -65,7 +66,7 @@ core_v0.17/0.18/0.19 分支逐目标校准（接口在边界处明显变化的�
 |---|---|---|---|
 | `megatron.te.attention.capability-dispatch` | `patches/megatron/attention.py` + `ops/attention.py` | 已实现（已验证） | ✅硬件全矩阵（见上）；框架契约保留；⚠️ [09-22 修复待复验](REVIEW_2026-09-22.md) |
 | `transformer_engine.dot-product-attention.capability-dispatch` | — | 未实现 | ⚠️ TE 原生 DPA 包装（megatron-FSDP 直连 TE 场景），需要 megatron-FSDP suite 验证 |
-| `megatron.te.norm.unfused-musa` | `patches/megatron/layer_norm.py` | 已实现（门控收窄为 core <0.17，见[core 0.17–0.19 契约核查](CORE019_PORT_2026-09-23.md)） | ✅单元 + fp8 集成 |
+| `megatron.te.norm.unfused-musa` | `patches/megatron/layer_norm.py` | 已实现（门控收窄为 core <0.17.0rc0，见[core 0.17–0.19 契约核查](CORE019_PORT_2026-09-23.md)） | ✅单元 + fp8 集成 |
 | `megatron.te.norm.unfused-musa.core17` | 同上 | 新增（core≥0.17 变体：`TENorm.__new__` 新增 `has_residual`；`fused_residual_rmsnorm` 与 `has_residual` 同时开启时保持上游 `TEFusedResidualRMSNorm`，不仿真） | ✅单元；⚠️ 硬件与 0.19 sweep 待验收 |
 | `megatron.te.layer-norm-linear.unfused` | 同上 | 已实现 | ✅单元 + fp8 集成 |
 | `transformer_engine.layer-norm-linear.native-unfused` | 同上 | 已实现 | ✅单元 |
@@ -108,7 +109,7 @@ core_v0.17/0.18/0.19 分支逐目标校准（接口在边界处明显变化的�
 | ID | 目标位置 | 状态 | 验证 |
 |---|---|---|---|
 | `megatron.te.quantized-model-init.delayed-compat` | `patches/transformer_engine.py` | 已实现 | ✅单元 |
-| `megatron.te.cpu-offload-context.signature-dispatch` | 同上 | 已实现（新增门控 core <0.17，见[core 0.17–0.19 契约核查](CORE019_PORT_2026-09-23.md)） | ✅单元 |
+| `megatron.te.cpu-offload-context.signature-dispatch` | 同上 | 已实现（新增门控 core <0.17.0rc0，见[core 0.17–0.19 契约核查](CORE019_PORT_2026-09-23.md)） | ✅单元 |
 | `megatron.te.cpu-offload-context.signature-dispatch.core17` | 同上 | 新增（core≥0.17 变体：公开包装新增 `retain_pinned_cpu_buffers`，TransformerBlock 按 7 个位置参数调用） | ✅单元；⚠️ 硬件与 0.19 sweep 待验收 |
 | `megatron.te.grouped-linear.mem-monitor-compat` | 同上 | 已实现 | ✅单元 |
 | `megatron.te.factory-shim.torchscript-compat` | 同上 | 已实现（已验证） | ✅子进程端到端；✅单元（[09-23 链式 shim 修复](REVIEW_2026-09-23.md)：torchada 层在 TE 之下时别名走查到真实 ATen 函数，真实 `import swift.megatron` 链验证） |

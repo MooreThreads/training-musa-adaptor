@@ -192,7 +192,9 @@ def test_hooks_use_real_megatron_boundaries_and_checked_gates():
         core, musa = patch.version_gates
         core_spec = SpecifierSet(core.split(" ", 1)[1], prereleases=True)
         # core_v0.16.1 argsorts an int8 copy; the boolean argsort starts in 0.17.
-        assert [v for v in ("0.16.1", "0.17.0", "0.19.1") if core_spec.contains(v)] == [
+        checked = ("0.16.1", "0.17.0rc0", "0.17.0", "0.19.1")
+        assert [v for v in checked if core_spec.contains(v)] == [
+            "0.17.0rc0",
             "0.17.0",
             "0.19.1",
         ]

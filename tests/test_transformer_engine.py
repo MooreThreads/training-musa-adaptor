@@ -329,13 +329,17 @@ def test_cpu_offload_context_gates_split_at_core_0_17():
         if p.id.startswith("megatron.te.cpu-offload-context")
     }
     assert gates == {
-        "megatron.te.cpu-offload-context.signature-dispatch": ("megatron-core <0.17",),
+        "megatron.te.cpu-offload-context.signature-dispatch": (
+            "megatron-core <0.17.0rc0",
+        ),
         "megatron.te.cpu-offload-context.signature-dispatch.core17": (
-            "megatron-core >=0.17,<0.20",
+            "megatron-core >=0.17.0rc0,<0.20",
         ),
     }
     expected = {
         "0.16.1": "megatron.te.cpu-offload-context.signature-dispatch",
+        "0.17.0rc0.dev5": "megatron.te.cpu-offload-context.signature-dispatch",
+        "0.17.0rc0": "megatron.te.cpu-offload-context.signature-dispatch.core17",
         "0.17.0": "megatron.te.cpu-offload-context.signature-dispatch.core17",
         "0.18.0": "megatron.te.cpu-offload-context.signature-dispatch.core17",
         "0.19.1": "megatron.te.cpu-offload-context.signature-dispatch.core17",

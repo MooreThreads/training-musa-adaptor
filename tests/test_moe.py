@@ -308,7 +308,16 @@ def test_moe_permutation_gates_tile_core_0_11_through_0_19():
         "megatron.moe.permutation.unfused-musa",
         "megatron.moe.permutation.unfused-musa.core17",
     }
-    for version in ("0.11.0", "0.13.0", "0.16.1", "0.17.0", "0.18.0", "0.19.0"):
+    for version in (
+        "0.11.0",
+        "0.13.0",
+        "0.16.1",
+        "0.17.0rc0.dev5",
+        "0.17.0rc0",
+        "0.17.0",
+        "0.18.0",
+        "0.19.0",
+    ):
         hits = [
             pid
             for pid, specs in gates.items()

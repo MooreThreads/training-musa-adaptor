@@ -615,7 +615,7 @@ PATCHES = (
         # interleaved= to the thd kernel, which the simple 0.13-0.16 wrapper
         # does not accept -- that contract is carried by the separate core17
         # variant below.
-        version_gates=("megatron-core >=0.13,<0.17",),
+        version_gates=("megatron-core >=0.13,<0.17.0rc0",),
         replace=_apex_fused_thd,
         rationale=(
             "The packed (thd) half of the same missing Transformer Engine import. "
@@ -645,7 +645,7 @@ PATCHES = (
         # this variant carries that call contract so the 0.13-0.16 binding
         # stays simple. Verified through core_v0.19.0, the newest release
         # line in the checkout.
-        version_gates=("megatron-core >=0.17,<0.20",),
+        version_gates=("megatron-core >=0.17.0rc0,<0.20",),
         replace=_apex_fused_thd_core17,
         rationale=(
             "core_v0.17.0 extends the dispatcher's thd call with interleaved= "

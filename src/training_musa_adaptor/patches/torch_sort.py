@@ -161,7 +161,7 @@ PATCHES = (
         # from core_v0.17.0 through core_v0.19.0 (core_v0.16.1 sorts int8).
         # The kernel gap itself is gated on the torch_musa line whose dtype
         # matrix was measured (2.7.1); re-measure before widening.
-        version_gates=("megatron-core >=0.17,<0.20", "torch-musa >=2.7,<2.8"),
+        version_gates=("megatron-core >=0.17.0rc0,<0.20", "torch-musa >=2.7,<2.8"),
         run=_install_bool_sort,
         undo=_uninstall_bool_sort,
         rationale=_RATIONALE,
@@ -174,7 +174,7 @@ PATCHES = (
     HookPatch(
         id="torch.sort.bool-keys.megatron-late-boundary",
         trigger="megatron.core.parallel_state",
-        version_gates=("megatron-core >=0.17,<0.20", "torch-musa >=2.7,<2.8"),
+        version_gates=("megatron-core >=0.17.0rc0,<0.20", "torch-musa >=2.7,<2.8"),
         run=_install_bool_sort,
         undo=_uninstall_bool_sort,
         rationale=_RATIONALE,

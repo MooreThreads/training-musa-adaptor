@@ -550,7 +550,7 @@ PATCHES = (
         # arguments (core_v0.16.1 passes six), so the six-argument wrapper
         # below would TypeError; that contract is the core17 variant. The
         # lower bound was not re-examined in this change.
-        version_gates=("megatron-core <0.17",),
+        version_gates=("megatron-core <0.17.0rc0",),
         replace=_cpu_offload_context_by_signature,
         rationale=(
             "TransformerBlock calls get_cpu_offload_context unconditionally, and "
@@ -590,7 +590,7 @@ PATCHES = (
         # core_v0.18.0; core_v0.19.0 only adds a TE >= 2.10 branch inside the
         # same seven-argument wrapper. Verified through core_v0.19.0, the
         # newest release line in the checkout.
-        version_gates=("megatron-core >=0.17,<0.20",),
+        version_gates=("megatron-core >=0.17.0rc0,<0.20",),
         replace=_cpu_offload_context_by_signature_core17,
         rationale=(
             "Same MUSA TE fork mismatch as the <0.17 patch on the core_v0.17.0+ "

@@ -934,7 +934,7 @@ PATCHES = (
         # that contract is the core17 variant. MT-TE 2.0 is the fork whose
         # standalone norm op aborts on MUSA.
         version_gates=(
-            "megatron-core >=0.9,<0.17",
+            "megatron-core >=0.9,<0.17.0rc0",
             "transformer_engine >=2.0,<2.1",
         ),
         target="megatron.core.extensions.transformer_engine:TENorm",
@@ -982,7 +982,7 @@ PATCHES = (
         # Verified through core_v0.19.0, the newest release line in the
         # checkout.
         version_gates=(
-            "megatron-core >=0.17,<0.20",
+            "megatron-core >=0.17.0rc0,<0.20",
             "transformer_engine >=2.0,<2.1",
         ),
         target="megatron.core.extensions.transformer_engine:TENorm",
