@@ -160,7 +160,11 @@ def test_availability_flags_require_installed_fallback(
         ),
         (
             "megatron.te.norm.unfused-musa",
-            ("megatron-core >=0.9,<0.20", "transformer_engine >=2.0,<2.1"),
+            ("megatron-core >=0.9,<0.17", "transformer_engine >=2.0,<2.1"),
+        ),
+        (
+            "megatron.te.norm.unfused-musa.core17",
+            ("megatron-core >=0.17,<0.20", "transformer_engine >=2.0,<2.1"),
         ),
     ],
 )
@@ -169,3 +173,64 @@ def test_layer_norm_te_patches_declare_version_gates(patch_id, expected):
     target alongside the declarative 2.0.x TE gate."""
     gates = {p.id: p.version_gates for p in _layer_norm.PATCHES}
     assert gates[patch_id] == expected
+
+
+def _norm_fallback_stub(config, hidden_size, eps):
+    return ("fallback", hidden_size, eps)
+
+
+def _tenorm_core17_upstream(config, hidden_size, eps=1e-5, has_residual=False):
+    return ("upstream", hidden_size, eps, has_residual)
+
+
+def test_te_norm_core17_keeps_upstream_only_for_fused_residual(monkeypatch):
+    monkeypatch.setattr(
+        _layer_norm, "_te_norm_unfused", lambda original: _norm_fallback_stub
+    )
+    tenorm = _layer_norm._te_norm_unfused_core17(_tenorm_core17_upstream)
+    fused = SimpleNamespace(fused_residual_rmsnorm=True)
+    plain = SimpleNamespace(fused_residual_rmsnorm=False)
+
+    # Both opt-ins set: upstream builds TEFusedResidualRMSNorm (not emulated).
+    assert tenorm(fused, 8, 1e-6, has_residual=True) == ("upstream", 8, 1e-6, True)
+    # Either opt-in missing: the functional fallback, as below core 0.17.
+    assert tenorm(fused, 8, 1e-6) == ("fallback", 8, 1e-6)
+    assert tenorm(plain, 8, 1e-6, True) == ("fallback", 8, 1e-6)
+    assert tenorm(SimpleNamespace(), 8) == ("fallback", 8, 1e-5)
+    assert tenorm._tma_fallback
+
+
+def test_te_norm_core17_declines_with_its_base_factory(monkeypatch):
+    monkeypatch.setattr(_layer_norm, "_te_norm_unfused", lambda original: None)
+    assert _layer_norm._te_norm_unfused_core17(_tenorm_core17_upstream) is None
+
+
+def test_te_norm_gates_split_at_core_0_17():
+    """Exactly one TENorm drop-in applies per checked release line, so the
+    three-argument one never meets a has_residual caller."""
+    from packaging.specifiers import SpecifierSet
+    from packaging.version import Version
+
+    gates = {
+        p.id: [g for g in p.version_gates if g.startswith("megatron-core")]
+        for p in _layer_norm.PATCHES
+        if p.id.startswith("megatron.te.norm.unfused-musa")
+    }
+    expected = {
+        "0.16.1": "megatron.te.norm.unfused-musa",
+        "0.17.0": "megatron.te.norm.unfused-musa.core17",
+        "0.18.0": "megatron.te.norm.unfused-musa.core17",
+        "0.19.1": "megatron.te.norm.unfused-musa.core17",
+    }
+    for version, owner in expected.items():
+        hits = [
+            pid
+            for pid, specs in gates.items()
+            if all(
+                SpecifierSet(spec.split(" ", 1)[1], prereleases=True).contains(
+                    Version(version)
+                )
+                for spec in specs
+            )
+        ]
+        assert hits == [owner], (version, hits)

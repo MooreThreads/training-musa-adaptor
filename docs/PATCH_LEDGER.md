@@ -60,7 +60,8 @@ core_v0.17/0.18/0.19 分支逐目标校准（接口在边界处明显变化的�
 |---|---|---|---|
 | `megatron.te.attention.capability-dispatch` | `patches/megatron/attention.py` + `ops/attention.py` | 已实现（已验证） | ✅硬件全矩阵（见上）；框架契约保留；⚠️ [09-22 修复待复验](REVIEW_2026-09-22.md) |
 | `transformer_engine.dot-product-attention.capability-dispatch` | — | 未实现 | ⚠️ TE 原生 DPA 包装（megatron-FSDP 直连 TE 场景），需要 megatron-FSDP suite 验证 |
-| `megatron.te.norm.unfused-musa` | `patches/megatron/layer_norm.py` | 已实现 | ✅单元 + fp8 集成 |
+| `megatron.te.norm.unfused-musa` | `patches/megatron/layer_norm.py` | 已实现（门控收窄为 core <0.17，见[core 0.17–0.19 契约核查](CORE019_PORT_2026-09-23.md)） | ✅单元 + fp8 集成 |
+| `megatron.te.norm.unfused-musa.core17` | 同上 | 新增（core≥0.17 变体：`TENorm.__new__` 新增 `has_residual`；`fused_residual_rmsnorm` 与 `has_residual` 同时开启时保持上游 `TEFusedResidualRMSNorm`，不仿真） | ✅单元；⚠️ 硬件与 0.19 sweep 待验收 |
 | `megatron.te.layer-norm-linear.unfused` | 同上 | 已实现 | ✅单元 + fp8 集成 |
 | `transformer_engine.layer-norm-linear.native-unfused` | 同上 | 已实现 | ✅单元 |
 | `transformer_engine.layer-norm-mlp.native-unfused` | 同上 | 已实现 | ✅单元 |
