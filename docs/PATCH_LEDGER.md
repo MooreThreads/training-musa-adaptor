@@ -55,6 +55,8 @@ core_v0.17/0.18/0.19 分支逐目标校准（接口在边界处明显变化的�
 | `torch.cuda.compat-layer.megatron-late-boundary` | 同上（parallel_state 边界） | 已实现（边界修正） | ✅ megatron-first 顺序接管 |
 | `torch.cuda.compat-layer.transformers` | 同上（transformers 根边界） | 已实现（多框架） | ✅ transformers-only 独立激活 |
 | `torch.cuda.compat-layer.transformers-late-boundary` | 同上（modeling_utils 边界） | 已实现（边界修正） | ✅ modeling-first 顺序接管；⚠️ 该顺序下 RMSNorm AttrPatch 错过边界（记录为兼容缺口） |
+| `torch.sort.bool-keys` | `patches/torch_sort.py`（触发 `megatron.core`） | 新增（torch_musa 2.7.1 MUDNN 排序缺 `torch.bool` kernel；core≥0.17 MoE `permute` 对布尔 routing map 做 argsort；以 uint8 视图排序，置换与稳定性不变） | ✅单元；⚠️ 本栈（2.7.1.post1）dtype 矩阵待复测，硬件与 0.19 sweep 待验收 |
+| `torch.sort.bool-keys.megatron-late-boundary` | 同上（触发 `megatron.core.parallel_state`） | 新增（megatron-first 导入顺序的同一安装器，先触发者拥有撤销） | ✅单元 |
 | `torch.cuda.device-capability.nvidia-scale` | `patches/megatron/device_arch.py` | 已实现 | ✅单元；⚠️ [09-22 修复待复验](REVIEW_2026-09-22.md) |
 
 ### megatron attention / norm / RoPE / SSM
