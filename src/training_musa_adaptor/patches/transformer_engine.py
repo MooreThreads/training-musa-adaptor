@@ -373,16 +373,16 @@ def _te_extension():
     return sys.modules.get(_TE_EXTENSION)
 
 
-def _cpu_offload_context_by_signature(original: Any) -> Any:
-    """Pick TE's CPU-offload call by arity, not by version threshold.
+def _five_argument_te_offload(original: Any) -> Any:
+    """TE's ``get_cpu_offload_context`` when it takes exactly five arguments.
 
-    Megatron chooses between Transformer Engine's three CPU-offload signatures
-    with ``is_te_min_version`` thresholds, so a fork whose reported version and
+    Megatron chooses between Transformer Engine's CPU-offload signatures with
+    ``is_te_min_version`` thresholds, so a fork whose reported version and
     real API disagree is called with the wrong argument count:
     ``TransformerBlock.__init__`` -- which calls this unconditionally -- raises
     ``TypeError: ... takes from 0 to 5 positional arguments but 6 were given``
-    before the model is built.  Dispatch on the installed function's real
-    signature instead; leave upstream alone when it is already right.
+    before the model is built.  Returns None (decline) when upstream's own
+    dispatch is already right or the arity is anything else.
     """
     import inspect
 
@@ -401,6 +401,15 @@ def _cpu_offload_context_by_signature(original: Any) -> Any:
     )
     if accepted != 5:  # >= 6: upstream's choice is right; fewer: not this fork
         return None
+    return target
+
+
+def _cpu_offload_context_by_signature(original: Any) -> Any:
+    """Pick TE's CPU-offload call by arity, not by version threshold
+    (core <0.17 public wrapper: six arguments)."""
+    target = _five_argument_te_offload(original)
+    if target is None:
+        return None
 
     @functools.wraps(original)
     def get_cpu_offload_context(
@@ -410,6 +419,34 @@ def _cpu_offload_context_by_signature(original: Any) -> Any:
         activation_offloading,
         weight_offloading,
         double_buffering,
+    ):
+        """Get CPU offload context and sync function (five-argument TE)."""
+        return target(
+            enabled, num_layers, model_layers, activation_offloading, weight_offloading
+        )
+
+    return get_cpu_offload_context
+
+
+def _cpu_offload_context_by_signature_core17(original: Any) -> Any:
+    """core>=0.17 variant: Megatron's public wrapper gains
+    ``retain_pinned_cpu_buffers`` (seven arguments) and TransformerBlock
+    passes it positionally.  The five-argument TE receives exactly what
+    upstream's own five-argument branch passes; the two newer switches are
+    dropped there by upstream as well."""
+    target = _five_argument_te_offload(original)
+    if target is None:
+        return None
+
+    @functools.wraps(original)
+    def get_cpu_offload_context(
+        enabled,
+        num_layers,
+        model_layers,
+        activation_offloading,
+        weight_offloading,
+        double_buffering,
+        retain_pinned_cpu_buffers,
     ):
         """Get CPU offload context and sync function (five-argument TE)."""
         return target(
@@ -508,6 +545,12 @@ PATCHES = (
     AttrPatch(
         id="megatron.te.cpu-offload-context.signature-dispatch",
         target=f"{_TE_EXTENSION}:get_cpu_offload_context",
+        # Capped at <0.17: core_v0.17.0 adds retain_pinned_cpu_buffers to the
+        # public wrapper and TransformerBlock passes seven positional
+        # arguments (core_v0.16.1 passes six), so the six-argument wrapper
+        # below would TypeError; that contract is the core17 variant. The
+        # lower bound was not re-examined in this change.
+        version_gates=("megatron-core <0.17",),
         replace=_cpu_offload_context_by_signature,
         rationale=(
             "TransformerBlock calls get_cpu_offload_context unconditionally, and "
@@ -537,6 +580,42 @@ PATCHES = (
             "Remove once the MUSA Transformer Engine exposes the double_buffering "
             "argument, after a pretrain run with CPU offloading enabled and disabled "
             "has been re-validated on MUSA."
+        ),
+    ),
+    AttrPatch(
+        id="megatron.te.cpu-offload-context.signature-dispatch.core17",
+        target=f"{_TE_EXTENSION}:get_cpu_offload_context",
+        # core_v0.17.0 adds retain_pinned_cpu_buffers (seven-argument public
+        # wrapper, passed positionally by TransformerBlock); unchanged in
+        # core_v0.18.0; core_v0.19.0 only adds a TE >= 2.10 branch inside the
+        # same seven-argument wrapper. Verified through core_v0.19.0, the
+        # newest release line in the checkout.
+        version_gates=("megatron-core >=0.17,<0.20",),
+        replace=_cpu_offload_context_by_signature_core17,
+        rationale=(
+            "Same MUSA TE fork mismatch as the <0.17 patch on the core_v0.17.0+ "
+            "contract: TransformerBlock calls get_cpu_offload_context with seven "
+            "positional arguments (retain_pinned_cpu_buffers added), so the "
+            "six-argument wrapper would raise TypeError before the model exists, "
+            "while the fork's reported version can still select the six-argument "
+            "TE call although the installed function takes five."
+        ),
+        strategy=(
+            "Separate variant patch (not a wider signature bolted onto the <0.17 "
+            "one): keep Megatron's seven-argument public wrapper and call the "
+            "installed TE function with the five arguments upstream's own "
+            "five-argument branch passes, chosen by inspecting that function's "
+            "signature. Declines when TE takes six or more arguments (upstream's "
+            "dispatch is then right) or any other arity."
+        ),
+        upstream=(
+            "NVIDIA/Megatron-LM megatron/core/extensions/transformer_engine.py:"
+            "get_cpu_offload_context"
+        ),
+        remove_when=(
+            "Remove together with the <0.17 patch once the MUSA Transformer Engine "
+            "exposes the double_buffering argument, after a pretrain run with CPU "
+            "offloading enabled and disabled has been re-validated on MUSA."
         ),
     ),
     HookPatch(

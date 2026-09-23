@@ -101,7 +101,8 @@ core_v0.17/0.18/0.19 分支逐目标校准（接口在边界处明显变化的�
 | ID | 目标位置 | 状态 | 验证 |
 |---|---|---|---|
 | `megatron.te.quantized-model-init.delayed-compat` | `patches/transformer_engine.py` | 已实现 | ✅单元 |
-| `megatron.te.cpu-offload-context.signature-dispatch` | 同上 | 已实现 | ✅单元 |
+| `megatron.te.cpu-offload-context.signature-dispatch` | 同上 | 已实现（新增门控 core <0.17，见[core 0.17–0.19 契约核查](CORE019_PORT_2026-09-23.md)） | ✅单元 |
+| `megatron.te.cpu-offload-context.signature-dispatch.core17` | 同上 | 新增（core≥0.17 变体：公开包装新增 `retain_pinned_cpu_buffers`，TransformerBlock 按 7 个位置参数调用） | ✅单元；⚠️ 硬件与 0.19 sweep 待验收 |
 | `megatron.te.grouped-linear.mem-monitor-compat` | 同上 | 已实现 | ✅单元 |
 | `megatron.te.factory-shim.torchscript-compat` | 同上 | 已实现（已验证） | ✅子进程端到端；✅单元（[09-23 链式 shim 修复](REVIEW_2026-09-23.md)：torchada 层在 TE 之下时别名走查到真实 ATen 函数，真实 `import swift.megatron` 链验证） |
 | `megatron.te.utils-module.safe-seed` | 同上 | 已实现 | ✅单元 |
