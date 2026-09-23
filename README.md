@@ -126,7 +126,7 @@ export TRAINING_MUSA_ADAPTOR_ATTN_IMPLS=mate,mudnn
 未知 ID、实现名、配置字段、重复项和中间空项会报错。列表条目也可以是**套件名**，
 展开为该套件下全部补丁 ID：`megatron`（patches/megatron/ 全部适配，含其中
 TE/torch 目标补丁）、`transformer_engine`、`transformers`、`mcore_bridge`、
-`platform`。例如把 Megatron 适配整体交给另一套实现时：
+`platform`、`python_compat`（CPython 3.10 缺少的 typing 名称回填）。例如把 Megatron 适配整体交给另一套实现时：
 
 ```bash
 export TRAINING_MUSA_ADAPTOR_DISABLE=megatron

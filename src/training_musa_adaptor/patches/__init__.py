@@ -17,7 +17,7 @@ from __future__ import annotations
 
 __all__ = ["PATCHES", "MODULES", "SUITES", "PATCH_SUITES"]
 
-from . import deepspeed, peft, platform, transformer_engine
+from . import deepspeed, peft, platform, python_compat, transformer_engine
 from .mcore_bridge import ssm as mcore_bridge_ssm
 from .megatron import (
     attention,
@@ -40,6 +40,7 @@ from .transformers import rms_norm
 
 MODULES = (
     platform,
+    python_compat,
     delayed_wgrad,
     device_arch,
     distributed,
@@ -70,6 +71,7 @@ PATCHES = tuple(patch for module in MODULES for patch in module.PATCHES)
 #: owns the Megatron MUSA adaptation).
 SUITES = {
     "platform": (platform,),
+    "python_compat": (python_compat,),
     "megatron": (
         delayed_wgrad,
         device_arch,

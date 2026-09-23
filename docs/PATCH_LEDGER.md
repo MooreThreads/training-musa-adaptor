@@ -48,6 +48,9 @@ core_v0.17/0.18/0.19 分支逐目标校准（接口在边界处明显变化的�
 | ID | 目标位置 | 状态 | 验证 |
 |---|---|---|---|
 | `transformers.qwen3-vl.text-rms-norm.fused-torch` | `patches/transformers/rms_norm.py` | 已实现（已验证） | ✅硬件；fp16/bf16 同 dtype 才融合 |
+| `python.typing.override.backport` | `patches/python_compat.py`（触发 `emerging_optimizers`） | 新增（emerging-optimizers 0.1/0.2 在模块顶层 `from typing import override`；core≥0.17 无保护导入，CPython 3.10 上 `import megatron.core` 失败） | ✅单元；⚠️ 硬件与 0.16/0.19 sweep 待验收 |
+| `python.typing.override.backport.megatron-training` | 同上（触发 `megatron.training`） | 新增（core≥0.18 `training/models/hybrid.py`、0.19 `gpt.py` 顶层导入 `override`；与上一项共用安装器，先触发者拥有撤销） | ✅单元；⚠️ 硬件与 0.19 sweep 待验收 |
+| `python.typing.concatenate.ellipsis` | 同上（触发 `emerging_optimizers`） | 新增（emerging-optimizers 0.2.0 `registry.py:88` 的 `Concatenate[ParamsT, ...]` 在 3.10 求值报错） | ✅单元；⚠️ 硬件与 0.16/0.19 sweep 待验收 |
 | `torch.cuda.compat-layer` | `patches/platform.py` + `backends/torch_cuda.py` | 已实现（已验证） | ✅ 边界测试（torch-first/megatron-first 两种顺序） |
 | `torch.cuda.compat-layer.megatron-late-boundary` | 同上（parallel_state 边界） | 已实现（边界修正） | ✅ megatron-first 顺序接管 |
 | `torch.cuda.compat-layer.transformers` | 同上（transformers 根边界） | 已实现（多框架） | ✅ transformers-only 独立激活 |
