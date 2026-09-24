@@ -65,7 +65,7 @@ core_v0.17/0.18/0.19 分支逐目标校准（接口在边界处明显变化的�
 | ID | 目标位置 | 状态 | 验证 |
 |---|---|---|---|
 | `megatron.te.attention.capability-dispatch` | `patches/megatron/attention.py` + `ops/attention.py` | 已实现（已验证；需要反向的调用仅在 mate `>=0.2.5,<0.2.8` 时选 mate：0.2.3/0.2.4 的反向对 128/256 以外的 head dim 回落 muDNN，144–192 窗口实测 NOT_SUPPORTED；源码核对 0.2.3–0.2.7） | ✅硬件全矩阵（见上）；框架契约保留；⚠️ [09-22 修复待复验](REVIEW_2026-09-22.md) |
-| `transformer_engine.dot-product-attention.capability-dispatch` | — | 未实现 | ⚠️ TE 原生 DPA 包装（megatron-FSDP 直连 TE 场景），需要 megatron-FSDP suite 验证 |
+| `transformer_engine.dot-product-attention.capability-dispatch` | `patches/megatron/attention.py` | 已实现（原地替换 TE `DotProductAttention.forward`；稠密 sbhd/bshd 调用复用 Megatron 包装的资格判断与 ops 选择，Megatron 子类实例直接透传） | ✅单元；⚠️ mfsdp 硬件与 0.16/0.19 sweep 待验收 |
 | `megatron.te.norm.unfused-musa` | `patches/megatron/layer_norm.py` | 已实现（门控收窄为 core <0.17.0rc0，见[core 0.17–0.19 契约核查](CORE019_PORT_2026-09-23.md)） | ✅单元 + fp8 集成 |
 | `megatron.te.norm.unfused-musa.core17` | 同上 | 新增（core≥0.17 变体：`TENorm.__new__` 新增 `has_residual`；`fused_residual_rmsnorm` 与 `has_residual` 同时开启时保持上游 `TEFusedResidualRMSNorm`，不仿真） | ✅单元；⚠️ 硬件与 0.19 sweep 待验收 |
 | `megatron.te.layer-norm-linear.unfused` | 同上 | 已实现 | ✅单元 + fp8 集成 |
@@ -179,8 +179,8 @@ deepspeed 采用社区版 0.19.7（用户指令：弃用 vendor fork `/home/Deep
 ## 已知缺口（如实记录）
 
 1. `transformer_engine.dot-product-attention.capability-dispatch`（TE 原生 DPA
-   包装，megatron-FSDP 直连 te.TransformerLayer 场景）尚未实现——需要
-   megatron-FSDP suite 验证后才能声明支持。
+   包装，megatron-FSDP 直连 te.TransformerLayer 场景）已实现单元契约；
+   megatron-FSDP suite 的硬件验收在对应 sweep 登记前不声明支持。
 2. ms-swift / mcore-bridge 尚无完整原始训练入口的验收记录：其中 transformers RMSNorm、平台设备层和 Core GDN 有独立验证；
    mcore-bridge 的实际桥接路径仍只有桩测试，
    完整上层入口验证列为下一步。

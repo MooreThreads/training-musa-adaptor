@@ -247,3 +247,146 @@ def test_list_causal_window_rejects_noncausal_mask():
     assert not attn._eligible(
         _module(window_size=[-1, 0]), q, k, v, None, None, "no_mask", None
     )
+
+
+# --- TransformerEngine's own DotProductAttention (direct te.pytorch models) ---
+
+
+def _te_native_forward(calls):
+    """TE DotProductAttention.forward's signature (MT-TE 2.0.0)."""
+
+    def forward(
+        self,
+        query_layer,
+        key_layer,
+        value_layer,
+        attention_mask=None,
+        qkv_format=None,
+        cu_seqlens_q=None,
+        cu_seqlens_kv=None,
+        cu_seqlens_q_padded=None,
+        cu_seqlens_kv_padded=None,
+        max_seqlen_q=None,
+        max_seqlen_kv=None,
+        attn_mask_type=None,
+        window_size=None,
+        checkpoint_core_attention=False,
+        core_attention_bias_type="no_bias",
+        core_attention_bias=None,
+        alibi_slopes=None,
+        fast_zero_fill=True,
+        inference_params=None,
+    ):
+        calls.append(
+            dict(
+                q=query_layer, mask=attention_mask, fmt=qkv_format, inf=inference_params
+            )
+        )
+        return "te-native"
+
+    return forward
+
+
+@pytest.fixture
+def native(monkeypatch):
+    monkeypatch.setattr(attn, "_musa_live", lambda: True)
+    monkeypatch.setattr(attn, "module_source_contains", lambda *a: True)
+    calls = []
+    wrapper = attn._native_dpa_dispatch(_te_native_forward(calls))
+    assert wrapper is not None
+    return wrapper, calls
+
+
+def _musa_tensor():
+    return SimpleNamespace(device=SimpleNamespace(type="musa"))
+
+
+def _te_module(**attrs):
+    base = {"qkv_format": "sbhd", "attn_mask_type": "causal", "training": False}
+    return SimpleNamespace(**{**base, **attrs})
+
+
+def test_native_dispatch_declines_without_musa_or_hardcoded_flash(monkeypatch):
+    monkeypatch.setattr(attn, "_musa_live", lambda: False)
+    assert attn._native_dpa_dispatch(_te_native_forward([])) is None
+    monkeypatch.setattr(attn, "_musa_live", lambda: True)
+    monkeypatch.setattr(attn, "module_source_contains", lambda *a: False)
+    assert attn._native_dpa_dispatch(_te_native_forward([])) is None
+
+
+def test_native_dispatch_leaves_megatron_subclasses_to_their_own_patch(
+    native, monkeypatch
+):
+    wrapper, calls = native
+    monkeypatch.setattr(
+        attn, "_frozen_selection", lambda: pytest.fail("selected twice")
+    )
+    MegatronWrapper = type(
+        "TEDotProductAttention",
+        (),
+        {"__module__": "megatron.core.extensions.transformer_engine"},
+    )
+    q = _musa_tensor()
+    assert wrapper(MegatronWrapper(), q, q, q, None) == "te-native"
+    assert calls[0]["q"] is q
+
+
+def test_native_dispatch_passes_non_default_extras_through(native, monkeypatch):
+    wrapper, calls = native
+    monkeypatch.setattr(
+        attn, "_frozen_selection", lambda: pytest.fail("extras must stay upstream")
+    )
+    q, marker = _musa_tensor(), object()
+    assert wrapper(_te_module(), q, q, q, inference_params=marker) == "te-native"
+    assert calls[0]["inf"] is marker
+    # Packed calls and non-MUSA inputs are TE's as well.
+    assert wrapper(_te_module(), q, q, q, qkv_format="thd") == "te-native"
+    cpu = SimpleNamespace(device=SimpleNamespace(type="cpu"))
+    assert wrapper(_te_module(), cpu, cpu, cpu) == "te-native"
+
+
+def test_native_dense_call_uses_the_shared_selection(native, monkeypatch):
+    wrapper, calls = native
+    seen = {}
+    monkeypatch.setattr(attn, "_eligible", lambda *a: True)
+    monkeypatch.setattr(attn, "_build_meta", lambda *a: "meta")
+    monkeypatch.setattr(
+        attn,
+        "_frozen_selection",
+        lambda: (SimpleNamespace(policy="auto"), ("cands",), ("pre",)),
+    )
+
+    def select_and_run(
+        site, candidates, pre, meta, call, *, original_supports, call_original
+    ):
+        seen.update(site=site, meta=meta, call=call)
+        return call_original(call)
+
+    monkeypatch.setattr(attn._ops, "select_and_run", select_and_run)
+    q, mask = _musa_tensor(), object()
+    module = _te_module()
+
+    assert (
+        wrapper(module, q, q, q, mask, "bshd", attn_mask_type="padding") == "te-native"
+    )
+    assert (
+        seen["site"] == "transformer_engine.dot-product-attention.capability-dispatch"
+    )
+    assert seen["meta"] == "meta"
+    assert seen["call"].module is module and seen["call"].attention_mask is mask
+    # The native (MuDNN flash) route is TE's forward with the caller's exact arguments.
+    assert calls == [dict(q=q, mask=mask, fmt="bshd", inf=None)]
+
+
+def test_native_patch_is_registered_with_checked_gates():
+    patch = {p.id: p for p in attn.PATCHES}[
+        "transformer_engine.dot-product-attention.capability-dispatch"
+    ]
+    assert (
+        patch.target
+        == "transformer_engine.pytorch.attention:DotProductAttention.forward"
+    )
+    assert patch.version_gates == (
+        "megatron-core >=0.16,<0.20",
+        "transformer_engine >=2.0,<2.1",
+    )

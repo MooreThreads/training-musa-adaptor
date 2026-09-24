@@ -526,6 +526,150 @@ def _tedpa_forward(original: Any) -> Any:
     return forward
 
 
+# ---------------------------------------------------------------------------
+# TransformerEngine's own DotProductAttention (direct te.pytorch models)
+# ---------------------------------------------------------------------------
+
+_NATIVE_TARGET = "transformer_engine.pytorch.attention:DotProductAttention.forward"
+_MEGATRON_WRAPPER_MODULE = "megatron.core.extensions.transformer_engine"
+#: Native keywords the dispatch reads; any other argument must keep its
+#: default or the call goes to TE unchanged.
+_NATIVE_HANDLED = frozenset(
+    {
+        "self",
+        "query_layer",
+        "key_layer",
+        "value_layer",
+        "attention_mask",
+        "qkv_format",
+        "cu_seqlens_q",
+        "cu_seqlens_kv",
+        "max_seqlen_q",
+        "max_seqlen_kv",
+        "attn_mask_type",
+        "window_size",
+        "checkpoint_core_attention",
+        "core_attention_bias_type",
+        "core_attention_bias",
+        "alibi_slopes",
+        "fast_zero_fill",
+    }
+)
+
+
+def _is_megatron_wrapper(module) -> bool:
+    """Megatron's TEDotProductAttention subclasses TE's class and reaches this
+    forward through super(); its own patch already dispatched the call."""
+    return any(
+        getattr(cls, "__module__", "") == _MEGATRON_WRAPPER_MODULE
+        for cls in type(module).__mro__
+    )
+
+
+def _native_dpa_dispatch(original: Any) -> Any:
+    """Wrap TE's DotProductAttention.forward for direct TE models.
+
+    ``te.pytorch.TransformerLayer`` (the megatron-FSDP suite's direct-TE
+    models) runs attention through TE's own class, where MT-TE pins the flash
+    backend; Megatron-scope patches never reach it.  Dense calls are
+    dispatched with the same eligibility, metadata and implementation
+    selection as the Megatron wrapper; everything else, and every call from
+    Megatron's own subclass, runs TE unchanged.  Declines without a live
+    MUSA runtime or when the hard-coded flash fingerprint is gone.
+    """
+    import inspect
+
+    if not _musa_live():
+        return None
+    hardcoded_flash = module_source_contains(
+        "transformer_engine.musa.pytorch.attention", "use_flash_attention = True"
+    )
+    if hardcoded_flash is False:
+        return None
+    signature = inspect.signature(original)
+
+    @functools.wraps(original)
+    def forward(self, *args, **kwargs):
+        if _is_megatron_wrapper(self):
+            return original(self, *args, **kwargs)
+        try:
+            bound = signature.bind(self, *args, **kwargs)
+        except TypeError:
+            return original(self, *args, **kwargs)
+        arguments = dict(bound.arguments)
+        for name, parameter in signature.parameters.items():
+            if (
+                name not in _NATIVE_HANDLED
+                and name in arguments
+                and arguments[name] is not parameter.default
+            ):
+                return original(self, *args, **kwargs)
+        query = arguments["query_layer"]
+        key = arguments["key_layer"]
+        value = arguments["value_layer"]
+        attention_mask = arguments.get("attention_mask")
+        layout = arguments.get("qkv_format") or getattr(self, "qkv_format", "sbhd")
+        mask_type = arguments.get("attn_mask_type") or getattr(
+            self, "attn_mask_type", None
+        )
+        window = arguments.get("window_size")
+        bias_type = arguments.get("core_attention_bias_type", "no_bias")
+        bias = arguments.get("core_attention_bias")
+        if (
+            getattr(getattr(query, "device", None), "type", None) != "musa"
+            or layout not in ("sbhd", "bshd")
+            or mask_type is None
+            or arguments.get("cu_seqlens_q") is not None
+            or arguments.get("cu_seqlens_kv") is not None
+            or arguments.get("checkpoint_core_attention", False)
+            or arguments.get("alibi_slopes") is not None
+            or (window is not None and tuple(window) not in ((-1, -1), (-1, 0)))
+            or bias_type not in ("no_bias", "post_scale_bias")
+            or (bias_type == "no_bias") != (bias is None)
+        ):
+            return original(self, *args, **kwargs)
+        mask_name = _mask_type_name(mask_type)
+        if not _eligible(
+            self, query, key, value, None, None, mask_name, attention_mask
+        ):
+            return original(self, *args, **kwargs)
+        selection, candidates, pre_rejections = _frozen_selection()
+        if selection.policy == "upstream":
+            return original(self, *args, **kwargs)
+
+        def call_original(*_unused, **_unused_kw):
+            # The native path is TE's forward with the caller's exact arguments.
+            return original(self, *args, **kwargs)
+
+        meta = _build_meta(
+            self, query, key, value, attention_mask, bias, None, mask_name, layout
+        )
+        call = _AttentionCall(
+            self,
+            query,
+            key,
+            value,
+            attention_mask,
+            mask_type,
+            bias,
+            call_original,
+            meta,
+        )
+        return _ops.select_and_run(
+            _NATIVE_PATCH_ID,
+            candidates,
+            pre_rejections,
+            meta,
+            call,
+            original_supports=lambda c: _original_supports(self, c),
+            call_original=lambda c: call_original(),
+        )
+
+    return forward
+
+
+_NATIVE_PATCH_ID = "transformer_engine.dot-product-attention.capability-dispatch"
+
 PATCHES = (
     AttrPatch(
         id=_PATCH_ID,
@@ -573,6 +717,54 @@ PATCHES = (
             "re-run transformer/test_attention.py, "
             "test_multi_latent_attention.py and resharding/test_model_swap.py; "
             "delete only if the native path passes."
+        ),
+    ),
+    AttrPatch(
+        id=_NATIVE_PATCH_ID,
+        target=_NATIVE_TARGET,
+        # TE-side target; the megatron envelope is the line where its direct
+        # consumers (megatron-FSDP's te.pytorch.TransformerLayer models) are
+        # exercised and the shared dispatch above exists (core_v0.16.0+),
+        # through core_v0.19.0, the newest release line in the checkout.
+        # MT-TE 2.0 is the fork that pins the flash backend.
+        version_gates=(
+            "megatron-core >=0.16,<0.20",
+            "transformer_engine >=2.0,<2.1",
+        ),
+        replace=_native_dpa_dispatch,
+        rationale=(
+            "Direct TransformerEngine models (te.pytorch.TransformerLayer in the "
+            "megatron-FSDP suite) run attention through TE's own "
+            "DotProductAttention, which MT-TE pins to the flash backend "
+            "(transformer_engine/pytorch/attention.py hard-codes "
+            "use_flash_attention = True). FP32-activation models die on "
+            "'FlashAttention only supports FP16 and BF16 data types, or "
+            "Float8Tensors' where NVIDIA's selector would pick the unfused "
+            "backend, and the same flash forward/backward windows apply as on "
+            "the Megatron wrapper. Megatron-scope patches never reach this class: "
+            "distributed/mfsdp_v1/test_mfsdp_fully_shard.py fails 69 cases "
+            "without it and 37 with the megatron-musa-patch equivalent (core "
+            "0.19.1, same container)."
+        ),
+        strategy=(
+            "Replace DotProductAttention.forward in place (constructor, MT-TE's "
+            "own __init__ replacement and every other binding stay TE's) and "
+            "dispatch only dense sbhd/bshd calls without cu_seqlens, checkpointed "
+            "core attention, alibi or non-default extra arguments, through the "
+            "same eligibility, metadata and ops/attention.py selection as the "
+            "Megatron wrapper: MuDNN flash (TE's forward with the caller's exact "
+            "arguments) inside its windows, mate for the backward-broken shapes, "
+            "TE's own unfused backend as the reference. Instances of Megatron's "
+            "TEDotProductAttention subclass pass straight through (their own "
+            "patch dispatches), so no call is selected twice. Declines when the "
+            "hard-coded flash fingerprint is gone or no MUSA runtime is live."
+        ),
+        upstream="TransformerEngine pytorch/attention.py:DotProductAttention.forward",
+        remove_when=(
+            "Remove together with megatron.te.attention.capability-dispatch when "
+            "the MUSA TransformerEngine selects backends by input capability; "
+            "re-run distributed/mfsdp_v1/test_mfsdp_fully_shard.py with this patch "
+            "disabled before deleting."
         ),
     ),
 )
