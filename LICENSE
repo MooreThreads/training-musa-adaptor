@@ -1,0 +1,12 @@
+License selection is pending for training-musa-adaptor.
+
+This project provides runtime adaptation for MUSA training.
+Until the maintainers select the final
+license, treat the repository as:
+
+  * Original code (engine, config, ops, diagnostics):
+    not yet licensed for redistribution.
+  * Third-party-derived code and measured capability windows:
+    governed by that project's license (see NOTICE).
+
+Do not redistribute this repository until the license is finalized.
