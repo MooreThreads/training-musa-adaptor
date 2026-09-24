@@ -107,6 +107,12 @@ class TestMudnnWindow:
 
 
 class TestMateWindow:
+    @pytest.fixture(autouse=True)
+    def _capable_mate(self, monkeypatch):
+        # Window rules only; the release-dependent backward capability has
+        # its own tests below.
+        monkeypatch.setattr(ops, "_mate_tilelang_backward", lambda: (True, ""))
+
     @pytest.mark.parametrize("head_dim", [144, 168, 176, 184, 192])
     def test_equal_broken_dims_supported(self, head_dim):
         ok, _ = supports(
@@ -335,3 +341,48 @@ class TestSelectAndRun:
                 self._original,
             )
         assert "original: original not ok" in str(excinfo.value)
+
+
+class TestMateBackwardCapability:
+    """mate's backward serves the 144-192 window only from 0.2.5 (TileLang
+    varlen backward for every head dim); 0.2.3/0.2.4 fall back to muDNN."""
+
+    @pytest.fixture(autouse=True)
+    def _fresh_cache(self):
+        ops._mate_tilelang_backward.cache_clear()
+        yield
+        ops._mate_tilelang_backward.cache_clear()
+
+    @pytest.mark.parametrize(
+        "installed,capable",
+        [
+            ("0.2.3", False),
+            ("0.2.4", False),
+            ("0.2.5", True),
+            ("0.2.6", True),
+            ("0.2.7", True),
+            ("0.2.8", False),
+            (None, False),
+        ],
+    )
+    def test_backward_requires_a_tilelang_backward_release(
+        self, monkeypatch, installed, capable
+    ):
+        from training_musa_adaptor import _compat
+
+        monkeypatch.setattr(_compat, "distribution_version", lambda name: installed)
+        ok, reason = supports(
+            "mate", meta(head_dim_qk=192, head_dim_v=192, may_require_backward=True)
+        )
+        assert ok is capable, reason
+        if not capable:
+            assert ("unknown" if installed is None else installed) in reason
+
+    def test_forward_only_calls_do_not_need_the_backward(self, monkeypatch):
+        from training_musa_adaptor import _compat
+
+        monkeypatch.setattr(_compat, "distribution_version", lambda name: "0.2.3")
+        ok, reason = supports(
+            "mate", meta(head_dim_qk=192, head_dim_v=192, may_require_backward=False)
+        )
+        assert ok, reason

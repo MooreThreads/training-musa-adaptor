@@ -10,7 +10,9 @@ Candidate implementations (operator-local names, not global IDs):
 
 - ``mudnn``       native MUSA flash SDPA path, reached through the captured
                   original TE forward (MT-TE hard-codes use_flash_attention)
-- ``mate``        mate's TileLang flash kernels (``flash_attn_varlen_func``)
+- ``mate``        mate's TileLang flash kernels (``flash_attn_varlen_func``);
+                  calls needing backward also require mate >= 0.2.5, whose
+                  backward is TileLang for every head dim
 - ``te_unfused``  TE's own UnfusedDotProductAttention (reference backend)
 - ``flash_attn``  declared slot: measured GQA backward instability (closed)
 - ``torch_sdpa_math`` declared slot: math-path forcing unverified (closed)
@@ -24,6 +26,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Any
 
 from .._config import ATTENTION_IMPLEMENTATIONS
@@ -71,6 +74,13 @@ _FLASH_BWD_SAFE_DIMS = frozenset((64, 80, 96, 112, 128, 160))
 #: mate TileLang windows, restricted to the shapes MuDNN's backward rejects.
 _MATE_EQUAL_DIMS = frozenset((144, 168, 176, 184, 192))
 _MATE_MIXED_DIMS = frozenset(((192, 128), (160, 128)))
+#: mate releases whose backward runs its TileLang varlen kernel for every head
+#: dim.  Source-checked: 0.2.5, 0.2.6 and 0.2.7 share one backward; 0.2.3 and
+#: 0.2.4 send head dims outside {128, 256} to the muDNN varlen backward, which
+#: rejects the 144-192 window above (hardware, mate 0.2.3: "muDNN Error:
+#: NOT_SUPPORTED"; its dense call cannot even unpack the LSE).  Releases after
+#: 0.2.7 are unverified, so they are not assumed capable.
+_MATE_TILELANG_BACKWARD = ">=0.2.5,<0.2.8"
 
 _FLOAT_DTYPES = ("torch.float16", "torch.bfloat16", "torch.float32", "torch.float64")
 
@@ -229,6 +239,31 @@ def _mate_supports(meta: AttentionMeta) -> tuple[bool, str]:
             return False, f"equal head dim {dqk} outside mate's verified set"
     elif (dqk, dv) not in _MATE_MIXED_DIMS:
         return False, f"mixed head dims ({dqk}, {dv}) outside mate's verified set"
+    if meta.may_require_backward:
+        capable, reason = _mate_tilelang_backward()
+        if not capable:
+            return False, reason
+    return True, ""
+
+
+@lru_cache(maxsize=1)
+def _mate_tilelang_backward() -> tuple[bool, str]:
+    """Does the installed mate back-propagate these head dims (metadata only)?
+
+    Reads distribution metadata once per process; mate is not imported.
+    Missing metadata leaves the capability unknown, which is not accepted.
+    """
+    from .._compat import check_version_gate, distribution_version
+
+    version = distribution_version("mate")
+    if version is None:
+        return False, "mate metadata missing: backward capability unknown"
+    blocked, _detail = check_version_gate(f"mate {_MATE_TILELANG_BACKWARD}")
+    if blocked:
+        return False, (
+            f"mate {version} has no TileLang backward for these head dims "
+            f"(verified {_MATE_TILELANG_BACKWARD})"
+        )
     return True, ""
 
 
