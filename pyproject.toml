@@ -117,6 +117,17 @@ module = [
 disable_error_code = ["attr-defined"]
 
 [[tool.mypy.overrides]]
+# Megatron-Bridge rewrites carry reviewed copies of upstream bodies (guarded by
+# their source sha256) with upstream's own loose annotations (None defaults on
+# non-Optional parameters, list/Tensor rebinding) and subclass foreign bases
+# given at runtime or tag functions with marker attributes; keep them verbatim
+# rather than retyping reviewed code.
+module = ["training_musa_adaptor.patches.megatron_bridge.*"]
+disable_error_code = [
+    "assignment", "arg-type", "union-attr", "var-annotated", "misc", "attr-defined", "valid-type",
+]
+
+[[tool.mypy.overrides]]
 # The functional fallbacks subclass foreign TE/Megatron bases and re-assign
 # their attributes (Parameter<->Tensor) with TE's own dtype contract.
 module = ["training_musa_adaptor.patches.megatron.layer_norm"]

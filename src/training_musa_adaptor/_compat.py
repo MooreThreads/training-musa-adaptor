@@ -18,6 +18,8 @@ from ._imports import find_spec_without_watchers  # noqa: F401  (re-export)
 
 __all__ = [
     "logger",
+    "source_sha256",
+    "source_digest_matches",
     "split_target",
     "require_attr",
     "distribution_version",
@@ -144,6 +146,44 @@ def module_source_contains(module_name: str, *markers: str) -> bool | None:
     except OSError:
         return None
     return all(marker in source for marker in markers)
+
+
+def source_sha256(fn: Any) -> str | None:
+    """sha256 of the dedented source of ``fn`` (unwrapped); None when unavailable."""
+    import hashlib
+    import inspect
+    import textwrap
+
+    fn = inspect.unwrap(fn)
+    try:
+        source = inspect.getsource(fn)
+    except (OSError, TypeError):
+        return None
+    return hashlib.sha256(textwrap.dedent(source).encode()).hexdigest()
+
+
+def source_digest_matches(fn: Any, expected: str, patch_id: str) -> bool:
+    """True when ``fn`` is the reviewed upstream body a rewrite was derived from.
+
+    A replacement that carries a rewritten copy of an upstream function is only
+    correct against that exact body.  Frameworks put on ``PYTHONPATH`` without
+    distribution metadata (Megatron-Bridge in its test layout) leave version
+    gates undecided, so such patches compare the body's source digest and
+    decline on any drift instead of replacing code this package has not
+    reviewed.  Unreadable source counts as drift.
+    """
+    digest = source_sha256(fn)
+    if digest == expected:
+        return True
+    logger.warning(
+        "%s: upstream %s differs from the reviewed body (sha256 %s, expected %s); "
+        "keeping upstream",
+        patch_id,
+        getattr(fn, "__qualname__", fn),
+        digest,
+        expected,
+    )
+    return False
 
 
 # ---------------------------------------------------------------------------

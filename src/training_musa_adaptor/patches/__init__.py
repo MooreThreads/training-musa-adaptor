@@ -36,6 +36,16 @@ from .megatron import (
     ssm,
     training,
 )
+from .megatron_bridge import energon as megatron_bridge_energon
+from .megatron_bridge import qwen3_vl_data as megatron_bridge_qwen3_vl_data
+from .megatron_bridge import qwen3_vl_model as megatron_bridge_qwen3_vl_model
+from .megatron_bridge import (
+    qwen3_vl_patch_embed as megatron_bridge_qwen3_vl_patch_embed,
+)
+from .megatron_bridge import qwen3_vl_rope as megatron_bridge_qwen3_vl_rope
+from .megatron_bridge import qwen3_vl_step as megatron_bridge_qwen3_vl_step
+from .megatron_bridge import qwen3_vl_vision as megatron_bridge_qwen3_vl_vision
+from .megatron_bridge import training as megatron_bridge_training
 from .transformers import rms_norm
 
 MODULES = (
@@ -59,6 +69,14 @@ MODULES = (
     control_collectives,
     ssm,
     mcore_bridge_ssm,
+    megatron_bridge_qwen3_vl_model,
+    megatron_bridge_qwen3_vl_vision,
+    megatron_bridge_qwen3_vl_step,
+    megatron_bridge_qwen3_vl_data,
+    megatron_bridge_qwen3_vl_rope,
+    megatron_bridge_qwen3_vl_patch_embed,
+    megatron_bridge_energon,
+    megatron_bridge_training,
     rms_norm,
     peft,
     deepspeed,
@@ -95,6 +113,16 @@ SUITES = {
     "peft": (peft,),
     "deepspeed": (deepspeed,),
     "mcore_bridge": (mcore_bridge_ssm,),
+    "megatron_bridge": (
+        megatron_bridge_qwen3_vl_model,
+        megatron_bridge_qwen3_vl_vision,
+        megatron_bridge_qwen3_vl_step,
+        megatron_bridge_qwen3_vl_data,
+        megatron_bridge_qwen3_vl_rope,
+        megatron_bridge_qwen3_vl_patch_embed,
+        megatron_bridge_energon,
+        megatron_bridge_training,
+    ),
 }
 
 #: patch id -> suite name (covers every registered patch exactly once).

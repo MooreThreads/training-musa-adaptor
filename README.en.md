@@ -113,7 +113,7 @@ dependencies automatically. Use DISABLE when excluding a single patch. An entry 
 **suite name**, expanding to every patch id of that suite: `megatron` (the whole
 patches/megatron/ adaptation, including its TE/torch-target patches), `transformer_engine`,
 `transformers`, `mcore_bridge`, `platform`, `python_compat` (typing names missing on
-CPython 3.10). For example, to hand the Megatron adaptation
+CPython 3.10), `megatron_bridge` (Megatron-Bridge). For example, to hand the Megatron adaptation
 to another implementation wholesale:
 
 ```bash
