@@ -38,6 +38,7 @@ core_v0.17/0.18/0.19 分支逐目标校准（接口在边界处明显变化的�
 | 无 Megatron 自动激活（transformers-only，Qwen3-VL RMSNorm） | ✅ 通过：bf16 前向/反向有限、数值对照 <2e-2、dtype 提升保留、ENABLED=0 硬退出、DISABLE 生效 |
 | attention 硬件矩阵 | ✅ mudnn/te_unfused/GQA 前向+反向、数值 ≤2e-2、mate d=192 前向+反向与参考一致、packed THD 含 padded offsets/空序列零梯度、force 不降级、策略切换改实际路径 |
 | fp8 norm-linear（1/2 卡，TP/SP，checkpoint 分片） | ✅ TE_PASS（16 项） |
+| Megatron-Core 0.16.1 / 0.19 上游单测全量（8 卡逐文件，d2a471a） | ✅ 0.16.1 对 `main` 0 回归、71 条转通过；0.19 对 megatron-musa-patch 适配 11 条转通过，2 条差异为旧包假通过；见 [0.16.1 / 0.19 验收记录](CORE019_SWEEP_2026-09-25.md) |
 | Megatron-Bridge 0.4.2 Qwen3-VL-32B LLaVA-Pretrain（Core 0.19，8 卡 TP1 PP8，bf16，200 步 + 50 步重复） | ✅ 与 megatron-musa-patch 0.19 适配对齐：51–200 步 loss 逐步相对差均值 0.216%（old/new 之间 0.334%），1–50 步本包自身重复 0.146%；步时 22.18 s vs 22.37 s；见 [Bridge 0.4.2 验证记录](BRIDGE_0.4.2_2026-09-25.md) |
 | RoPE 融合 | ✅ ROPE_PASS（8 项，真实 apex 核） |
 | GDN TileLang | ✅ SSM_PASS：分发位级一致、与 FLA 前向/反向一致、fla-only 降级位级一致、DISABLE 新进程恢复 |
@@ -50,14 +51,14 @@ core_v0.17/0.18/0.19 分支逐目标校准（接口在边界处明显变化的�
 | ID | 目标位置 | 状态 | 验证 |
 |---|---|---|---|
 | `transformers.qwen3-vl.text-rms-norm.fused-torch` | `patches/transformers/rms_norm.py` | 已实现（已验证） | ✅硬件；fp16/bf16 同 dtype 才融合 |
-| `python.typing.override.backport` | `patches/python_compat.py`（触发 `emerging_optimizers`） | 新增（emerging-optimizers 0.1/0.2 在模块顶层 `from typing import override`；core≥0.17 无保护导入，CPython 3.10 上 `import megatron.core` 失败） | ✅单元；⚠️ 硬件与 0.16/0.19 sweep 待验收 |
-| `python.typing.override.backport.megatron-training` | 同上（触发 `megatron.training`） | 新增（core≥0.18 `training/models/hybrid.py`、0.19 `gpt.py` 顶层导入 `override`；与上一项共用安装器，先触发者拥有撤销） | ✅单元；⚠️ 硬件与 0.19 sweep 待验收 |
-| `python.typing.concatenate.ellipsis` | 同上（触发 `emerging_optimizers`） | 新增（emerging-optimizers 0.2.0 `registry.py:88` 的 `Concatenate[ParamsT, ...]` 在 3.10 求值报错） | ✅单元；⚠️ 硬件与 0.16/0.19 sweep 待验收 |
+| `python.typing.override.backport` | `patches/python_compat.py`（触发 `emerging_optimizers`） | 新增（emerging-optimizers 0.1/0.2 在模块顶层 `from typing import override`；core≥0.17 无保护导入，CPython 3.10 上 `import megatron.core` 失败） | ✅单元；✅硬件 0.16.1/0.19 上游单测全量无回归（[0.16.1 / 0.19 验收记录](CORE019_SWEEP_2026-09-25.md)） |
+| `python.typing.override.backport.megatron-training` | 同上（触发 `megatron.training`） | 新增（core≥0.18 `training/models/hybrid.py`、0.19 `gpt.py` 顶层导入 `override`；与上一项共用安装器，先触发者拥有撤销） | ✅单元；✅硬件 0.19 上游单测全量无回归（[0.16.1 / 0.19 验收记录](CORE019_SWEEP_2026-09-25.md)）；⚠️ 专项硬件用例待验收 |
+| `python.typing.concatenate.ellipsis` | 同上（触发 `emerging_optimizers`） | 新增（emerging-optimizers 0.2.0 `registry.py:88` 的 `Concatenate[ParamsT, ...]` 在 3.10 求值报错） | ✅单元；✅硬件 0.16.1/0.19 上游单测全量无回归（[0.16.1 / 0.19 验收记录](CORE019_SWEEP_2026-09-25.md)） |
 | `torch.cuda.compat-layer` | `patches/platform.py` + `backends/torch_cuda.py` | 已实现（已验证；新增 `torch._C._cuda_attach_out_of_memory_observer` → torch_musa 别名与 fp32 matmul TF32 对齐 CUDA 契约，由 Megatron-Bridge 单测暴露，见 [Bridge 0.4.2 验证记录](BRIDGE_0.4.2_2026-09-25.md)） | ✅ 边界测试（torch-first/megatron-first 两种顺序） |
 | `torch.cuda.compat-layer.megatron-late-boundary` | 同上（parallel_state 边界） | 已实现（边界修正） | ✅ megatron-first 顺序接管 |
 | `torch.cuda.compat-layer.transformers` | 同上（transformers 根边界） | 已实现（多框架） | ✅ transformers-only 独立激活 |
 | `torch.cuda.compat-layer.transformers-late-boundary` | 同上（modeling_utils 边界） | 已实现（边界修正） | ✅ modeling-first 顺序接管；⚠️ 该顺序下 RMSNorm AttrPatch 错过边界（记录为兼容缺口） |
-| `torch.sort.bool-keys` | `patches/torch_sort.py`（触发 `megatron.core`） | 新增（torch_musa 2.7.1 MUDNN 排序缺 `torch.bool` kernel；core≥0.17 MoE `permute` 对布尔 routing map 做 argsort；以 uint8 视图排序，置换与稳定性不变） | ✅单元；⚠️ 本栈（2.7.1.post1）dtype 矩阵待复测，硬件与 0.19 sweep 待验收 |
+| `torch.sort.bool-keys` | `patches/torch_sort.py`（触发 `megatron.core`） | 新增（torch_musa 2.7.1 MUDNN 排序缺 `torch.bool` kernel；core≥0.17 MoE `permute` 对布尔 routing map 做 argsort；以 uint8 视图排序，置换与稳定性不变） | ✅单元；✅硬件 0.19 上游单测全量无回归（[0.16.1 / 0.19 验收记录](CORE019_SWEEP_2026-09-25.md)）；⚠️ 本栈（2.7.1.post1）dtype 矩阵待复测 |
 | `torch.sort.bool-keys.megatron-late-boundary` | 同上（触发 `megatron.core.parallel_state`） | 新增（megatron-first 导入顺序的同一安装器，先触发者拥有撤销） | ✅单元 |
 | `torch.cuda.device-capability.nvidia-scale` | `patches/megatron/device_arch.py` | 已实现 | ✅单元；⚠️ [09-22 修复待复验](REVIEW_2026-09-22.md) |
 
@@ -66,9 +67,9 @@ core_v0.17/0.18/0.19 分支逐目标校准（接口在边界处明显变化的�
 | ID | 目标位置 | 状态 | 验证 |
 |---|---|---|---|
 | `megatron.te.attention.capability-dispatch` | `patches/megatron/attention.py` + `ops/attention.py` | 已实现（已验证；需要反向的调用仅在 mate `>=0.2.5,<0.2.8` 时选 mate：0.2.3/0.2.4 的反向对 128/256 以外的 head dim 回落 muDNN，144–192 窗口实测 NOT_SUPPORTED；源码核对 0.2.3–0.2.7） | ✅硬件全矩阵（见上）；框架契约保留；⚠️ [09-22 修复待复验](REVIEW_2026-09-22.md) |
-| `transformer_engine.dot-product-attention.capability-dispatch` | `patches/megatron/attention.py` | 已实现（原地替换 TE `DotProductAttention.forward`；稠密 sbhd/bshd 调用复用 Megatron 包装的资格判断与 ops 选择，Megatron 子类实例直接透传） | ✅单元；⚠️ mfsdp 硬件与 0.16/0.19 sweep 待验收 |
+| `transformer_engine.dot-product-attention.capability-dispatch` | `patches/megatron/attention.py` | 已实现（原地替换 TE `DotProductAttention.forward`；稠密 sbhd/bshd 调用复用 Megatron 包装的资格判断与 ops 选择，Megatron 子类实例直接透传） | ✅单元；✅硬件 0.16.1 `test_mfsdp_fully_shard` 35 条转通过，0.19 `mfsdp_v1` 与旧包一致（[0.16.1 / 0.19 验收记录](CORE019_SWEEP_2026-09-25.md)） |
 | `megatron.te.norm.unfused-musa` | `patches/megatron/layer_norm.py` | 已实现（门控收窄为 core <0.17.0rc0，见[core 0.17–0.19 契约核查](CORE019_PORT_2026-09-23.md)） | ✅单元 + fp8 集成 |
-| `megatron.te.norm.unfused-musa.core17` | 同上 | 新增（core≥0.17 变体：`TENorm.__new__` 新增 `has_residual`；`fused_residual_rmsnorm` 与 `has_residual` 同时开启时保持上游 `TEFusedResidualRMSNorm`，不仿真） | ✅单元；⚠️ 硬件与 0.19 sweep 待验收 |
+| `megatron.te.norm.unfused-musa.core17` | 同上 | 新增（core≥0.17 变体：`TENorm.__new__` 新增 `has_residual`；`fused_residual_rmsnorm` 与 `has_residual` 同时开启时保持上游 `TEFusedResidualRMSNorm`，不仿真） | ✅单元；✅硬件 0.19 上游单测全量无回归（[0.16.1 / 0.19 验收记录](CORE019_SWEEP_2026-09-25.md)）；⚠️ 专项硬件用例待验收 |
 | `megatron.te.layer-norm-linear.unfused` | 同上 | 已实现 | ✅单元 + fp8 集成 |
 | `transformer_engine.layer-norm-linear.native-unfused` | 同上 | 已实现 | ✅单元 |
 | `transformer_engine.layer-norm-mlp.native-unfused` | 同上 | 已实现 | ✅单元 |
@@ -81,7 +82,7 @@ core_v0.17/0.18/0.19 分支逐目标校准（接口在边界处明显变化的�
 | `megatron.embeddings.fused-rope.apex` | `patches/megatron/rope.py` | 已实现（已验证） | ✅硬件 smoke；⚠️ [09-22 修复待复验](REVIEW_2026-09-22.md) |
 | `megatron.embeddings.fused-rope-thd.apex` | 同上 | 已实现（已验证） | ✅硬件 smoke；⚠️ [09-22 修复待复验](REVIEW_2026-09-22.md) |
 | `megatron.embeddings.rope-fusion.unfused-fallback` | 同上 | 已实现（已验证；门控收窄为 core <0.19，见[core 0.17–0.19 契约核查](CORE019_PORT_2026-09-23.md)） | ✅硬件 smoke |
-| `megatron.embeddings.rope-fusion.unfused-fallback.core19` | 同上 | 新增（core≥0.19 变体：dispatcher 新增 `mla_rotary_interleaved`，MLA/DSA/absorbed-MLA/dynamic inference 调用方按关键字传入；降级逻辑与 <0.19 共用） | ✅单元；⚠️ 硬件与 0.19 sweep 待验收 |
+| `megatron.embeddings.rope-fusion.unfused-fallback.core19` | 同上 | 新增（core≥0.19 变体：dispatcher 新增 `mla_rotary_interleaved`，MLA/DSA/absorbed-MLA/dynamic inference 调用方按关键字传入；降级逻辑与 <0.19 共用） | ✅单元；✅硬件 0.19 上游单测全量无回归（[0.16.1 / 0.19 验收记录](CORE019_SWEEP_2026-09-25.md)）；⚠️ 专项硬件用例待验收 |
 | `megatron.embeddings.fused-rope-thd.apex.core17` | 同上 | 新增（core≥0.17 变体：thd 调用点新增 interleaved=） | ✅单元（torch-free 桩）；⚠️ [09-22 修复待复验](REVIEW_2026-09-22.md) |
 | `megatron.ssm.gated-delta-rule.tilelang` | `patches/megatron/ssm.py` + `ops/gated_delta_rule.py` | 已实现（已验证） | ✅硬件 smoke 全链路；⚠️ [09-22 修复待复验](REVIEW_2026-09-22.md) |
 | `mcore_bridge.ssm.gated-delta-rule.tilelang` | `patches/mcore_bridge/ssm.py` | 已实现 | ✅单元；⚠️ mcore-bridge 未安装时真实桥接路径未跑（单元桩验证）；⚠️ [09-22 修复待复验](REVIEW_2026-09-22.md) |
@@ -111,7 +112,7 @@ core_v0.17/0.18/0.19 分支逐目标校准（接口在边界处明显变化的�
 |---|---|---|---|
 | `megatron.te.quantized-model-init.delayed-compat` | `patches/transformer_engine.py` | 已实现 | ✅单元 |
 | `megatron.te.cpu-offload-context.signature-dispatch` | 同上 | 已实现（新增门控 core <0.17.0rc0，见[core 0.17–0.19 契约核查](CORE019_PORT_2026-09-23.md)） | ✅单元 |
-| `megatron.te.cpu-offload-context.signature-dispatch.core17` | 同上 | 新增（core≥0.17 变体：公开包装新增 `retain_pinned_cpu_buffers`，TransformerBlock 按 7 个位置参数调用） | ✅单元；⚠️ 硬件与 0.19 sweep 待验收 |
+| `megatron.te.cpu-offload-context.signature-dispatch.core17` | 同上 | 新增（core≥0.17 变体：公开包装新增 `retain_pinned_cpu_buffers`，TransformerBlock 按 7 个位置参数调用） | ✅单元；✅硬件 0.19 上游单测全量无回归（[0.16.1 / 0.19 验收记录](CORE019_SWEEP_2026-09-25.md)）；⚠️ 专项硬件用例待验收 |
 | `megatron.te.grouped-linear.mem-monitor-compat` | 同上 | 已实现 | ✅单元 |
 | `megatron.te.factory-shim.torchscript-compat` | 同上 | 已实现（已验证） | ✅子进程端到端；✅单元（[09-23 链式 shim 修复](REVIEW_2026-09-23.md)：torchada 层在 TE 之下时别名走查到真实 ATen 函数，真实 `import swift.megatron` 链验证） |
 | `megatron.te.utils-module.safe-seed` | 同上 | 已实现 | ✅单元 |
@@ -135,8 +136,8 @@ core_v0.17/0.18/0.19 分支逐目标校准（接口在边界处明显变化的�
 | `megatron.training.get-device-arch-version.nvidia-scale` | `patches/megatron/device_arch.py` | 已实现 | ✅单元；⚠️ [09-22 修复待复验](REVIEW_2026-09-22.md) |
 | `megatron.training.initialize.set-jit-fusion-options.noop` | `patches/megatron/training.py` | 已实现（门控收窄为 core <0.19，见[core 0.17–0.19 契约核查](CORE019_PORT_2026-09-23.md)） | ✅单元 |
 | `megatron.training.set-jit-fusion-options.noop` | 同上 | 已实现（门控收窄为 core <0.19） | ✅单元 |
-| `megatron.training.initialize.set-jit-fusion-options.noop.core19` | 同上 | 新增（core≥0.19 变体：`set_jit_fusion_options(tp_size=None)`） | ✅单元；⚠️ 硬件与 0.19 sweep 待验收 |
-| `megatron.training.set-jit-fusion-options.noop.core19` | 同上 | 新增（core≥0.19 变体：training.py 以 `tp_size=` 调用） | ✅单元；⚠️ 硬件与 0.19 sweep 待验收 |
+| `megatron.training.initialize.set-jit-fusion-options.noop.core19` | 同上 | 新增（core≥0.19 变体：`set_jit_fusion_options(tp_size=None)`） | ✅单元；✅硬件 0.19 上游单测全量无回归（[0.16.1 / 0.19 验收记录](CORE019_SWEEP_2026-09-25.md)）；⚠️ 专项硬件用例待验收 |
+| `megatron.training.set-jit-fusion-options.noop.core19` | 同上 | 新增（core≥0.19 变体：training.py 以 `tp_size=` 调用） | ✅单元；✅硬件 0.19 上游单测全量无回归（[0.16.1 / 0.19 验收记录](CORE019_SWEEP_2026-09-25.md)）；⚠️ 专项硬件用例待验收 |
 | `megatron.training.overlap-flags.noop` | 同上 | 已实现 | ✅单元 |
 | `megatron.training.start-time.integer-microseconds` | `patches/megatron/control_collectives.py` | 已实现 | ✅单元 |
 | `megatron.training.profile.pytorch` | `patches/megatron/training.py` | 已实现 | ✅单元 |
@@ -144,7 +145,7 @@ core_v0.17/0.18/0.19 分支逐目标校准（接口在边界处明显变化的�
 | `megatron.fsdp.premul-sum.device-prescale` | `patches/megatron/distributed.py` | 已实现 | ✅单元；⚠️ [09-22 修复待复验](REVIEW_2026-09-22.md) |
 | `megatron.bridge-communicator.subgroups-backend` | 同上 | 已实现 | ✅单元 |
 | `megatron.hyper-comm-grid.subgroups-backend` | 同上 | 已实现 | ✅单元 |
-| `megatron.mimo-colocated-communicator.subgroups-backend` | 同上 | 新增（core≥0.18：`models/mimo/comm/colocated_communicator.py` 第三个 `new_subgroups_by_enumeration(backend='nccl')` 调用方，复用同一代理） | ✅单元；⚠️ 硬件与 0.19 sweep 待验收 |
+| `megatron.mimo-colocated-communicator.subgroups-backend` | 同上 | 新增（core≥0.18：`models/mimo/comm/colocated_communicator.py` 第三个 `new_subgroups_by_enumeration(backend='nccl')` 调用方，复用同一代理） | ✅单元；✅硬件 0.19 `test_mimo_colocated_correctness` 8 条转通过（[0.16.1 / 0.19 验收记录](CORE019_SWEEP_2026-09-25.md)） |
 | `torch.distributed.clean-teardown` | 同上 | 已实现 | ✅单元 |
 | `megatron.offloading.resident-parameters` | `patches/megatron/offloading.py` | 已实现 | ✅单元 |
 | `transformer_engine.saved-tensors.offload-markers` | 同上 | 已实现 | ✅单元 |
@@ -209,8 +210,8 @@ deepspeed 采用社区版 0.19.7（用户指令：弃用 vendor fork `/home/Deep
 ## 已知缺口（如实记录）
 
 1. `transformer_engine.dot-product-attention.capability-dispatch`（TE 原生 DPA
-   包装，megatron-FSDP 直连 te.TransformerLayer 场景）已实现单元契约；
-   megatron-FSDP suite 的硬件验收在对应 sweep 登记前不声明支持。
+   包装，megatron-FSDP 直连 te.TransformerLayer 场景）已有 0.16.1/0.19 上游单测全量记录
+   （[0.16.1 / 0.19 验收记录](CORE019_SWEEP_2026-09-25.md)）；两个 Core 版本上 megatron-FSDP 仍各有与旧包相同的剩余失败，不声明该 suite 完整支持。
 2. ms-swift / mcore-bridge 尚无完整原始训练入口的验收记录：其中 transformers RMSNorm、平台设备层和 Core GDN 有独立验证；
    mcore-bridge 的实际桥接路径仍只有桩测试，
    完整上层入口验证列为下一步。
