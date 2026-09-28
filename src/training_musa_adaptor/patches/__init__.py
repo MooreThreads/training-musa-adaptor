@@ -19,6 +19,7 @@ __all__ = ["PATCHES", "MODULES", "SUITES", "PATCH_SUITES"]
 
 from . import (
     deepspeed,
+    distributed_backend,
     peft,
     platform,
     python_compat,
@@ -54,7 +55,10 @@ from .megatron_bridge import qwen3_vl_rope as megatron_bridge_qwen3_vl_rope
 from .megatron_bridge import qwen3_vl_step as megatron_bridge_qwen3_vl_step
 from .megatron_bridge import qwen3_vl_vision as megatron_bridge_qwen3_vl_vision
 from .megatron_bridge import training as megatron_bridge_training
-from .transformers import flash_attention_probes, rms_norm
+from .transformers import (
+    flash_attention_probes,
+    rms_norm,
+)
 
 MODULES = (
     platform,
@@ -86,6 +90,7 @@ MODULES = (
     megatron_bridge_energon,
     megatron_bridge_training,
     torch_ops,
+    distributed_backend,
     flash_attention_probes,
     rms_norm,
     peft,
@@ -119,8 +124,11 @@ SUITES = {
         ssm,
     ),
     "transformer_engine": (transformer_engine,),
-    "transformers": (flash_attention_probes, rms_norm),
-    "torch_ops": (torch_ops,),
+    "transformers": (
+        flash_attention_probes,
+        rms_norm,
+    ),
+    "torch_ops": (torch_ops, distributed_backend),
     "peft": (peft,),
     "deepspeed": (deepspeed,),
     "mcore_bridge": (mcore_bridge_ssm,),

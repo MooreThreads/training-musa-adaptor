@@ -17,7 +17,7 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from training_musa_adaptor.patches import PATCH_SUITES, SUITES
+from training_musa_adaptor.patches import PATCH_SUITES, SUITES, distributed_backend
 from training_musa_adaptor.patches import torch_ops as _torch_ops
 
 SDPA_ID = "torch.ops.sdpa.fp32-bool-mask"
@@ -48,8 +48,17 @@ def torch_musa_runtime():
 
 def test_registration_and_suite():
     ids = {p.id for p in _torch_ops.PATCHES}
-    assert ids == {SDPA_ID, SCATTER_ID, SCATTER_I_ID, SAMPLER_ID}
-    assert SUITES["torch_ops"] == (_torch_ops,)
+    assert ids == {
+        SDPA_ID,
+        SCATTER_ID,
+        SCATTER_I_ID,
+        SAMPLER_ID,
+        "torch.ops.sdpa.half-bool-mask",
+        "torch.ops.sdpa.short-value-pad",
+        "torch.ops.pad.long-right-replicate",
+        "torch.ops.sdpa.flash-small-head-pad",
+    }
+    assert SUITES["torch_ops"] == (_torch_ops, distributed_backend)
     for pid in ids:
         assert PATCH_SUITES[pid] == "torch_ops"
 

@@ -795,7 +795,9 @@ def test_platform_hook_metadata(engine):
         megatron_late,
         transformers_primary,
         transformers_late,
-        (transformers_utils_boundary),
+        transformers_utils_boundary,
+        deepspeed_primary,
+        deepspeed_late,
     ) = platform.PATCHES
     assert megatron_primary.id == "torch.cuda.compat-layer"
     assert megatron_primary.trigger == "megatron.core"
@@ -808,6 +810,17 @@ def test_platform_hook_metadata(engine):
     )
     assert transformers_utils_boundary.trigger == "transformers.configuration_utils"
     assert transformers_utils_boundary.version_gates == ("transformers >=5.16,<5.17",)
+    assert deepspeed_primary.id == "torch.cuda.compat-layer.deepspeed"
+    assert deepspeed_primary.trigger == "deepspeed"
+    assert deepspeed_late.trigger == "deepspeed.accelerator.real_accelerator"
+    assert (
+        deepspeed_primary.version_gates
+        == deepspeed_late.version_gates
+        == (
+            "deepspeed ==0.19.7",
+            "torch_musa ==2.7.1",
+        )
+    )
     for hook in platform.PATCHES:
         assert "torchada" in hook.strategy
         assert "undo only project-owned bindings" in hook.strategy

@@ -105,7 +105,7 @@ _REMOVE_WHEN = (
     "contracts in tests/test_torch_cuda.py without these overrides."
 )
 
-PATCHES = (
+PATCHES: tuple[HookPatch, ...] = (
     HookPatch(
         id="torch.cuda.compat-layer",
         trigger="megatron.core",
@@ -182,4 +182,30 @@ PATCHES = (
         upstream="torchada; transformers/configuration_utils.py import chain",
         remove_when=_REMOVE_WHEN,
     ),
+)
+
+
+# DeepSpeed snapshots torch tensor factories while importing its partitioner.
+# Prepare the existing device layer before those snapshots, including when
+# the root module itself triggered the first torch import.
+PATCHES += tuple(
+    HookPatch(
+        id=patch_id,
+        trigger=trigger,
+        run=torch_cuda.ensure_cuda_compat,
+        undo=torch_cuda.unapply,
+        version_gates=("deepspeed ==0.19.7", "torch_musa ==2.7.1"),
+        rationale="DeepSpeed-first imports otherwise capture CPU tensor constructors before the MUSA device layer is installed, so later ZeRO broadcasts receive CPU tensors on an MCCL-only group.",
+        strategy=_STRATEGY
+        + " Boundary: before the DeepSpeed root or its real_accelerator module snapshots device and tensor-factory behavior.",
+        upstream="deepspeed 0.19.7 __init__.py, accelerator/real_accelerator.py and runtime/zero/partition_parameters.py; two-rank fresh-process checkpoint regression",
+        remove_when="Remove when DeepSpeed-first and torch-first initialization and checkpoint restoration use the correct device without these import boundaries.",
+    )
+    for patch_id, trigger in (
+        ("torch.cuda.compat-layer.deepspeed", "deepspeed"),
+        (
+            "torch.cuda.compat-layer.deepspeed-late-boundary",
+            "deepspeed.accelerator.real_accelerator",
+        ),
+    )
 )

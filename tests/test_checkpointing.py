@@ -27,6 +27,8 @@ class _Sink:
 
 @pytest.fixture()
 def writer(stub_module, monkeypatch):
+    # This is a protocol stub, independent of whether the test host exposes GPUs.
+    monkeypatch.setattr(_checkpointing, "musa_available", lambda: True)
 
     class Writer:
         @staticmethod

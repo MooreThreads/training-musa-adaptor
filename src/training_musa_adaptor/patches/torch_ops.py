@@ -5,7 +5,7 @@ CUDA does. They are deliberately separate patches (independently disableable,
 reported, gated) instead of hidden inside the shared device hook:
 
 - ``torch.ops.sdpa.fp32-bool-mask``: fp32 SDPA with a bool mask is broken on
-  MUSA (all-NaN) while bf16/fp16 and float masks behave; the wrapper re-encodes
+  MUSA (all-NaN); half-precision left-padding is repaired by a separate ID; the wrapper re-encodes
   the mask and preserves fully-masked-row semantics.
 - ``torch.ops.scatter.int32-index`` / ``.int32-index-inplace``: MUSA scatter
   rejects int32 indices that the CUDA build accepts.
@@ -43,7 +43,7 @@ def _convert_bool_mask(torch: Any, query: Any, mask: Any) -> Any:
     return float_mask, fully_masked
 
 
-def replace_sdpa(original: Any) -> Any:
+def _make_sdpa(original: Any, *, half: bool = False) -> Any:
     """Full-signature SDPA wrapper: fp32 bool masks only, musa only.
 
     The wrapper accepts every positional and keyword form of the adapted
@@ -66,7 +66,15 @@ def replace_sdpa(original: Any) -> Any:
             isinstance(mask, torch.Tensor)
             and mask.dtype == torch.bool
             and isinstance(query, torch.Tensor)
-            and query.dtype == torch.float32
+            and query.dtype
+            in ((torch.float16, torch.bfloat16) if half else (torch.float32,))
+            and (
+                not half
+                or (
+                    type(query) in (torch.Tensor, torch.nn.Parameter)
+                    and type(mask) is torch.Tensor
+                )
+            )
             and query.device.type == "musa"
         ):
             float_mask, fully_masked = _convert_bool_mask(torch, query, mask)
@@ -80,6 +88,136 @@ def replace_sdpa(original: Any) -> Any:
         return original(*args, **kwargs)
 
     return scaled_dot_product_attention
+
+
+def replace_sdpa(original: Any) -> Any:
+    return _make_sdpa(original)
+
+
+def replace_half_sdpa(original: Any) -> Any:
+    """Half-precision bool masks also produce NaNs for left-padded rows."""
+    return _make_sdpa(original, half=True)
+
+
+def replace_sdpa_value_padding(original: Any) -> Any:
+    """Pad only V for mixed-width math SDPA when its head dim is shorter than Q/K."""
+    import torch
+
+    @functools.wraps(original)
+    def sdpa(*args, **kwargs):
+        q: Any = args[0] if args else kwargs.get("query")
+        k: Any = args[1] if len(args) > 1 else kwargs.get("key")
+        v: Any = args[2] if len(args) > 2 else kwargs.get("value")
+        if not (
+            all(type(t) in (torch.Tensor, torch.nn.Parameter) for t in (q, k, v))
+            and q.device.type == "musa"
+            and q.device == k.device == v.device
+            and q.dtype == k.dtype == v.dtype
+            and q.dtype in (torch.float32, torch.float16, torch.bfloat16)
+            and q.ndim == k.ndim == v.ndim == 4
+            and q.shape[-1] == k.shape[-1] > v.shape[-1] > 0
+        ):
+            return original(*args, **kwargs)
+        width = v.shape[-1]
+        padded = torch.nn.functional.pad(v, (0, q.shape[-1] - width))
+        if len(args) > 2:
+            args = (*args[:2], padded, *args[3:])
+        else:
+            kwargs["value"] = padded
+        return original(*args, **kwargs)[..., :width].contiguous()
+
+    return sdpa
+
+
+def replace_flash_small_head(original: Any) -> Any:
+    """Serve explicitly requested flash on verified small dense head widths."""
+    import math
+
+    import torch
+
+    @functools.wraps(original)
+    def sdpa(*args, **kwargs):
+        names = ("query", "key", "value", "attn_mask", "dropout_p", "is_causal")
+        if (
+            len(args) > 6
+            or set(kwargs) - set(names) - {"scale", "enable_gqa"}
+            or set(names[: len(args)]) & set(kwargs)
+        ):
+            return original(*args, **kwargs)
+        values = {**dict(zip(names, args, strict=False)), **kwargs}
+        q: Any = values.get("query")
+        k: Any = values.get("key")
+        v: Any = values.get("value")
+        mask = values.get("attn_mask")
+        causal = values.get("is_causal", False)
+        scale = values.get("scale")
+        if not (
+            all(type(t) in (torch.Tensor, torch.nn.Parameter) for t in (q, k, v))
+            and q.device.type == "musa"
+            and q.device == k.device == v.device
+            and q.dtype == k.dtype == v.dtype
+            and q.dtype in (torch.float16, torch.bfloat16)
+            and q.ndim == k.ndim == v.ndim == 4
+            and q.shape[:2] == k.shape[:2] == v.shape[:2]
+            and q.shape[-1] == k.shape[-1]
+            and q.shape[-1] in (4, 8, 16, 32)
+            and v.shape[-1] in (4, 8, 16, 32)
+            and k.shape[-2] == v.shape[-2]
+            and q.shape[-2] > 0
+            and k.shape[-2] > 0
+            and type(causal) is bool
+            and (not causal or q.shape[-2] == k.shape[-2])
+            and type(values.get("dropout_p", 0.0)) in (int, float)
+            and values.get("dropout_p", 0.0) == 0.0
+            and type(values.get("enable_gqa", False)) is bool
+            and (
+                scale is None or (type(scale) in (int, float) and math.isfinite(scale))
+            )
+            and (
+                mask is None
+                or (
+                    type(mask) is torch.Tensor
+                    and mask.dtype == torch.bool
+                    and mask.device == q.device
+                )
+            )
+            and torch.backends.cuda.flash_sdp_enabled()
+            and not torch.backends.cuda.math_sdp_enabled()
+        ):
+            return original(*args, **kwargs)
+        width = v.shape[-1]
+        values["scale"] = scale if scale is not None else 1.0 / math.sqrt(q.shape[-1])
+        for name, tensor in zip(names[:3], (q, k, v), strict=True):
+            values[name] = torch.nn.functional.pad(tensor, (0, 64 - tensor.shape[-1]))
+        return original(**values)[..., :width].contiguous()
+
+    return sdpa
+
+
+def replace_long_pad(original: Any) -> Any:
+    """Value-preserving right replication of two-dimensional position IDs."""
+    import torch
+
+    @functools.wraps(original)
+    def pad(input, pad, mode="constant", value=None):
+        if (
+            type(input) is torch.Tensor
+            and input.device.type == "musa"
+            and input.dtype == torch.int64
+            and input.ndim == 2
+            and input.shape[-1] > 0
+            and mode == "replicate"
+            and value is None
+            and isinstance(pad, (tuple, list))
+            and len(pad) == 2
+            and all(type(n) is int for n in pad)
+            and pad[0] == 0
+            and pad[1] >= 0
+        ):
+            return torch.cat((input, input[:, -1:].expand(-1, pad[1])), dim=-1)
+        return original(input, pad, mode=mode, value=value)
+
+    return pad
 
 
 def _make_scatter(original: Any) -> Any:
@@ -141,7 +279,7 @@ def replace_random_sampler_iter(original: Any) -> Any:
     return __iter__
 
 
-PATCHES = (
+PATCHES: tuple[AttrPatch, ...] = (
     AttrPatch(
         id="torch.ops.sdpa.fp32-bool-mask",
         target="torch.nn.functional:scaled_dot_product_attention",
@@ -257,5 +395,55 @@ PATCHES = (
             "overriding it); verify a shuffled Trainer run on MUSA with this "
             "patch disabled."
         ),
+    ),
+)
+
+
+# These defects were reproduced on the concrete 2.7.1 vendor build; unlike
+# older records, no untested vendor minor release is enabled by these gates.
+PATCHES += (
+    AttrPatch(
+        id="torch.ops.sdpa.half-bool-mask",
+        target="torch.nn.functional:scaled_dot_product_attention",
+        replace=replace_half_sdpa,
+        version_gates=("torch_musa ==2.7.1",),
+        rationale="Arcee left-padding produces NaN SDPA outputs even with finite fp16 Q/K/V; bf16 has the same fully-masked-row defect.",
+        strategy="Encode half-precision MUSA bool masks with finite additive bias and zero fully masked output rows, preserving the full original signature. Other dtypes and devices delegate. Independent of the existing fp32 repair.",
+        upstream="torch_musa 2.7.1 SDPA; Transformers Arcee eager_matches_sdpa left-padding; recorded CPU reference and gradient comparison in the round report",
+        remove_when="Remove after half-precision partial and fully-masked rows match the independent reference in forward and backward with this patch disabled.",
+    ),
+    AttrPatch(
+        id="torch.ops.sdpa.short-value-pad",
+        target="torch.nn.functional:scaled_dot_product_attention",
+        replace=replace_sdpa_value_padding,
+        version_gates=("torch_musa ==2.7.1",),
+        rationale="MuDNN Math SDPA rejects mixed Q/K and V widths, including fp32 48/32 and half 8/4, although the SDPA contract permits them.",
+        strategy="For plain Tensor/Parameter 4D floating MUSA inputs with equal Q/K width greater than V width, zero-pad V to Q width and slice the output back. Scale, mask, backend selection and dropout stay unchanged; never retry a failed kernel.",
+        upstream="torch.nn.functional.scaled_dot_product_attention independent value embedding dimension; DeepseekV3 recorded input [13,4,7,48]/[13,4,7,32]",
+        remove_when="Remove when native mixed-width SDPA passes model, gradient and checkpoint tests without padding on the supported vendor build.",
+    ),
+    AttrPatch(
+        id="torch.ops.pad.long-right-replicate",
+        target="torch.nn.functional:pad",
+        replace=replace_long_pad,
+        version_gates=("torch_musa ==2.7.1",),
+        rationale="GLM-Image pads Long position IDs with right replication but the vendor PadImpl rejects Long tensors.",
+        strategy="For plain nonempty 2D MUSA int64 tensors with nonnegative right-only replicate padding, concatenate expanded last columns without casting values; all other shapes, modes and values delegate.",
+        upstream="torch.nn.functional.pad; transformers.models.glm_image.modeling_glm_image:get_rope_index",
+        remove_when="Remove when vendor right-replicate Long padding passes exact-value and invalid-input cases without this patch.",
+    ),
+)
+
+
+PATCHES += (
+    AttrPatch(
+        id="torch.ops.sdpa.flash-small-head-pad",
+        target="torch.nn.functional:scaled_dot_product_attention",
+        replace=replace_flash_small_head,
+        version_gates=("torch_musa ==2.7.1",),
+        rationale="Native small-head Flash backward differs from the CPU reference (fp16 width 4, query length 3 / key length 7); padded head width 64 passes the output and gradient checks.",
+        strategy="Only when math is disabled and flash enabled, pad plain dense fp16/bf16 equal-batch/head Q/K/V widths 4/8/16/32 to 64, retain the original scale, and return contiguous output at the original V width. Scope is zero dropout, no or bool mask, and noncausal or square causal attention; other requests delegate. Temporary Q/K/V storage grows up to 16x for width 4.",
+        upstream="torch.nn.functional.scaled_dot_product_attention; torch.nn.attention.sdpa_kernel; eight CPU-reference Flash forward/backward cases on torch_musa 2.7.1, round report",
+        remove_when="Remove when native small-head Flash passes the same value/gradient tests without padding; do not substitute math for explicitly requested flash.",
     ),
 )
