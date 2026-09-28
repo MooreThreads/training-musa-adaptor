@@ -17,7 +17,15 @@ from __future__ import annotations
 
 __all__ = ["PATCHES", "MODULES", "SUITES", "PATCH_SUITES"]
 
-from . import deepspeed, peft, platform, python_compat, torch_sort, transformer_engine
+from . import (
+    deepspeed,
+    peft,
+    platform,
+    python_compat,
+    torch_ops,
+    torch_sort,
+    transformer_engine,
+)
 from .mcore_bridge import ssm as mcore_bridge_ssm
 from .megatron import (
     attention,
@@ -77,6 +85,7 @@ MODULES = (
     megatron_bridge_qwen3_vl_patch_embed,
     megatron_bridge_energon,
     megatron_bridge_training,
+    torch_ops,
     rms_norm,
     peft,
     deepspeed,
@@ -110,6 +119,7 @@ SUITES = {
     ),
     "transformer_engine": (transformer_engine,),
     "transformers": (rms_norm,),
+    "torch_ops": (torch_ops,),
     "peft": (peft,),
     "deepspeed": (deepspeed,),
     "mcore_bridge": (mcore_bridge_ssm,),
