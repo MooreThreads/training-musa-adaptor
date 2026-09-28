@@ -36,10 +36,27 @@ def _fake_module(with_api: bool) -> types.ModuleType:
 
 
 def test_registration_and_suite():
-    from training_musa_adaptor.patches.transformers import rms_norm
+    from training_musa_adaptor.patches.transformers import (
+        dtensor_compat,
+        flash_attention_loader,
+        hub_kernels,
+        model_shapes,
+        position_embeddings,
+        rms_norm,
+        zero_init,
+    )
 
     assert [p.id for p in _probes.PATCHES] == [FA2_ID]
-    assert SUITES["transformers"] == (_probes, rms_norm)
+    assert SUITES["transformers"] == (
+        _probes,
+        flash_attention_loader,
+        hub_kernels,
+        model_shapes,
+        position_embeddings,
+        dtensor_compat,
+        zero_init,
+        rms_norm,
+    )
     assert PATCH_SUITES[FA2_ID] == "transformers"
     # R5: FA3 must NOT be rebound (the MUSA FA3 build serves explicit requests)
     assert not any("flash-attn-3" in p.id for p in _probes.PATCHES)

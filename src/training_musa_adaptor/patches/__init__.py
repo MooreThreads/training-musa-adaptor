@@ -56,7 +56,9 @@ from .megatron_bridge import qwen3_vl_step as megatron_bridge_qwen3_vl_step
 from .megatron_bridge import qwen3_vl_vision as megatron_bridge_qwen3_vl_vision
 from .megatron_bridge import training as megatron_bridge_training
 from .transformers import (
+    flash_attention_loader,
     flash_attention_probes,
+    hub_kernels,
     rms_norm,
 )
 
@@ -92,6 +94,8 @@ MODULES = (
     torch_ops,
     distributed_backend,
     flash_attention_probes,
+    flash_attention_loader,
+    hub_kernels,
     rms_norm,
     peft,
     deepspeed,
@@ -126,6 +130,8 @@ SUITES = {
     "transformer_engine": (transformer_engine,),
     "transformers": (
         flash_attention_probes,
+        flash_attention_loader,
+        hub_kernels,
         rms_norm,
     ),
     "torch_ops": (torch_ops, distributed_backend),
