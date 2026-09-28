@@ -26,6 +26,7 @@ import subprocess
 import sys
 import textwrap
 import types
+from unittest.mock import Mock
 
 import pytest
 
@@ -789,14 +790,24 @@ def _platform_hook(engine, fake_package, index, module_name):
 def test_platform_hook_metadata(engine):
     from training_musa_adaptor.patches import platform
 
-    megatron_primary, megatron_late, transformers_primary, transformers_late = (
-        platform.PATCHES
-    )
+    (
+        megatron_primary,
+        megatron_late,
+        transformers_primary,
+        transformers_late,
+        (transformers_utils_boundary),
+    ) = platform.PATCHES
     assert megatron_primary.id == "torch.cuda.compat-layer"
     assert megatron_primary.trigger == "megatron.core"
     assert megatron_late.trigger == "megatron.core.parallel_state"
     assert transformers_primary.trigger == "transformers"
     assert transformers_late.trigger == "transformers.modeling_utils"
+    assert (
+        transformers_utils_boundary.id
+        == "torch.cuda.compat-layer.transformers-utils-boundary"
+    )
+    assert transformers_utils_boundary.trigger == "transformers.configuration_utils"
+    assert transformers_utils_boundary.version_gates == ("transformers >=5.16,<5.17",)
     for hook in platform.PATCHES:
         assert "torchada" in hook.strategy
         assert "undo only project-owned bindings" in hook.strategy
@@ -1006,6 +1017,39 @@ def test_megatron_first_order_uses_parallel_state_boundary():
         assert statuses["torch.cuda.compat-layer.megatron-late-boundary"] == "skipped"
 
 
+def test_transformers_utils_first_order_uses_utils_boundary():
+    """utils/testing-first order: the test suites import
+    transformers.testing_utils (and accelerate imports TE) without any
+    modeling module, so neither the root boundary nor modeling_utils is
+    reachable; transformers.configuration_utils is the first
+    transformers boundary that loads after torch. On MUSA it must carry the
+    device layer; on CPU/CUDA it declines like every other hook."""
+    pytest.importorskip("torch")
+    result = _run_activation_script("""
+        import json
+        import transformers.testing_utils  # first heavy import (no modeling)
+        from training_musa_adaptor.backends import musa_available, torch_cuda
+        import training_musa_adaptor as tma
+        print("MUSA", int(musa_available()))
+        print("APPLIED", int(torch_cuda.is_applied()))
+        statuses = {p["id"]: p["status"] for p in tma.report()["patches"]}
+        print("STATUSES", json.dumps(statuses))
+        """)
+    assert result.returncode == 0, result.stdout + result.stderr
+    musa, applied, statuses = _parse_output(result)
+    assert applied is musa
+    if musa:
+        assert (
+            statuses["torch.cuda.compat-layer.transformers-utils-boundary"] == "applied"
+        )
+        # the root boundary fired before the watcher existed and is skipped
+        assert statuses["torch.cuda.compat-layer.transformers"] == "skipped"
+    else:
+        assert (
+            statuses["torch.cuda.compat-layer.transformers-utils-boundary"] == "skipped"
+        )
+
+
 def test_transformers_modeling_first_order_uses_modeling_utils_boundary():
     """Extreme order: a modeling module triggers torch's first import. The
     device layer still lands at transformers.modeling_utils; the modeling
@@ -1030,15 +1074,177 @@ def test_transformers_modeling_first_order_uses_modeling_utils_boundary():
     # A missed hook is reported phase_missed, not pending.
     assert statuses["torch.cuda.compat-layer.transformers"] == "skipped"
     if musa:
+        # configuration_utils is the first post-torch transformers boundary
+        # even in this order, so it owns the layer and modeling_utils' own
+        # hook declines.
         assert (
-            statuses["torch.cuda.compat-layer.transformers-late-boundary"] == "applied"
+            statuses["torch.cuda.compat-layer.transformers-utils-boundary"] == "applied"
         )
-    else:
         assert (
             statuses["torch.cuda.compat-layer.transformers-late-boundary"] == "skipped"
         )
+    else:
+        assert (
+            statuses["torch.cuda.compat-layer.transformers-utils-boundary"] == "skipped"
+        )
     # Documented gap: the RMSNorm patch cannot apply in this import order.
     assert statuses["transformers.qwen3-vl.text-rms-norm.fused-torch"] == "pending"
+
+
+# ---------------------------------------------------------------------------
+# torchada-gap helpers: memory stats, backends.musa, inductor overrides.
+# Synthetic objects where possible; the inductor helper runs against the real
+# torch install (CPU-safe: it never touches a device).
+# ---------------------------------------------------------------------------
+
+
+class _FakeMusaModule:
+    """Attribute source standing in for torch.musa."""
+
+    def __init__(self, **attrs):
+        self.__dict__.update(attrs)
+
+
+def test_memory_stats_family_is_routed(monkeypatch):
+    import types
+
+    fake_torch = types.SimpleNamespace(cuda=types.SimpleNamespace())
+    musa_funcs = {
+        name: Mock(__module__="torch.musa", name=name)
+        for name in (
+            "memory_allocated",
+            "reset_peak_memory_stats",
+            "memory_stats",
+        )
+    }
+    fake_musa = _FakeMusaModule(**musa_funcs)
+    # a stock CUDA-spelled binding exists and must be replaced
+    fake_torch.cuda.memory_allocated = Mock(__module__="torch.cuda")
+    torch_cuda._alias_memory_stats(fake_torch, fake_musa)
+    assert fake_torch.cuda.memory_allocated is musa_funcs["memory_allocated"]
+    assert (
+        fake_torch.cuda.reset_peak_memory_stats is musa_funcs["reset_peak_memory_stats"]
+    )
+    assert fake_torch.cuda.memory_stats is musa_funcs["memory_stats"]
+
+
+def test_memory_stats_leaves_musa_owned_bindings_alone():
+    import types
+
+    musa_funcs = {"memory_allocated": Mock(__module__="torch.musa")}
+    fake_musa = _FakeMusaModule(**musa_funcs)
+    already_musa = Mock(__module__="torch_musa.core.memory")
+    fake_torch = types.SimpleNamespace(
+        cuda=types.SimpleNamespace(memory_allocated=already_musa)
+    )
+    torch_cuda._alias_memory_stats(fake_torch, fake_musa)
+    assert fake_torch.cuda.memory_allocated is already_musa
+
+
+def test_memory_stats_skips_missing_musa_apis():
+    import types
+
+    fake_musa = _FakeMusaModule()  # no memory API at all
+    sentinel = Mock(__module__="torch.cuda")
+    fake_torch = types.SimpleNamespace(
+        cuda=types.SimpleNamespace(memory_allocated=sentinel)
+    )
+    torch_cuda._alias_memory_stats(fake_torch, fake_musa)
+    assert fake_torch.cuda.memory_allocated is sentinel
+
+
+def test_backends_musa_namespace_shims_mudnn(monkeypatch):
+    """torch.backends.mudnn (this stack) is the real TF32 switch; the shim
+    exposes it under the torch.backends.musa spelling frameworks expect."""
+    pytest.importorskip("torch")
+    pytest.importorskip("torch_musa")  # registers torch.backends.mudnn
+    real_torch = pytest.importorskip("torch")
+    if not hasattr(real_torch.backends, "mudnn"):
+        pytest.skip("torch.backends.mudnn missing in this build")
+    # simulate a build without the musa namespace
+    monkeypatch.delattr(real_torch.backends, "musa", raising=False)
+    torch_cuda._expose_backends_musa(real_torch)
+    musa_ns = real_torch.backends.musa
+    mudnn = real_torch.backends.mudnn
+    assert musa_ns.matmul.allow_tf32 == mudnn.allow_tf32
+    musa_ns.matmul.allow_tf32 = not mudnn.allow_tf32
+    assert mudnn.allow_tf32 == musa_ns.matmul.allow_tf32
+    mudnn.allow_tf32 = not mudnn.allow_tf32
+
+
+def test_backends_musa_noop_when_present():
+    import types
+
+    existing = object()
+    backends = types.SimpleNamespace(musa=existing)
+    fake_torch = types.SimpleNamespace(backends=backends, mudnn=None)
+    torch_cuda._expose_backends_musa(fake_torch)
+    assert fake_torch.backends.musa is existing
+
+
+def test_standard_inductor_overrides_registered(monkeypatch):
+    inductor = pytest.importorskip("torch._inductor.codegen.common")
+    pytest.importorskip("torch._inductor.codegen.cpu_device_op_overrides")
+    pytest.importorskip("torch._inductor.codegen.mps_device_op_overrides")
+    # Isolate registry mutations even when an assertion fails.
+    musa = object()
+    overrides = {"musa": musa}
+    monkeypatch.setattr(inductor, "device_op_overrides_dict", overrides)
+    torch_cuda._register_standard_inductor_overrides(None)
+    assert "cpu" in overrides and "mps" in overrides
+    assert overrides["musa"] is musa
+
+
+@pytest.mark.parametrize("target", ["cpu", "mps"])
+@pytest.mark.parametrize("missing_dependency", [False, True])
+def test_inductor_broken_registration_propagates(
+    monkeypatch, target, missing_dependency
+):
+    import builtins
+
+    inductor = pytest.importorskip("torch._inductor.codegen.common")
+    monkeypatch.setattr(inductor, "device_op_overrides_dict", {"musa": object()})
+    original_import = builtins.__import__
+    error = (
+        ModuleNotFoundError("missing dependency", name="dependency")
+        if missing_dependency
+        else OSError("broken ABI")
+    )
+
+    def import_module(name, *args, **kwargs):
+        if name == f"torch._inductor.codegen.{target}_device_op_overrides":
+            raise error
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", import_module)
+    with pytest.raises(type(error)) as caught:
+        torch_cuda._register_standard_inductor_overrides(None)
+    assert caught.value is error
+
+
+@pytest.mark.parametrize("built", [False, True])
+def test_cuda_build_flag_tracks_build_and_restores(built):
+    original = lambda: not built
+    cuda = types.SimpleNamespace(is_built=original)
+    fake = types.SimpleNamespace(
+        backends=types.SimpleNamespace(cuda=cuda),
+        _C=types.SimpleNamespace(_has_cuda=built),
+    )
+    try:
+        torch_cuda._restore_truthful_cuda_build_flag(fake)
+        assert cuda.is_built() is built
+    finally:
+        torch_cuda._restore_overrides()
+    assert cuda.is_built is original
+
+
+def test_standard_inductor_overrides_skips_when_cpu_present():
+    """A dict that already carries 'cpu' is left exactly as is."""
+    inductor = pytest.importorskip("torch._inductor.codegen.common")
+    torch_cuda._register_standard_inductor_overrides(None)
+    before = dict(inductor.device_op_overrides_dict)
+    torch_cuda._register_standard_inductor_overrides(None)
+    assert inductor.device_op_overrides_dict == before
 
 
 # ---------------------------------------------------------------------------

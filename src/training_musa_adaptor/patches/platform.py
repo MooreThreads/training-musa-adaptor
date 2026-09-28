@@ -29,7 +29,11 @@ alongside watcher installation:
   module imports ``PreTrainedModel`` from it -- verified first-catchable
   boundary even when the modeling module's own import triggered torch).
   The ``transformers`` root hook covers the dominant ``import torch;
-  import transformers`` order at the earliest point.
+  import transformers`` order at the earliest point. Testing-suite flows
+  (``import transformers.testing_utils``) never reach a modeling module:
+  there the first post-torch transformers boundary is
+  ``transformers.configuration_utils`` (verified against the 5.16.1
+  import graph with an audit hook).
 
 Known gaps (recorded in docs/PATCH_LEDGER.md, not silently worked
 around):
@@ -39,9 +43,12 @@ around):
 - If the very first torch import is triggered by a transformers *modeling*
   module (``import transformers.models....modeling_...`` before any
   ``import torch``/``import transformers``), the modeling module's own
-  boundary is missed: the device layer still lands via
-  ``transformers.modeling_utils``, but AttrPatches targeting that modeling
-  module (e.g. the RMSNorm patch) cannot apply in that order.
+  boundary is missed. The device layer lands via the configuration_utils
+  utils-boundary hook (verified to load after torch even in this order);
+  AttrPatches targeting that modeling module (e.g. the RMSNorm patch) still
+  cannot apply in that order -- pinned by
+  ``tests/test_torch_cuda.py::test_transformers_modeling_first_order_uses_
+  modeling_utils_boundary``.
 - megatron source-checkout entry points that never import ``megatron.core``
   (there are none in 0.16.1 -- ``megatron.training`` imports torch first,
   then core) would need their own audited boundary.
@@ -150,6 +157,29 @@ PATCHES = (
         "modeling module's own import triggered the first torch import.",
         rationale=_RATIONALE,
         upstream="torchada; transformers/models/* import chain",
+        remove_when=_REMOVE_WHEN,
+    ),
+    HookPatch(
+        id="torch.cuda.compat-layer.transformers-utils-boundary",
+        trigger="transformers.configuration_utils",
+        run=torch_cuda.ensure_cuda_compat,
+        undo=torch_cuda.unapply,
+        version_gates=("transformers >=5.16,<5.17",),
+        strategy=_STRATEGY
+        + " Boundary: first universally-loaded transformers module still "
+        "reachable in torch-late flows -- 'import transformers.testing_utils' "
+        "(the test suites) imports the lazy transformers root without any "
+        "modeling module, so neither the root boundary nor modeling_utils "
+        "ever fires there; the first post-torch transformers module in that "
+        "flow is transformers.configuration_utils (verified against the "
+        "5.16.1 import graph). In torch-first orders this hook fires after "
+        "the root hook and declines.",
+        rationale=_RATIONALE
+        + " Without this boundary, torch-late transformers processes keep "
+        "the unadapted torch.cuda namespace: torch.Generator(device='cuda') "
+        "raises 'Cannot get CUDA generator without ATen_cuda library' and "
+        "every CUDA-spelled probe reports unavailable.",
+        upstream="torchada; transformers/configuration_utils.py import chain",
         remove_when=_REMOVE_WHEN,
     ),
 )

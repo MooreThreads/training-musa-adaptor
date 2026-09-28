@@ -2,10 +2,15 @@
 
 ``torchada`` owns the general adapter: CUDA namespaces, device strings, tensor
 factories, distributed backends, and more. This module owns only a few gaps:
-MUSA availability, CUDA tensor type names, the graph capture surface, the
-graph-safe RNG methods the adapter's ``Generator`` proxy drops, tensor
-subclass transfers, the allocator OOM-observer binding, and the fp32 matmul
-TF32 contract. No torch or accelerator package is imported at module load.
+MUSA availability, the truthful CUDA build flag, CUDA tensor type names, the
+graph capture surface, the graph-safe RNG methods the adapter's ``Generator``
+proxy drops, the CUDA memory-stat family, the ``torch.backends.musa``
+namespace, torch's standard inductor device-op overrides, and tensor subclass
+transfers, the allocator OOM-observer binding, and the fp32 matmul TF32
+contract. No torch or accelerator package is imported at module load.
+Computational op repairs (SDPA bool masks, scatter index dtype, sampler
+generators) live as independently disableable AttrPatches in
+``patches/torch_ops.py``, not here.
 
 Idempotent shared helper
 ------------------------
@@ -153,6 +158,163 @@ def _refresh_transformers_device_constants() -> None:
 def _alias_availability(torch: Any, musa: Any) -> None:
     """Framework CUDA assertions must query MUSA, not report a constant True."""
     _set_attr(torch.cuda, "is_available", musa.is_available)
+
+
+_MEMORY_FAMILY = (
+    "memory_allocated",
+    "max_memory_allocated",
+    "memory_reserved",
+    "max_memory_reserved",
+    "reset_peak_memory_stats",
+    "reset_accumulated_memory_stats",
+    "memory_stats",
+    "memory_summary",
+    "set_per_process_memory_fraction",
+    # stream entry points: the CUDA-spelled ones defer to missing
+    # torch._C._cuda* symbols (default_stream/current_stream/set_stream),
+    # transformers' offloaded-cache machinery calls default_stream directly.
+    "default_stream",
+    "current_stream",
+    "set_stream",
+    "synchronize",
+)
+
+
+def _alias_memory_stats(torch: Any, musa: Any) -> None:
+    """Route the CUDA memory/stream family to MUSA implementations.
+
+    The CUDA-spelled callables on this build defer to ``torch._C._cuda*``
+    symbols that do not exist (no ATen_cuda library), so a Trainer that asks
+    for ``torch.cuda.reset_peak_memory_stats`` dies with AttributeError
+    instead of reporting memory statistics, and offloaded-cache machinery
+    dies on ``default_stream``. The MUSA implementations expose the same
+    signatures; bindings already routed by another owner (torch_musa itself
+    or TransformerEngine's musa module) are left alone.
+    """
+    for name in _MEMORY_FAMILY:
+        musa_api = getattr(musa, name, None)
+        if musa_api is None:
+            continue
+        current = getattr(torch.cuda, name, None)
+        if current is musa_api or getattr(current, "__module__", "").startswith(
+            "torch_musa"
+        ):
+            continue
+        _set_attr(torch.cuda, name, musa_api)
+
+
+def _expose_backends_musa(torch: Any) -> None:
+    """Expose ``torch.backends.musa`` next to the existing ``mudnn`` entry.
+
+    transformers' musa branch (``trainer_pt_utils``/``training_args``) sets
+    ``torch.backends.musa.matmul.allow_tf32`` on MUSA builds, and upstream
+    torch_musa is expected to provide that namespace. This build only ships
+    ``torch.backends.mudnn``; expose a minimal ``musa`` namespace whose
+    ``matmul.allow_tf32`` is the same switch, so the framework's musa branch
+    behaves like its cuda branch instead of raising AttributeError. No-op
+    when a ``musa`` namespace already exists (a newer torch_musa).
+    """
+    backends = getattr(torch, "backends", None)
+    if backends is None or hasattr(backends, "musa"):
+        return
+    mudnn: Any = getattr(backends, "mudnn", None)
+    if mudnn is None:
+        return
+
+    class _AllowTF32:
+        """Proxies the mudnn TF32 switch under the musa spelling."""
+
+        @property
+        def allow_tf32(self):  # noqa: D102 - trivial alias
+            return mudnn.allow_tf32
+
+        @allow_tf32.setter
+        def allow_tf32(self, value) -> None:
+            mudnn.allow_tf32 = value
+
+    class _MusaBackends:
+        matmul = _AllowTF32()
+
+    _set_attr(backends, "musa", _MusaBackends())
+
+
+def _restore_truthful_cuda_build_flag(torch: Any) -> None:
+    """Report ``torch.backends.cuda.is_built`` by the real build flag again.
+
+    torchada's CUDA-compat layer overrides ``is_built`` to ``True`` on this
+    stack, but the CUDA C++ extension is not part of the MUSA build: the
+    symbols its consumers import (``torch._C._cuda_CUDAAllocator_AllocatorState``
+    and friends, read by ``torch._inductor.cudagraph_trees`` behind
+    ``if torch.backends.cuda.is_built():``) do not exist, so every inductor
+    import -- and with it every torch.compile -- dies with ImportError before
+    any compilation. Upstream's own definition is the build flag
+    ``torch._C._has_cuda``; mirror it so the flag reflects build reality while
+    MUSA availability stays expressed by ``torch.cuda.is_available``. The
+    override is identity-tracked and undoable like the other aliases.
+    """
+    backends = getattr(torch, "backends", None)
+    cuda_ns = getattr(backends, "cuda", None)
+    if cuda_ns is None or not callable(getattr(cuda_ns, "is_built", None)):
+        return
+
+    def is_built() -> bool:
+        """Upstream semantics: the build flag, not adapter-level optimism."""
+        return bool(getattr(torch._C, "_has_cuda", False))
+
+    _set_attr(cuda_ns, "is_built", is_built)
+
+
+def _register_standard_inductor_overrides(torch: Any) -> None:
+    """Register torch's standard inductor device-op overrides for CPU graphs.
+
+    torch_musa registers its ``musa`` inductor overrides at import, which
+    makes ``get_device_op_overrides``' lazy standard registration never run
+    (its guard is ``if not device_op_overrides_dict``): the dict then only
+    carries ``'musa'`` and every torch.compile on CPU dies with
+    ``InductorError: KeyError: 'cpu'`` -- e.g. transformers' compile-safe
+    availability helpers, and any CPU-side compiled preprocessing in a
+    training process. Register the standard CPU/MPS overrides explicitly;
+    importing the modules alone is not enough (they self-register at import
+    only once per process, which already happened if anything compiled
+    before this point). The CUDA module drags in the Triton stack and is
+    deliberately left out: on MUSA inductor graphs run under the
+    already-registered ``'musa'`` overrides.
+
+    Note: this writes torch's global registry directly and is NOT tracked in
+    ``_OVERRIDES`` -- the mutation has no safe undo (other owners may have
+    consumed the entries) and survives ``unapply``, like torchada's own
+    effects. It is idempotent and recorded in the ledger as a persistent
+    device-layer side effect.
+    """
+    try:
+        from torch._inductor.codegen import common as inductor_common
+    except ModuleNotFoundError as exc:
+        if exc.name not in {
+            "torch._inductor",
+            "torch._inductor.codegen",
+            "torch._inductor.codegen.common",
+        }:
+            raise
+        return
+    overrides = getattr(inductor_common, "device_op_overrides_dict", None)
+    if not isinstance(overrides, dict) or "cpu" in overrides:
+        return
+    register = inductor_common.register_device_op_overrides
+    # CPU is the repair target: broken dependencies must fail activation,
+    # rather than reporting success and deferring the failure to compilation.
+    from torch._inductor.codegen.cpu_device_op_overrides import CpuDeviceOpOverrides
+
+    register("cpu", CpuDeviceOpOverrides())
+    if "mps" not in overrides:
+        try:
+            from torch._inductor.codegen.mps_device_op_overrides import (
+                MPSDeviceOpOverrides,
+            )
+        except ModuleNotFoundError as exc:
+            if exc.name != "torch._inductor.codegen.mps_device_op_overrides":
+                raise
+        else:
+            register("mps", MPSDeviceOpOverrides())
 
 
 def _alias_tensor_type_names(torch: Any) -> None:
@@ -416,8 +578,12 @@ def apply() -> None:
 
         try:
             _alias_availability(torch, musa)
+            _restore_truthful_cuda_build_flag(torch)
             _alias_tensor_type_names(torch)
             _alias_graph_apis(torch, musa)
+            _alias_memory_stats(torch, musa)
+            _expose_backends_musa(torch)
+            _register_standard_inductor_overrides(torch)
             _restore_generator_graphsafe_api(torch)
             _alias_oom_observer(torch)
             _align_tf32_with_cuda(torch)
