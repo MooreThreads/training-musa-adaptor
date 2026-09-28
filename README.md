@@ -6,7 +6,9 @@
 目标是在**经过验证的软件栈和训练场景内**，让 transformers、deepspeed、megatron 及其上层训练框架
 沿用原始源码、入口和训练配置，在 MUSA 上正确运行，并使用适用的计算实现。
 
-安装后，本库通过 PyTorch 的自动加载入口注册补丁，在相关框架模块加载时生效。
+本库通过 PyTorch 的自动加载入口注册补丁，在相关框架模块加载时生效。该自动通道**默认关闭**：
+安装后不会改变任何进程，需在启动前设置 `TRAINING_MUSA_ADAPTOR_AUTOLOAD=1`，
+或在训练入口显式调用 `training_musa_adaptor.install()`。
 补丁集中维护在本库，不需要把修改散落到上游源码或 `site-packages` 中。
 本库不提供 MUSA 驱动、完整训练框架或模型训练配置，也不自动安装、升级厂商计算栈。
 
@@ -54,7 +56,11 @@ python3 -m training_musa_adaptor config
 
 已安装 transformers 的 MUSA 环境可以执行下面的例子。它只构造一个 RMSNorm，
 不下载模型，也不需要 Megatron；用于确认自动激活和一次前向/反向，而非完整训练验收。
-请在新进程中执行，且不要设置关闭自动加载的开关。
+请在新进程中执行，并先打开自动通道：
+
+```bash
+export TRAINING_MUSA_ADAPTOR_AUTOLOAD=1
+```
 
 ```python
 import torch
@@ -82,11 +88,13 @@ print("MUSA RMSNorm forward/backward OK")
 
 ### 3. 启动原训练任务
 
-通常无需增加适配 import。安装本库后，在同一环境运行已有训练脚本，
-PyTorch 自动入口会在每个 worker 内分别注册补丁。以下是命令结构，路径、卡数和
+通常无需增加适配 import。安装本库后，在启动命令前设置 `TRAINING_MUSA_ADAPTOR_AUTOLOAD=1`，
+再在同一环境运行已有训练脚本，PyTorch 自动入口会在每个 worker 内分别注册补丁；
+未设置时本库不生效。以下是命令结构，路径、卡数和
 省略的训练参数必须替换成你已有的配置；它不是一份完整训练配方：
 
 ```bash
+export TRAINING_MUSA_ADAPTOR_AUTOLOAD=1
 # 默认 attention 为 auto；也可以在启动前指定偏好。
 export TRAINING_MUSA_ADAPTOR_ATTN_POLICY=prefer
 export TRAINING_MUSA_ADAPTOR_ATTN_IMPLS=mate,mudnn
@@ -113,7 +121,7 @@ export TRAINING_MUSA_ADAPTOR_ATTN_IMPLS=mate,mudnn
 | 变量 | 默认值 | 用途 |
 |---|---|---|
 | `TRAINING_MUSA_ADAPTOR_ENABLED` | `1` | 总开关；`0` 同时关闭自动与显式激活 |
-| `TRAINING_MUSA_ADAPTOR_AUTOLOAD` | `1` | 自动通道开关；`0` 时显式 API 仍可使用 |
+| `TRAINING_MUSA_ADAPTOR_AUTOLOAD` | `0` | 自动通道开关；`1` 时 `import torch` 自动激活；关闭时显式 API 仍可使用 |
 | `TRAINING_MUSA_ADAPTOR_CONFIG` | 未设置 | 指定一个 TOML 文件 |
 | `TRAINING_MUSA_ADAPTOR_ONLY` | 空 | 逗号分隔的 patch ID 白名单 |
 | `TRAINING_MUSA_ADAPTOR_DISABLE` | 空 | 逗号分隔的 patch ID 禁用列表 |
@@ -247,7 +255,7 @@ tma.install()  # 可传 config_path="/absolute/path/config.toml"
 
 | 现象 | 检查方向 |
 |---|---|
-| 只有源码，没有自动生效 | 确认安装到了训练解释器；检查 ENABLED、AUTOLOAD 和 PyTorch 的 `TORCH_DEVICE_BACKEND_AUTOLOAD` |
+| 安装后没有生效 | 自动通道默认关闭：确认启动环境设置了 `TRAINING_MUSA_ADAPTOR_AUTOLOAD=1`（或入口调用了 `install()`）；再确认安装到了训练解释器，检查 ENABLED 和 PyTorch 的 `TORCH_DEVICE_BACKEND_AUTOLOAD` |
 | `pending` 或 `phase_missed` | 检查实际导入路径和顺序；已错过导入前 Hook 的进程应重新启动 |
 | `version gate` 跳过 | 核对发行包版本与实际厂商源码；不要把放宽 gate 当作兼容修复 |
 | `force` 报不支持 | 查看实现拒绝原因，核对 dtype、布局、mask、head dim、反向和依赖能力 |

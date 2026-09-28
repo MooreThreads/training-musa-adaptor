@@ -157,6 +157,7 @@ def integration_env(extra: dict | None = None) -> dict:
         k: v for k, v in os.environ.items() if not k.startswith("TRAINING_MUSA_ADAPTOR")
     }
     env["TORCH_DEVICE_BACKEND_AUTOLOAD"] = "1"
+    env["TRAINING_MUSA_ADAPTOR_AUTOLOAD"] = "1"  # the automatic channel is opt-in
     paths = [str(Path(__file__).resolve().parents[1] / "src")]
     if env.get("MEGATRON_LM_PATH"):
         paths.append(env["MEGATRON_LM_PATH"])

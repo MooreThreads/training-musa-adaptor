@@ -8,7 +8,9 @@ points and training configuration **within explicitly validated stacks and workl
 It targets selected transformers, deepspeed, megatron and related training-framework call sites.
 
 The package registers through PyTorch's `torch.backends` entry point and applies patches
-when relevant framework modules load. It does not ship drivers, a training framework or
+when relevant framework modules load. That automatic channel is **off by default**: installing
+the package changes no process until `TRAINING_MUSA_ADAPTOR_AUTOLOAD=1` is set before start-up
+or the entry script calls `training_musa_adaptor.install()`. It does not ship drivers, a training framework or
 model recipes, and does not automatically install or upgrade the vendor stack.
 
 Status: **pre-alpha**. Implemented patches, matching version gates, unit coverage and
@@ -45,7 +47,12 @@ python3 -m training_musa_adaptor config
 Use `--no-deps -e .` for development. `PYTHONPATH` alone does not install the autoload
 entry point. Do not activate another adaptor engine that modifies the same targets.
 
-With transformers installed, this small check uses no model download or Megatron:
+With transformers installed, this small check uses no model download or Megatron.
+Enable the automatic channel first:
+
+```bash
+export TRAINING_MUSA_ADAPTOR_AUTOLOAD=1
+```
 
 ```python
 import torch
@@ -72,11 +79,13 @@ pass, not numerical equivalence or complete training. Use a validated transforme
 that contains this model class. See the [RMSNorm tests](tests/integration/test_rms_norm_musa.py)
 for broader checks.
 
-Then run your existing training command in that environment. Normal use requires no adaptor
-import; each worker activates independently. The following shows optional configuration and
-the command structure, not a complete training recipe:
+Then run your existing training command in that environment with
+`TRAINING_MUSA_ADAPTOR_AUTOLOAD=1` set. Normal use requires no adaptor import; each worker
+activates independently. Without the switch the package stays inactive. The following shows
+the command structure and optional configuration, not a complete training recipe:
 
 ```bash
+export TRAINING_MUSA_ADAPTOR_AUTOLOAD=1
 export TRAINING_MUSA_ADAPTOR_ATTN_POLICY=prefer
 export TRAINING_MUSA_ADAPTOR_ATTN_IMPLS=mate,mudnn
 # torchrun --nproc_per_node=2 /path/to/Megatron-LM/pretrain_gpt.py <existing arguments>
@@ -97,7 +106,7 @@ copy it and edit as needed.
 | Variable | Default | Purpose |
 |---|---|---|
 | `TRAINING_MUSA_ADAPTOR_ENABLED` | `1` | Master switch; `0` blocks both activation channels |
-| `TRAINING_MUSA_ADAPTOR_AUTOLOAD` | `1` | Automatic channel only |
+| `TRAINING_MUSA_ADAPTOR_AUTOLOAD` | `0` | Automatic channel; `1` activates on `import torch`. The explicit API works either way |
 | `TRAINING_MUSA_ADAPTOR_CONFIG` | unset | Explicit TOML path |
 | `TRAINING_MUSA_ADAPTOR_ONLY` | empty | Comma-separated patch whitelist |
 | `TRAINING_MUSA_ADAPTOR_DISABLE` | empty | Comma-separated patch denylist |
@@ -190,8 +199,9 @@ before reinstalling; use a new process for configuration experiments.
 
 ## Limitations and troubleshooting
 
-Check installation in the actual interpreter, master/autoload switches and PyTorch's
-`TORCH_DEVICE_BACKEND_AUTOLOAD` if activation is missing. Inspect import order for pending
+If activation is missing, first confirm `TRAINING_MUSA_ADAPTOR_AUTOLOAD=1` was set (the
+automatic channel is off by default) or `install()` was called, then check installation in the
+actual interpreter, the master switch and PyTorch's `TORCH_DEVICE_BACKEND_AUTOLOAD`. Inspect import order for pending
 patches or `phase_missed` hooks. Review version-gate evidence instead of blindly widening it.
 An explicit upstream attention policy does not undo device compatibility or other patches;
 use `TRAINING_MUSA_ADAPTOR_ENABLED=0` in a fresh process for a fully disabled comparison.

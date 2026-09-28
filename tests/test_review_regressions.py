@@ -2,6 +2,7 @@
 
 import importlib
 import json
+import os
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -105,11 +106,19 @@ import sys
 import training_musa_adaptor as tma
 tma.torch_backend_autoload()
 assert not tma.bootstrap_errors
+from training_musa_adaptor import activation
+assert activation.ENGINE._installed  # the channel really ran
 for name in ("packaging", "torch", "torchada", "megatron", "transformers"):
     assert name not in sys.modules, name
 """
+    env = {
+        k: v for k, v in os.environ.items() if not k.startswith("TRAINING_MUSA_ADAPTOR")
+    }
+    # The channel is opt-in; without it the entry point returns before the
+    # bootstrap path this test guards, and the test would pass vacuously.
+    env["TRAINING_MUSA_ADAPTOR_AUTOLOAD"] = "1"
     result = subprocess.run(
-        [sys.executable, "-c", script], text=True, capture_output=True
+        [sys.executable, "-c", script], text=True, capture_output=True, env=env
     )
     assert result.returncode == 0, result.stderr
 

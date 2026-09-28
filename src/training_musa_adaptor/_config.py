@@ -278,7 +278,7 @@ class ConfigManager:
         return self._early("ENABLED", True)
 
     def autoload_enabled(self) -> bool:
-        return self.enabled() and self._early("AUTOLOAD", True)
+        return self.enabled() and self._early("AUTOLOAD", False)
 
     def debug(self) -> bool:
         if self._config is not None:
@@ -353,7 +353,7 @@ class ConfigManager:
         notes: list[str] = []
         sources: dict[str, str] = {}
         enabled = True
-        autoload = True
+        autoload = False
         debug = False
         only: tuple[str, ...] = ()
         disable: tuple[str, ...] = ()

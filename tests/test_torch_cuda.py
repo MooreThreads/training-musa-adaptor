@@ -925,6 +925,7 @@ def _run_activation_script(
     }
     env["TORCH_DEVICE_BACKEND_AUTOLOAD"] = "1"
     env["TRAINING_MUSA_ADAPTOR_ENABLED"] = "1"
+    env["TRAINING_MUSA_ADAPTOR_AUTOLOAD"] = "1"  # the automatic channel is opt-in
     if extra_env:
         env.update(extra_env)
     return subprocess.run(

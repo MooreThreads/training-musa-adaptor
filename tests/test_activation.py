@@ -1,6 +1,6 @@
 # 要点: `import training_musa_adaptor` 不自动 install——显式 install()/uninstall()
-# 才装/卸 watcher; 自动通道只有 torch.backends entry point, kill switch 为
-# TRAINING_MUSA_ADAPTOR_AUTOLOAD; eager=False 只装 watcher、配置延迟到首个
+# 才装/卸 watcher; 自动通道只有 torch.backends entry point, 默认关闭, 由
+# TRAINING_MUSA_ADAPTOR_AUTOLOAD=1 开启; eager=False 只装 watcher、配置延迟到首个
 # 相关边界冻结; 禁用的激活完全不触碰引擎; 子进程不注入 PYTHONPATH(包已安装).
 """Public activation and entry-point loading, isolated from unit registries."""
 
@@ -57,8 +57,30 @@ def test_explicit_import_never_installs_anything():
     """)
 
 
-def test_autoload_entrypoint_installs_only_the_watcher():
+def test_autoload_entrypoint_is_off_by_default():
+    """With no switch set, the entry point that runs inside every
+    ``import torch`` leaves the engine untouched; explicit install() works."""
     _run("""
+        import sys
+        import training_musa_adaptor as m
+        from training_musa_adaptor import activation
+        m.torch_backend_autoload()
+        assert not activation.ENGINE._installed
+        assert not any(
+            getattr(f, '__training_musa_adaptor_import_watcher__', False)
+            for f in sys.meta_path
+        )
+        assert not activation.bootstrap_errors
+        assert activation.ENGINE.config.autoload_enabled() is False
+        m.install()  # explicit activation does not depend on the channel
+        assert activation.ENGINE._installed
+        m.uninstall()
+    """)
+
+
+def test_autoload_entrypoint_installs_only_the_watcher():
+    _run(
+        """
         import training_musa_adaptor as m
         from training_musa_adaptor import activation
         m.torch_backend_autoload()
@@ -68,7 +90,9 @@ def test_autoload_entrypoint_installs_only_the_watcher():
         assert not activation.ENGINE._config_ready
         assert not activation.bootstrap_errors
         m.uninstall()
-    """)
+    """,
+        TRAINING_MUSA_ADAPTOR_AUTOLOAD="1",
+    )
 
 
 def test_entrypoint_load_honours_autoload_switch():
@@ -87,7 +111,8 @@ def test_entrypoint_load_honours_autoload_switch():
 
 
 def test_entrypoint_catches_install_failure():
-    _run("""
+    _run(
+        """
         import training_musa_adaptor as m
         from training_musa_adaptor import activation
         def fail(**kwargs): raise RuntimeError('test failure')
@@ -97,7 +122,9 @@ def test_entrypoint_catches_install_failure():
         assert activation.bootstrap_errors
         assert activation.bootstrap_errors[0]['type'] == 'RuntimeError'
         assert 'test failure' in activation.bootstrap_errors[0]['message']
-    """)
+    """,
+        TRAINING_MUSA_ADAPTOR_AUTOLOAD="1",
+    )
 
 
 def test_disabled_activation_never_touches_the_engine(monkeypatch):

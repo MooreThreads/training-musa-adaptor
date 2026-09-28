@@ -46,8 +46,11 @@ flowchart TD
 ### 自动与显式入口
 
 安装后的 `torch.backends` entry point 在 `import torch` 的末尾调用
-`torch_backend_autoload()`。该回调只读取启动开关、注册轻量定义、安装 watcher，
-完整 TOML 与版本解析在安全边界进行。仅导入本包不安装任何补丁。
+`torch_backend_autoload()`。该回调只读取启动开关；自动通道**默认关闭**，未设置
+`TRAINING_MUSA_ADAPTOR_AUTOLOAD=1` 时直接返回，不注册、不安装 watcher。开启后才注册
+轻量定义、安装 watcher，完整 TOML 与版本解析在安全边界进行。仅导入本包不安装任何补丁。
+测试自动入口的子进程须显式设置 `TRAINING_MUSA_ADAPTOR_AUTOLOAD=1`，否则断言会在
+入口提前返回后空转通过。
 
 显式 `tma.install(config_path=...)` 立即解析并冻结配置，处理已经完整导入的属性目标。
 它不能补跑已经错过导入前边界的 Hook；此类 Hook 记录 `skipped` 和 `phase_missed`。

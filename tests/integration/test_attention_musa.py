@@ -32,6 +32,7 @@ def _run(code: str, env_extra: dict[str, str] | None = None, timeout: int = 900)
         k: v for k, v in os.environ.items() if not k.startswith("TRAINING_MUSA_ADAPTOR")
     }
     env["TORCH_DEVICE_BACKEND_AUTOLOAD"] = "1"
+    env["TRAINING_MUSA_ADAPTOR_AUTOLOAD"] = "1"  # the automatic channel is opt-in
     env.update(env_extra or {})
     return subprocess.run(
         [sys.executable, "-c", textwrap.dedent(code)],
