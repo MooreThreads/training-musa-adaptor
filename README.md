@@ -15,6 +15,8 @@
 当前处于 **pre-alpha**。补丁实现、版本门控命中、单元测试通过和完整训练验证是不同状态；
 实际支持范围以[逐 ID 台账](docs/PATCH_LEDGER.md)为准。
 
+2026-09-28 的 Transformers eager 增量适配包含位置常量、SDPA mask/维度、ZeRO 初始化、DTensor/backend 与模型局部 shape 修复；范围、验证及剩余缺口见 [开发记录](docs/TRANSFORMERS_ADAPTATION_ROUND_2026-09-28.md)。当前 torch_musa 2.7.1 的 torch.compile/inductor 不在支持目标内，FA2 的外部构建缺口仍保留。
+
 ## 能做什么
 
 | 功能 | 用途与边界 |

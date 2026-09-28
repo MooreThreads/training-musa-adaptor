@@ -17,6 +17,8 @@ Status: **pre-alpha**. Implemented patches, matching version gates, unit coverag
 end-to-end training validation are different milestones. The
 [patch ledger](docs/PATCH_LEDGER.md) is the authoritative per-patch status record.
 
+The 2026-09-28 Transformers eager update adds scoped position-constant, SDPA, ZeRO initialization, DTensor/backend and model-shape repairs. See the [development record](docs/TRANSFORMERS_ADAPTATION_ROUND_2026-09-28.md) for measured coverage and remaining failures. This does not add torch.compile/inductor support to torch_musa 2.7.1 or supply the missing FA2 kernel build.
+
 ## Features
 
 - Device-interface compatibility through torchada and targeted contract fixes.

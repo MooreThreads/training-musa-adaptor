@@ -1,0 +1,1114 @@
+{
+  "position_contracts": [
+    {
+      "tag": "v5.8.1",
+      "sha": "cc832f9055ba11c8c55f918ab4bda9472b910d48",
+      "targets": {
+        "deimv2": {
+          "path": "src/transformers/models/deimv2/modeling_deimv2.py",
+          "algorithm_sha256": null,
+          "caller_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "signature": null
+        },
+        "d_fine": {
+          "path": "src/transformers/models/d_fine/modeling_d_fine.py",
+          "algorithm_sha256": null,
+          "caller_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "signature": null
+        },
+        "pp_doclayout_v2": {
+          "path": "src/transformers/models/pp_doclayout_v2/modeling_pp_doclayout_v2.py",
+          "algorithm_sha256": null,
+          "caller_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "signature": null
+        },
+        "pp_doclayout_v3": {
+          "path": "src/transformers/models/pp_doclayout_v3/modeling_pp_doclayout_v3.py",
+          "algorithm_sha256": null,
+          "caller_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "signature": null
+        },
+        "rt_detr": {
+          "path": "src/transformers/models/rt_detr/modeling_rt_detr.py",
+          "algorithm_sha256": null,
+          "caller_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "signature": null
+        },
+        "rt_detr_v2": {
+          "path": "src/transformers/models/rt_detr_v2/modeling_rt_detr_v2.py",
+          "algorithm_sha256": null,
+          "caller_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "signature": null
+        },
+        "vit_mae": {
+          "path": "src/transformers/models/vit_mae/modeling_vit_mae.py",
+          "algorithm_sha256": null,
+          "caller_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "signature": null
+        }
+      }
+    },
+    {
+      "tag": "v5.9.0",
+      "sha": "0a2757da521a7a49b8143d9e0c938f08747d682e",
+      "targets": {
+        "deimv2": {
+          "path": "src/transformers/models/deimv2/modeling_deimv2.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "d_fine": {
+          "path": "src/transformers/models/d_fine/modeling_d_fine.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "pp_doclayout_v2": {
+          "path": "src/transformers/models/pp_doclayout_v2/modeling_pp_doclayout_v2.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "pp_doclayout_v3": {
+          "path": "src/transformers/models/pp_doclayout_v3/modeling_pp_doclayout_v3.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "rt_detr": {
+          "path": "src/transformers/models/rt_detr/modeling_rt_detr.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "rt_detr_v2": {
+          "path": "src/transformers/models/rt_detr_v2/modeling_rt_detr_v2.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "vit_mae": {
+          "path": "src/transformers/models/vit_mae/modeling_vit_mae.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "42780da7d448297cd655e8aa0bddb927704029de2164c1bc66c4a8ce432a33a7",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        }
+      }
+    },
+    {
+      "tag": "v5.10.0",
+      "sha": "dd211984bd751c0c7a2a0b9d74e01000359a77dd",
+      "targets": {
+        "deimv2": {
+          "path": "src/transformers/models/deimv2/modeling_deimv2.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "d_fine": {
+          "path": "src/transformers/models/d_fine/modeling_d_fine.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "pp_doclayout_v2": {
+          "path": "src/transformers/models/pp_doclayout_v2/modeling_pp_doclayout_v2.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "pp_doclayout_v3": {
+          "path": "src/transformers/models/pp_doclayout_v3/modeling_pp_doclayout_v3.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "rt_detr": {
+          "path": "src/transformers/models/rt_detr/modeling_rt_detr.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "rt_detr_v2": {
+          "path": "src/transformers/models/rt_detr_v2/modeling_rt_detr_v2.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "vit_mae": {
+          "path": "src/transformers/models/vit_mae/modeling_vit_mae.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "42780da7d448297cd655e8aa0bddb927704029de2164c1bc66c4a8ce432a33a7",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        }
+      }
+    },
+    {
+      "tag": "v5.10.1",
+      "sha": "90c3ae54d448d4906b6167317ea5a7f5d48a232d",
+      "targets": {
+        "deimv2": {
+          "path": "src/transformers/models/deimv2/modeling_deimv2.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "d_fine": {
+          "path": "src/transformers/models/d_fine/modeling_d_fine.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "pp_doclayout_v2": {
+          "path": "src/transformers/models/pp_doclayout_v2/modeling_pp_doclayout_v2.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "pp_doclayout_v3": {
+          "path": "src/transformers/models/pp_doclayout_v3/modeling_pp_doclayout_v3.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "rt_detr": {
+          "path": "src/transformers/models/rt_detr/modeling_rt_detr.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "rt_detr_v2": {
+          "path": "src/transformers/models/rt_detr_v2/modeling_rt_detr_v2.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "vit_mae": {
+          "path": "src/transformers/models/vit_mae/modeling_vit_mae.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "42780da7d448297cd655e8aa0bddb927704029de2164c1bc66c4a8ce432a33a7",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        }
+      }
+    },
+    {
+      "tag": "v5.10.2",
+      "sha": "0dad7b822255a0ae261ec45ae937371e859ffd1a",
+      "targets": {
+        "deimv2": {
+          "path": "src/transformers/models/deimv2/modeling_deimv2.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "d_fine": {
+          "path": "src/transformers/models/d_fine/modeling_d_fine.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "pp_doclayout_v2": {
+          "path": "src/transformers/models/pp_doclayout_v2/modeling_pp_doclayout_v2.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "pp_doclayout_v3": {
+          "path": "src/transformers/models/pp_doclayout_v3/modeling_pp_doclayout_v3.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "rt_detr": {
+          "path": "src/transformers/models/rt_detr/modeling_rt_detr.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "rt_detr_v2": {
+          "path": "src/transformers/models/rt_detr_v2/modeling_rt_detr_v2.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "vit_mae": {
+          "path": "src/transformers/models/vit_mae/modeling_vit_mae.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "42780da7d448297cd655e8aa0bddb927704029de2164c1bc66c4a8ce432a33a7",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        }
+      }
+    },
+    {
+      "tag": "v5.10.3",
+      "sha": "89eb876fdd9eca53400fe06e6c1e267dedf2d554",
+      "targets": {
+        "deimv2": {
+          "path": "src/transformers/models/deimv2/modeling_deimv2.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "d_fine": {
+          "path": "src/transformers/models/d_fine/modeling_d_fine.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "pp_doclayout_v2": {
+          "path": "src/transformers/models/pp_doclayout_v2/modeling_pp_doclayout_v2.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "pp_doclayout_v3": {
+          "path": "src/transformers/models/pp_doclayout_v3/modeling_pp_doclayout_v3.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "rt_detr": {
+          "path": "src/transformers/models/rt_detr/modeling_rt_detr.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "rt_detr_v2": {
+          "path": "src/transformers/models/rt_detr_v2/modeling_rt_detr_v2.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "vit_mae": {
+          "path": "src/transformers/models/vit_mae/modeling_vit_mae.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "42780da7d448297cd655e8aa0bddb927704029de2164c1bc66c4a8ce432a33a7",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        }
+      }
+    },
+    {
+      "tag": "v5.11.0",
+      "sha": "e7b5b964e6f64923f2770208178f3ed367978895",
+      "targets": {
+        "deimv2": {
+          "path": "src/transformers/models/deimv2/modeling_deimv2.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "d_fine": {
+          "path": "src/transformers/models/d_fine/modeling_d_fine.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "pp_doclayout_v2": {
+          "path": "src/transformers/models/pp_doclayout_v2/modeling_pp_doclayout_v2.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "pp_doclayout_v3": {
+          "path": "src/transformers/models/pp_doclayout_v3/modeling_pp_doclayout_v3.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "rt_detr": {
+          "path": "src/transformers/models/rt_detr/modeling_rt_detr.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "rt_detr_v2": {
+          "path": "src/transformers/models/rt_detr_v2/modeling_rt_detr_v2.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "vit_mae": {
+          "path": "src/transformers/models/vit_mae/modeling_vit_mae.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "42780da7d448297cd655e8aa0bddb927704029de2164c1bc66c4a8ce432a33a7",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        }
+      }
+    },
+    {
+      "tag": "v5.12.0",
+      "sha": "e0e7504bca2bfd1b85bb0eedb148f7b250226f06",
+      "targets": {
+        "deimv2": {
+          "path": "src/transformers/models/deimv2/modeling_deimv2.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "d_fine": {
+          "path": "src/transformers/models/d_fine/modeling_d_fine.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "pp_doclayout_v2": {
+          "path": "src/transformers/models/pp_doclayout_v2/modeling_pp_doclayout_v2.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "pp_doclayout_v3": {
+          "path": "src/transformers/models/pp_doclayout_v3/modeling_pp_doclayout_v3.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "rt_detr": {
+          "path": "src/transformers/models/rt_detr/modeling_rt_detr.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "rt_detr_v2": {
+          "path": "src/transformers/models/rt_detr_v2/modeling_rt_detr_v2.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "vit_mae": {
+          "path": "src/transformers/models/vit_mae/modeling_vit_mae.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "42780da7d448297cd655e8aa0bddb927704029de2164c1bc66c4a8ce432a33a7",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        }
+      }
+    },
+    {
+      "tag": "v5.12.1",
+      "sha": "ddb849abe009d1089e6c691bfc897f27211c663c",
+      "targets": {
+        "deimv2": {
+          "path": "src/transformers/models/deimv2/modeling_deimv2.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "d_fine": {
+          "path": "src/transformers/models/d_fine/modeling_d_fine.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "pp_doclayout_v2": {
+          "path": "src/transformers/models/pp_doclayout_v2/modeling_pp_doclayout_v2.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "pp_doclayout_v3": {
+          "path": "src/transformers/models/pp_doclayout_v3/modeling_pp_doclayout_v3.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "rt_detr": {
+          "path": "src/transformers/models/rt_detr/modeling_rt_detr.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "rt_detr_v2": {
+          "path": "src/transformers/models/rt_detr_v2/modeling_rt_detr_v2.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "vit_mae": {
+          "path": "src/transformers/models/vit_mae/modeling_vit_mae.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "42780da7d448297cd655e8aa0bddb927704029de2164c1bc66c4a8ce432a33a7",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        }
+      }
+    },
+    {
+      "tag": "v5.13.0",
+      "sha": "6af945f436d85f2b0c5dff9b14feccd27b1d470b",
+      "targets": {
+        "deimv2": {
+          "path": "src/transformers/models/deimv2/modeling_deimv2.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "d_fine": {
+          "path": "src/transformers/models/d_fine/modeling_d_fine.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "pp_doclayout_v2": {
+          "path": "src/transformers/models/pp_doclayout_v2/modeling_pp_doclayout_v2.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "pp_doclayout_v3": {
+          "path": "src/transformers/models/pp_doclayout_v3/modeling_pp_doclayout_v3.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "rt_detr": {
+          "path": "src/transformers/models/rt_detr/modeling_rt_detr.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "rt_detr_v2": {
+          "path": "src/transformers/models/rt_detr_v2/modeling_rt_detr_v2.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "vit_mae": {
+          "path": "src/transformers/models/vit_mae/modeling_vit_mae.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "42780da7d448297cd655e8aa0bddb927704029de2164c1bc66c4a8ce432a33a7",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        }
+      }
+    },
+    {
+      "tag": "v5.13.1",
+      "sha": "4626421dc6b741a329300682a6408246ee465490",
+      "targets": {
+        "deimv2": {
+          "path": "src/transformers/models/deimv2/modeling_deimv2.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "d_fine": {
+          "path": "src/transformers/models/d_fine/modeling_d_fine.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "pp_doclayout_v2": {
+          "path": "src/transformers/models/pp_doclayout_v2/modeling_pp_doclayout_v2.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "pp_doclayout_v3": {
+          "path": "src/transformers/models/pp_doclayout_v3/modeling_pp_doclayout_v3.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "rt_detr": {
+          "path": "src/transformers/models/rt_detr/modeling_rt_detr.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "rt_detr_v2": {
+          "path": "src/transformers/models/rt_detr_v2/modeling_rt_detr_v2.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "vit_mae": {
+          "path": "src/transformers/models/vit_mae/modeling_vit_mae.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "42780da7d448297cd655e8aa0bddb927704029de2164c1bc66c4a8ce432a33a7",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        }
+      }
+    },
+    {
+      "tag": "v5.14.0",
+      "sha": "2fa8c195a03938aa148febcc5a696435b4327a47",
+      "targets": {
+        "deimv2": {
+          "path": "src/transformers/models/deimv2/modeling_deimv2.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "d_fine": {
+          "path": "src/transformers/models/d_fine/modeling_d_fine.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "pp_doclayout_v2": {
+          "path": "src/transformers/models/pp_doclayout_v2/modeling_pp_doclayout_v2.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "pp_doclayout_v3": {
+          "path": "src/transformers/models/pp_doclayout_v3/modeling_pp_doclayout_v3.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "rt_detr": {
+          "path": "src/transformers/models/rt_detr/modeling_rt_detr.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "rt_detr_v2": {
+          "path": "src/transformers/models/rt_detr_v2/modeling_rt_detr_v2.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "vit_mae": {
+          "path": "src/transformers/models/vit_mae/modeling_vit_mae.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "42780da7d448297cd655e8aa0bddb927704029de2164c1bc66c4a8ce432a33a7",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        }
+      }
+    },
+    {
+      "tag": "v5.14.1",
+      "sha": "a08ace4bbd97e721c98751deec37d87b026acadc",
+      "targets": {
+        "deimv2": {
+          "path": "src/transformers/models/deimv2/modeling_deimv2.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "d_fine": {
+          "path": "src/transformers/models/d_fine/modeling_d_fine.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "pp_doclayout_v2": {
+          "path": "src/transformers/models/pp_doclayout_v2/modeling_pp_doclayout_v2.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "pp_doclayout_v3": {
+          "path": "src/transformers/models/pp_doclayout_v3/modeling_pp_doclayout_v3.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "rt_detr": {
+          "path": "src/transformers/models/rt_detr/modeling_rt_detr.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "rt_detr_v2": {
+          "path": "src/transformers/models/rt_detr_v2/modeling_rt_detr_v2.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "vit_mae": {
+          "path": "src/transformers/models/vit_mae/modeling_vit_mae.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "42780da7d448297cd655e8aa0bddb927704029de2164c1bc66c4a8ce432a33a7",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        }
+      }
+    },
+    {
+      "tag": "v5.15.0",
+      "sha": "5eddc12edfaf8cafde8c9bae4ccb12f8a139b4f9",
+      "targets": {
+        "deimv2": {
+          "path": "src/transformers/models/deimv2/modeling_deimv2.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "d_fine": {
+          "path": "src/transformers/models/d_fine/modeling_d_fine.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "pp_doclayout_v2": {
+          "path": "src/transformers/models/pp_doclayout_v2/modeling_pp_doclayout_v2.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "pp_doclayout_v3": {
+          "path": "src/transformers/models/pp_doclayout_v3/modeling_pp_doclayout_v3.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "rt_detr": {
+          "path": "src/transformers/models/rt_detr/modeling_rt_detr.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "rt_detr_v2": {
+          "path": "src/transformers/models/rt_detr_v2/modeling_rt_detr_v2.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "vit_mae": {
+          "path": "src/transformers/models/vit_mae/modeling_vit_mae.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "42780da7d448297cd655e8aa0bddb927704029de2164c1bc66c4a8ce432a33a7",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        }
+      }
+    },
+    {
+      "tag": "v5.15.1",
+      "sha": "550d7b3834670483a4df436541272c055dc364bf",
+      "targets": {
+        "deimv2": {
+          "path": "src/transformers/models/deimv2/modeling_deimv2.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "d_fine": {
+          "path": "src/transformers/models/d_fine/modeling_d_fine.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "pp_doclayout_v2": {
+          "path": "src/transformers/models/pp_doclayout_v2/modeling_pp_doclayout_v2.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "pp_doclayout_v3": {
+          "path": "src/transformers/models/pp_doclayout_v3/modeling_pp_doclayout_v3.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "rt_detr": {
+          "path": "src/transformers/models/rt_detr/modeling_rt_detr.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "rt_detr_v2": {
+          "path": "src/transformers/models/rt_detr_v2/modeling_rt_detr_v2.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "vit_mae": {
+          "path": "src/transformers/models/vit_mae/modeling_vit_mae.py",
+          "algorithm_sha256": "5171b23ecd286d0e953915f6153e746a8d141dc7ebded245e1a5f836daaf1d9a",
+          "caller_sha256": "42780da7d448297cd655e8aa0bddb927704029de2164c1bc66c4a8ce432a33a7",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        }
+      }
+    },
+    {
+      "tag": "v5.16.0",
+      "sha": "93d1bcfbd2af5798e2f66bf7955e31a537902b64",
+      "targets": {
+        "deimv2": {
+          "path": "src/transformers/models/deimv2/modeling_deimv2.py",
+          "algorithm_sha256": "344dbe283267e6a6c07f06c8db8aa808036e433abcfe53e457480b823a3c1026",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "d_fine": {
+          "path": "src/transformers/models/d_fine/modeling_d_fine.py",
+          "algorithm_sha256": "344dbe283267e6a6c07f06c8db8aa808036e433abcfe53e457480b823a3c1026",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "pp_doclayout_v2": {
+          "path": "src/transformers/models/pp_doclayout_v2/modeling_pp_doclayout_v2.py",
+          "algorithm_sha256": "344dbe283267e6a6c07f06c8db8aa808036e433abcfe53e457480b823a3c1026",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "pp_doclayout_v3": {
+          "path": "src/transformers/models/pp_doclayout_v3/modeling_pp_doclayout_v3.py",
+          "algorithm_sha256": "344dbe283267e6a6c07f06c8db8aa808036e433abcfe53e457480b823a3c1026",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "rt_detr": {
+          "path": "src/transformers/models/rt_detr/modeling_rt_detr.py",
+          "algorithm_sha256": "344dbe283267e6a6c07f06c8db8aa808036e433abcfe53e457480b823a3c1026",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "rt_detr_v2": {
+          "path": "src/transformers/models/rt_detr_v2/modeling_rt_detr_v2.py",
+          "algorithm_sha256": "344dbe283267e6a6c07f06c8db8aa808036e433abcfe53e457480b823a3c1026",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "vit_mae": {
+          "path": "src/transformers/models/vit_mae/modeling_vit_mae.py",
+          "algorithm_sha256": "344dbe283267e6a6c07f06c8db8aa808036e433abcfe53e457480b823a3c1026",
+          "caller_sha256": "42780da7d448297cd655e8aa0bddb927704029de2164c1bc66c4a8ce432a33a7",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        }
+      }
+    },
+    {
+      "tag": "v5.16.1",
+      "sha": "93c8b7b485963a10800c91f55304db6be211c2bd",
+      "targets": {
+        "deimv2": {
+          "path": "src/transformers/models/deimv2/modeling_deimv2.py",
+          "algorithm_sha256": "344dbe283267e6a6c07f06c8db8aa808036e433abcfe53e457480b823a3c1026",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "d_fine": {
+          "path": "src/transformers/models/d_fine/modeling_d_fine.py",
+          "algorithm_sha256": "344dbe283267e6a6c07f06c8db8aa808036e433abcfe53e457480b823a3c1026",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "pp_doclayout_v2": {
+          "path": "src/transformers/models/pp_doclayout_v2/modeling_pp_doclayout_v2.py",
+          "algorithm_sha256": "344dbe283267e6a6c07f06c8db8aa808036e433abcfe53e457480b823a3c1026",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "pp_doclayout_v3": {
+          "path": "src/transformers/models/pp_doclayout_v3/modeling_pp_doclayout_v3.py",
+          "algorithm_sha256": "344dbe283267e6a6c07f06c8db8aa808036e433abcfe53e457480b823a3c1026",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "rt_detr": {
+          "path": "src/transformers/models/rt_detr/modeling_rt_detr.py",
+          "algorithm_sha256": "344dbe283267e6a6c07f06c8db8aa808036e433abcfe53e457480b823a3c1026",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "rt_detr_v2": {
+          "path": "src/transformers/models/rt_detr_v2/modeling_rt_detr_v2.py",
+          "algorithm_sha256": "344dbe283267e6a6c07f06c8db8aa808036e433abcfe53e457480b823a3c1026",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "vit_mae": {
+          "path": "src/transformers/models/vit_mae/modeling_vit_mae.py",
+          "algorithm_sha256": "344dbe283267e6a6c07f06c8db8aa808036e433abcfe53e457480b823a3c1026",
+          "caller_sha256": "42780da7d448297cd655e8aa0bddb927704029de2164c1bc66c4a8ce432a33a7",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        }
+      }
+    },
+    {
+      "tag": "v5.17.0",
+      "sha": "856157a2f3e9594954310df18fdccc31ffddebe9",
+      "targets": {
+        "deimv2": {
+          "path": "src/transformers/models/deimv2/modeling_deimv2.py",
+          "algorithm_sha256": "344dbe283267e6a6c07f06c8db8aa808036e433abcfe53e457480b823a3c1026",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "d_fine": {
+          "path": "src/transformers/models/d_fine/modeling_d_fine.py",
+          "algorithm_sha256": "344dbe283267e6a6c07f06c8db8aa808036e433abcfe53e457480b823a3c1026",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "pp_doclayout_v2": {
+          "path": "src/transformers/models/pp_doclayout_v2/modeling_pp_doclayout_v2.py",
+          "algorithm_sha256": "344dbe283267e6a6c07f06c8db8aa808036e433abcfe53e457480b823a3c1026",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "pp_doclayout_v3": {
+          "path": "src/transformers/models/pp_doclayout_v3/modeling_pp_doclayout_v3.py",
+          "algorithm_sha256": "344dbe283267e6a6c07f06c8db8aa808036e433abcfe53e457480b823a3c1026",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "rt_detr": {
+          "path": "src/transformers/models/rt_detr/modeling_rt_detr.py",
+          "algorithm_sha256": "344dbe283267e6a6c07f06c8db8aa808036e433abcfe53e457480b823a3c1026",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "rt_detr_v2": {
+          "path": "src/transformers/models/rt_detr_v2/modeling_rt_detr_v2.py",
+          "algorithm_sha256": "344dbe283267e6a6c07f06c8db8aa808036e433abcfe53e457480b823a3c1026",
+          "caller_sha256": "7209c2622c2e6db42deffc90ba55ddae3e7edf4a64e20287a9f79b72e1f0af13",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        },
+        "vit_mae": {
+          "path": "src/transformers/models/vit_mae/modeling_vit_mae.py",
+          "algorithm_sha256": "344dbe283267e6a6c07f06c8db8aa808036e433abcfe53e457480b823a3c1026",
+          "caller_sha256": "42780da7d448297cd655e8aa0bddb927704029de2164c1bc66c4a8ce432a33a7",
+          "signature": "height: int, width: int, embed_dim: int=256, temperature: float=10000.0, cls_token: bool=False, device: torch.device | None=None, dtype: torch.dtype=torch.float32"
+        }
+      }
+    }
+  ],
+  "flash_loader_contracts": [
+    {
+      "tag": "v5.2.0",
+      "sha": "7d9754a05193eb79b1d86aa744b622b8068008cd",
+      "loader_sha256": "3f6075fadd98d0ebae23384a60c01ec8f1924b3155f447fbbd3ed18fa6305124"
+    },
+    {
+      "tag": "v5.3.0",
+      "sha": "aad13b87ed59f2afcfaebc985f403301887a35fc",
+      "loader_sha256": "26b411bd4cae5ee4f29f01c62ae13ad1e1e9d66e62b7e6cfbbff9be81053935f"
+    },
+    {
+      "tag": "v5.4.0",
+      "sha": "276f1402020831d949c2e1a80574a5603995de23",
+      "loader_sha256": "2c161e8bdd39e0968c697835f56eae74f4ba3705f73a1b65ad53dc4578e7ff29"
+    },
+    {
+      "tag": "v5.5.0",
+      "sha": "c1c34249fa27deefbd4a377dfbf883a39baf5c6d",
+      "loader_sha256": "2c161e8bdd39e0968c697835f56eae74f4ba3705f73a1b65ad53dc4578e7ff29"
+    },
+    {
+      "tag": "v5.5.1",
+      "sha": "a1b90c4fe2e9cf962bcf2e70339c6021293895b9",
+      "loader_sha256": "2c161e8bdd39e0968c697835f56eae74f4ba3705f73a1b65ad53dc4578e7ff29"
+    },
+    {
+      "tag": "v5.5.2",
+      "sha": "52d24b018e7aa12264b68ae2e162f9aadb26005b",
+      "loader_sha256": "2c161e8bdd39e0968c697835f56eae74f4ba3705f73a1b65ad53dc4578e7ff29"
+    },
+    {
+      "tag": "v5.5.3",
+      "sha": "c6c8503869367af938666810e01a71866ca4fe93",
+      "loader_sha256": "2c161e8bdd39e0968c697835f56eae74f4ba3705f73a1b65ad53dc4578e7ff29"
+    },
+    {
+      "tag": "v5.5.4",
+      "sha": "75d3bdcd4b3ba70cee21287218d9764f33da41f0",
+      "loader_sha256": "2c161e8bdd39e0968c697835f56eae74f4ba3705f73a1b65ad53dc4578e7ff29"
+    },
+    {
+      "tag": "v5.6.0",
+      "sha": "3e80155a968c1080f11b2710e8b31741ac5ab0ed",
+      "loader_sha256": "2c161e8bdd39e0968c697835f56eae74f4ba3705f73a1b65ad53dc4578e7ff29"
+    },
+    {
+      "tag": "v5.6.1",
+      "sha": "45add8a4444f06d87864cfb3d9d04ee9cc6a5da5",
+      "loader_sha256": "2c161e8bdd39e0968c697835f56eae74f4ba3705f73a1b65ad53dc4578e7ff29"
+    },
+    {
+      "tag": "v5.6.2",
+      "sha": "aa935fb53dc38b56f10cc86b3a74354c2e99412f",
+      "loader_sha256": "2c161e8bdd39e0968c697835f56eae74f4ba3705f73a1b65ad53dc4578e7ff29"
+    },
+    {
+      "tag": "v5.7.0",
+      "sha": "6ffbb07f93d9e44457450d1150136309b0dc966b",
+      "loader_sha256": "2c161e8bdd39e0968c697835f56eae74f4ba3705f73a1b65ad53dc4578e7ff29"
+    },
+    {
+      "tag": "v5.8.0",
+      "sha": "049d2bf1220747b6d39e2a978b9f5fe0defa1dca",
+      "loader_sha256": "2c161e8bdd39e0968c697835f56eae74f4ba3705f73a1b65ad53dc4578e7ff29"
+    },
+    {
+      "tag": "v5.8.1",
+      "sha": "cc832f9055ba11c8c55f918ab4bda9472b910d48",
+      "loader_sha256": "2c161e8bdd39e0968c697835f56eae74f4ba3705f73a1b65ad53dc4578e7ff29"
+    },
+    {
+      "tag": "v5.9.0",
+      "sha": "0a2757da521a7a49b8143d9e0c938f08747d682e",
+      "loader_sha256": "2c161e8bdd39e0968c697835f56eae74f4ba3705f73a1b65ad53dc4578e7ff29"
+    },
+    {
+      "tag": "v5.10.0",
+      "sha": "dd211984bd751c0c7a2a0b9d74e01000359a77dd",
+      "loader_sha256": "2c161e8bdd39e0968c697835f56eae74f4ba3705f73a1b65ad53dc4578e7ff29"
+    },
+    {
+      "tag": "v5.10.1",
+      "sha": "90c3ae54d448d4906b6167317ea5a7f5d48a232d",
+      "loader_sha256": "2c161e8bdd39e0968c697835f56eae74f4ba3705f73a1b65ad53dc4578e7ff29"
+    },
+    {
+      "tag": "v5.10.2",
+      "sha": "0dad7b822255a0ae261ec45ae937371e859ffd1a",
+      "loader_sha256": "2c161e8bdd39e0968c697835f56eae74f4ba3705f73a1b65ad53dc4578e7ff29"
+    },
+    {
+      "tag": "v5.10.3",
+      "sha": "89eb876fdd9eca53400fe06e6c1e267dedf2d554",
+      "loader_sha256": "2c161e8bdd39e0968c697835f56eae74f4ba3705f73a1b65ad53dc4578e7ff29"
+    },
+    {
+      "tag": "v5.11.0",
+      "sha": "e7b5b964e6f64923f2770208178f3ed367978895",
+      "loader_sha256": "2c161e8bdd39e0968c697835f56eae74f4ba3705f73a1b65ad53dc4578e7ff29"
+    },
+    {
+      "tag": "v5.12.0",
+      "sha": "e0e7504bca2bfd1b85bb0eedb148f7b250226f06",
+      "loader_sha256": "90d75b89ba52a25c85c5b219321307216df09bbc2c30be983745c7e96cb099de"
+    },
+    {
+      "tag": "v5.12.1",
+      "sha": "ddb849abe009d1089e6c691bfc897f27211c663c",
+      "loader_sha256": "90d75b89ba52a25c85c5b219321307216df09bbc2c30be983745c7e96cb099de"
+    },
+    {
+      "tag": "v5.13.0",
+      "sha": "6af945f436d85f2b0c5dff9b14feccd27b1d470b",
+      "loader_sha256": "90d75b89ba52a25c85c5b219321307216df09bbc2c30be983745c7e96cb099de"
+    },
+    {
+      "tag": "v5.13.1",
+      "sha": "4626421dc6b741a329300682a6408246ee465490",
+      "loader_sha256": "90d75b89ba52a25c85c5b219321307216df09bbc2c30be983745c7e96cb099de"
+    },
+    {
+      "tag": "v5.14.0",
+      "sha": "2fa8c195a03938aa148febcc5a696435b4327a47",
+      "loader_sha256": "90d75b89ba52a25c85c5b219321307216df09bbc2c30be983745c7e96cb099de"
+    },
+    {
+      "tag": "v5.14.1",
+      "sha": "a08ace4bbd97e721c98751deec37d87b026acadc",
+      "loader_sha256": "90d75b89ba52a25c85c5b219321307216df09bbc2c30be983745c7e96cb099de"
+    },
+    {
+      "tag": "v5.15.0",
+      "sha": "5eddc12edfaf8cafde8c9bae4ccb12f8a139b4f9",
+      "loader_sha256": "90d75b89ba52a25c85c5b219321307216df09bbc2c30be983745c7e96cb099de"
+    },
+    {
+      "tag": "v5.15.1",
+      "sha": "550d7b3834670483a4df436541272c055dc364bf",
+      "loader_sha256": "90d75b89ba52a25c85c5b219321307216df09bbc2c30be983745c7e96cb099de"
+    },
+    {
+      "tag": "v5.16.0",
+      "sha": "93d1bcfbd2af5798e2f66bf7955e31a537902b64",
+      "loader_sha256": "90d75b89ba52a25c85c5b219321307216df09bbc2c30be983745c7e96cb099de"
+    },
+    {
+      "tag": "v5.16.1",
+      "sha": "93c8b7b485963a10800c91f55304db6be211c2bd",
+      "loader_sha256": "90d75b89ba52a25c85c5b219321307216df09bbc2c30be983745c7e96cb099de"
+    },
+    {
+      "tag": "v5.17.0",
+      "sha": "856157a2f3e9594954310df18fdccc31ffddebe9",
+      "loader_sha256": "90d75b89ba52a25c85c5b219321307216df09bbc2c30be983745c7e96cb099de"
+    }
+  ],
+  "deepspeed_sdists": [
+    {
+      "version": "0.19.0",
+      "url": "https://files.pythonhosted.org/packages/15/fc/3396276f0b5088051d07459ca69cf0a21f5b91401f52d9456e7ec5cb9e9b/deepspeed-0.19.0.tar.gz",
+      "sha256": "3934044178af8161be6c13475da8c49fd7185cbb0563a4ba43486dc178e7f70b"
+    },
+    {
+      "version": "0.19.6",
+      "url": "https://files.pythonhosted.org/packages/e8/bc/96f6154dcb825b0004961b877480a1896fe2816c7b205171d86eae2e0b56/deepspeed-0.19.6.tar.gz",
+      "sha256": "31593acffbe4794c74446094122b1bc29d8c73a137e37aff899ca4a6480df2d8"
+    },
+    {
+      "version": "0.19.7",
+      "url": "https://files.pythonhosted.org/packages/f2/06/aeeb0abbffbb3f1d8db049916eb654559d9d766443b058864b7e67e867f7/deepspeed-0.19.7.tar.gz",
+      "sha256": "c6640ecbda08ec6b4b6c72521155351719f145f48d850687b7332f503992921c"
+    }
+  ],
+  "pytorch_sources": {
+    "v2.6.0-device_mesh.py": "d16e1975093c53fd6e5415adf6c3f98093b7a03cc8123b905f5c8dfa13246012",
+    "v2.6.0-distributed_c10d.py": "5310ac7b236b47a3393d580d846cfaa44a2c0b536180fd0f9d33eb7461f615e5",
+    "v2.6.0-placement_types.py": "61d53b566cb58b141153eb9140be497ffcdff6a9639476aaa945415a05af253e",
+    "v2.7.0-device_mesh.py": "b55f3ca679e8a56d6f423a7675ce053a3a2de24dbd7b615356a7eea2433875f1",
+    "v2.7.0-distributed_c10d.py": "029cbb0bc11efebda99f3fdbb83202126e1f95549909dd5998318c61ab68904d",
+    "v2.7.0-placement_types.py": "3ce3b871676fba383b5500b397d6c6be604714ad37b34bdf0d52c5e912938a0e",
+    "v2.8.0-device_mesh.py": "05459be53447b2c6e491e853d9a43c388d7a54905e43b8cb9175493541779a5e",
+    "v2.8.0-distributed_c10d.py": "e4c6153239d6ff863ebc89187c5dda41dc93fd1b728c033bd50bbb1429cd385b",
+    "v2.8.0-placement_types.py": "f23db5e6d07d3a3885c6d05725dd9a65839f12a4bc54732c53bc2df83ba95e0b"
+  },
+  "kernel_sources": {
+    "kernels-v0.15.2-utils.py": "9ae5f19c3e7aec5f0bea9600f2592566bbd40987b1f28e5e35d9df5d5c8e8b5c",
+    "kernels-v0.16.0-utils.py": "9bb5112579890edd535b19f93d5957e5e59c2a95d5aee79838e4a35367969ec2",
+    "kernels-v0.16.1-utils.py": "258e02116e651c873b60674420b01fcf02638cb0197785a273b3766c4d5a7cb8",
+    "kernels-v0.16.2-utils.py": "0769893e7721e7cc3543a7ddbaededdb37bccac9d70c8cf59cbc3b555e69ee2a"
+  },
+  "vendor_source": {
+    "torch": "a8ddba040c4fb322a1eac7dfbc19d6c629bf64a1",
+    "torch_musa": "1569808b657caa95b9c109df88a6a9dac2cba461"
+  },
+  "runtime_build": {
+    "torch_version": "2.7.1",
+    "torch_git_version": "e2d141dbde55c2a4370fac5165b0561b6af4798b",
+    "torch_file": "/usr/local/lib/python3.10/dist-packages/torch/__init__.py",
+    "torch_musa_version": "2.7.1+1569808",
+    "torch_musa_file": "/usr/local/lib/python3.10/dist-packages/torch_musa/__init__.py",
+    "python_target_comparison": {
+      "torch/distributed/distributed_c10d.py": {
+        "installed_sha256": "3080fae8daf5706910c8572b0acdf614c29697b10a811480e488818774e05a1b",
+        "checkout_sha256": "45d1858add83ba43b8bf19e36bb38b9e89ff73cfb39b8fa7a561fbcc8f818659",
+        "byte_equal": false
+      },
+      "torch/distributed/device_mesh.py": {
+        "installed_sha256": "b55f3ca679e8a56d6f423a7675ce053a3a2de24dbd7b615356a7eea2433875f1",
+        "checkout_sha256": "b55f3ca679e8a56d6f423a7675ce053a3a2de24dbd7b615356a7eea2433875f1",
+        "byte_equal": true
+      },
+      "torch/distributed/tensor/placement_types.py": {
+        "installed_sha256": "3ce3b871676fba383b5500b397d6c6be604714ad37b34bdf0d52c5e912938a0e",
+        "checkout_sha256": "3ce3b871676fba383b5500b397d6c6be604714ad37b34bdf0d52c5e912938a0e",
+        "byte_equal": true
+      }
+    }
+  },
+  "vendor_source_note": "Local checkout HEAD is not the runtime binary build identity; see runtime_build and per-file comparisons.",
+  "installed_c10d_contracts": {
+    "init_process_group": [
+      {
+        "path": "/usr/local/lib/python3.10/dist-packages/torch/distributed/distributed_c10d.py",
+        "signature": "backend: Optional[str]=None, init_method: Optional[str]=None, timeout: Optional[timedelta]=None, world_size: int=-1, rank: int=-1, store: Optional[Store]=None, group_name: str='', pg_options: Optional[Any]=None, device_id: Optional[torch.device]=None",
+        "body_sha256": "4883b89839240e1f3d342e4899c9d4be5fdfa738fa90ee2182ea6dbf6c6d1db5"
+      },
+      {
+        "path": "/home/pytorch/torch/distributed/distributed_c10d.py",
+        "signature": "backend: Optional[str]=None, init_method: Optional[str]=None, timeout: Optional[timedelta]=None, world_size: int=-1, rank: int=-1, store: Optional[Store]=None, group_name: str='', pg_options: Optional[Any]=None, device_id: Optional[torch.device]=None",
+        "body_sha256": "4883b89839240e1f3d342e4899c9d4be5fdfa738fa90ee2182ea6dbf6c6d1db5"
+      }
+    ],
+    "new_group": [
+      {
+        "path": "/usr/local/lib/python3.10/dist-packages/torch/distributed/distributed_c10d.py",
+        "signature": "ranks=None, timeout=None, backend=None, pg_options=None, use_local_synchronization=False, group_desc=None, device_id: Optional[torch.device]=None",
+        "body_sha256": "7451f7a27a239b543aca7214ffe043b9f0fe6003af2f82e27a9366731628e0b9"
+      },
+      {
+        "path": "/home/pytorch/torch/distributed/distributed_c10d.py",
+        "signature": "ranks=None, timeout=None, backend=None, pg_options=None, use_local_synchronization=False, group_desc=None, device_id: Optional[torch.device]=None",
+        "body_sha256": "7451f7a27a239b543aca7214ffe043b9f0fe6003af2f82e27a9366731628e0b9"
+      }
+    ]
+  }
+}

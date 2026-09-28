@@ -28,7 +28,7 @@ core_v0.17/0.18/0.19 分支逐目标校准（接口在边界处明显变化的�
 | 注册表与逐 ID 覆盖 | [test_ledger.py](../tests/test_ledger.py) |
 
 2026-09-22 静态审查修复及源码依据见 [审查记录](REVIEW_2026-09-22.md)。
-本轮按用户要求未运行测试；下表相关 ID 已注明待复验，历史结果不覆盖本轮修改。
+2026-09-22 那轮按用户要求未运行测试；下表相关 ID 已注明待复验，历史结果不覆盖本轮修改。
 
 ## 已有场景验证记录
 
@@ -240,6 +240,39 @@ SeedableRandomSampler 的逐 epoch 重播种已测；非 seedable 多 rank 同�
 新门控仍为 `torch_musa >=2.7,<2.8` 和 `transformers >=5.16,<5.17`；本轮不改范围。
 实际源码/硬件核对仅覆盖 2.7.1 和 5.16.1，发布线内其他版本的 tag/SHA 证据尚缺，
 不能将当前边界比较测试写成整个发布线已验证。
+
+### 2026-09-28 Transformers 增量适配
+
+本轮源码、硬件和剩余失败见 [开发记录](TRANSFORMERS_ADAPTATION_ROUND_2026-09-28.md)，门控证据见 [源码审计](TRANSFORMERS_SOURCE_AUDIT_2026-09-28.json)。下列均为本轮新增独立 ID；设备验证限该记录中的 torch_musa 2.7.1 栈，不代表整个框架全量通过。
+
+| ID | 目标 | 状态 / 验证边界 |
+|---|---|---|
+| `torch.cuda.compat-layer.deepspeed` | `deepspeed` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录 |
+| `torch.cuda.compat-layer.deepspeed-late-boundary` | `deepspeed.accelerator.real_accelerator` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录 |
+| `torch.ops.sdpa.half-bool-mask` | `torch.nn.functional:scaled_dot_product_attention` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录 |
+| `torch.ops.sdpa.short-value-pad` | `torch.nn.functional:scaled_dot_product_attention` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录 |
+| `torch.ops.pad.long-right-replicate` | `torch.nn.functional:pad` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录 |
+| `torch.ops.sdpa.flash-small-head-pad` | `torch.nn.functional:scaled_dot_product_attention` | 已实现；显式 Flash 小 head 的独立前后向参考，受限输入窗口 |
+| `torch.distributed.init_process_group.musa-backend` | `torch.distributed.distributed_c10d:init_process_group` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录 |
+| `torch.distributed.new_group.musa-backend` | `torch.distributed.distributed_c10d:new_group` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录 |
+| `torch.distributed.device-mesh.cpu-gloo` | `torch.distributed.device_mesh:DeviceMesh._init_process_groups` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录 |
+| `transformers.flash-attention.loader.failure-atomic` | `transformers.modeling_flash_attention_utils:lazy_import_flash_attention` | 已实现；契约/真实入口已验，FA2 仍因无 MUSA build 失败 |
+| `transformers.hub-kernels.empty-user-agent` | `kernels.utils:_get_hf_api` | 已实现；契约/真实入口已验，FA2 仍因无 MUSA build 失败 |
+| `transformers.inkling.scale-plan.cpu-context` | `transformers.models.inkling.modeling_inkling:plan_out_scales` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录 |
+| `transformers.granite_speech.projector.window-batch` | `transformers.models.granite_speech.modeling_granite_speech:GraniteSpeechEncoderProjector.forward` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录 |
+| `transformers.granite_speech_plus.projector.window-batch` | `transformers.models.granite_speech_plus.modeling_granite_speech_plus:GraniteSpeechPlusEncoderProjector.forward` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录 |
+| `transformers.deimv2.position-embedding.cpu-fp64` | `transformers.models.deimv2.modeling_deimv2:build_2d_sinusoidal_position_embedding` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录 |
+| `transformers.d_fine.position-embedding.cpu-fp64` | `transformers.models.d_fine.modeling_d_fine:build_2d_sinusoidal_position_embedding` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录 |
+| `transformers.pp_doclayout_v2.position-embedding.cpu-fp64` | `transformers.models.pp_doclayout_v2.modeling_pp_doclayout_v2:build_2d_sinusoidal_position_embedding` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录 |
+| `transformers.pp_doclayout_v3.position-embedding.cpu-fp64` | `transformers.models.pp_doclayout_v3.modeling_pp_doclayout_v3:build_2d_sinusoidal_position_embedding` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录 |
+| `transformers.rt_detr.position-embedding.cpu-fp64` | `transformers.models.rt_detr.modeling_rt_detr:build_2d_sinusoidal_position_embedding` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录 |
+| `transformers.rt_detr_v2.position-embedding.cpu-fp64` | `transformers.models.rt_detr_v2.modeling_rt_detr_v2:build_2d_sinusoidal_position_embedding` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录 |
+| `transformers.vit_mae.position-embedding.cpu-fp64` | `transformers.models.vit_mae.modeling_vit_mae:build_2d_sinusoidal_position_embedding` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录 |
+| `transformers.pp_doclayout_v2.relation-buffer.device` | `transformers.models.pp_doclayout_v2.modeling_pp_doclayout_v2:PPDocLayoutV2PreTrainedModel._init_weights` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录 |
+| `transformers.dtensor.shard-size-offset` | `transformers.distributed.sharding_utils` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录 |
+| `transformers.dtensor.strided-shard.classification` | `transformers.distributed.sharding_utils:DtensorShardOperation.shard_tensor` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录 |
+| `transformers.zero3.initialize.gather-parameters` | `transformers.modeling_utils:PreTrainedModel._initialize_weights` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录 |
+| `transformers.zero3.initialize.partitioner-boundary` | `deepspeed.runtime.zero.partition_parameters` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录 |
 
 ## 已知缺口（如实记录）
 
