@@ -379,7 +379,7 @@ PATCHES = (
         # core_v0.17.0 adds tokens_per_expert/align_size and its a2a
         # dispatcher passes them, so that contract is carried by the separate
         # core17 variant below.
-        version_gates=("megatron-core >=0.11,<0.17",),
+        version_gates=("megatron-core >=0.11,<0.17.0rc0",),
         replace=_moe_permute_unfused,
         rationale=(
             "The token dispatcher's fused permute calls TE's moe_permute, whose "
@@ -414,7 +414,7 @@ PATCHES = (
         # Same fused-permute envelope as the permute companion (unpermute
         # gains pad_offsets in core_v0.17.0 -- carried by the core17 variant
         # below).
-        version_gates=("megatron-core >=0.11,<0.17",),
+        version_gates=("megatron-core >=0.11,<0.17.0rc0",),
         replace=_moe_unpermute_unfused,
         requires=("megatron.moe.permutation.unfused-musa",),
         rationale=(
@@ -447,7 +447,7 @@ PATCHES = (
         # a2a dispatcher passes them; a separate variant keeps the 0.11-0.16
         # patch simple. Verified through core_v0.19.0, the newest release
         # line in the checkout.
-        version_gates=("megatron-core >=0.17,<0.20",),
+        version_gates=("megatron-core >=0.17.0rc0,<0.20",),
         replace=_moe_permute_unfused_core17,
         rationale=(
             "Same MUSA fused-permute abort as the 0.11-0.16 patch, on the "
@@ -478,7 +478,7 @@ PATCHES = (
         target="megatron.core.transformer.moe.moe_utils:unpermute",
         # Same core17 contract as the permute variant (unpermute gains
         # pad_offsets in core_v0.17.0). Verified through core_v0.19.0.
-        version_gates=("megatron-core >=0.17,<0.20",),
+        version_gates=("megatron-core >=0.17.0rc0,<0.20",),
         replace=_moe_unpermute_unfused_core17,
         requires=("megatron.moe.permutation.unfused-musa.core17",),
         rationale=(

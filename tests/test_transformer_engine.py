@@ -246,6 +246,124 @@ def test_cpu_offload_context_declines_without_transformer_engine(engine, stub_mo
     assert module.get_cpu_offload_context is None
 
 
+def _cpu_offload_patch_core17():
+    return next(
+        p
+        for p in _transformer_engine.PATCHES
+        if p.id == "megatron.te.cpu-offload-context.signature-dispatch.core17"
+    )
+
+
+def _upstream_wrapper_core17(target):
+    """Megatron core_v0.17.0+'s seven-argument public wrapper (TE >= 2.5 branch)."""
+
+    def get_cpu_offload_context(
+        enabled,
+        num_layers,
+        model_layers,
+        activation_offloading,
+        weight_offloading,
+        double_buffering,
+        retain_pinned_cpu_buffers,
+    ):
+        return target(
+            enabled,
+            num_layers,
+            model_layers,
+            activation_offloading,
+            weight_offloading,
+            double_buffering,
+            retain_pinned_cpu_buffers=retain_pinned_cpu_buffers,
+        )
+
+    return get_cpu_offload_context
+
+
+def test_cpu_offload_context_core17_takes_the_seven_argument_call(engine, stub_module):
+    fork = TeFork(arity=5)
+    upstream = _upstream_wrapper_core17(fork.target)
+    module = stub_module(
+        "megatron.core.extensions.transformer_engine",
+        _get_cpu_offload_context=fork.target,
+        get_cpu_offload_context=upstream,
+    )
+    engine.register([_cpu_offload_patch_core17()])
+    engine.install()
+
+    assert engine.report()["patches"][0]["status"] == "applied"
+    # TransformerBlock (core_v0.17.0+) passes seven positional arguments.
+    assert (
+        module.get_cpu_offload_context(True, 4, 4, True, False, True, False) == "five"
+    )
+    assert fork.calls == [(True, 4, 4, True, False)]
+    with pytest.raises(TypeError):
+        module.get_cpu_offload_context(True, 4, 4, True, False, True)
+
+
+def test_cpu_offload_context_core17_leaves_a_six_argument_fork_alone(
+    engine, stub_module
+):
+    fork = TeFork(arity=6)
+    upstream = _upstream_wrapper_core17(fork.target)
+    module = stub_module(
+        "megatron.core.extensions.transformer_engine",
+        _get_cpu_offload_context=fork.target,
+        get_cpu_offload_context=upstream,
+    )
+    engine.register([_cpu_offload_patch_core17()])
+    engine.install()
+
+    assert engine.report()["patches"][0]["status"] == "skipped"
+    assert module.get_cpu_offload_context is upstream
+
+
+def test_cpu_offload_context_gates_split_at_core_0_17():
+    """Exactly one CPU-offload variant applies on each checked release line;
+    the six-argument wrapper never meets the seven-argument caller."""
+    from packaging.specifiers import SpecifierSet
+    from packaging.version import Version
+
+    gates = {
+        p.id: p.version_gates
+        for p in _transformer_engine.PATCHES
+        if p.id.startswith("megatron.te.cpu-offload-context")
+    }
+    assert gates == {
+        "megatron.te.cpu-offload-context.signature-dispatch": (
+            "megatron-core <0.17.0rc0",
+        ),
+        "megatron.te.cpu-offload-context.signature-dispatch.core17": (
+            "megatron-core >=0.17.0rc0,<0.20",
+        ),
+    }
+    expected = {
+        "0.16.1": "megatron.te.cpu-offload-context.signature-dispatch",
+        "0.17.0rc0.dev5": "megatron.te.cpu-offload-context.signature-dispatch",
+        "0.17.0rc0": "megatron.te.cpu-offload-context.signature-dispatch.core17",
+        "0.17.0": "megatron.te.cpu-offload-context.signature-dispatch.core17",
+        "0.18.0": "megatron.te.cpu-offload-context.signature-dispatch.core17",
+        "0.19.1": "megatron.te.cpu-offload-context.signature-dispatch.core17",
+    }
+    for version, owner in expected.items():
+        hits = [
+            pid
+            for pid, specs in gates.items()
+            if all(
+                SpecifierSet(spec.split(" ", 1)[1], prereleases=True).contains(
+                    Version(version)
+                )
+                for spec in specs
+            )
+        ]
+        assert hits == [owner], (version, hits)
+    assert not any(
+        SpecifierSet(spec.split(" ", 1)[1], prereleases=True).contains(
+            Version("0.20.0")
+        )
+        for spec in gates["megatron.te.cpu-offload-context.signature-dispatch.core17"]
+    )
+
+
 def test_quantized_init_context_and_ownership(monkeypatch):
     import sys
     import types

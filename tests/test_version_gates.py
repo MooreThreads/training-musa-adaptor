@@ -278,3 +278,47 @@ def test_hook_metadata_failure_is_reported(engine, fake_package, monkeypatch):
         importlib.import_module(name)
     assert engine.report()["patches"][0]["status"] == "failed"
     assert "metadata unreadable" in engine.report()["patches"][0]["detail"]
+
+
+#: Release versions the variant gates were source-checked against, plus the
+#: 0.17 boundary cases: the core_v0.17.0 tag reports 0.17.0rc0 (same commit as
+#: core_v0.17.0rc0) and nightly builds before it report 0.17.0rc0.devN.
+_CHECKED_CORE_VERSIONS = (
+    "0.16.1",
+    "0.17.0rc0.dev5",
+    "0.17.0rc0",
+    "0.17.0",
+    "0.17.1",
+    "0.18.0",
+    "0.19.1",
+)
+
+
+def test_registered_variant_families_tile_the_checked_core_versions():
+    """A patch id and its ``.coreNN`` variants form one family; exactly one
+    member applies per checked megatron-core version (no gap, no overlap).
+    A ``<0.17``/``>=0.17`` pair would leave 0.17.0rc0 with no member."""
+    import re
+    from collections import defaultdict
+
+    from packaging.specifiers import SpecifierSet
+
+    from training_musa_adaptor.patches import PATCHES
+
+    families = defaultdict(list)
+    for patch in PATCHES:
+        families[re.sub(r"\.core\d+$", "", patch.id)].append(patch)
+    families = {base: members for base, members in families.items() if len(members) > 1}
+    assert len(families) >= 7
+    for base, members in families.items():
+        for version in _CHECKED_CORE_VERSIONS:
+            owners = [
+                patch.id
+                for patch in members
+                for gate in patch.version_gates
+                if gate.startswith("megatron-core ")
+                and SpecifierSet(gate.split(" ", 1)[1], prereleases=True).contains(
+                    version
+                )
+            ]
+            assert len(owners) == 1, (base, version, owners)

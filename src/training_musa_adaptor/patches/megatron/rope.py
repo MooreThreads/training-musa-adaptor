@@ -370,6 +370,98 @@ def _unfusable_reason(
     return "context-parallel" if cp_group is not None and cp_group.size() > 1 else ""
 
 
+def _dispatcher_takes_mla_interleaved(original: Any) -> bool | None:
+    """Does the upstream dispatcher accept ``mla_rotary_interleaved``
+    (core_v0.19.0+)?  Inspects the signature only (``__wrapped__`` is
+    followed, so a stacked adaptor wrapper reports upstream's contract);
+    None when it cannot be read.  Lets each dispatcher variant decline the
+    other's contract when megatron-core metadata is missing."""
+    import inspect
+
+    try:
+        return "mla_rotary_interleaved" in inspect.signature(original).parameters
+    except (TypeError, ValueError):
+        return None
+
+
+def _dispatch_rope(original, t, freqs, config, cu_seqlens, mscale, cp_group, **extra):
+    """Shared body of the dispatcher wrappers: demote only the combinations
+    the bound fused kernel cannot serve; ``extra`` carries keywords of newer
+    dispatcher contracts through unchanged."""
+    reason = ""
+    if config.apply_rope_fusion:
+        reason = _unfusable_reason(
+            config,
+            cu_seqlens,
+            cp_group,
+            bshd_provider=_kernel_provider(_bound_kernel("fused_apply_rotary_pos_emb")),
+            thd_provider=_kernel_provider(
+                _bound_kernel("fused_apply_rotary_pos_emb_thd")
+            ),
+            input_device_type=getattr(getattr(t, "device", None), "type", None),
+        )
+    if (
+        not reason
+        and config.apply_rope_fusion
+        and getattr(config, "rotary_interleaved", False)
+    ):
+        # Core can expose a native TE wrapper even when TE < 2.3 rejects
+        # interleaved RoPE. Respect Core's real version guard, and only
+        # adapt its exact binding (never infer capabilities of a foreign one).
+        import sys
+
+        extension = sys.modules.get("megatron.core.extensions.transformer_engine")
+        name = (
+            "fused_apply_rotary_pos_emb"
+            if cu_seqlens is None
+            else "fused_apply_rotary_pos_emb_thd"
+        )
+        kernel = _bound_kernel(name)
+        if (
+            extension is not None
+            and kernel is not None
+            and kernel is vars(extension).get(name)
+        ):
+            version_check = vars(extension).get("is_te_min_version")
+            if callable(version_check) and not version_check("2.3.0"):
+                reason = "interleaved"
+    if not reason:
+        return original(
+            t,
+            freqs,
+            config=config,
+            cu_seqlens=cu_seqlens,
+            mscale=mscale,
+            cp_group=cp_group,
+            **extra,
+        )
+    _warn_once(
+        reason,
+        "training-musa-adaptor: the installed fused RoPE cannot serve %s on MUSA; "
+        "using Megatron's unfused rotary embedding for those layers.",
+        (
+            "rotary_interleaved models"
+            if reason == "interleaved"
+            else (
+                "non-MUSA inputs (aten::rope has only a torch_musa kernel)"
+                if reason == "non-musa"
+                else "packed sequences with context parallel > 1"
+            )
+        ),
+    )
+    local_config = copy(config)
+    local_config.apply_rope_fusion = False
+    return original(
+        t,
+        freqs,
+        config=local_config,
+        cu_seqlens=cu_seqlens,
+        mscale=mscale,
+        cp_group=cp_group,
+        **extra,
+    )
+
+
 def _unfused_where_apex_cannot_fuse(original: Any) -> Any:
     """Send the combinations apex cannot fuse to upstream's unfused branch.
 
@@ -383,84 +475,49 @@ def _unfused_where_apex_cannot_fuse(original: Any) -> Any:
     Inspect the actual kernels at call time, so selection/reload and registration
     order cannot leave stale assumptions. A shallow config copy selects upstream's
     unfused branch without mutating the shared model configuration. Native kernels
-    and calls without fusion pass through unchanged.
+    and calls without fusion pass through unchanged. Declines a core_v0.19.0+
+    dispatcher (the core19 variant's contract).
     """
+    if _dispatcher_takes_mla_interleaved(original):
+        return None
 
     @functools.wraps(original)
     def apply_rotary_pos_emb(
         t, freqs, config, cu_seqlens=None, mscale: float = 1.0, cp_group=None
     ):
-        reason = ""
-        if config.apply_rope_fusion:
-            reason = _unfusable_reason(
-                config,
-                cu_seqlens,
-                cp_group,
-                bshd_provider=_kernel_provider(
-                    _bound_kernel("fused_apply_rotary_pos_emb")
-                ),
-                thd_provider=_kernel_provider(
-                    _bound_kernel("fused_apply_rotary_pos_emb_thd")
-                ),
-                input_device_type=getattr(getattr(t, "device", None), "type", None),
-            )
-        if (
-            not reason
-            and config.apply_rope_fusion
-            and getattr(config, "rotary_interleaved", False)
-        ):
-            # Core can expose a native TE wrapper even when TE < 2.3 rejects
-            # interleaved RoPE. Respect Core's real version guard, and only
-            # adapt its exact binding (never infer capabilities of a foreign one).
-            import sys
+        return _dispatch_rope(original, t, freqs, config, cu_seqlens, mscale, cp_group)
 
-            extension = sys.modules.get("megatron.core.extensions.transformer_engine")
-            name = (
-                "fused_apply_rotary_pos_emb"
-                if cu_seqlens is None
-                else "fused_apply_rotary_pos_emb_thd"
-            )
-            kernel = _bound_kernel(name)
-            if (
-                extension is not None
-                and kernel is not None
-                and kernel is vars(extension).get(name)
-            ):
-                version_check = vars(extension).get("is_te_min_version")
-                if callable(version_check) and not version_check("2.3.0"):
-                    reason = "interleaved"
-        if not reason:
-            return original(
-                t,
-                freqs,
-                config=config,
-                cu_seqlens=cu_seqlens,
-                mscale=mscale,
-                cp_group=cp_group,
-            )
-        _warn_once(
-            reason,
-            "training-musa-adaptor: the installed fused RoPE cannot serve %s on MUSA; "
-            "using Megatron's unfused rotary embedding for those layers.",
-            (
-                "rotary_interleaved models"
-                if reason == "interleaved"
-                else (
-                    "non-MUSA inputs (aten::rope has only a torch_musa kernel)"
-                    if reason == "non-musa"
-                    else "packed sequences with context parallel > 1"
-                )
-            ),
-        )
-        local_config = copy(config)
-        local_config.apply_rope_fusion = False
-        return original(
+    return apply_rotary_pos_emb
+
+
+def _unfused_where_apex_cannot_fuse_core19(original: Any) -> Any:
+    """core>=0.19 dispatcher variant: ``apply_rotary_pos_emb`` gains
+    ``mla_rotary_interleaved`` and MLA/DSA/absorbed-MLA and the dynamic
+    inference context pass it by keyword.  Same demotion policy; the keyword
+    is forwarded unchanged (upstream itself routes MLA interleaving to its
+    unfused implementation).  Declines a dispatcher without the keyword."""
+    if _dispatcher_takes_mla_interleaved(original) is not True:
+        return None
+
+    @functools.wraps(original)
+    def apply_rotary_pos_emb(
+        t,
+        freqs,
+        config,
+        cu_seqlens=None,
+        mscale: float = 1.0,
+        cp_group=None,
+        mla_rotary_interleaved=False,
+    ):
+        return _dispatch_rope(
+            original,
             t,
             freqs,
-            config=local_config,
-            cu_seqlens=cu_seqlens,
-            mscale=mscale,
-            cp_group=cp_group,
+            config,
+            cu_seqlens,
+            mscale,
+            cp_group,
+            mla_rotary_interleaved=mla_rotary_interleaved,
         )
 
     return apply_rotary_pos_emb
@@ -558,7 +615,7 @@ PATCHES = (
         # interleaved= to the thd kernel, which the simple 0.13-0.16 wrapper
         # does not accept -- that contract is carried by the separate core17
         # variant below.
-        version_gates=("megatron-core >=0.13,<0.17",),
+        version_gates=("megatron-core >=0.13,<0.17.0rc0",),
         replace=_apex_fused_thd,
         rationale=(
             "The packed (thd) half of the same missing Transformer Engine import. "
@@ -588,7 +645,7 @@ PATCHES = (
         # this variant carries that call contract so the 0.13-0.16 binding
         # stays simple. Verified through core_v0.19.0, the newest release
         # line in the checkout.
-        version_gates=("megatron-core >=0.17,<0.20",),
+        version_gates=("megatron-core >=0.17.0rc0,<0.20",),
         replace=_apex_fused_thd_core17,
         rationale=(
             "core_v0.17.0 extends the dispatcher's thd call with interleaved= "
@@ -619,11 +676,12 @@ PATCHES = (
         rebind_prefixes=("megatron",),
         target=f"{_ROPE_UTILS}:apply_rotary_pos_emb",
         # The dispatcher signature this wrapper mirrors (config, cu_seqlens,
-        # mscale, cp_group) is complete from core_v0.13.0. core_v0.19.0 adds
-        # an optional trailing mla_rotary_interleaved parameter that no
-        # Megatron caller passes yet, so the wrapper stays call-compatible
-        # through core_v0.19.0, the newest release line in the checkout.
-        version_gates=("megatron-core >=0.13,<0.20",),
+        # mscale, cp_group) is complete from core_v0.13.0 and unchanged
+        # through core_v0.18.0. Capped at <0.19: core_v0.19.0 adds
+        # mla_rotary_interleaved and multi_latent_attention.py, dsa.py,
+        # absorbed_mla.py and inference dynamic_context.py pass it by
+        # keyword; that contract is the core19 variant.
+        version_gates=("megatron-core >=0.13,<0.19",),
         replace=_unfused_where_apex_cannot_fuse,
         rationale=(
             "With the apex kernels installed, apply_rope_fusion becomes the default "
@@ -648,6 +706,38 @@ PATCHES = (
             "Remove when the MUSA fused kernels cover interleaved and "
             "context-parallel packed sequences, or when upstream Megatron selects the "
             "unfused kernel for those combinations itself."
+        ),
+    ),
+    AttrPatch(
+        id="megatron.embeddings.rope-fusion.unfused-fallback.core19",
+        rebind_prefixes=("megatron",),
+        target=f"{_ROPE_UTILS}:apply_rotary_pos_emb",
+        # core_v0.19.0 adds mla_rotary_interleaved to the dispatcher and the
+        # MLA/DSA attention and dynamic inference callers pass it by keyword.
+        # core_v0.19.0 is the newest release line in the checkout.
+        version_gates=("megatron-core >=0.19,<0.20",),
+        replace=_unfused_where_apex_cannot_fuse_core19,
+        rationale=(
+            "Same apex/MUSA fused-RoPE gaps as the <0.19 patch (rotary_interleaved, "
+            "packed sequences under context parallelism, non-MUSA inputs) on the "
+            "core_v0.19.0 dispatcher contract: apply_rotary_pos_emb gains "
+            "mla_rotary_interleaved and MLA, DSA, absorbed-MLA and the dynamic "
+            "inference context pass it, so the <0.19 fixed-signature wrapper would "
+            "raise TypeError in every MLA layer."
+        ),
+        strategy=(
+            "Separate variant patch (not a wider signature bolted onto the <0.19 "
+            "one) sharing the same demotion logic: accept mla_rotary_interleaved "
+            "and forward it unchanged to upstream, which itself routes MLA-style "
+            "interleaving to its unfused implementation. Unsupported fused "
+            "combinations still get a shallow config copy with "
+            "apply_rope_fusion=False; everything else passes through."
+        ),
+        upstream="NVIDIA/Megatron-LM megatron/core/models/common/embeddings/rope_utils.py",
+        remove_when=(
+            "Remove together with megatron.embeddings.rope-fusion.unfused-fallback "
+            "when the MUSA fused kernels cover interleaved and context-parallel "
+            "packed sequences, or upstream selects the unfused kernel for them."
         ),
     ),
 )

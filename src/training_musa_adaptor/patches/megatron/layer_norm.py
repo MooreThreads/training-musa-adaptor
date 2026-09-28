@@ -669,6 +669,34 @@ def _te_norm_unfused(original: Any) -> Any:
     return TENormMusa
 
 
+def _te_norm_unfused_core17(original: Any) -> Any:
+    """core>=0.17 ``TENorm`` variant: ``__new__`` gains ``has_residual``.
+
+    Upstream builds ``TEFusedResidualRMSNorm`` only when
+    ``config.fused_residual_rmsnorm`` *and* ``has_residual`` are both set;
+    that module is not emulated here, so such requests keep upstream's own
+    construction (including its LayerNorm ``ValueError``). Every other
+    request uses the same functional fallback as the <0.17 patch.
+    """
+    fallback = _te_norm_unfused(original)
+    if fallback is None:
+        return None
+
+    class TENormMusa:
+        """Drop-in for upstream's core_v0.17.0+ TENorm conditional wrapper."""
+
+        _tma_fallback = True
+
+        def __new__(
+            cls, config, hidden_size, eps: float = 1e-5, has_residual: bool = False
+        ):
+            if getattr(config, "fused_residual_rmsnorm", False) and has_residual:
+                return original(config, hidden_size, eps, has_residual)
+            return fallback(config, hidden_size, eps)
+
+    return TENormMusa
+
+
 PATCHES = (
     AttrPatch(
         id="transformer_engine.layer-norm-linear.native-unfused",
@@ -900,10 +928,13 @@ PATCHES = (
     AttrPatch(
         id="megatron.te.norm.unfused-musa",
         rebind_prefixes=("megatron",),
-        # TENorm exists from core_v0.9.0, unchanged through core_v0.19.0;
-        # MT-TE 2.0 is the fork whose standalone norm op aborts on MUSA.
+        # TENorm exists from core_v0.9.0. Capped at <0.17: core_v0.17.0 adds
+        # has_residual to TENorm.__new__ (fused residual RMSNorm opt-in), so
+        # the three-argument drop-in would TypeError at callers that pass it;
+        # that contract is the core17 variant. MT-TE 2.0 is the fork whose
+        # standalone norm op aborts on MUSA.
         version_gates=(
-            "megatron-core >=0.9,<0.20",
+            "megatron-core >=0.9,<0.17.0rc0",
             "transformer_engine >=2.0,<2.1",
         ),
         target="megatron.core.extensions.transformer_engine:TENorm",
@@ -941,6 +972,44 @@ PATCHES = (
             "passes forward/backward, zero-centered gamma, meta materialization, "
             "checkpoint key/sharding and multi-rank sequence-parallel tests; "
             "re-run the 44 affected node ids with this patch disabled before deleting."
+        ),
+    ),
+    AttrPatch(
+        id="megatron.te.norm.unfused-musa.core17",
+        rebind_prefixes=("megatron",),
+        # core_v0.17.0 adds has_residual to TENorm.__new__; the constructor
+        # body is identical in core_v0.17.0, core_v0.18.0 and core_v0.19.0.
+        # Verified through core_v0.19.0, the newest release line in the
+        # checkout.
+        version_gates=(
+            "megatron-core >=0.17.0rc0,<0.20",
+            "transformer_engine >=2.0,<2.1",
+        ),
+        target="megatron.core.extensions.transformer_engine:TENorm",
+        replace=_te_norm_unfused_core17,
+        rationale=(
+            "Same MUSA standalone TE norm abort as the <0.17 patch, on the "
+            "core_v0.17.0+ TENorm contract: __new__ gains has_residual (the "
+            "fused residual RMSNorm opt-in), so the three-argument drop-in "
+            "would raise TypeError wherever a caller passes it."
+        ),
+        strategy=(
+            "Separate variant patch (not a wider signature bolted onto the <0.17 "
+            "one): accept has_residual and reuse the same functional TE-subclass "
+            "fallback and dtype contract. When config.fused_residual_rmsnorm and "
+            "has_residual are both set, upstream's own TEFusedResidualRMSNorm "
+            "construction is kept unchanged -- that module is not emulated, so "
+            "the fused-residual path keeps upstream behavior and its errors."
+        ),
+        upstream=(
+            "NVIDIA/Megatron-LM megatron/core/extensions/transformer_engine.py:"
+            "TENorm; TransformerEngine ops/basic/layer_norm.py"
+        ),
+        remove_when=(
+            "Remove together with megatron.te.norm.unfused-musa after the MUSA "
+            "TransformerEngine standalone LayerNorm/RMSNorm passes the same "
+            "forward/backward, checkpoint and sequence-parallel tests; re-run the "
+            "affected node ids with both patch ids disabled before deleting."
         ),
     ),
     AttrPatch(

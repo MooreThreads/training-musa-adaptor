@@ -321,6 +321,7 @@ def test_packed_attention_all_empty_keeps_output_shape_and_gradients():
                 "_ignore_overlap_flags_validate_args",
                 "_noop_fused_kernels_load",
                 "_noop_set_jit_fusion_options",
+                "_noop_set_jit_fusion_options_core19",
             ),
         ),
         (

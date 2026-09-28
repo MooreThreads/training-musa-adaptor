@@ -131,6 +131,19 @@ def _noop_set_jit_fusion_options(original: Any) -> Any:
     return set_jit_fusion_options
 
 
+def _noop_set_jit_fusion_options_core19(original: Any) -> Any:
+    """core>=0.19 variant: the helper gains ``tp_size`` and training.py passes
+    ``tp_size=args.tensor_model_parallel_size``; same skip policy."""
+    if not musa_available():
+        return None
+
+    @functools.wraps(original)
+    def set_jit_fusion_options(tp_size=None):
+        return None
+
+    return set_jit_fusion_options
+
+
 PATCHES = (
     AttrPatch(
         id="megatron.training.profile.pytorch",
@@ -187,9 +200,11 @@ PATCHES = (
         id="megatron.training.set-jit-fusion-options.noop",
         rebind_prefixes=("megatron",),
         target="megatron.training.training:set_jit_fusion_options",
-        # set_jit_fusion_options exists from core_v0.6.0, unchanged through
-        # core_v0.19.0, the newest release line in the checkout.
-        version_gates=("megatron-core >=0.6,<0.20",),
+        # set_jit_fusion_options exists from core_v0.6.0 and takes no
+        # arguments through core_v0.18.0. Capped at <0.19: core_v0.19.0 adds
+        # tp_size and training.py passes tp_size=..., so the zero-argument
+        # replacement would TypeError; that contract is the core19 variant.
+        version_gates=("megatron-core >=0.6,<0.19",),
         replace=_noop_set_jit_fusion_options,
         rationale=(
             "training.py imports initialize.py's startup helper, which creates "
@@ -211,9 +226,9 @@ PATCHES = (
         id="megatron.training.initialize.set-jit-fusion-options.noop",
         rebind_prefixes=("megatron",),
         target="megatron.training.initialize:set_jit_fusion_options",
-        # Same helper envelope as the training.py alias; verified through
-        # core_v0.19.0, the newest release line in the checkout.
-        version_gates=("megatron-core >=0.6,<0.20",),
+        # Same helper envelope as the training.py alias: zero-argument
+        # contract through core_v0.18.0, capped at <0.19 (core19 variant).
+        version_gates=("megatron-core >=0.6,<0.19",),
         replace=_noop_set_jit_fusion_options,
         rationale=(
             "initialize.py defines the same CUDA-oriented startup helper that "
@@ -227,6 +242,56 @@ PATCHES = (
         remove_when=(
             "Remove together with the training.set-jit-fusion-options patch after "
             "the configured compiler/fusion stack passes unpatched warmup training tests."
+        ),
+    ),
+    AttrPatch(
+        id="megatron.training.set-jit-fusion-options.noop.core19",
+        rebind_prefixes=("megatron",),
+        target="megatron.training.training:set_jit_fusion_options",
+        # core_v0.19.0: set_jit_fusion_options(tp_size=None), called from
+        # training.py as set_jit_fusion_options(tp_size=...). core_v0.19.0 is
+        # the newest release line in the checkout.
+        version_gates=("megatron-core >=0.19,<0.20",),
+        replace=_noop_set_jit_fusion_options_core19,
+        rationale=(
+            "Same startup-warmup policy as the <0.19 patch on the core_v0.19.0 "
+            "contract: the helper gains tp_size and training.py passes it by "
+            "keyword, so the zero-argument replacement would raise TypeError "
+            "before the first iteration."
+        ),
+        strategy=(
+            "Separate variant patch with the core_v0.19.0 signature "
+            "(tp_size=None); skips the startup helper exactly like the <0.19 "
+            "patch and leaves runtime fusion operators untouched. Disabling both "
+            "core19 warmup patches retains upstream setup and warmup."
+        ),
+        upstream="NVIDIA/Megatron-LM megatron/training/training.py; initialize.py",
+        remove_when=(
+            "Remove together with megatron.training.set-jit-fusion-options.noop after "
+            "the unpatched helper passes bias/GELU, SwiGLU, dropout forward/backward and "
+            "representative training/compile-latency tests."
+        ),
+    ),
+    AttrPatch(
+        id="megatron.training.initialize.set-jit-fusion-options.noop.core19",
+        rebind_prefixes=("megatron",),
+        target="megatron.training.initialize:set_jit_fusion_options",
+        # Same core_v0.19.0 tp_size contract as the training.py alias.
+        version_gates=("megatron-core >=0.19,<0.20",),
+        replace=_noop_set_jit_fusion_options_core19,
+        rationale=(
+            "initialize.py defines the core_v0.19.0 helper (tp_size=None) that "
+            "training.py imports; direct initialize callers need the same policy."
+        ),
+        strategy=(
+            "Apply the same opt-out warmup replacement at the defining module, "
+            "covering direct calls as well as training.py's alias."
+        ),
+        upstream="NVIDIA/Megatron-LM megatron/training/initialize.py",
+        remove_when=(
+            "Remove together with the training.set-jit-fusion-options core19 patch "
+            "after the configured compiler/fusion stack passes unpatched warmup "
+            "training tests."
         ),
     ),
     AttrPatch(
