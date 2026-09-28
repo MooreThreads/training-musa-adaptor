@@ -57,9 +57,11 @@ core_v0.17/0.18/0.19 分支逐目标校准（接口在边界处明显变化的�
 | `torch.cuda.compat-layer` | `patches/platform.py` + `backends/torch_cuda.py` | 已实现（已验证；新增 `torch._C._cuda_attach_out_of_memory_observer` → torch_musa 别名与 fp32 matmul TF32 对齐 CUDA 契约，由 Megatron-Bridge 单测暴露，见 [Bridge 0.4.2 验证记录](BRIDGE_0.4.2_2026-09-25.md)） | ✅ 边界测试（torch-first/megatron-first 两种顺序） |
 | `torch.cuda.compat-layer.megatron-late-boundary` | 同上（parallel_state 边界） | 已实现（边界修正） | ✅ megatron-first 顺序接管 |
 | `torch.cuda.compat-layer.transformers` | 同上（transformers 根边界） | 已实现（多框架） | ✅ transformers-only 独立激活 |
-| `torch.cuda.compat-layer.transformers-late-boundary` | 同上（modeling_utils 边界） | 已实现（边界修正） | ✅ modeling-first 顺序接管；⚠️ 该顺序下 RMSNorm AttrPatch 错过边界（记录为兼容缺口） |
+| `torch.cuda.compat-layer.transformers-late-boundary` | 同上（modeling_utils 边界） | 已实现（边界修正） | ✅ modeling-first 顺序由 configuration_utils 边界接管，本 Hook 拒绝重复安装；⚠️ RMSNorm AttrPatch 仍错过边界 |
 | `torch.sort.bool-keys` | `patches/torch_sort.py`（触发 `megatron.core`） | 新增（torch_musa 2.7.1 MUDNN 排序缺 `torch.bool` kernel；core≥0.17 MoE `permute` 对布尔 routing map 做 argsort；以 uint8 视图排序，置换与稳定性不变） | ✅单元；✅硬件 0.19 上游单测全量无回归（[0.16.1 / 0.19 验收记录](CORE019_SWEEP_2026-09-25.md)）；⚠️ 本栈（2.7.1.post1）dtype 矩阵待复测 |
 | `torch.sort.bool-keys.megatron-late-boundary` | 同上（触发 `megatron.core.parallel_state`） | 新增（megatron-first 导入顺序的同一安装器，先触发者拥有撤销） | ✅单元 |
+| `transformers.flash-attn-2.probe.rebind-integration` | `patches/transformers/flash_attention_probes.py`（`transformers.modeling_flash_attention_utils:is_flash_attn_2_available` 按值绑定） | 已实现 | ✅单元（False 透传/缺 API 报 False/bert_padding 缺失报 False/非可调用符号报 False/ABI 与内部缺依赖异常透传/compile-constant 标记/门控边界）；testing-first 测试流中 testing_utils 在 watcher 安装前 exec、装饰器探测无法修正，rebind 使 `_lazy_imports` 中 is_fa2 如实为 False → 走 transformers 自带 hub-kernel fallback（upstream 设计路径）。范围注记：仅 rebind integration 模块按值绑定；import_utils 探针本身与已执行的测试装饰器不受影响（R5）。kernels hub 当前无 MUSA 构建变体，最终失败点为 `Cannot find a build variant`——vendor 缺口见下方缺口节 |
+| `torch.cuda.compat-layer.transformers-utils-boundary` | 同上（configuration_utils 边界） | 已实现（边界修正） | ✅ subprocess 边界测试：testing-first（`import transformers.testing_utils`）顺序接管；根/modeling 边界在该顺序均不可达（root 先于 torch、无 modeling 模块）。修复 transformers 测试套件与 trainer 进程的「设备层从未安装」家族（torch.Generator('cuda') → "Cannot get CUDA generator without ATen_cuda library"）。audit hook 实测 5.16.1：root/configuration_utils 之前 chat_template_utils 等已加载、configuration_utils 是首个 torch 后加载的 transformers 模块。同轮新增设备层子项：CUDA 内存统计/流入口族（reset_peak_memory_stats、default_stream、current_stream、set_stream、synchronize 等 13 项）路由 torch.musa（torch._C._cuda* 符号缺失：Trainer 内存统计 AttributeError、offloaded-cache `default_stream` 崩溃）、`torch.backends.musa.matmul.allow_tf32` 别名到 `mudnn.allow_tf32`（training_args musa 分支需要）、补注册 inductor 标准 device-op overrides（torch_musa 先注册 musa 使标准惰性注册被跳过，CPU 图 torch.compile 全量 `InductorError: KeyError: 'cpu'`——transformers test_import_utils 144 例根因）；SDPA/scatter/sampler 计算修复独立登记于 torch_ops，下列设备 Hook 不负责安装它们 |
 | `torch.cuda.device-capability.nvidia-scale` | `patches/megatron/device_arch.py` | 已实现 | ✅单元；⚠️ [09-22 修复待复验](REVIEW_2026-09-22.md) |
 
 ### megatron attention / norm / RoPE / SSM
@@ -206,6 +208,38 @@ kernel，ZeRO-3 首个 optimizer step 在 `get_grad_norm_direct` 崩溃；MPS ac
 `is_fp64_supported() -> False` 是上游对「无可用 fp64 设备」的既有先例。
 补丁范围 `>=0.19,<0.20`：0.20 尚未发布，上界为保守核查边界。
 deepspeed 采用社区版 0.19.7（用户指令：弃用 vendor fork `/home/DeepSpeed`）。
+
+### sampler 适配背景
+
+MT-TE 的 musa 模块改写 `torch.get_default_device`，使 accelerate 1.12.0
+构造的 sampler generator 落到 MUSA，而索引张量在 CPU。当前修复位于下列
+`torch.random-sampler.musa-cpu-generator`，不再注册 accelerate 套件。
+旧 `accelerate.seedable-random-sampler.cpu-generator` 是未发布方案，已由新 ID 替代。
+TE 对 `torch.is_autocast_enabled` 的改写仍是独立缺口，sampler 修复不代表该问题已解决。
+
+### torch 算子层（torch_ops）
+
+| ID | 目标位置 | 状态 | 验证 |
+|---|---|---|---|
+| `torch.ops.sdpa.fp32-bool-mask` | `patches/torch_ops.py`（`torch.nn.functional:scaled_dot_product_attention`） | 已实现 | ✅单元（CPU 位置/关键字契约透传、bf16/float mask 不改写）；✅硬件（部分遮蔽行与 native float-mask 一致、混合/全遮蔽前向和 Q/K/V 梯度对照 CPU、全遮蔽输出与梯度精确零、左 padding + 位置参数形态）。根因：musa fp32 SDPA 对 bool mask 的 -inf 填充返回 NaN（bf16/fp16/float mask 正常）。语义：部分遮蔽用 finfo.min，全遮蔽行进入 kernel 前使用零 bias、输出再置零；仅验证所测有限输入，不将有限 mask 推导为任意 Q/K/V 均数值安全 |
+| `torch.ops.scatter.int32-index` | 同上（`torch:Tensor.scatter`） | 已实现 | ✅单元（musa int32→int64 提升、值一致、CPU/int64 透传）；✅硬件（out-of-place 与 int64 参考逐位一致、src 梯度有限）。根因：torch_musa scatter 拒绝 int32 index（CUDA 接受） |
+| `torch.ops.scatter.int32-index-inplace` | 同上（`torch:Tensor.scatter_`） | 已实现 | ✅单元 + ✅硬件（与 out-of-place 结果一致） |
+| `torch.random-sampler.musa-cpu-generator` | 同上（`torch.utils.data.sampler:RandomSampler.__iter__`） | 已实现 | ✅单元（真实 accelerate SeedableRandomSampler 序列逐位一致、replacement/num_samples/epoch 契约、CPU generator/None 透传、musa stub 归一化保种子）；根因：accelerate 以 `torch.get_default_device()` 建采样器生成器而 MT-TE musa 模块恒置 musa → randperm 拒绝。替代并退役原 `accelerate.seedable-random-sampler.cpu-generator` 方案（作用域收窄至 musa，且作用于非 seedable sampler；其跨 rank RNG 同步与恢复仍待验收） |
+
+设备层同轮新增：`torch.backends.cuda.is_built` 恢复真实构建旗标（`torch._C._has_cuda`）。torchada 将其伪装 True，而本构建无 CUDA C++ 符号，
+`torch._inductor.cudagraph_trees.py:100` 的 `if torch.backends.cuda.is_built(): from torch._C import _cuda_CUDAAllocator_AllocatorState...`
+在 inductor import 时即 ImportError——torch.compile 全量失败与大量模型文件 `AllocatorState` 异常的根因。MUSA 可用性由
+`torch.cuda.is_available` 独立表达，不受此修正影响。inductor CPU/MPS override 注册为持久副作用（无安全 undo，不进入 `_OVERRIDES`），
+CPU 注册及内部依赖/ABI 错误原样抛出；仅 MPS 目标模块确实缺失可忽略。
+
+
+本轮复审（2026-09-28）验证和限制见 [复审记录](REVIEW_TRANSFORMERS_2026-09-28.md)。
+采样器仅以 initial_seed 建立新的 CPU RNG 流，不迁移已推进的 MUSA RNG 状态，
+不更新外部持有的 generator 引用（如 Accelerate 的 synchronized_generator）。
+SeedableRandomSampler 的逐 epoch 重播种已测；非 seedable 多 rank 同步/恢复未完成。
+新门控仍为 `torch_musa >=2.7,<2.8` 和 `transformers >=5.16,<5.17`；本轮不改范围。
+实际源码/硬件核对仅覆盖 2.7.1 和 5.16.1，发布线内其他版本的 tag/SHA 证据尚缺，
+不能将当前边界比较测试写成整个发布线已验证。
 
 ## 已知缺口（如实记录）
 
