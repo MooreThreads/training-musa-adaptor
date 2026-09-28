@@ -38,6 +38,7 @@ core_v0.17/0.18/0.19 分支逐目标校准（接口在边界处明显变化的�
 | 无 Megatron 自动激活（transformers-only，Qwen3-VL RMSNorm） | ✅ 通过：bf16 前向/反向有限、数值对照 <2e-2、dtype 提升保留、ENABLED=0 硬退出、DISABLE 生效 |
 | attention 硬件矩阵 | ✅ mudnn/te_unfused/GQA 前向+反向、数值 ≤2e-2、mate d=192 前向+反向与参考一致、packed THD 含 padded offsets/空序列零梯度、force 不降级、策略切换改实际路径 |
 | fp8 norm-linear（1/2 卡，TP/SP，checkpoint 分片） | ✅ TE_PASS（16 项） |
+| Megatron-Bridge 0.4.2 Qwen3-VL-32B LLaVA-Pretrain（Core 0.19，8 卡 TP1 PP8，bf16，200 步 + 50 步重复） | ✅ 与 megatron-musa-patch 0.19 适配对齐：51–200 步 loss 逐步相对差均值 0.216%（old/new 之间 0.334%），1–50 步本包自身重复 0.146%；步时 22.18 s vs 22.37 s；见 [Bridge 0.4.2 验证记录](BRIDGE_0.4.2_2026-09-25.md) |
 | RoPE 融合 | ✅ ROPE_PASS（8 项，真实 apex 核） |
 | GDN TileLang | ✅ SSM_PASS：分发位级一致、与 FLA 前向/反向一致、fla-only 降级位级一致、DISABLE 新进程恢复 |
 | factory-shim torchscript | ✅ 子进程端到端（ms-swift zigzag_ring_attn 形态）；✅ [09-23 链式 shim 修复](REVIEW_2026-09-23.md)（torchada 0.1.86 在下、TE 在上，`import swift.megatron` 真实链） |
@@ -156,26 +157,26 @@ Megatron-Bridge 与 mcore-bridge 是不同项目。Bridge 以源码树放在 `PY
 
 | ID | 目标位置 | 状态 | 验证 |
 |---|---|---|---|
-| `megatron.bridge.qwen3-vl.vision-recompute.bounded-chunks` | `patches/megatron_bridge/qwen3_vl_model.py` | 已移植（uniform 重算的 chunk 末端按层数截断（27 层 + recompute_num_layers=2/4 越界）；sha256 守卫） | ⚠️ 单元与 Bridge 0.4.2 单测待验收 |
-| `megatron.bridge.qwen3-vl.deepstack.index-add` | `patches/megatron_bridge/qwen3_vl_model.py` | 已移植（deepstack 用预计算的平坦索引做一次 index_add，bool mask 走上游） | ⚠️ 单元与 Bridge 0.4.2 单测待验收 |
-| `megatron.bridge.qwen3-vl.attention.padding-mask` | `patches/megatron_bridge/qwen3_vl_model.py` | 已移植（带 mask 的 BSHD 因果调用改用 padding_causal（左 padding 不再参与注意力）） | ⚠️ 单元与 Bridge 0.4.2 单测待验收 |
-| `megatron.bridge.qwen3-vl.model.forward.index-injection` | `patches/megatron_bridge/qwen3_vl_model.py` | 已移植（视觉嵌入按索引注入、保留数据集 3D MRoPE、CP 预切分 THD；sha256 守卫） | ⚠️ 单元与 Bridge 0.4.2 单测待验收 |
-| `megatron.bridge.qwen3-vl.vision.fast-pos-embed-interpolate.shape-cache` | `patches/megatron_bridge/qwen3_vl_vision.py` | 已移植（按 (t,h,w) 缓存插值索引/权重；sha256 守卫） | ⚠️ 单元与 Bridge 0.4.2 单测待验收 |
-| `megatron.bridge.qwen3-vl.vision.rot-pos-emb.shape-cache` | `patches/megatron_bridge/qwen3_vl_vision.py` | 已移植（按形状缓存旋转频率表与位置 id；sha256 守卫） | ⚠️ 单元与 Bridge 0.4.2 单测待验收 |
-| `megatron.bridge.qwen3-vl.vision.build-packed-seq-params.shape-cache` | `patches/megatron_bridge/qwen3_vl_vision.py` | 已移植（按形状缓存 cu_seqlens，max_seqlen 为 host int；sha256 守卫） | ⚠️ 单元与 Bridge 0.4.2 单测待验收 |
-| `megatron.bridge.qwen3-vl.vision.forward.shape-cache` | `patches/megatron_bridge/qwen3_vl_vision.py` | 已移植（grid_thw 只拷回 host 一次并传给三个 helper（requires 三者）；sha256 守卫） | ⚠️ 单元与 Bridge 0.4.2 单测待验收 |
-| `megatron.bridge.qwen3-vl.step.get-batch.first-stage-pixels` | `patches/megatron_bridge/qwen3_vl_step.py` | 已移植（非首 PP stage 只搬 *_grid_thw；sha256 守卫） | ⚠️ 单元与 Bridge 0.4.2 单测待验收 |
-| `megatron.bridge.qwen3-vl.step.pack-or-pad.no-host-sync` | `patches/megatron_bridge/qwen3_vl_step.py` | 已移植（不打包时不建 packed 参数、max_seqlen 取 host 值；sha256 守卫） | ⚠️ 单元与 Bridge 0.4.2 单测待验收 |
-| `megatron.bridge.qwen3-vl.step.forward-step.batch-positions` | `patches/megatron_bridge/qwen3_vl_step.py` | 已移植（去掉整批 clone、传递数据集 MRoPE id（requires pack-or-pad）；sha256 守卫） | ⚠️ 单元与 Bridge 0.4.2 单测待验收 |
-| `megatron.bridge.padding.position-ids.mrope-3d` | `patches/megatron_bridge/qwen3_vl_data.py` | 已移植（3D [3,B,S] MRoPE id 的 padding/截断；rebind `megatron.bridge`（qwen3_vl_step、vlm_step 按名导入）） | ⚠️ 单元与 Bridge 0.4.2 单测待验收 |
-| `megatron.bridge.qwen3-vl.task-encoder.mrope-batch` | `patches/megatron_bridge/qwen3_vl_data.py` | 已移植（loader 中用 NumPy 版 get_rope_index 生成 3D MRoPE id） | ⚠️ 单元与 Bridge 0.4.2 单测待验收 |
-| `megatron.bridge.qwen3-vl.task-encoder.visual-inputs` | `patches/megatron_bridge/qwen3_vl_data.py` | 已移植（energon batch 携带视频张量与视觉 token 坐标） | ⚠️ 单元与 Bridge 0.4.2 单测待验收 |
-| `megatron.bridge.qwen3-vl.rope.musa-fused` | `patches/megatron_bridge/qwen3_vl_rope.py` | 已移植（绝对 RoPE 在 MUSA 上走 torch.rope 融合核（性能）） | ⚠️ 单元与 Bridge 0.4.2 单测待验收 |
-| `megatron.bridge.qwen3-vl.vision.patch-embed.linear` | `patches/megatron_bridge/qwen3_vl_patch_embed.py` | 已移植（Conv3d(kernel==stride) 改为等价 GEMM（性能，参数/钩子/state dict 不变）） | ⚠️ 单元与 Bridge 0.4.2 单测待验收 |
-| `megatron.bridge.energon.provider.optional-test-loader` | `patches/megatron_bridge/energon.py` | 已移植（EnergonProvider 增加 do_test；rebind `megatron.bridge`（3 处按名导入）；sha256 守卫） | ⚠️ 单元与 Bridge 0.4.2 单测待验收 |
-| `megatron.bridge.energon.chatml.path-payloads` | `patches/megatron_bridge/energon.py` | 已移植（ChatML 分片允许存图片路径，按 vision_root / 邻近 zip 解码） | ⚠️ 单元与 Bridge 0.4.2 单测待验收 |
-| `megatron.bridge.energon.chatml.vision-root` | `patches/megatron_bridge/energon.py` | 已移植（ChatMLWebdataset 接收 vision_root（requires path-payloads）） | ⚠️ 单元与 Bridge 0.4.2 单测待验收 |
-| `megatron.bridge.run-plugins.profiler.collect-shapes` | `patches/megatron_bridge/training.py` | 已移植（profiler 插件的 record_shapes 映射到 pytorch_profiler_collect_shapes） | ⚠️ 单元与 Bridge 0.4.2 单测待验收 |
+| `megatron.bridge.qwen3-vl.vision-recompute.bounded-chunks` | `patches/megatron_bridge/qwen3_vl_model.py` | 已移植（uniform 重算的 chunk 末端按层数截断（27 层 + recompute_num_layers=2/4 越界）；sha256 守卫） | ✅单元（真实 Bridge 0.4.2 集成）；✅硬件 Bridge 0.4.2 上游单测（B1）；✅硬件 Qwen3-VL-32B bf16 训练对齐 |
+| `megatron.bridge.qwen3-vl.deepstack.index-add` | `patches/megatron_bridge/qwen3_vl_model.py` | 已移植（deepstack 用预计算的平坦索引做一次 index_add，bool mask 走上游） | ✅单元（真实 Bridge 0.4.2 集成）；✅硬件 Bridge 0.4.2 上游单测（B1）；✅硬件 Qwen3-VL-32B bf16 训练对齐 |
+| `megatron.bridge.qwen3-vl.attention.padding-mask` | `patches/megatron_bridge/qwen3_vl_model.py` | 已移植（带 mask 的 BSHD 因果调用改用 padding_causal（左 padding 不再参与注意力）） | ✅单元（真实 Bridge 0.4.2 集成）；✅硬件 Bridge 0.4.2 上游单测（B1）；✅硬件 Qwen3-VL-32B bf16 训练对齐 |
+| `megatron.bridge.qwen3-vl.model.forward.index-injection` | `patches/megatron_bridge/qwen3_vl_model.py` | 已移植（视觉嵌入按索引注入、保留数据集 3D MRoPE、CP 预切分 THD；sha256 守卫） | ✅单元（真实 Bridge 0.4.2 集成）；✅硬件 Bridge 0.4.2 上游单测（B1）；✅硬件 Qwen3-VL-32B bf16 训练对齐 |
+| `megatron.bridge.qwen3-vl.vision.fast-pos-embed-interpolate.shape-cache` | `patches/megatron_bridge/qwen3_vl_vision.py` | 已移植（按 (t,h,w) 缓存插值索引/权重；sha256 守卫） | ✅单元（真实 Bridge 0.4.2 集成）；✅硬件 Bridge 0.4.2 上游单测（B1）；✅硬件 Qwen3-VL-32B bf16 训练对齐 |
+| `megatron.bridge.qwen3-vl.vision.rot-pos-emb.shape-cache` | `patches/megatron_bridge/qwen3_vl_vision.py` | 已移植（按形状缓存旋转频率表与位置 id；sha256 守卫） | ✅单元（真实 Bridge 0.4.2 集成）；✅硬件 Bridge 0.4.2 上游单测（B1）；✅硬件 Qwen3-VL-32B bf16 训练对齐 |
+| `megatron.bridge.qwen3-vl.vision.build-packed-seq-params.shape-cache` | `patches/megatron_bridge/qwen3_vl_vision.py` | 已移植（按形状缓存 cu_seqlens，max_seqlen 为 host int；sha256 守卫） | ✅单元（真实 Bridge 0.4.2 集成）；✅硬件 Bridge 0.4.2 上游单测（B1）；✅硬件 Qwen3-VL-32B bf16 训练对齐 |
+| `megatron.bridge.qwen3-vl.vision.forward.shape-cache` | `patches/megatron_bridge/qwen3_vl_vision.py` | 已移植（grid_thw 只拷回 host 一次并传给三个 helper（requires 三者）；sha256 守卫） | ✅单元（真实 Bridge 0.4.2 集成）；✅硬件 Bridge 0.4.2 上游单测（B1）；✅硬件 Qwen3-VL-32B bf16 训练对齐 |
+| `megatron.bridge.qwen3-vl.step.get-batch.first-stage-pixels` | `patches/megatron_bridge/qwen3_vl_step.py` | 已移植（非首 PP stage 只搬 *_grid_thw；sha256 守卫） | ✅单元（真实 Bridge 0.4.2 集成）；✅硬件 Bridge 0.4.2 上游单测（B1）；✅硬件 Qwen3-VL-32B bf16 训练对齐 |
+| `megatron.bridge.qwen3-vl.step.pack-or-pad.no-host-sync` | `patches/megatron_bridge/qwen3_vl_step.py` | 已移植（不打包时不建 packed 参数、max_seqlen 取 host 值；sha256 守卫） | ✅单元（真实 Bridge 0.4.2 集成）；✅硬件 Bridge 0.4.2 上游单测（B1）；✅硬件 Qwen3-VL-32B bf16 训练对齐 |
+| `megatron.bridge.qwen3-vl.step.forward-step.batch-positions` | `patches/megatron_bridge/qwen3_vl_step.py` | 已移植（去掉整批 clone、传递数据集 MRoPE id（requires pack-or-pad）；sha256 守卫） | ✅单元（真实 Bridge 0.4.2 集成）；✅硬件 Bridge 0.4.2 上游单测（B1）；✅硬件 Qwen3-VL-32B bf16 训练对齐 |
+| `megatron.bridge.padding.position-ids.mrope-3d` | `patches/megatron_bridge/qwen3_vl_data.py` | 已移植（3D [3,B,S] MRoPE id 的 padding/截断；rebind `megatron.bridge`（qwen3_vl_step、vlm_step 按名导入）） | ✅单元（真实 Bridge 0.4.2 集成）；✅硬件 Bridge 0.4.2 上游单测（B1）；✅硬件 Qwen3-VL-32B bf16 训练对齐 |
+| `megatron.bridge.qwen3-vl.task-encoder.mrope-batch` | `patches/megatron_bridge/qwen3_vl_data.py` | 已移植（loader 中用 NumPy 版 get_rope_index 生成 3D MRoPE id） | ✅单元（真实 Bridge 0.4.2 集成）；✅硬件 Bridge 0.4.2 上游单测（B1）；⚠️ 不在已验收训练路径上 |
+| `megatron.bridge.qwen3-vl.task-encoder.visual-inputs` | `patches/megatron_bridge/qwen3_vl_data.py` | 已移植（energon batch 携带视频张量与视觉 token 坐标） | ✅单元（真实 Bridge 0.4.2 集成）；✅硬件 Bridge 0.4.2 上游单测（B1）；⚠️ 不在已验收训练路径上 |
+| `megatron.bridge.qwen3-vl.rope.musa-fused` | `patches/megatron_bridge/qwen3_vl_rope.py` | 已移植（绝对 RoPE 在 MUSA 上走 torch.rope 融合核（性能）） | ✅单元（真实 Bridge 0.4.2 集成）；✅硬件 Bridge 0.4.2 上游单测（B1）；✅硬件 Qwen3-VL-32B bf16 训练对齐 |
+| `megatron.bridge.qwen3-vl.vision.patch-embed.linear` | `patches/megatron_bridge/qwen3_vl_patch_embed.py` | 已移植（Conv3d(kernel==stride) 改为等价 GEMM（性能，参数/钩子/state dict 不变）） | ✅单元（真实 Bridge 0.4.2 集成）；✅硬件 Bridge 0.4.2 上游单测（B1）；✅硬件 Qwen3-VL-32B bf16 训练对齐 |
+| `megatron.bridge.energon.provider.optional-test-loader` | `patches/megatron_bridge/energon.py` | 已移植（EnergonProvider 增加 do_test；rebind `megatron.bridge`（3 处按名导入）；sha256 守卫） | ✅单元（真实 Bridge 0.4.2 集成）；✅硬件 Bridge 0.4.2 上游单测（B1）；⚠️ 不在已验收训练路径上 |
+| `megatron.bridge.energon.chatml.path-payloads` | `patches/megatron_bridge/energon.py` | 已移植（ChatML 分片允许存图片路径，按 vision_root / 邻近 zip 解码） | ✅单元（真实 Bridge 0.4.2 集成）；✅硬件 Bridge 0.4.2 上游单测（B1）；⚠️ 不在已验收训练路径上 |
+| `megatron.bridge.energon.chatml.vision-root` | `patches/megatron_bridge/energon.py` | 已移植（ChatMLWebdataset 接收 vision_root（requires path-payloads）） | ✅单元（真实 Bridge 0.4.2 集成）；✅硬件 Bridge 0.4.2 上游单测（B1）；⚠️ 不在已验收训练路径上 |
+| `megatron.bridge.run-plugins.profiler.collect-shapes` | `patches/megatron_bridge/training.py` | 已移植（profiler 插件的 record_shapes 映射到 pytorch_profiler_collect_shapes） | ✅单元（真实 Bridge 0.4.2 集成）；✅硬件 Bridge 0.4.2 上游单测（B1）；⚠️ 不在已验收训练路径上 |
 
 ### peft
 
