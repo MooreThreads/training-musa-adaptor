@@ -23,9 +23,11 @@ from . import (
     peft,
     platform,
     python_compat,
+    torch_checkpoint,
     torch_ops,
     torch_sort,
     transformer_engine,
+    triton_compat,
 )
 from .mcore_bridge import ssm as mcore_bridge_ssm
 from .megatron import (
@@ -95,7 +97,9 @@ MODULES = (
     megatron_bridge_qwen3_vl_patch_embed,
     megatron_bridge_energon,
     megatron_bridge_training,
+    torch_checkpoint,
     torch_ops,
+    triton_compat,
     distributed_backend,
     flash_attention_probes,
     flash_attention_loader,
@@ -146,7 +150,7 @@ SUITES = {
         zero_init,
         rms_norm,
     ),
-    "torch_ops": (torch_ops, distributed_backend),
+    "torch_ops": (torch_checkpoint, torch_ops, triton_compat, distributed_backend),
     "peft": (peft,),
     "deepspeed": (deepspeed,),
     "mcore_bridge": (mcore_bridge_ssm,),

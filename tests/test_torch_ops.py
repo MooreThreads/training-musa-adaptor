@@ -17,8 +17,14 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from training_musa_adaptor.patches import PATCH_SUITES, SUITES, distributed_backend
+from training_musa_adaptor.patches import (
+    PATCH_SUITES,
+    SUITES,
+    distributed_backend,
+    torch_checkpoint,
+)
 from training_musa_adaptor.patches import torch_ops as _torch_ops
+from training_musa_adaptor.patches import triton_compat
 
 SDPA_ID = "torch.ops.sdpa.fp32-bool-mask"
 SCATTER_ID = "torch.ops.scatter.int32-index"
@@ -58,7 +64,12 @@ def test_registration_and_suite():
         "torch.ops.pad.long-right-replicate",
         "torch.ops.sdpa.flash-small-head-pad",
     }
-    assert SUITES["torch_ops"] == (_torch_ops, distributed_backend)
+    assert SUITES["torch_ops"] == (
+        torch_checkpoint,
+        _torch_ops,
+        triton_compat,
+        distributed_backend,
+    )
     for pid in ids:
         assert PATCH_SUITES[pid] == "torch_ops"
 
