@@ -1,0 +1,91 @@
+"""Declared scope and dependency rejection for the model/ZeRO follow-up."""
+
+from dataclasses import replace
+from unittest.mock import Mock
+
+import pytest
+
+from training_musa_adaptor import _compat
+from training_musa_adaptor.patches.transformers import (
+    model_initialization,
+    moe_counts,
+    zero_init,
+)
+
+NEW_ZERO_IDS = {
+    "transformers.zero3.from-config.reuse-outer-init",
+    "transformers.zero3.from-config.partitioner-boundary",
+    "transformers.funnel.zero3.initialize-child-parameters",
+    "transformers.t5gemma.zero3.initialize-child-parameters",
+}
+
+
+def test_declared_pins_match_audited_deployment():
+    for item in model_initialization.PATCHES + moe_counts.PATCHES:
+        assert item.version_gates == ("transformers ==5.16.1", "torch_musa ==2.7.1")
+    selected = [item for item in zero_init.PATCHES if item.id in NEW_ZERO_IDS]
+    assert len(selected) == 4
+    for item in selected:
+        assert item.version_gates == (
+            "transformers ==5.16.1",
+            "deepspeed ==0.19.7",
+            "torch_musa ==2.7.1",
+        )
+
+
+@pytest.mark.parametrize(
+    "package,value",
+    [("transformers", "5.17.0"), ("torch-musa", "2.7.2"), ("deepspeed", "0.19.6")],
+)
+def test_new_zero_gate_rejects_without_factory_or_mutation(
+    engine, stub_module, monkeypatch, package, value
+):
+    versions = {"transformers": "5.16.1", "torch-musa": "2.7.1", "deepspeed": "0.19.7"}
+    versions[package] = value
+    monkeypatch.setattr(_compat, "distribution_version", lambda name: versions[name])
+    original = object()
+    target = stub_module("model_zero_gate_target", value=original)
+    factory = Mock()
+    item = next(
+        p
+        for p in zero_init.PATCHES
+        if p.id == "transformers.zero3.from-config.reuse-outer-init"
+    )
+    engine.register(
+        [replace(item, target="model_zero_gate_target:value", replace=factory)]
+    )
+    engine.install()
+    record = engine.report()["patches"][0]
+    assert record["status"] == "skipped" and "does not match" in record["detail"]
+    factory.assert_not_called()
+    assert target.value is original
+
+
+def test_moe_registry_dependency_is_explicit_and_not_implicitly_enabled(
+    engine, stub_module, monkeypatch
+):
+    versions = {"transformers": "5.16.1", "torch-musa": "2.7.1"}
+    monkeypatch.setattr(_compat, "distribution_version", lambda name: versions[name])
+    monkeypatch.setenv(
+        "TRAINING_MUSA_ADAPTOR_ONLY",
+        "transformers.moe.grouped-experts.registry-binding",
+    )
+    first, second = object(), object()
+    target = stub_module("moe_dependency_target", first=first, second=second)
+    factories = [Mock(), Mock()]
+    engine.register(
+        [
+            replace(item, target=f"moe_dependency_target:{attr}", replace=factory)
+            for item, attr, factory in zip(
+                moe_counts.PATCHES, ("first", "second"), factories, strict=True
+            )
+        ]
+    )
+    engine.install()
+    states = {r["id"]: r for r in engine.report()["patches"]}
+    assert states[moe_counts.PATCHES[0].id]["status"] == "skipped"
+    assert states[moe_counts.PATCHES[1].id]["status"] == "skipped"
+    assert "requires" in states[moe_counts.PATCHES[1].id]["detail"]
+    assert target.first is first and target.second is second
+    for factory in factories:
+        factory.assert_not_called()

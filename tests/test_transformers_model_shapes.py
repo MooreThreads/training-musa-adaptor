@@ -77,3 +77,62 @@ def test_projector_cpu_calls_original():
     x = torch.ones(2, 3, 4)
     sentinel = object()
     assert patch.replace_projector(lambda self, t: sentinel)(object(), x) is sentinel
+
+
+def test_mae_only_moves_explicit_double_noise(stub_module):
+    class Tensor:
+        def __init__(self, dtype="fp64", device="musa"):
+            self.dtype = dtype
+            self.device = SimpleNamespace(type=device)
+            self.ndim = 2
+            self.transfers = 0
+
+        def cpu(self):
+            self.transfers += 1
+            return "cpu-double"
+
+    capture = [False]
+    stub_module(
+        "torch",
+        Tensor=Tensor,
+        float64="fp64",
+        musa=SimpleNamespace(is_current_stream_capturing=lambda: capture[0]),
+    )
+    received = []
+    wrapped = patch.replace_mae_noise_sort(
+        lambda owner, seq, noise=None: received.append((seq, noise))
+    )
+    seq, noise = Tensor("fp16"), Tensor()
+    wrapped(None, seq, noise)
+    assert received[-1] == (seq, "cpu-double") and noise.transfers == 1
+    for other in [None, Tensor("fp32"), Tensor(device="cpu")]:
+        wrapped(None, seq, other)
+        assert received[-1] == (seq, other)
+    capture[0] = True
+    with pytest.raises(RuntimeError, match="eager"):
+        wrapped(None, seq, noise)
+    assert noise.transfers == 1
+
+
+def test_topk_index_promotion_is_local(stub_module):
+    class Tensor:
+        def __init__(self, dtype="int32", device="musa"):
+            self.dtype = dtype
+            self.device = SimpleNamespace(type=device)
+
+        def to(self, *, dtype):
+            return ("promoted", self, dtype)
+
+    stub_module("torch", Tensor=Tensor, int32="int32", int64="int64")
+    query = object()
+    owner = object()
+    wrapped = patch.replace_topk_mask_indices(lambda *args: args)
+    indices = Tensor()
+    assert wrapped(owner, indices, query, 9) == (
+        owner,
+        ("promoted", indices, "int64"),
+        query,
+        9,
+    )
+    for untouched in [Tensor("int64"), Tensor(device="cpu")]:
+        assert wrapped(owner, untouched, query, 9) == (owner, untouched, query, 9)

@@ -142,3 +142,182 @@ def test_local_initialized_flag_cannot_skip_collective(stub_module, monkeypatch)
     original = lambda self, module: events.append("delegate")
     patch.replace_initialize_weights(original)(None, module)
     assert events == ["gather", "delegate", "partition"]
+
+
+@pytest.fixture
+def nested_config(stub_module, monkeypatch):
+    import types
+
+    monkeypatch.setattr(
+        torch, "musa", SimpleNamespace(is_available=lambda: True), raising=False
+    )
+    namespace = {
+        "_is_ds_init_called": False,
+        "is_deepspeed_zero3_enabled": lambda: True,
+    }
+
+    @contextmanager
+    def guard():
+        namespace["_is_ds_init_called"] = True
+        try:
+            yield
+        finally:
+            namespace["_is_ds_init_called"] = False
+
+    namespace["set_zero3_state"] = guard
+    exec(
+        "def original(cls, config, **kwargs):\n    return callback(cls, config, **kwargs)\n",
+        namespace,
+    )
+    partition = stub_module(
+        "deepspeed.runtime.zero.partition_parameters",
+        zero_init_context=1,
+        top_level_context=SimpleNamespace(local_device=SimpleNamespace(type="musa")),
+    )
+    return types.SimpleNamespace(
+        namespace=namespace, original=namespace["original"], partition=partition
+    )
+
+
+def test_nested_config_preserves_descriptor_config_and_flag(
+    engine, stub_module, monkeypatch, nested_config
+):
+    from dataclasses import replace
+
+    from training_musa_adaptor import _compat
+
+    versions = {"transformers": "5.16.1", "deepspeed": "0.19.7", "torch-musa": "2.7.1"}
+    monkeypatch.setattr(_compat, "distribution_version", lambda name: versions[name])
+    config = {"zero_optimization": {"stage": 3}}
+    ns = nested_config.namespace
+
+    def callback(cls, received, **kwargs):
+        assert ns["_is_ds_init_called"] is True
+        assert received is config and kwargs == {"dtype": "fp32"}
+        return cls
+
+    ns["callback"] = callback
+
+    class Base:
+        _from_config = classmethod(nested_config.original)
+
+    class Child(Base):
+        pass
+
+    target = stub_module("zero_nested_target", Base=Base)
+    spec = next(
+        p
+        for p in patch.PATCHES
+        if p.id == "transformers.zero3.from-config.reuse-outer-init"
+    )
+    original = vars(Base)["_from_config"]
+    engine.register([replace(spec, target="zero_nested_target:Base._from_config")])
+    engine.install()
+    assert Child._from_config(config, dtype="fp32") is Child
+    assert ns["_is_ds_init_called"] is False
+    assert config == {"zero_optimization": {"stage": 3}}
+    engine.uninstall()
+    assert vars(target.Base)["_from_config"] is original
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    ["no_outer", "cpu", "hf_disabled", "quantized", "already_guarded", "failure"],
+)
+def test_nested_config_boundaries_and_cleanup(nested_config, scenario):
+    ns, partition = nested_config.namespace, nested_config.partition
+    if scenario == "no_outer":
+        partition.zero_init_context = 0
+    if scenario == "cpu":
+        partition.top_level_context.local_device.type = "cpu"
+    if scenario == "hf_disabled":
+        ns["is_deepspeed_zero3_enabled"] = lambda: False
+    if scenario == "quantized":
+        ns["_is_quantized"] = True
+    if scenario == "already_guarded":
+        ns["_is_ds_init_called"] = True
+    seen = []
+    boom = ValueError("original config failure")
+
+    def callback(*args, **kwargs):
+        seen.append(ns["_is_ds_init_called"])
+        if scenario == "failure":
+            raise boom
+        return "original"
+
+    ns["callback"] = callback
+    wrapped = patch.replace_nested_zero_config(nested_config.original)
+    if scenario == "failure":
+        with pytest.raises(ValueError) as caught:
+            wrapped(object(), {})
+        assert caught.value is boom
+    else:
+        assert wrapped(object(), {}) == "original"
+    assert seen == [scenario in {"already_guarded", "failure"}]
+    assert ns["_is_ds_init_called"] is (scenario == "already_guarded")
+
+
+def test_nested_late_hook_owns_only_its_descriptor(nested_config, stub_module):
+    class Model:
+        _from_config = classmethod(nested_config.original)
+
+    stub_module("transformers.modeling_utils", PreTrainedModel=Model)
+    try:
+        assert patch.install_nested_before_partitioner()
+        assert getattr(Model._from_config, "_tma_nested_zero_config", False)
+        assert not patch.install_nested_before_partitioner()
+        later = classmethod(lambda cls, config: config)
+        Model._from_config = later
+        patch.undo_nested_before_partitioner()
+        assert vars(Model)["_from_config"] is later
+    finally:
+        patch.undo_nested_before_partitioner()
+
+
+@pytest.mark.parametrize("kind", ["funnel", "t5"])
+def test_child_initializer_gathers_only_owned_child(kind, stub_module, monkeypatch):
+    import types
+
+    monkeypatch.setattr(
+        torch, "musa", SimpleNamespace(is_available=lambda: True), raising=False
+    )
+    parameter = SimpleNamespace(ds_id=3, device=SimpleNamespace(type="musa"))
+    unused = object()
+
+    class ChildModule:
+        def __init__(self):
+            self.word_embeddings = SimpleNamespace(weight=parameter)
+            self.out_proj = SimpleNamespace(weight=parameter, bias=None)
+            self.unrelated = unused
+
+    events = []
+
+    @contextmanager
+    def gather(params, modifier_rank):
+        assert params == [parameter] and modifier_rank == 0
+        events.append("gather")
+        try:
+            yield
+        finally:
+            events.append("partition")
+
+    stub_module("deepspeed", zero=SimpleNamespace(GatheredParameters=gather))
+
+    def original(self, mod):
+        events.append("delegate")
+        return mod
+
+    name = "FunnelEmbeddings" if kind == "funnel" else "T5GemmaLMHead"
+    original = types.FunctionType(
+        original.__code__,
+        dict(original.__globals__, **{name: ChildModule}),
+        closure=original.__closure__,
+    )
+    wrapper = patch.replace_child_initializer(original)
+    child = ChildModule()
+    assert wrapper(None, child) is child
+    assert events == ["gather", "delegate", "partition"]
+    parameter.device.type = "cpu"
+    events.clear()
+    assert wrapper(None, child) is child
+    assert events == ["delegate"]
