@@ -1,0 +1,974 @@
+[
+  {
+    "package": "transformers",
+    "tag": "v5.15.1",
+    "sha": "550d7b3834670483a4df436541272c055dc364bf",
+    "file": "src/transformers/modeling_utils.py",
+    "target": "set_zero3_state",
+    "signature": "",
+    "sha256": "89e67f5936d72659ea9102a509a2eafea540921197b661407e49daf4a192b171"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.15.1",
+    "sha": "550d7b3834670483a4df436541272c055dc364bf",
+    "file": "src/transformers/modeling_utils.py",
+    "target": "PreTrainedModel._from_config",
+    "signature": "cls, config, **kwargs",
+    "sha256": "742c93eca06f97fb5797a1d8bec62bd0e6babe7e735921db0edfc802a97a1174"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.15.1",
+    "sha": "550d7b3834670483a4df436541272c055dc364bf",
+    "file": "src/transformers/modeling_utils.py",
+    "target": "PreTrainedModel._initialize_weights",
+    "signature": "self, module, is_custom_code: bool=False",
+    "sha256": "09f80cbc426a35cb121d4d2faf95090934598831881475bab3c03f74f82d20f6"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.15.1",
+    "sha": "550d7b3834670483a4df436541272c055dc364bf",
+    "file": "src/transformers/models/auto/auto_factory.py",
+    "target": "_BaseAutoModelClass.from_config",
+    "signature": "cls, config, **kwargs",
+    "sha256": "1510cb0c7f783ec36b94789cfb03cb1a8fd13d73ed322d9439d8556083bb383e"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.15.1",
+    "sha": "550d7b3834670483a4df436541272c055dc364bf",
+    "file": "src/transformers/integrations/moe.py",
+    "target": "grouped_mm_experts_forward",
+    "signature": "self: torch.nn.Module, hidden_states: torch.Tensor, top_k_index: torch.Tensor, top_k_weights: torch.Tensor",
+    "sha256": "feb6f2016c7996abe84285cfc63c55dee7b8162f7c25ecc11d3ddca6e91567eb"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.15.1",
+    "sha": "550d7b3834670483a4df436541272c055dc364bf",
+    "file": "src/transformers/integrations/moe.py",
+    "target": "ExpertsInterface.get_interface",
+    "signature": "self, experts_implementation: str, default: Callable",
+    "sha256": "7eecc9208e90a5af6bb11d212d0e70b0a337a8da73ca2c5c920dbdd6db18076a"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.15.1",
+    "sha": "550d7b3834670483a4df436541272c055dc364bf",
+    "file": "src/transformers/integrations/moe.py",
+    "target": "use_experts_implementation",
+    "signature": "experts_class: type[torch.nn.Module] | None=None, *, experts_interface: ExpertsInterface=ALL_EXPERTS_FUNCTIONS, is_concatenated: bool=True, is_transposed: bool=False, has_bias: bool=False, has_gate: bool=True",
+    "sha256": "713913277ae5815cb4ece7c06f0d475c5522bc4833383013e8f38b0363956091"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.15.1",
+    "sha": "550d7b3834670483a4df436541272c055dc364bf",
+    "file": "src/transformers/utils/generic.py",
+    "target": "GeneralInterface.__getitem__",
+    "signature": "self, key",
+    "sha256": "1a99d618000c6b46a220b396309bf9e939f38430e689bed5a780cf2e720c56c9"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.15.1",
+    "sha": "550d7b3834670483a4df436541272c055dc364bf",
+    "file": "src/transformers/models/funnel/modeling_funnel.py",
+    "target": "FunnelPreTrainedModel._init_weights",
+    "signature": "self, module",
+    "sha256": "baa8c395b0c92c571bb5ea33114832fda8cd73650e7d2a01657e0ac7a026559c"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.15.1",
+    "sha": "550d7b3834670483a4df436541272c055dc364bf",
+    "file": "src/transformers/models/t5gemma/modeling_t5gemma.py",
+    "target": "T5GemmaPreTrainedModel._init_weights",
+    "signature": "self, module",
+    "sha256": "b0e41e2ffd12b58e5beac6f4b34977ea60423a4bb68201e6271458cd84add8da"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.15.1",
+    "sha": "550d7b3834670483a4df436541272c055dc364bf",
+    "file": "src/transformers/models/glpn/modeling_glpn.py",
+    "target": "SiLogLoss.forward",
+    "signature": "self, pred, target",
+    "sha256": "252fde177376e7e3634b146cd0e82ab905e6bb38462fa1456310404c3d7f3a1a"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.15.1",
+    "sha": "550d7b3834670483a4df436541272c055dc364bf",
+    "file": "src/transformers/models/glpn/modeling_glpn.py",
+    "target": "GLPNForDepthEstimation.forward",
+    "signature": "self, pixel_values: torch.FloatTensor, labels: torch.FloatTensor | None=None, output_attentions: bool | None=None, output_hidden_states: bool | None=None, return_dict: bool | None=None, **kwargs",
+    "sha256": "b855e94f7109ace7afacf565274779a4c933160cc1022cd0b62acc36d0d0d244"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.15.1",
+    "sha": "550d7b3834670483a4df436541272c055dc364bf",
+    "file": "src/transformers/models/bamba/modeling_bamba.py",
+    "target": "BambaPreTrainedModel._init_weights",
+    "signature": "self, module",
+    "sha256": "0c884abb549222012bcff5d6ce9eeab1faafc07653a55b86bf52f4977611f838"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.15.1",
+    "sha": "550d7b3834670483a4df436541272c055dc364bf",
+    "file": "src/transformers/models/bamba/modeling_bamba.py",
+    "target": "BambaMixer.__init__",
+    "signature": "self, config: BambaConfig, layer_idx: int, initialize_mixer_weights: bool=True",
+    "sha256": "1ff483ccb233d13d4d4eeee127842fb36a4fde8ce25fd551281f34130656c339"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.15.1",
+    "sha": "550d7b3834670483a4df436541272c055dc364bf",
+    "file": "src/transformers/models/falcon_h1/modeling_falcon_h1.py",
+    "target": "FalconH1PreTrainedModel._init_weights",
+    "signature": "self, module",
+    "sha256": "31b5a2b0c157634a4c269c41144d720ed02bf6ec935d925a3fa83f9db8ef6bdc"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.15.1",
+    "sha": "550d7b3834670483a4df436541272c055dc364bf",
+    "file": "src/transformers/models/falcon_h1/modeling_falcon_h1.py",
+    "target": "FalconH1Mixer.__init__",
+    "signature": "self, config: FalconH1Config, layer_idx: int, initialize_mixer_weights: bool=True",
+    "sha256": "fabfa8d682604deaab81c2c007a20ff6ad92ad3d844bd9ef896f13805df31ae2"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.15.1",
+    "sha": "550d7b3834670483a4df436541272c055dc364bf",
+    "file": "src/transformers/models/jamba/modeling_jamba.py",
+    "target": "JambaPreTrainedModel._init_weights",
+    "signature": "self, module",
+    "sha256": "5afdefbfb72d4434aae342847e0569245026582bad24ddc6b38319bab608d0da"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.15.1",
+    "sha": "550d7b3834670483a4df436541272c055dc364bf",
+    "file": "src/transformers/models/jamba/modeling_jamba.py",
+    "target": "JambaMambaMixer.__init__",
+    "signature": "self, config: JambaConfig, layer_idx",
+    "sha256": "9843a96c6759fb3ac7d06c1edbf6188a746c0b0353a7db9de972f2b28d55f70c"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.15.1",
+    "sha": "550d7b3834670483a4df436541272c055dc364bf",
+    "file": "src/transformers/models/nemotron_h/modeling_nemotron_h.py",
+    "target": "NemotronHPreTrainedModel._init_weights",
+    "signature": "self, module",
+    "sha256": "70fb0189ee793fe931453992b4656c5e700b387e7746fc6128cd827d486d0bc8"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.15.1",
+    "sha": "550d7b3834670483a4df436541272c055dc364bf",
+    "file": "src/transformers/models/nemotron_h/modeling_nemotron_h.py",
+    "target": "NemotronHMamba2Mixer.__init__",
+    "signature": "self, config: NemotronHConfig, layer_idx: int | None=None, initialize_mixer_weights: bool=True",
+    "sha256": "f29031e7d30898f53f77bfd1c6da7d7f5666a150cb3fa7bdcb05d448234fdba4"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.15.1",
+    "sha": "550d7b3834670483a4df436541272c055dc364bf",
+    "file": "src/transformers/models/zamba2/modeling_zamba2.py",
+    "target": "Zamba2PreTrainedModel._init_weights",
+    "signature": "self, module",
+    "sha256": "5ef2ada8ea59eee55424f7299819c7382e907676c6b1077c9899660ae825ebe0"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.15.1",
+    "sha": "550d7b3834670483a4df436541272c055dc364bf",
+    "file": "src/transformers/models/zamba2/modeling_zamba2.py",
+    "target": "Zamba2MambaMixer.__init__",
+    "signature": "self, config: Zamba2Config, layer_idx: int | None=None, initialize_mixer_weights: bool=True",
+    "sha256": "e2cca25fe1453fb1032a023919affb2d86a2a0ae0af8c27edb7fb50fe0b2f267"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.0",
+    "sha": "93d1bcfbd2af5798e2f66bf7955e31a537902b64",
+    "file": "src/transformers/modeling_utils.py",
+    "target": "set_zero3_state",
+    "signature": "",
+    "sha256": "89e67f5936d72659ea9102a509a2eafea540921197b661407e49daf4a192b171"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.0",
+    "sha": "93d1bcfbd2af5798e2f66bf7955e31a537902b64",
+    "file": "src/transformers/modeling_utils.py",
+    "target": "PreTrainedModel._from_config",
+    "signature": "cls, config, **kwargs",
+    "sha256": "742c93eca06f97fb5797a1d8bec62bd0e6babe7e735921db0edfc802a97a1174"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.0",
+    "sha": "93d1bcfbd2af5798e2f66bf7955e31a537902b64",
+    "file": "src/transformers/modeling_utils.py",
+    "target": "PreTrainedModel._initialize_weights",
+    "signature": "self, module, is_custom_code: bool=False",
+    "sha256": "09f80cbc426a35cb121d4d2faf95090934598831881475bab3c03f74f82d20f6"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.0",
+    "sha": "93d1bcfbd2af5798e2f66bf7955e31a537902b64",
+    "file": "src/transformers/models/auto/auto_factory.py",
+    "target": "_BaseAutoModelClass.from_config",
+    "signature": "cls, config, **kwargs",
+    "sha256": "1510cb0c7f783ec36b94789cfb03cb1a8fd13d73ed322d9439d8556083bb383e"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.0",
+    "sha": "93d1bcfbd2af5798e2f66bf7955e31a537902b64",
+    "file": "src/transformers/integrations/moe.py",
+    "target": "grouped_mm_experts_forward",
+    "signature": "self: torch.nn.Module, hidden_states: torch.Tensor, top_k_index: torch.Tensor, top_k_weights: torch.Tensor",
+    "sha256": "feb6f2016c7996abe84285cfc63c55dee7b8162f7c25ecc11d3ddca6e91567eb"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.0",
+    "sha": "93d1bcfbd2af5798e2f66bf7955e31a537902b64",
+    "file": "src/transformers/integrations/moe.py",
+    "target": "ExpertsInterface.get_interface",
+    "signature": "self, experts_implementation: str, default: Callable",
+    "sha256": "7eecc9208e90a5af6bb11d212d0e70b0a337a8da73ca2c5c920dbdd6db18076a"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.0",
+    "sha": "93d1bcfbd2af5798e2f66bf7955e31a537902b64",
+    "file": "src/transformers/integrations/moe.py",
+    "target": "use_experts_implementation",
+    "signature": "experts_class: type[torch.nn.Module] | None=None, *, experts_interface: ExpertsInterface=ALL_EXPERTS_FUNCTIONS, is_concatenated: bool=True, is_transposed: bool=False, has_bias: bool=False, has_gate: bool=True",
+    "sha256": "713913277ae5815cb4ece7c06f0d475c5522bc4833383013e8f38b0363956091"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.0",
+    "sha": "93d1bcfbd2af5798e2f66bf7955e31a537902b64",
+    "file": "src/transformers/utils/generic.py",
+    "target": "GeneralInterface.__getitem__",
+    "signature": "self, key",
+    "sha256": "1a99d618000c6b46a220b396309bf9e939f38430e689bed5a780cf2e720c56c9"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.0",
+    "sha": "93d1bcfbd2af5798e2f66bf7955e31a537902b64",
+    "file": "src/transformers/models/funnel/modeling_funnel.py",
+    "target": "FunnelPreTrainedModel._init_weights",
+    "signature": "self, module",
+    "sha256": "baa8c395b0c92c571bb5ea33114832fda8cd73650e7d2a01657e0ac7a026559c"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.0",
+    "sha": "93d1bcfbd2af5798e2f66bf7955e31a537902b64",
+    "file": "src/transformers/models/t5gemma/modeling_t5gemma.py",
+    "target": "T5GemmaPreTrainedModel._init_weights",
+    "signature": "self, module",
+    "sha256": "b0e41e2ffd12b58e5beac6f4b34977ea60423a4bb68201e6271458cd84add8da"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.0",
+    "sha": "93d1bcfbd2af5798e2f66bf7955e31a537902b64",
+    "file": "src/transformers/models/glpn/modeling_glpn.py",
+    "target": "SiLogLoss.forward",
+    "signature": "self, pred, target",
+    "sha256": "252fde177376e7e3634b146cd0e82ab905e6bb38462fa1456310404c3d7f3a1a"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.0",
+    "sha": "93d1bcfbd2af5798e2f66bf7955e31a537902b64",
+    "file": "src/transformers/models/glpn/modeling_glpn.py",
+    "target": "GLPNForDepthEstimation.forward",
+    "signature": "self, pixel_values: torch.FloatTensor, labels: torch.FloatTensor | None=None, output_attentions: bool | None=None, output_hidden_states: bool | None=None, return_dict: bool | None=None, **kwargs",
+    "sha256": "b855e94f7109ace7afacf565274779a4c933160cc1022cd0b62acc36d0d0d244"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.0",
+    "sha": "93d1bcfbd2af5798e2f66bf7955e31a537902b64",
+    "file": "src/transformers/models/bamba/modeling_bamba.py",
+    "target": "BambaPreTrainedModel._init_weights",
+    "signature": "self, module",
+    "sha256": "0c884abb549222012bcff5d6ce9eeab1faafc07653a55b86bf52f4977611f838"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.0",
+    "sha": "93d1bcfbd2af5798e2f66bf7955e31a537902b64",
+    "file": "src/transformers/models/bamba/modeling_bamba.py",
+    "target": "BambaMixer.__init__",
+    "signature": "self, config: BambaConfig, layer_idx: int, initialize_mixer_weights: bool=True",
+    "sha256": "1ff483ccb233d13d4d4eeee127842fb36a4fde8ce25fd551281f34130656c339"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.0",
+    "sha": "93d1bcfbd2af5798e2f66bf7955e31a537902b64",
+    "file": "src/transformers/models/falcon_h1/modeling_falcon_h1.py",
+    "target": "FalconH1PreTrainedModel._init_weights",
+    "signature": "self, module",
+    "sha256": "31b5a2b0c157634a4c269c41144d720ed02bf6ec935d925a3fa83f9db8ef6bdc"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.0",
+    "sha": "93d1bcfbd2af5798e2f66bf7955e31a537902b64",
+    "file": "src/transformers/models/falcon_h1/modeling_falcon_h1.py",
+    "target": "FalconH1Mixer.__init__",
+    "signature": "self, config: FalconH1Config, layer_idx: int, initialize_mixer_weights: bool=True",
+    "sha256": "fabfa8d682604deaab81c2c007a20ff6ad92ad3d844bd9ef896f13805df31ae2"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.0",
+    "sha": "93d1bcfbd2af5798e2f66bf7955e31a537902b64",
+    "file": "src/transformers/models/jamba/modeling_jamba.py",
+    "target": "JambaPreTrainedModel._init_weights",
+    "signature": "self, module",
+    "sha256": "5afdefbfb72d4434aae342847e0569245026582bad24ddc6b38319bab608d0da"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.0",
+    "sha": "93d1bcfbd2af5798e2f66bf7955e31a537902b64",
+    "file": "src/transformers/models/jamba/modeling_jamba.py",
+    "target": "JambaMambaMixer.__init__",
+    "signature": "self, config: JambaConfig, layer_idx",
+    "sha256": "9843a96c6759fb3ac7d06c1edbf6188a746c0b0353a7db9de972f2b28d55f70c"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.0",
+    "sha": "93d1bcfbd2af5798e2f66bf7955e31a537902b64",
+    "file": "src/transformers/models/nemotron_h/modeling_nemotron_h.py",
+    "target": "NemotronHPreTrainedModel._init_weights",
+    "signature": "self, module",
+    "sha256": "70fb0189ee793fe931453992b4656c5e700b387e7746fc6128cd827d486d0bc8"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.0",
+    "sha": "93d1bcfbd2af5798e2f66bf7955e31a537902b64",
+    "file": "src/transformers/models/nemotron_h/modeling_nemotron_h.py",
+    "target": "NemotronHMamba2Mixer.__init__",
+    "signature": "self, config: NemotronHConfig, layer_idx: int | None=None, initialize_mixer_weights: bool=True",
+    "sha256": "f29031e7d30898f53f77bfd1c6da7d7f5666a150cb3fa7bdcb05d448234fdba4"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.0",
+    "sha": "93d1bcfbd2af5798e2f66bf7955e31a537902b64",
+    "file": "src/transformers/models/zamba2/modeling_zamba2.py",
+    "target": "Zamba2PreTrainedModel._init_weights",
+    "signature": "self, module",
+    "sha256": "5ef2ada8ea59eee55424f7299819c7382e907676c6b1077c9899660ae825ebe0"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.0",
+    "sha": "93d1bcfbd2af5798e2f66bf7955e31a537902b64",
+    "file": "src/transformers/models/zamba2/modeling_zamba2.py",
+    "target": "Zamba2MambaMixer.__init__",
+    "signature": "self, config: Zamba2Config, layer_idx: int | None=None, initialize_mixer_weights: bool=True",
+    "sha256": "e2cca25fe1453fb1032a023919affb2d86a2a0ae0af8c27edb7fb50fe0b2f267"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.1",
+    "sha": "93c8b7b485963a10800c91f55304db6be211c2bd",
+    "file": "src/transformers/modeling_utils.py",
+    "target": "set_zero3_state",
+    "signature": "",
+    "sha256": "89e67f5936d72659ea9102a509a2eafea540921197b661407e49daf4a192b171"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.1",
+    "sha": "93c8b7b485963a10800c91f55304db6be211c2bd",
+    "file": "src/transformers/modeling_utils.py",
+    "target": "PreTrainedModel._from_config",
+    "signature": "cls, config, **kwargs",
+    "sha256": "742c93eca06f97fb5797a1d8bec62bd0e6babe7e735921db0edfc802a97a1174"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.1",
+    "sha": "93c8b7b485963a10800c91f55304db6be211c2bd",
+    "file": "src/transformers/modeling_utils.py",
+    "target": "PreTrainedModel._initialize_weights",
+    "signature": "self, module, is_custom_code: bool=False",
+    "sha256": "09f80cbc426a35cb121d4d2faf95090934598831881475bab3c03f74f82d20f6"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.1",
+    "sha": "93c8b7b485963a10800c91f55304db6be211c2bd",
+    "file": "src/transformers/models/auto/auto_factory.py",
+    "target": "_BaseAutoModelClass.from_config",
+    "signature": "cls, config, **kwargs",
+    "sha256": "1510cb0c7f783ec36b94789cfb03cb1a8fd13d73ed322d9439d8556083bb383e"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.1",
+    "sha": "93c8b7b485963a10800c91f55304db6be211c2bd",
+    "file": "src/transformers/integrations/moe.py",
+    "target": "grouped_mm_experts_forward",
+    "signature": "self: torch.nn.Module, hidden_states: torch.Tensor, top_k_index: torch.Tensor, top_k_weights: torch.Tensor",
+    "sha256": "feb6f2016c7996abe84285cfc63c55dee7b8162f7c25ecc11d3ddca6e91567eb"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.1",
+    "sha": "93c8b7b485963a10800c91f55304db6be211c2bd",
+    "file": "src/transformers/integrations/moe.py",
+    "target": "ExpertsInterface.get_interface",
+    "signature": "self, experts_implementation: str, default: Callable",
+    "sha256": "7eecc9208e90a5af6bb11d212d0e70b0a337a8da73ca2c5c920dbdd6db18076a"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.1",
+    "sha": "93c8b7b485963a10800c91f55304db6be211c2bd",
+    "file": "src/transformers/integrations/moe.py",
+    "target": "use_experts_implementation",
+    "signature": "experts_class: type[torch.nn.Module] | None=None, *, experts_interface: ExpertsInterface=ALL_EXPERTS_FUNCTIONS, is_concatenated: bool=True, is_transposed: bool=False, has_bias: bool=False, has_gate: bool=True",
+    "sha256": "713913277ae5815cb4ece7c06f0d475c5522bc4833383013e8f38b0363956091"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.1",
+    "sha": "93c8b7b485963a10800c91f55304db6be211c2bd",
+    "file": "src/transformers/utils/generic.py",
+    "target": "GeneralInterface.__getitem__",
+    "signature": "self, key",
+    "sha256": "1a99d618000c6b46a220b396309bf9e939f38430e689bed5a780cf2e720c56c9"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.1",
+    "sha": "93c8b7b485963a10800c91f55304db6be211c2bd",
+    "file": "src/transformers/models/funnel/modeling_funnel.py",
+    "target": "FunnelPreTrainedModel._init_weights",
+    "signature": "self, module",
+    "sha256": "baa8c395b0c92c571bb5ea33114832fda8cd73650e7d2a01657e0ac7a026559c"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.1",
+    "sha": "93c8b7b485963a10800c91f55304db6be211c2bd",
+    "file": "src/transformers/models/t5gemma/modeling_t5gemma.py",
+    "target": "T5GemmaPreTrainedModel._init_weights",
+    "signature": "self, module",
+    "sha256": "b0e41e2ffd12b58e5beac6f4b34977ea60423a4bb68201e6271458cd84add8da"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.1",
+    "sha": "93c8b7b485963a10800c91f55304db6be211c2bd",
+    "file": "src/transformers/models/glpn/modeling_glpn.py",
+    "target": "SiLogLoss.forward",
+    "signature": "self, pred, target",
+    "sha256": "252fde177376e7e3634b146cd0e82ab905e6bb38462fa1456310404c3d7f3a1a"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.1",
+    "sha": "93c8b7b485963a10800c91f55304db6be211c2bd",
+    "file": "src/transformers/models/glpn/modeling_glpn.py",
+    "target": "GLPNForDepthEstimation.forward",
+    "signature": "self, pixel_values: torch.FloatTensor, labels: torch.FloatTensor | None=None, output_attentions: bool | None=None, output_hidden_states: bool | None=None, return_dict: bool | None=None, **kwargs",
+    "sha256": "b855e94f7109ace7afacf565274779a4c933160cc1022cd0b62acc36d0d0d244"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.1",
+    "sha": "93c8b7b485963a10800c91f55304db6be211c2bd",
+    "file": "src/transformers/models/bamba/modeling_bamba.py",
+    "target": "BambaPreTrainedModel._init_weights",
+    "signature": "self, module",
+    "sha256": "0c884abb549222012bcff5d6ce9eeab1faafc07653a55b86bf52f4977611f838"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.1",
+    "sha": "93c8b7b485963a10800c91f55304db6be211c2bd",
+    "file": "src/transformers/models/bamba/modeling_bamba.py",
+    "target": "BambaMixer.__init__",
+    "signature": "self, config: BambaConfig, layer_idx: int, initialize_mixer_weights: bool=True",
+    "sha256": "1ff483ccb233d13d4d4eeee127842fb36a4fde8ce25fd551281f34130656c339"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.1",
+    "sha": "93c8b7b485963a10800c91f55304db6be211c2bd",
+    "file": "src/transformers/models/falcon_h1/modeling_falcon_h1.py",
+    "target": "FalconH1PreTrainedModel._init_weights",
+    "signature": "self, module",
+    "sha256": "31b5a2b0c157634a4c269c41144d720ed02bf6ec935d925a3fa83f9db8ef6bdc"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.1",
+    "sha": "93c8b7b485963a10800c91f55304db6be211c2bd",
+    "file": "src/transformers/models/falcon_h1/modeling_falcon_h1.py",
+    "target": "FalconH1Mixer.__init__",
+    "signature": "self, config: FalconH1Config, layer_idx: int, initialize_mixer_weights: bool=True",
+    "sha256": "fabfa8d682604deaab81c2c007a20ff6ad92ad3d844bd9ef896f13805df31ae2"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.1",
+    "sha": "93c8b7b485963a10800c91f55304db6be211c2bd",
+    "file": "src/transformers/models/jamba/modeling_jamba.py",
+    "target": "JambaPreTrainedModel._init_weights",
+    "signature": "self, module",
+    "sha256": "5afdefbfb72d4434aae342847e0569245026582bad24ddc6b38319bab608d0da"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.1",
+    "sha": "93c8b7b485963a10800c91f55304db6be211c2bd",
+    "file": "src/transformers/models/jamba/modeling_jamba.py",
+    "target": "JambaMambaMixer.__init__",
+    "signature": "self, config: JambaConfig, layer_idx",
+    "sha256": "9843a96c6759fb3ac7d06c1edbf6188a746c0b0353a7db9de972f2b28d55f70c"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.1",
+    "sha": "93c8b7b485963a10800c91f55304db6be211c2bd",
+    "file": "src/transformers/models/nemotron_h/modeling_nemotron_h.py",
+    "target": "NemotronHPreTrainedModel._init_weights",
+    "signature": "self, module",
+    "sha256": "70fb0189ee793fe931453992b4656c5e700b387e7746fc6128cd827d486d0bc8"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.1",
+    "sha": "93c8b7b485963a10800c91f55304db6be211c2bd",
+    "file": "src/transformers/models/nemotron_h/modeling_nemotron_h.py",
+    "target": "NemotronHMamba2Mixer.__init__",
+    "signature": "self, config: NemotronHConfig, layer_idx: int | None=None, initialize_mixer_weights: bool=True",
+    "sha256": "f29031e7d30898f53f77bfd1c6da7d7f5666a150cb3fa7bdcb05d448234fdba4"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.1",
+    "sha": "93c8b7b485963a10800c91f55304db6be211c2bd",
+    "file": "src/transformers/models/zamba2/modeling_zamba2.py",
+    "target": "Zamba2PreTrainedModel._init_weights",
+    "signature": "self, module",
+    "sha256": "5ef2ada8ea59eee55424f7299819c7382e907676c6b1077c9899660ae825ebe0"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.16.1",
+    "sha": "93c8b7b485963a10800c91f55304db6be211c2bd",
+    "file": "src/transformers/models/zamba2/modeling_zamba2.py",
+    "target": "Zamba2MambaMixer.__init__",
+    "signature": "self, config: Zamba2Config, layer_idx: int | None=None, initialize_mixer_weights: bool=True",
+    "sha256": "e2cca25fe1453fb1032a023919affb2d86a2a0ae0af8c27edb7fb50fe0b2f267"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.17.0",
+    "sha": "856157a2f3e9594954310df18fdccc31ffddebe9",
+    "file": "src/transformers/modeling_utils.py",
+    "target": "set_zero3_state",
+    "signature": "",
+    "sha256": "89e67f5936d72659ea9102a509a2eafea540921197b661407e49daf4a192b171"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.17.0",
+    "sha": "856157a2f3e9594954310df18fdccc31ffddebe9",
+    "file": "src/transformers/modeling_utils.py",
+    "target": "PreTrainedModel._from_config",
+    "signature": "cls, config, **kwargs",
+    "sha256": "742c93eca06f97fb5797a1d8bec62bd0e6babe7e735921db0edfc802a97a1174"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.17.0",
+    "sha": "856157a2f3e9594954310df18fdccc31ffddebe9",
+    "file": "src/transformers/modeling_utils.py",
+    "target": "PreTrainedModel._initialize_weights",
+    "signature": "self, module, is_custom_code: bool=False",
+    "sha256": "09f80cbc426a35cb121d4d2faf95090934598831881475bab3c03f74f82d20f6"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.17.0",
+    "sha": "856157a2f3e9594954310df18fdccc31ffddebe9",
+    "file": "src/transformers/models/auto/auto_factory.py",
+    "target": "_BaseAutoModelClass.from_config",
+    "signature": "cls, config, **kwargs",
+    "sha256": "1510cb0c7f783ec36b94789cfb03cb1a8fd13d73ed322d9439d8556083bb383e"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.17.0",
+    "sha": "856157a2f3e9594954310df18fdccc31ffddebe9",
+    "file": "src/transformers/integrations/moe.py",
+    "target": "grouped_mm_experts_forward",
+    "signature": "self: torch.nn.Module, hidden_states: torch.Tensor, top_k_index: torch.Tensor, top_k_weights: torch.Tensor",
+    "sha256": "69fca0cd591fa88648875eaf610a7953bb468b775a6abb118a4f0793195174bb"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.17.0",
+    "sha": "856157a2f3e9594954310df18fdccc31ffddebe9",
+    "file": "src/transformers/integrations/moe.py",
+    "target": "ExpertsInterface.get_interface",
+    "signature": "self, experts_implementation: str, default: Callable",
+    "sha256": "7eecc9208e90a5af6bb11d212d0e70b0a337a8da73ca2c5c920dbdd6db18076a"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.17.0",
+    "sha": "856157a2f3e9594954310df18fdccc31ffddebe9",
+    "file": "src/transformers/integrations/moe.py",
+    "target": "use_experts_implementation",
+    "signature": "experts_class: type[torch.nn.Module] | None=None, *, experts_interface: ExpertsInterface=ALL_EXPERTS_FUNCTIONS, is_concatenated: bool=True, is_transposed: bool=False, has_bias: bool=False, has_gate: bool=True",
+    "sha256": "713913277ae5815cb4ece7c06f0d475c5522bc4833383013e8f38b0363956091"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.17.0",
+    "sha": "856157a2f3e9594954310df18fdccc31ffddebe9",
+    "file": "src/transformers/utils/generic.py",
+    "target": "GeneralInterface.__getitem__",
+    "signature": "self, key",
+    "sha256": "1a99d618000c6b46a220b396309bf9e939f38430e689bed5a780cf2e720c56c9"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.17.0",
+    "sha": "856157a2f3e9594954310df18fdccc31ffddebe9",
+    "file": "src/transformers/models/funnel/modeling_funnel.py",
+    "target": "FunnelPreTrainedModel._init_weights",
+    "signature": "self, module",
+    "sha256": "baa8c395b0c92c571bb5ea33114832fda8cd73650e7d2a01657e0ac7a026559c"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.17.0",
+    "sha": "856157a2f3e9594954310df18fdccc31ffddebe9",
+    "file": "src/transformers/models/t5gemma/modeling_t5gemma.py",
+    "target": "T5GemmaPreTrainedModel._init_weights",
+    "signature": "self, module",
+    "sha256": "b0e41e2ffd12b58e5beac6f4b34977ea60423a4bb68201e6271458cd84add8da"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.17.0",
+    "sha": "856157a2f3e9594954310df18fdccc31ffddebe9",
+    "file": "src/transformers/models/glpn/modeling_glpn.py",
+    "target": "SiLogLoss.forward",
+    "signature": "self, pred, target",
+    "sha256": "252fde177376e7e3634b146cd0e82ab905e6bb38462fa1456310404c3d7f3a1a"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.17.0",
+    "sha": "856157a2f3e9594954310df18fdccc31ffddebe9",
+    "file": "src/transformers/models/glpn/modeling_glpn.py",
+    "target": "GLPNForDepthEstimation.forward",
+    "signature": "self, pixel_values: torch.FloatTensor, labels: torch.FloatTensor | None=None, output_attentions: bool | None=None, output_hidden_states: bool | None=None, return_dict: bool | None=None, **kwargs",
+    "sha256": "b855e94f7109ace7afacf565274779a4c933160cc1022cd0b62acc36d0d0d244"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.17.0",
+    "sha": "856157a2f3e9594954310df18fdccc31ffddebe9",
+    "file": "src/transformers/models/bamba/modeling_bamba.py",
+    "target": "BambaPreTrainedModel._init_weights",
+    "signature": "self, module",
+    "sha256": "0c884abb549222012bcff5d6ce9eeab1faafc07653a55b86bf52f4977611f838"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.17.0",
+    "sha": "856157a2f3e9594954310df18fdccc31ffddebe9",
+    "file": "src/transformers/models/bamba/modeling_bamba.py",
+    "target": "BambaMixer.__init__",
+    "signature": "self, config: BambaConfig, layer_idx: int, initialize_mixer_weights: bool=True",
+    "sha256": "1ff483ccb233d13d4d4eeee127842fb36a4fde8ce25fd551281f34130656c339"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.17.0",
+    "sha": "856157a2f3e9594954310df18fdccc31ffddebe9",
+    "file": "src/transformers/models/falcon_h1/modeling_falcon_h1.py",
+    "target": "FalconH1PreTrainedModel._init_weights",
+    "signature": "self, module",
+    "sha256": "31b5a2b0c157634a4c269c41144d720ed02bf6ec935d925a3fa83f9db8ef6bdc"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.17.0",
+    "sha": "856157a2f3e9594954310df18fdccc31ffddebe9",
+    "file": "src/transformers/models/falcon_h1/modeling_falcon_h1.py",
+    "target": "FalconH1Mixer.__init__",
+    "signature": "self, config: FalconH1Config, layer_idx: int, initialize_mixer_weights: bool=True",
+    "sha256": "fabfa8d682604deaab81c2c007a20ff6ad92ad3d844bd9ef896f13805df31ae2"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.17.0",
+    "sha": "856157a2f3e9594954310df18fdccc31ffddebe9",
+    "file": "src/transformers/models/jamba/modeling_jamba.py",
+    "target": "JambaPreTrainedModel._init_weights",
+    "signature": "self, module",
+    "sha256": "5afdefbfb72d4434aae342847e0569245026582bad24ddc6b38319bab608d0da"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.17.0",
+    "sha": "856157a2f3e9594954310df18fdccc31ffddebe9",
+    "file": "src/transformers/models/jamba/modeling_jamba.py",
+    "target": "JambaMambaMixer.__init__",
+    "signature": "self, config: JambaConfig, layer_idx",
+    "sha256": "9843a96c6759fb3ac7d06c1edbf6188a746c0b0353a7db9de972f2b28d55f70c"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.17.0",
+    "sha": "856157a2f3e9594954310df18fdccc31ffddebe9",
+    "file": "src/transformers/models/nemotron_h/modeling_nemotron_h.py",
+    "target": "NemotronHPreTrainedModel._init_weights",
+    "signature": "self, module",
+    "sha256": "70fb0189ee793fe931453992b4656c5e700b387e7746fc6128cd827d486d0bc8"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.17.0",
+    "sha": "856157a2f3e9594954310df18fdccc31ffddebe9",
+    "file": "src/transformers/models/nemotron_h/modeling_nemotron_h.py",
+    "target": "NemotronHMamba2Mixer.__init__",
+    "signature": "self, config: NemotronHConfig, layer_idx: int | None=None, initialize_mixer_weights: bool=True",
+    "sha256": "f29031e7d30898f53f77bfd1c6da7d7f5666a150cb3fa7bdcb05d448234fdba4"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.17.0",
+    "sha": "856157a2f3e9594954310df18fdccc31ffddebe9",
+    "file": "src/transformers/models/zamba2/modeling_zamba2.py",
+    "target": "Zamba2PreTrainedModel._init_weights",
+    "signature": "self, module",
+    "sha256": "5ef2ada8ea59eee55424f7299819c7382e907676c6b1077c9899660ae825ebe0"
+  },
+  {
+    "package": "transformers",
+    "tag": "v5.17.0",
+    "sha": "856157a2f3e9594954310df18fdccc31ffddebe9",
+    "file": "src/transformers/models/zamba2/modeling_zamba2.py",
+    "target": "Zamba2MambaMixer.__init__",
+    "signature": "self, config: Zamba2Config, layer_idx: int | None=None, initialize_mixer_weights: bool=True",
+    "sha256": "e2cca25fe1453fb1032a023919affb2d86a2a0ae0af8c27edb7fb50fe0b2f267"
+  },
+  {
+    "package": "deepspeed",
+    "version": "0.19.0",
+    "identity": {
+      "version": "0.19.0",
+      "url": "https://files.pythonhosted.org/packages/15/fc/3396276f0b5088051d07459ca69cf0a21f5b91401f52d9456e7ec5cb9e9b/deepspeed-0.19.0.tar.gz",
+      "sha256": "3934044178af8161be6c13475da8c49fd7185cbb0563a4ba43486dc178e7f70b"
+    },
+    "target": "InsertPostInitMethodToModuleSubClasses.__enter__",
+    "signature": "self",
+    "sha256": "257115a5320fa57caeff58f5282444a1bd6f260d96b21ac9aa38c8070800aeba"
+  },
+  {
+    "package": "deepspeed",
+    "version": "0.19.0",
+    "identity": {
+      "version": "0.19.0",
+      "url": "https://files.pythonhosted.org/packages/15/fc/3396276f0b5088051d07459ca69cf0a21f5b91401f52d9456e7ec5cb9e9b/deepspeed-0.19.0.tar.gz",
+      "sha256": "3934044178af8161be6c13475da8c49fd7185cbb0563a4ba43486dc178e7f70b"
+    },
+    "target": "InsertPostInitMethodToModuleSubClasses.__exit__",
+    "signature": "self, exc_type, exc_value, traceback",
+    "sha256": "267da488f080ec695fa482d19f4572e9c527d33d981dc25dbe09b595e3de01e5"
+  },
+  {
+    "package": "deepspeed",
+    "version": "0.19.0",
+    "identity": {
+      "version": "0.19.0",
+      "url": "https://files.pythonhosted.org/packages/15/fc/3396276f0b5088051d07459ca69cf0a21f5b91401f52d9456e7ec5cb9e9b/deepspeed-0.19.0.tar.gz",
+      "sha256": "3934044178af8161be6c13475da8c49fd7185cbb0563a4ba43486dc178e7f70b"
+    },
+    "target": "GatheredParameters.__enter__",
+    "signature": "self",
+    "sha256": "01eb4bb13157638de24dd2ddf3800a180cb4ee3c741e72e93b76c6caaeb19dd5"
+  },
+  {
+    "package": "deepspeed",
+    "version": "0.19.0",
+    "identity": {
+      "version": "0.19.0",
+      "url": "https://files.pythonhosted.org/packages/15/fc/3396276f0b5088051d07459ca69cf0a21f5b91401f52d9456e7ec5cb9e9b/deepspeed-0.19.0.tar.gz",
+      "sha256": "3934044178af8161be6c13475da8c49fd7185cbb0563a4ba43486dc178e7f70b"
+    },
+    "target": "GatheredParameters.__exit__",
+    "signature": "self, *exc",
+    "sha256": "d59edee0f3862faa508bc2504d45ba209c5400d1fd97a309de3f2d231f2f3a0d"
+  },
+  {
+    "package": "deepspeed",
+    "version": "0.19.0",
+    "identity": {
+      "version": "0.19.0",
+      "url": "https://files.pythonhosted.org/packages/15/fc/3396276f0b5088051d07459ca69cf0a21f5b91401f52d9456e7ec5cb9e9b/deepspeed-0.19.0.tar.gz",
+      "sha256": "3934044178af8161be6c13475da8c49fd7185cbb0563a4ba43486dc178e7f70b"
+    },
+    "target": "Init.__init__",
+    "signature": "self, module=None, data_parallel_group=None, mem_efficient_linear=True, remote_device=None, pin_memory=False, config_dict_or_path=None, config=None, enabled=True, dtype=None, mpu=None, zero_param_parallel_group=None, zero_quantized_weights=False, zero_quantized_nontrainable_weights=False, sequence_data_parallel_group=None, param_swapper=None, tensor_overrides=DEFAULT_TENSOR_OVERRIDES",
+    "sha256": "a45c701b29db69c82ecc551beff3a512f327e7457344e9b2a9e58e65076a22d2"
+  },
+  {
+    "package": "deepspeed",
+    "version": "0.19.6",
+    "identity": {
+      "version": "0.19.6",
+      "url": "https://files.pythonhosted.org/packages/e8/bc/96f6154dcb825b0004961b877480a1896fe2816c7b205171d86eae2e0b56/deepspeed-0.19.6.tar.gz",
+      "sha256": "31593acffbe4794c74446094122b1bc29d8c73a137e37aff899ca4a6480df2d8"
+    },
+    "target": "InsertPostInitMethodToModuleSubClasses.__enter__",
+    "signature": "self",
+    "sha256": "257115a5320fa57caeff58f5282444a1bd6f260d96b21ac9aa38c8070800aeba"
+  },
+  {
+    "package": "deepspeed",
+    "version": "0.19.6",
+    "identity": {
+      "version": "0.19.6",
+      "url": "https://files.pythonhosted.org/packages/e8/bc/96f6154dcb825b0004961b877480a1896fe2816c7b205171d86eae2e0b56/deepspeed-0.19.6.tar.gz",
+      "sha256": "31593acffbe4794c74446094122b1bc29d8c73a137e37aff899ca4a6480df2d8"
+    },
+    "target": "InsertPostInitMethodToModuleSubClasses.__exit__",
+    "signature": "self, exc_type, exc_value, traceback",
+    "sha256": "267da488f080ec695fa482d19f4572e9c527d33d981dc25dbe09b595e3de01e5"
+  },
+  {
+    "package": "deepspeed",
+    "version": "0.19.6",
+    "identity": {
+      "version": "0.19.6",
+      "url": "https://files.pythonhosted.org/packages/e8/bc/96f6154dcb825b0004961b877480a1896fe2816c7b205171d86eae2e0b56/deepspeed-0.19.6.tar.gz",
+      "sha256": "31593acffbe4794c74446094122b1bc29d8c73a137e37aff899ca4a6480df2d8"
+    },
+    "target": "GatheredParameters.__enter__",
+    "signature": "self",
+    "sha256": "854f2074c022ffb409d7934220cd7b9438e1ca24b8de26a8e618236a2c95830f"
+  },
+  {
+    "package": "deepspeed",
+    "version": "0.19.6",
+    "identity": {
+      "version": "0.19.6",
+      "url": "https://files.pythonhosted.org/packages/e8/bc/96f6154dcb825b0004961b877480a1896fe2816c7b205171d86eae2e0b56/deepspeed-0.19.6.tar.gz",
+      "sha256": "31593acffbe4794c74446094122b1bc29d8c73a137e37aff899ca4a6480df2d8"
+    },
+    "target": "GatheredParameters.__exit__",
+    "signature": "self, *exc",
+    "sha256": "c2ec02b24fff83fe5f04b0b72ada683cd0555729d20793451a6169d5879b2541"
+  },
+  {
+    "package": "deepspeed",
+    "version": "0.19.6",
+    "identity": {
+      "version": "0.19.6",
+      "url": "https://files.pythonhosted.org/packages/e8/bc/96f6154dcb825b0004961b877480a1896fe2816c7b205171d86eae2e0b56/deepspeed-0.19.6.tar.gz",
+      "sha256": "31593acffbe4794c74446094122b1bc29d8c73a137e37aff899ca4a6480df2d8"
+    },
+    "target": "Init.__init__",
+    "signature": "self, module=None, data_parallel_group=None, mem_efficient_linear=True, remote_device=None, pin_memory=False, config_dict_or_path=None, config=None, enabled=True, dtype=None, mpu=None, zero_param_parallel_group=None, zero_quantized_weights=False, zero_quantized_nontrainable_weights=False, sequence_data_parallel_group=None, param_swapper=None, tensor_overrides=DEFAULT_TENSOR_OVERRIDES",
+    "sha256": "de57cc3cf1bb084679d6ded736ae40f980ae82d0fea966b84213b9ba5c7e2646"
+  },
+  {
+    "package": "deepspeed",
+    "version": "0.19.7",
+    "identity": {
+      "version": "0.19.7",
+      "url": "https://files.pythonhosted.org/packages/f2/06/aeeb0abbffbb3f1d8db049916eb654559d9d766443b058864b7e67e867f7/deepspeed-0.19.7.tar.gz",
+      "sha256": "c6640ecbda08ec6b4b6c72521155351719f145f48d850687b7332f503992921c"
+    },
+    "target": "InsertPostInitMethodToModuleSubClasses.__enter__",
+    "signature": "self",
+    "sha256": "257115a5320fa57caeff58f5282444a1bd6f260d96b21ac9aa38c8070800aeba"
+  },
+  {
+    "package": "deepspeed",
+    "version": "0.19.7",
+    "identity": {
+      "version": "0.19.7",
+      "url": "https://files.pythonhosted.org/packages/f2/06/aeeb0abbffbb3f1d8db049916eb654559d9d766443b058864b7e67e867f7/deepspeed-0.19.7.tar.gz",
+      "sha256": "c6640ecbda08ec6b4b6c72521155351719f145f48d850687b7332f503992921c"
+    },
+    "target": "InsertPostInitMethodToModuleSubClasses.__exit__",
+    "signature": "self, exc_type, exc_value, traceback",
+    "sha256": "267da488f080ec695fa482d19f4572e9c527d33d981dc25dbe09b595e3de01e5"
+  },
+  {
+    "package": "deepspeed",
+    "version": "0.19.7",
+    "identity": {
+      "version": "0.19.7",
+      "url": "https://files.pythonhosted.org/packages/f2/06/aeeb0abbffbb3f1d8db049916eb654559d9d766443b058864b7e67e867f7/deepspeed-0.19.7.tar.gz",
+      "sha256": "c6640ecbda08ec6b4b6c72521155351719f145f48d850687b7332f503992921c"
+    },
+    "target": "GatheredParameters.__enter__",
+    "signature": "self",
+    "sha256": "854f2074c022ffb409d7934220cd7b9438e1ca24b8de26a8e618236a2c95830f"
+  },
+  {
+    "package": "deepspeed",
+    "version": "0.19.7",
+    "identity": {
+      "version": "0.19.7",
+      "url": "https://files.pythonhosted.org/packages/f2/06/aeeb0abbffbb3f1d8db049916eb654559d9d766443b058864b7e67e867f7/deepspeed-0.19.7.tar.gz",
+      "sha256": "c6640ecbda08ec6b4b6c72521155351719f145f48d850687b7332f503992921c"
+    },
+    "target": "GatheredParameters.__exit__",
+    "signature": "self, *exc",
+    "sha256": "c2ec02b24fff83fe5f04b0b72ada683cd0555729d20793451a6169d5879b2541"
+  },
+  {
+    "package": "deepspeed",
+    "version": "0.19.7",
+    "identity": {
+      "version": "0.19.7",
+      "url": "https://files.pythonhosted.org/packages/f2/06/aeeb0abbffbb3f1d8db049916eb654559d9d766443b058864b7e67e867f7/deepspeed-0.19.7.tar.gz",
+      "sha256": "c6640ecbda08ec6b4b6c72521155351719f145f48d850687b7332f503992921c"
+    },
+    "target": "Init.__init__",
+    "signature": "self, module=None, data_parallel_group=None, mem_efficient_linear=True, remote_device=None, pin_memory=False, config_dict_or_path=None, config=None, enabled=True, dtype=None, mpu=None, zero_param_parallel_group=None, zero_quantized_weights=False, zero_quantized_nontrainable_weights=False, sequence_data_parallel_group=None, param_swapper=None, tensor_overrides=DEFAULT_TENSOR_OVERRIDES",
+    "sha256": "de57cc3cf1bb084679d6ded736ae40f980ae82d0fea966b84213b9ba5c7e2646"
+  }
+]

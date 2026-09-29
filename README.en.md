@@ -17,7 +17,13 @@ Status: **pre-alpha**. Implemented patches, matching version gates, unit coverag
 end-to-end training validation are different milestones. The
 [patch ledger](docs/PATCH_LEDGER.md) is the authoritative per-patch status record.
 
-The 2026-09-28 Transformers eager update adds scoped position-constant, SDPA, ZeRO initialization, DTensor/backend and model-shape repairs. See the [development record](docs/TRANSFORMERS_ADAPTATION_ROUND_2026-09-28.md) for measured coverage and remaining failures. This does not add torch.compile/inductor support to torch_musa 2.7.1 or supply the missing FA2 kernel build.
+The 2026-09-28 Transformers eager update adds scoped position-constant, SDPA, ZeRO initialization, DTensor/backend and model-shape repairs. See the [development record](docs/TRANSFORMERS_ADAPTATION_ROUND_2026-09-28.md) for measured coverage and remaining failures. This does not add torch.compile/inductor support to torch_musa 2.7.1.
+
+A follow-up adds a bounded local MATE bridge for ordinary FA2 calls, exact ViTMAE double-noise sorting, MUSA checkpoint RNG preservation, SGLang/Triton constexpr compatibility, and GLM5 Next mask-index promotion. The [kernel assessment and remaining-work guide](docs/TRANSFORMERS_LOCAL_KERNEL_ASSESSMENT_2026-09-28.md) includes measured TransformerEngine behavior. Nonzero FA2 dropout and paged KV-cache integration remain outside the bridge; no Hub build is supplied.
+
+The next-round priorities and patch plan are in the [2026-09-29 plan](docs/TRANSFORMERS_NEXT_ROUND_PLAN_2026-09-29.md).
+
+The next round adds scoped outer-ZeRO reuse, Funnel/T5Gemma child initialization, SSM/GLPN integer promotion and deterministic MoE counts. See the [development and validation record](docs/TRANSFORMERS_MODEL_ZERO_ROUND_2026-09-28.md) for tested versions, two-rank training/resume evidence and remaining work.
 
 ## Features
 

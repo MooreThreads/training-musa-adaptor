@@ -290,3 +290,33 @@ SeedableRandomSampler 的逐 epoch 重播种已测；非 seedable 多 rank 同�
 5. modeling-first 极端导入顺序下 transformers 建模模块自身的 AttrPatch 错过
    边界（设备层仍经 modeling_utils 就位）——记录为兼容缺口，见
    `patches/platform.py` 头注。
+
+## 2026-09-28 本地 FA2 kernel 续轮
+
+| 补丁 ID | 状态与范围 | 验证及边界 |
+| --- | --- | --- |
+| `transformers.flash-attention.fa2-local-mate` | 已实现；22项算子输出/梯度/重复反向与三步Adam/checkpoint验收通过；原FA2节点156/177通过 | Transformers 5.16.1 / torch_musa 2.7.1 / MATE 0.2.6；拒绝非零 dropout 和 sink；paged/自定义 Hub/FA3 保留原路径。[评估与边界](TRANSFORMERS_LOCAL_KERNEL_ASSESSMENT_2026-09-28.md)；11失败、10上游skip保留。 |
+| `transformers.vit-mae.masking.fp64-noise-sort` | 已实现；原始25节点全部通过，三种dtype的精确排序/梯度/RNG通过 | 保留 double 精度、原始 RNG 与 feature gather 梯度；仅移动排序输入，捕获时拒绝。 |
+| `torch.checkpoint.musa-live-initialization` | 已实现；两种checkpoint的参数/loss/CPU与MUSA RNG对照通过；原SwitchTransformers3节点通过 | 不修改全局状态，不主动初始化；修复 dropout 重算漏存 RNG。torch / torch_musa 均限定 2.7.1。 |
+| `triton.sglang.next-power-of-two.constexpr` | 已实现；host边界与独立eager JIT通过；与GLM5索引补丁合用70个原节点通过 | 只解包 `tl.constexpr`，保留 Python int 语义；以身份修复 `triton` 的既有别名。6个KDA训练/梯度节点仍未关闭，原生反向编译有600s超时证据。 |
+| `transformers.glm5-next.topk-mask.int64-indices` | 已实现；六项精确mask检查通过；与constexpr补丁合用70个原节点通过 | 保留原始 sentinel 过滤、重复计数与 mask 生成；不包装全局 scatter_add_。 |
+
+## 2026-09-28 模型初始化与 ZeRO 续轮
+
+实现、源码核查与硬件证据见 [模型/ZeRO 开发记录](TRANSFORMERS_MODEL_ZERO_ROUND_2026-09-28.md)。版本门控命中不代表完整框架支持。
+
+| 补丁 ID | 实现与验收 | 边界 |
+| --- | --- | --- |
+| `transformers.zero3.from-config.reuse-outer-init` | 复用真正处于 active 状态的外层 MUSA zero.Init；原始节点和两 rank 初始化/训练/恢复通过 | 不补batch，不更改配置；保留量化状态、CPU和无外层Init路径；非法训练配置仍拒绝 |
+| `transformers.zero3.from-config.partitioner-boundary` | framework-first 的独立类方法补绑定；所有权/重复安装/异常恢复已测 | 只查看完成加载的HF模块；第三方后写descriptor保留 |
+| `transformers.funnel.zero3.initialize-child-parameters` | 只gather父初始化器读取的embedding；原始节点、两rank padding row/广播/异常重新分片通过 | 不递归gather整模型，不按本地空分片决定collective |
+| `transformers.t5gemma.zero3.initialize-child-parameters` | 只gather父head的out_proj weight/bias；原始节点与两rank LM/分类head初始化通过 | 保留原始缩放公式、bias及tie分支 |
+| `transformers.bamba.initialize.log-arange-promotion` | 初始化器内精确整数range生成后提升到默认浮点dtype；原始节点与RNG检查通过 | 仅plain MUSA、起点1、未指定dtype的arange；不包装全局log |
+| `transformers.falcon_h1.initialize.log-arange-promotion` | 同一局部提升契约；原始初始化/加载节点通过 | CPU/meta/显式dtype保留原路径 |
+| `transformers.jamba.initialize.log-arange-promotion` | 局部初始化提升；原始加载节点通过 | 保留expand/contiguous、Parameter与原初始化逻辑 |
+| `transformers.nemotron_h.initialize.log-arange-promotion` | 局部提升；checkpoint已加载参数guard和随机dt分支保留 | 原随机操作完整委托，不改整个构造设备 |
+| `transformers.zamba2.initialize.log-arange-promotion` | 局部提升；原始构造/加载节点通过 | 保留dt采样的设备、顺序和RNG |
+| `transformers.jamba.construct.log-arange-promotion` | 处理早于_init_weights的A_log构造；全局MUSA device原节点通过 | 不复制构造器，不将Parameter置于CPU |
+| `transformers.glpn.silog.integer-target` | 整数depth target按默认dtype提升；原节点和三种默认dtype的loss/预测梯度通过 | 保留有效深度mask，浮点/CPU/子类输入委托 |
+| `transformers.moe.grouped-experts.deterministic-counts` | sorted IDs以searchsorted计数；独立值/梯度、原实现零容差与确定性重复检查通过 | 仅同设备plain MUSA且deterministic开启；num_experts>=2；原grouped-linear/gating/bias保留，非多rank EP验收 |
+| `transformers.moe.grouped-experts.registry-binding` | 修复原注册表按值持有的函数；MoE原节点76通过/1上游skip | 显式requires前一ID；不改字典；保留自定义/local/mock注册 |

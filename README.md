@@ -15,7 +15,13 @@
 当前处于 **pre-alpha**。补丁实现、版本门控命中、单元测试通过和完整训练验证是不同状态；
 实际支持范围以[逐 ID 台账](docs/PATCH_LEDGER.md)为准。
 
-2026-09-28 的 Transformers eager 增量适配包含位置常量、SDPA mask/维度、ZeRO 初始化、DTensor/backend 与模型局部 shape 修复；范围、验证及剩余缺口见 [开发记录](docs/TRANSFORMERS_ADAPTATION_ROUND_2026-09-28.md)。当前 torch_musa 2.7.1 的 torch.compile/inductor 不在支持目标内，FA2 的外部构建缺口仍保留。
+2026-09-28 的 Transformers eager 增量适配包含位置常量、SDPA mask/维度、ZeRO 初始化、DTensor/backend 与模型局部 shape 修复；范围、验证及剩余缺口见 [开发记录](docs/TRANSFORMERS_ADAPTATION_ROUND_2026-09-28.md)。当前 torch_musa 2.7.1 的 torch.compile/inductor 不在支持目标内。
+
+同日续轮提供有明确输入边界的本地 MATE → 普通 FA2 桥接、ViTMAE fp64 noise 排序、checkpoint MUSA RNG、SGLang/Triton constexpr 与 GLM5 Next 索引修复。包含 TransformerEngine 实测和剩余各项 patch 方案的[评估文档](docs/TRANSFORMERS_LOCAL_KERNEL_ASSESSMENT_2026-09-28.md)区分普通 attention、paged cache、dropout 和各库实际能力；本地桥接不提供缺失的 Hub 构建。
+
+下一轮优先级与逐项 patch 规划见 [2026-09-29 计划](docs/TRANSFORMERS_NEXT_ROUND_PLAN_2026-09-29.md)。
+
+随后完成外层 ZeRO 复用、Funnel/T5Gemma 子参数初始化、SSM/GLPN 整数提升和确定性 MoE 计数；[本轮开发与验证记录](docs/TRANSFORMERS_MODEL_ZERO_ROUND_2026-09-28.md)列出版本边界、真实两 rank 训练恢复和剩余节点。
 
 ## 能做什么
 
