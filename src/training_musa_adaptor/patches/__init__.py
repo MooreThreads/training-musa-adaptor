@@ -67,6 +67,7 @@ from .transformers import (
     model_shapes,
     moe_counts,
     position_embeddings,
+    resize_embeddings,
     rms_norm,
     zero_init,
 )
@@ -112,6 +113,7 @@ MODULES = (
     model_shapes,
     moe_counts,
     position_embeddings,
+    resize_embeddings,
     dtensor_compat,
     zero_init,
     rms_norm,
@@ -155,6 +157,7 @@ SUITES = {
         model_shapes,
         moe_counts,
         position_embeddings,
+        resize_embeddings,
         dtensor_compat,
         zero_init,
         rms_norm,

@@ -8,6 +8,7 @@ from . import (
     model_shapes,
     moe_counts,
     position_embeddings,
+    resize_embeddings,
     rms_norm,
     zero_init,
 )
@@ -22,6 +23,7 @@ __all__ = [
     "model_shapes",
     "moe_counts",
     "position_embeddings",
+    "resize_embeddings",
     "rms_norm",
     "zero_init",
 ]
