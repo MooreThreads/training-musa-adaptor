@@ -1,0 +1,276 @@
+"""A bounded FA2 calling convention for the installed MATE MUSA kernels.
+
+This serves ordinary dense/true-packed Transformers attention only. It does
+not relabel FA3, register a remote kernel, or claim paged KV-cache support.
+Explicit feature arguments remain visible to HF's signature introspection:
+unsupported dropout/sinks/auxiliary outputs are rejected before execution.
+"""
+
+from __future__ import annotations
+
+import functools
+from typing import Any
+
+from ..._engine import AttrPatch
+
+
+def _validate(q, k, v, *, packed, dropout_p, return_attn_probs, s_aux):
+    import torch
+
+    if dropout_p != 0:
+        raise NotImplementedError(
+            "Local MUSA FA2 bridge: MATE does not support dropout_p != 0"
+        )
+    if return_attn_probs or s_aux is not None:
+        raise NotImplementedError(
+            "Local MUSA FA2 bridge: attention probabilities/sinks are not verified"
+        )
+    rank = 3 if packed else 4
+    tensors = (q, k, v)
+    if any(type(t) not in (torch.Tensor, torch.nn.Parameter) for t in tensors):
+        raise NotImplementedError("Local MUSA FA2 bridge requires plain tensors")
+    if any(t.device != q.device or t.device.type != "musa" for t in tensors):
+        raise NotImplementedError("Local MUSA FA2 bridge requires one MUSA device")
+    if q.dtype not in (torch.float16, torch.bfloat16) or any(
+        t.dtype != q.dtype for t in tensors
+    ):
+        raise NotImplementedError(
+            "Local MUSA FA2 bridge requires matching fp16/bf16 tensors"
+        )
+    if any(t.ndim != rank or t.numel() == 0 for t in tensors):
+        raise NotImplementedError(
+            "Local MUSA FA2 bridge requires nonempty dense/packed tensors"
+        )
+    if q.shape[-1] not in (4, 8, 16, 32, 64, 128) or any(
+        t.shape[-1] != q.shape[-1] for t in tensors
+    ):
+        raise NotImplementedError(
+            "Local MUSA FA2 bridge: equal head widths 4/8/16/32/64/128 only"
+        )
+    if k.shape != v.shape or q.shape[-2] % k.shape[-2]:
+        raise ValueError(
+            "Local MUSA FA2 bridge requires matching K/V and integral GQA groups"
+        )
+    if not packed and q.shape[0] != k.shape[0]:
+        raise ValueError("Local MUSA FA2 bridge requires matching batch sizes")
+    musa = getattr(torch, "musa", None)
+    if musa is not None and musa.is_current_stream_capturing():
+        raise NotImplementedError(
+            "Local MUSA FA2 bridge is validated for eager execution only"
+        )
+
+
+def _run_mate(fn, q, k, v, *, softmax_scale, **kwargs):
+    width = q.shape[-1]
+    # MATE's backward for narrow heads is evaluated at the same 64-wide
+    # contract as the native flash repair. Preserve the original QK scale.
+    if softmax_scale is None:
+        softmax_scale = width**-0.5
+    if width < 64:
+        import torch.nn.functional as F
+
+        q, k, v = (F.pad(t, (0, 64 - width)) for t in (q, k, v))
+    result = fn(q, k, v, softmax_scale=softmax_scale, **kwargs)
+    return result[..., :width].contiguous() if width < 64 else result
+
+
+def replace_local_fa2_imports(original: Any) -> Any:
+    import importlib
+
+    import torch
+
+    musa = getattr(torch, "musa", None)
+    if musa is None or not musa.is_available() or torch.version.cuda is not None:
+        return None
+    namespace = original.__globals__
+    pad, unpad = namespace["_pad_input"], namespace["_unpad_input"]
+
+    @functools.wraps(original)
+    def load(implementation, attention_wrapper=None, allow_all_kernels=False):
+        if implementation != "flash_attention_2" or attention_wrapper is not None:
+            return original(
+                implementation, attention_wrapper, allow_all_kernels=allow_all_kernels
+            )
+        # A complete local FA2 implementation owns the original path. The
+        # installed mate-flash-attention shim is missing flash_attn_func.
+        # Broken dependencies/ABI imports propagate; no execution retry.
+        try:
+            package = importlib.import_module("flash_attn")
+        except ModuleNotFoundError as exc:
+            if exc.name != "flash_attn":
+                raise
+        else:
+            if all(
+                callable(getattr(package, name, None))
+                for name in (
+                    "flash_attn_func",
+                    "flash_attn_varlen_func",
+                    "flash_attn_with_kvcache",
+                )
+            ):
+                return original(
+                    implementation,
+                    attention_wrapper,
+                    allow_all_kernels=allow_all_kernels,
+                )
+        from mate import flash_attn_varlen_func
+
+        def dense(
+            q,
+            k,
+            v,
+            dropout_p=0.0,
+            softmax_scale=None,
+            causal=False,
+            window_size=(-1, -1),
+            softcap=0.0,
+            deterministic=False,
+            return_attn_probs=False,
+            s_aux=None,
+        ):
+            if q.device.type != "musa":
+                return original(
+                    implementation,
+                    attention_wrapper,
+                    allow_all_kernels=allow_all_kernels,
+                )[0](
+                    q,
+                    k,
+                    v,
+                    dropout_p=dropout_p,
+                    softmax_scale=softmax_scale,
+                    causal=causal,
+                    window_size=window_size,
+                    softcap=softcap,
+                    deterministic=deterministic,
+                    return_attn_probs=return_attn_probs,
+                    **({"s_aux": s_aux} if s_aux is not None else {}),
+                )
+            _validate(
+                q,
+                k,
+                v,
+                packed=False,
+                dropout_p=dropout_p,
+                return_attn_probs=return_attn_probs,
+                s_aux=s_aux,
+            )
+            return _run_mate(
+                flash_attn_varlen_func,
+                q,
+                k,
+                v,
+                softmax_scale=softmax_scale,
+                causal=causal,
+                window_size=window_size,
+                softcap=softcap,
+                deterministic=deterministic
+                or torch.are_deterministic_algorithms_enabled(),
+            )
+
+        def varlen(
+            q,
+            k,
+            v,
+            cu_seqlens_q,
+            cu_seqlens_k,
+            max_seqlen_q,
+            max_seqlen_k,
+            dropout_p=0.0,
+            softmax_scale=None,
+            causal=False,
+            window_size=(-1, -1),
+            softcap=0.0,
+            deterministic=False,
+            return_attn_probs=False,
+            s_aux=None,
+        ):
+            if q.device.type != "musa":
+                return original(
+                    implementation,
+                    attention_wrapper,
+                    allow_all_kernels=allow_all_kernels,
+                )[1](
+                    q,
+                    k,
+                    v,
+                    cu_seqlens_q,
+                    cu_seqlens_k,
+                    max_seqlen_q,
+                    max_seqlen_k,
+                    dropout_p=dropout_p,
+                    softmax_scale=softmax_scale,
+                    causal=causal,
+                    window_size=window_size,
+                    softcap=softcap,
+                    deterministic=deterministic,
+                    return_attn_probs=return_attn_probs,
+                    **({"s_aux": s_aux} if s_aux is not None else {}),
+                )
+            _validate(
+                q,
+                k,
+                v,
+                packed=True,
+                dropout_p=dropout_p,
+                return_attn_probs=return_attn_probs,
+                s_aux=s_aux,
+            )
+            for offsets in (cu_seqlens_q, cu_seqlens_k):
+                if (
+                    type(offsets) is not torch.Tensor
+                    or offsets.ndim != 1
+                    or offsets.dtype != torch.int32
+                    or offsets.device != q.device
+                ):
+                    raise ValueError(
+                        "Local MUSA FA2 bridge requires 1-D int32 MUSA cu_seqlens"
+                    )
+            if cu_seqlens_q.numel() != cu_seqlens_k.numel() or cu_seqlens_q.numel() < 2:
+                raise ValueError(
+                    "Local MUSA FA2 bridge requires matching cu_seqlens batch sizes"
+                )
+            same_max = max_seqlen_q is max_seqlen_k
+            # HF's position-id path supplies scalar tensors. MATE's JIT
+            # launch parameters require Python integers; one sync per unique
+            # scalar is necessary, never a scan or copy of training tensors.
+            max_q = int(max_seqlen_q)
+            max_k = max_q if same_max else int(max_seqlen_k)
+            if max_q <= 0 or max_k <= 0:
+                raise NotImplementedError(
+                    "Local MUSA FA2 bridge requires positive maximum lengths"
+                )
+            return _run_mate(
+                flash_attn_varlen_func,
+                q,
+                k,
+                v,
+                cu_seqlens_q=cu_seqlens_q,
+                cu_seqlens_k=cu_seqlens_k,
+                max_seqlen_q=max_q,
+                max_seqlen_k=max_k,
+                softmax_scale=softmax_scale,
+                causal=causal,
+                window_size=window_size,
+                softcap=softcap,
+                deterministic=deterministic
+                or torch.are_deterministic_algorithms_enabled(),
+            )
+
+        return dense, varlen, None, pad, unpad
+
+    return load
+
+
+PATCHES = (
+    AttrPatch(
+        id="transformers.flash-attention.fa2-local-mate",
+        target="transformers.modeling_flash_attention_utils:_lazy_imports",
+        replace=replace_local_fa2_imports,
+        version_gates=("transformers ==5.16.1", "torch_musa ==2.7.1", "mate ==0.2.6"),
+        rationale="The installed mate-flash-attention shim shadows flash_attn, lacks dense FA2 and passes an incompatible keyword; the Hub FA2 repository has no MUSA build.",
+        strategy="Serve ordinary explicit FA2 dense/true-packed calls with local MATE, HF padding and explicit feature validation; preserve original scale for narrow-head padding, reject nonzero dropout/sinks, keep FA3/custom repositories/paged callers upstream, and never retry kernel errors.",
+        upstream="Transformers v5.15.1/v5.16.0/v5.16.1/v5.17.0 modeling_flash_attention_utils loader, kwargs processor and forward; installed MATE 0.2.6. Runtime gate pins the tested vendor combination; see local-kernel assessment.",
+        remove_when="Remove when a compatible local FA2 package or MUSA Hub build provides the complete required contract; rerun output/gradient, padding, packed, dropout rejection, checkpoint and model tests with the bridge disabled.",
+    ),
+)

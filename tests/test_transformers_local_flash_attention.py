@@ -1,0 +1,284 @@
+"""The local bridge must never silently discard a requested FA2 feature."""
+
+from __future__ import annotations
+
+import inspect
+import types
+
+import pytest
+
+from training_musa_adaptor.patches.transformers import local_flash_attention as patch
+
+
+@pytest.fixture
+def bridge(stub_module):
+    class Tensor:
+        def __init__(self, shape=(2, 7, 4, 64), dtype="fp16", device="musa"):
+            self.shape = shape
+            self.ndim = len(shape)
+            self.dtype = dtype
+            self.device = types.SimpleNamespace(type=device)
+
+        def numel(self):
+            import math
+
+            return math.prod(self.shape)
+
+    torch = stub_module(
+        "torch",
+        Tensor=Tensor,
+        nn=types.SimpleNamespace(Parameter=type("Parameter", (Tensor,), {})),
+        musa=types.SimpleNamespace(
+            is_available=lambda: True, is_current_stream_capturing=lambda: False
+        ),
+        version=types.SimpleNamespace(cuda=None),
+        float16="fp16",
+        bfloat16="bf16",
+        int32="int32",
+        are_deterministic_algorithms_enabled=lambda: False,
+    )
+    calls = []
+    sentinel = object()
+
+    def kernel(*args, **kwargs):
+        calls.append((args, kwargs))
+        return sentinel
+
+    stub_module("mate", flash_attn_varlen_func=kernel)
+    stub_module("flash_attn")
+    stub_module("torch.nn.functional")
+    original_calls = []
+
+    def original(*args, **kwargs):
+        original_calls.append((args, kwargs))
+        return (kernel,) * 5
+
+    original = types.FunctionType(
+        original.__code__,
+        dict(original.__globals__, _pad_input="pad", _unpad_input="unpad"),
+        closure=original.__closure__,
+    )
+    load = patch.replace_local_fa2_imports(original)
+    return types.SimpleNamespace(
+        load=load,
+        torch=torch,
+        Tensor=Tensor,
+        calls=calls,
+        sentinel=sentinel,
+        original_calls=original_calls,
+        original=original,
+    )
+
+
+def test_dense_forwards_features_and_reports_no_kvcache(bridge):
+    dense, varlen, kv, pad, unpad = bridge.load("flash_attention_2")
+    q = bridge.Tensor()
+    assert (
+        dense(
+            q,
+            q,
+            q,
+            softmax_scale=0.25,
+            causal=True,
+            window_size=(2, 0),
+            softcap=2.0,
+            deterministic=True,
+        )
+        is bridge.sentinel
+    )
+    assert len(bridge.calls) == 1
+    assert bridge.calls[0][1] == dict(
+        softmax_scale=0.25,
+        causal=True,
+        window_size=(2, 0),
+        softcap=2.0,
+        deterministic=True,
+    )
+    assert kv is None
+    assert (pad, unpad) == ("pad", "unpad")
+    # These explicit parameters make HF forward, instead of silently dropping,
+    # unsupported features; the bridge validates them before kernel execution.
+    assert {
+        "dropout_p",
+        "s_aux",
+        "window_size",
+        "softcap",
+        "deterministic",
+        "max_seqlen_q",
+        "max_seqlen_k",
+    } <= set(inspect.signature(varlen).parameters)
+
+
+@pytest.mark.parametrize(
+    "kwargs,reason",
+    [
+        ({"dropout_p": 0.1}, "dropout"),
+        ({"s_aux": object()}, "sinks"),
+        ({"return_attn_probs": True}, "probabilities"),
+    ],
+)
+def test_unsupported_feature_never_calls_kernel(bridge, kwargs, reason):
+    dense = bridge.load("flash_attention_2")[0]
+    q = bridge.Tensor()
+    with pytest.raises(NotImplementedError, match=reason):
+        dense(q, q, q, **kwargs)
+    assert bridge.calls == []
+
+
+@pytest.mark.parametrize(
+    "shape,dtype,reason",
+    [
+        ((2, 7, 4, 192), "fp16", "widths"),
+        ((2, 7, 4, 64), "fp32", "fp16/bf16"),
+        ((2, 0, 4, 64), "fp16", "nonempty"),
+    ],
+)
+def test_unverified_metadata_never_calls_kernel(bridge, shape, dtype, reason):
+    q = bridge.Tensor(shape, dtype)
+    with pytest.raises(NotImplementedError, match=reason):
+        bridge.load("flash_attention_2")[0](q, q, q)
+    assert bridge.calls == []
+
+
+def test_varlen_offsets_and_global_determinism(bridge):
+    bridge.torch.are_deterministic_algorithms_enabled = lambda: True
+    q = bridge.Tensor((8, 4, 64))
+    offsets = bridge.Tensor((3,), "int32")
+    assert (
+        bridge.load("flash_attention_2")[1](q, q, q, offsets, offsets, 5, 5)
+        is bridge.sentinel
+    )
+    assert bridge.calls[0][1]["cu_seqlens_q"] is offsets
+    assert bridge.calls[0][1]["max_seqlen_q"] == 5
+    assert bridge.calls[0][1]["deterministic"] is True
+    offsets.dtype = "int64"
+    with pytest.raises(ValueError, match="int32"):
+        bridge.load("flash_attention_2")[1](q, q, q, offsets, offsets, 5, 5)
+    assert len(bridge.calls) == 1
+
+
+def test_other_implementations_and_paged_stay_upstream(bridge):
+    for name, wrapper in [
+        (None, None),
+        ("flash_attention_3", None),
+        ("org/custom", None),
+        ("flash_attention_2", "paged"),
+    ]:
+        bridge.load(name, wrapper, allow_all_kernels=True)
+        assert bridge.original_calls[-1] == (
+            (name, wrapper),
+            {"allow_all_kernels": True},
+        )
+    assert bridge.calls == []
+
+
+def test_complete_native_package_stays_upstream(bridge, stub_module):
+    stub_module(
+        "flash_attn",
+        **{
+            name: lambda: None
+            for name in (
+                "flash_attn_func",
+                "flash_attn_varlen_func",
+                "flash_attn_with_kvcache",
+            )
+        },
+    )
+    bridge.load("flash_attention_2")
+    assert len(bridge.original_calls) == 1
+
+
+def test_kernel_failure_is_not_retried(bridge, stub_module):
+    boom = RuntimeError("kernel failure")
+    calls = []
+
+    def fail(*args, **kwargs):
+        calls.append(1)
+        raise boom
+
+    stub_module("mate", flash_attn_varlen_func=fail)
+    q = bridge.Tensor()
+    with pytest.raises(RuntimeError) as caught:
+        bridge.load("flash_attention_2")[0](q, q, q)
+    assert caught.value is boom
+    assert calls == [1]
+    assert bridge.original_calls == []
+
+
+def test_cpu_and_factory_decline(bridge):
+    q = bridge.Tensor(device="cpu")
+    assert bridge.load("flash_attention_2")[0](q, q, q) is bridge.sentinel
+    assert len(bridge.original_calls) == 1
+    assert "s_aux" not in bridge.calls[-1][1]
+    bridge.torch.musa.is_available = lambda: False
+    assert patch.replace_local_fa2_imports(bridge.original) is None
+
+
+def test_narrow_padding_preserves_scale_values_and_gradients():
+    import torch
+
+    q, k, v = (
+        torch.randn(2, 5, 3, 8, dtype=torch.float64, requires_grad=True)
+        for _ in range(3)
+    )
+
+    def reference(q, k, v, softmax_scale):
+        q, k, v = (x.transpose(1, 2) for x in (q, k, v))
+        return ((q @ k.transpose(-1, -2) * softmax_scale).softmax(-1) @ v).transpose(
+            1, 2
+        )
+
+    result = patch._run_mate(reference, q, k, v, softmax_scale=None)
+    expected = reference(q, k, v, 8**-0.5)
+    torch.testing.assert_close(result, expected)
+    grad = torch.randn_like(result)
+    actual_grads = torch.autograd.grad(result, (q, k, v), grad, retain_graph=True)
+    expected_grads = torch.autograd.grad(expected, (q, k, v), grad)
+    for actual, wanted in zip(actual_grads, expected_grads, strict=True):
+        torch.testing.assert_close(actual, wanted)
+
+
+@pytest.mark.parametrize(
+    "changed,version,accepted",
+    [
+        (None, None, True),
+        ("mate", "0.2.5", False),
+        ("mate", "0.2.7", False),
+        ("transformers", "5.17.0", False),
+        ("torch-musa", "2.7.2", False),
+    ],
+)
+def test_registered_version_gate(
+    engine, stub_module, monkeypatch, changed, version, accepted
+):
+    from dataclasses import replace
+    from unittest.mock import Mock
+
+    from training_musa_adaptor import _compat
+
+    versions = {"transformers": "5.16.1", "torch-musa": "2.7.1", "mate": "0.2.6"}
+    if changed:
+        versions[changed] = version
+    monkeypatch.setattr(_compat, "distribution_version", lambda name: versions[name])
+    old, new = object(), object()
+    target = stub_module("local_flash_gate_target", value=old)
+    factory = Mock(return_value=new)
+    engine.register(
+        [
+            replace(
+                patch.PATCHES[0],
+                target="local_flash_gate_target:value",
+                replace=factory,
+            )
+        ]
+    )
+    engine.install()
+    record = engine.report()["patches"][0]
+    if accepted:
+        assert record["status"] == "applied"
+        assert target.value is new
+        factory.assert_called_once_with(old)
+    else:
+        assert record["status"] == "skipped" and "does not match" in record["detail"]
+        assert target.value is old
+        factory.assert_not_called()

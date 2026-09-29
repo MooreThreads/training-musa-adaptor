@@ -4,11 +4,12 @@ integration on MUSA.
 transformers 5.x's flash-attention integration imports ``flash_attn_func`` /
 ``flash_attn_varlen_func`` / ``flash_attn_with_kvcache`` plus ``pad_input`` /
 ``unpad_input`` (``flash_attn.bert_padding``) -- see
-``modeling_flash_attention_utils._lazy_imports``. The MUSA community build of
-the ``flash_attn`` distribution (2.6.3+musa) predates that API surface: the
-package imports, but the symbols are absent, so ``_lazy_imports`` takes the
-package branch (its ``is_fa2`` comes from a version-only probe) and crashes
-with ImportError instead of reaching transformers' own hub-kernel fallback.
+``modeling_flash_attention_utils._lazy_imports``. On the audited stack, ``flash-attn`` 2.6.3 and
+``mate-flash-attention`` 0.1.2 share the ``flash_attn`` namespace. The latter
+root export omits the dense function, so the original version-only probe
+enters a package branch that cannot satisfy its import contract. A separate
+local MATE bridge now serves bounded ordinary FA2 calls; this probe continues
+to report the installed package API truthfully for all remaining paths.
 
 The patch rebinds the FA2 probe on the integration module with a
 capability check matching the loader's real contract:
