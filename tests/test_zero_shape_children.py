@@ -16,6 +16,7 @@ from training_musa_adaptor.patches.transformers import zero_init_shapes as patch
         "transformers.whisper.zero3.initialize-shape-children",
         "transformers.siglip2.zero3.initialize-shape-children",
         "transformers.omdet-turbo.zero3.initialize-child-parameters",
+        "transformers.chinese-clip.zero3.initialize-child-parameters",
         "transformers.detr.zero3.initialize-child-parameters",
         "transformers.conditional-detr.zero3.initialize-child-parameters",
         "transformers.dab-detr.zero3.initialize-child-parameters",
@@ -342,3 +343,61 @@ def test_maskformer_parent_branches_remain_separate(
     assert events == (["gather", "partition"] if has_projection and not detr else [])
     if has_projection:
         assert module.input_projection.weight._ds_z3_gathered_param_context_depth == 1
+
+
+def test_chinese_clip_attention_excludes_biases_and_norms(stub_module, monkeypatch):
+    from contextlib import contextmanager
+    from types import FunctionType, SimpleNamespace
+
+    import torch
+
+    monkeypatch.setattr(
+        torch, "musa", SimpleNamespace(is_available=lambda: True), raising=False
+    )
+
+    class Attention(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.q_proj = torch.nn.Linear(4, 4)
+            self.k_proj = torch.nn.Linear(4, 4)
+            self.v_proj = torch.nn.Linear(4, 4)
+            self.out_proj = torch.nn.Linear(4, 4)
+            self.norm = torch.nn.LayerNorm(4)
+
+    module = Attention()
+    for i, p in enumerate(module.parameters()):
+        p.ds_id = i
+    module.q_proj.weight._ds_z3_gathered_param_context_depth = 1
+    expected = [module.k_proj.weight, module.v_proj.weight, module.out_proj.weight]
+    events = []
+
+    @contextmanager
+    def gather(parameters, modifier_rank):
+        assert [id(p) for p in parameters] == [id(p) for p in expected]
+        assert modifier_rank == 0
+        events.append("gather")
+        try:
+            yield
+        finally:
+            events.append("partition")
+
+    stub_module("deepspeed", zero=SimpleNamespace(GatheredParameters=gather))
+
+    def original(self, module):
+        raise ValueError("original clip error")
+
+    original = FunctionType(
+        original.__code__,
+        dict(original.__globals__, ChineseCLIPVisionAttention=Attention),
+    )
+    wrapped = patch.replace_chinese_clip_initializer(original)
+    with pytest.raises(ValueError, match="original clip error"):
+        wrapped(None, module)
+    assert events == ["gather", "partition"]
+    assert module.q_proj.weight._ds_z3_gathered_param_context_depth == 1
+    for p in module.parameters():
+        del p.ds_id
+    events.clear()
+    with pytest.raises(ValueError, match="original clip error"):
+        wrapped(None, module)
+    assert not events

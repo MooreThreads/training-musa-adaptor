@@ -634,3 +634,77 @@ PATCHES += tuple(
         ("dab_detr", "DabDetrPreTrainedModel"),
     )
 )
+
+
+def replace_chinese_clip_initializer(original: Any) -> Any:
+    import torch
+
+    if not hasattr(torch, "musa") or not torch.musa.is_available():
+        return None
+    namespace = inspect.unwrap(original).__globals__
+
+    def is_kind(module, name):
+        cls = namespace.get(name)
+        return cls is not None and isinstance(module, cls)
+
+    @functools.wraps(original)
+    def initialize(self, module):
+        parameters = []
+        if is_kind(module, "ChineseCLIPVisionEmbeddings"):
+            parameters = [
+                module.class_embedding,
+                module.patch_embedding.weight,
+                module.position_embedding.weight,
+            ]
+        elif is_kind(module, "ChineseCLIPTextEmbeddings"):
+            parameters = [
+                module.word_embeddings.weight,
+                module.position_embeddings.weight,
+                module.token_type_embeddings.weight,
+            ]
+        elif is_kind(module, "ChineseCLIPVisionAttention"):
+            parameters = [
+                getattr(module, name).weight
+                for name in ("q_proj", "k_proj", "v_proj", "out_proj")
+            ]
+        elif is_kind(module, "ChineseCLIPVisionMLP"):
+            parameters = [module.fc1.weight, module.fc2.weight]
+        elif is_kind(module, "ChineseCLIPModel"):
+            parameters = [
+                module.text_projection.weight,
+                module.visual_projection.weight,
+            ]
+        partitioned = list(
+            {
+                id(p): p
+                for p in parameters
+                if hasattr(p, "ds_id")
+                and getattr(p, "_ds_z3_gathered_param_context_depth", 0) == 0
+            }.values()
+        )
+        if not partitioned:
+            return original(self, module)
+        import deepspeed
+
+        with deepspeed.zero.GatheredParameters(partitioned, modifier_rank=0):
+            return original(self, module)
+
+    return initialize
+
+
+PATCHES += (
+    AttrPatch(
+        id="transformers.chinese-clip.zero3.initialize-child-parameters",
+        target="transformers.models.chinese_clip.modeling_chinese_clip:ChineseCLIPPreTrainedModel._init_weights",
+        replace=replace_chinese_clip_initializer,
+        version_gates=(
+            "transformers ==5.16.1",
+            "deepspeed ==0.19.7",
+            "torch_musa ==2.7.1",
+        ),
+        rationale="ChineseCLIP's parent text initializer indexes the padding row of an already-partitioned child embedding; its vision and projection branches also write child weights outside the direct-parameter boundary.",
+        strategy="Gather only the exact embedding/vision-attention/MLP/top-level projection weights read or written by the original type branches, including the vision class embedding but excluding untouched biases and norms. Deduplicate, preserve outer ownership, delegate original padding/buffer/formula/RNG behavior, broadcast rank zero and repartition.",
+        upstream="ChineseCLIP parent initialization and five affected constructors audited across HF5.15.1/5.16.0/5.16.1/5.17.0; runtime pins the tested HF5.16.1/DS0.19.7/MUSA2.7.1 stack.",
+        remove_when="Remove when native ChineseCLIP ZeRO initialization retains full child shapes and correct padding rows; verify both original nodes, numerical/buffer/RNG parity and two-rank outer ownership without the patch.",
+    ),
+)
