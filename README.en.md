@@ -65,6 +65,7 @@ The [GroundingDino/MMGroundingDino ZeRO repair](docs/TRANSFORMERS_MUSA_ZERO_GROU
 The [MaskFormer ZeRO repair](docs/TRANSFORMERS_MUSA_ZERO_MASKFORMER_2026-10-09.md) covers both parent initializers; the original case and two-rank parameter, buffer and RNG checks pass.
 The [launcher batch and DETR-family repair](docs/TRANSFORMERS_MUSA_ZERO_LAUNCHER_DETR_2026-10-09.md) rechecks 297 historical cases: 286 now pass, with 11 initialization failures open. Three DETR variants receive scoped ZeRO repairs.
 The [ChineseCLIP ZeRO repair](docs/TRANSFORMERS_MUSA_ZERO_CHINESE_CLIP_2026-10-09.md) fixes parent access to partitioned child embeddings; two original cases and two-rank parameter, buffer and RNG checks pass.
+The [UniSpeech/WavLM ZeRO repair](docs/TRANSFORMERS_MUSA_ZERO_UNISPEECH_WAVLM_2026-10-09.md) fixes two original cases and extends two-rank value, gradient and RNG checks to five audio models.
 
 The [FP64 operator bridge](docs/TRANSFORMERS_MUSA_DOUBLE_OPS_2026-10-09.md) resolves all three SynthID statistical failures; all 46 logits-processor tests pass. Double precision and MUSA outputs are preserved, with documented host-copy costs and API limits.
 

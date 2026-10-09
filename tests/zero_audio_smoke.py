@@ -29,6 +29,8 @@ def main():
         ("unispeech_sat", "UniSpeechSat"),
         ("wav2vec2", "Wav2Vec2"),
         ("wav2vec2_conformer", "Wav2Vec2Conformer"),
+        ("unispeech", "UniSpeech"),
+        ("wavlm", "WavLM"),
     ):
         module = importlib.import_module(f"transformers.models.{name}.modeling_{name}")
         cfg = getattr(module, prefix + "Config")(
@@ -61,7 +63,7 @@ def main():
                 partial(getattr(module, prefix + "GumbelVectorQuantizer"), cfg),
             ),
         ]
-        if prefix != "UniSpeechSat":
+        if prefix in ("Wav2Vec2", "Wav2Vec2Conformer"):
             cases.append(
                 (
                     "pretraining",

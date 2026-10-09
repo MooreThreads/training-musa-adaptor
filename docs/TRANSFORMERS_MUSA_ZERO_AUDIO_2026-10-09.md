@@ -37,6 +37,8 @@ modifier_rank=0负责广播修改并重新分片。普通Conv1d直接参数仍�
 
 - 四个原始ZeRO节点：4 passed，进程退出码0。
 - 新补丁与既有ZeRO回归：277 passed，包含门控、外层所有权、无关参数排除及异常清理。
+- 普通模型回归：4 passed / 4 skipped；跳过均为上游ModelTester未配置训练，不能计为训练通过。
+  维护台账276 passed，整仓quick-check、mypy 55个源码文件及diff检查通过。
 - 真实两rank MCCL：三模型的conv/position/feature/quantizer，以及两种预训练head，
   每种均覆盖无外层和已有外层gather。所有参数与未分片原初始化器逐位一致，
   CPU/MUSA RNG及跨rank参数一致，退出后恢复分片，共56条rank场景记录。
@@ -76,10 +78,13 @@ MUSA_VISIBLE_DEVICES=4,5 TORCH_DEVICE_BACKEND_AUTOLOAD=1 python -m torch.distrib
 
 相邻checkout `transformers-musa-report/development/20261009-zero-audio/`：
 fixed/为冻结源码、manifest与四个原始节点；source-audit.json和逐版本源码记录接口；
-two-rank.log记录完整两rank验收；regression.log记录277项回归；ordinary.xml记录普通
+two-rank.log记录初次两rank验收，two-rank-final.log记录改用显式partial绑定后的最终脚本验收；regression.log记录277项回归；ordinary.xml记录普通
 模型/训练回归，结果与初始化验收分开登记。
 
 完整目标继续。上一轮12个ZeRO剩余项本轮关闭4个，仍有8个：Mamba×2、
 GroundingDino/MMGroundingDino/MaskFormer×3、OmDetTurbo×1、DiffusionGemma×1、CSM×1。
 前六个继续审计父初始化器实际读写的子参数；后两个分别核查resize元数据和上游测试
 调用缺陷。不能用该子集替代完整09-29非compile目标，延期规则保留AGENTS.md第9节。
+
+完整baseline-active最近观测更新为540 passed / 78 failed / 404未观察；这是跨轮次
+冻结源码的观测索引，不是当前源码全量通过率，所有未观察节点仍保留在完整目标中。

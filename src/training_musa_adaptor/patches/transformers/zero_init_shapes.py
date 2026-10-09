@@ -100,7 +100,7 @@ def replace_audio_initializer(original: Any) -> Any:
     if not hasattr(torch, "musa") or not torch.musa.is_available():
         return None
     namespace = inspect.unwrap(original).__globals__
-    prefixes = ("UniSpeechSat", "Wav2Vec2", "Wav2Vec2Conformer")
+    prefixes = ("UniSpeechSat", "Wav2Vec2", "Wav2Vec2Conformer", "UniSpeech", "WavLM")
 
     def is_kind(module, suffix, allowed=prefixes):
         return any(
@@ -707,4 +707,26 @@ PATCHES += (
         upstream="ChineseCLIP parent initialization and five affected constructors audited across HF5.15.1/5.16.0/5.16.1/5.17.0; runtime pins the tested HF5.16.1/DS0.19.7/MUSA2.7.1 stack.",
         remove_when="Remove when native ChineseCLIP ZeRO initialization retains full child shapes and correct padding rows; verify both original nodes, numerical/buffer/RNG parity and two-rank outer ownership without the patch.",
     ),
+)
+
+
+PATCHES += tuple(
+    AttrPatch(
+        id=f"transformers.{model}.zero3.initialize-audio-children",
+        target=f"transformers.models.{model}.modeling_{model}:{owner}._init_weights",
+        replace=replace_audio_initializer,
+        version_gates=(
+            "transformers ==5.16.1",
+            "deepspeed ==0.19.7",
+            "torch_musa ==2.7.1",
+        ),
+        rationale="The audio Conv1d weight_norm property evaluates partitioned original0/original1 before parent initialization; its projection and quantizer branches also access child parameters outside the generic direct-parameter boundary.",
+        strategy="Reuse the bounded audio gather for the current weight parametrization/bias and exact positional-conv, feature-projection and quantizer branches. Preserve outer ownership, original formulas, buffers and RNG; do not add Wav2Vec2-only pretraining branches or recursively gather an encoder.",
+        upstream="UniSpeech and WavLM parent initializers and positional-conv/projection/quantizer constructors audited unchanged across HF5.15.1/5.16.0/5.16.1/5.17.0. Their initializers have no extra internal gather; constructors retain their original weight_norm gather.",
+        remove_when="Remove when native UniSpeech/WavLM ZeRO initialization handles full parametrization originals and child weights; verify original nodes, effective weights/gradients, RNG and two-rank ownership without the patch.",
+    )
+    for model, owner in (
+        ("unispeech", "UniSpeechPreTrainedModel"),
+        ("wavlm", "WavLMPreTrainedModel"),
+    )
 )

@@ -25,6 +25,8 @@ from training_musa_adaptor.patches.transformers import zero_init_shapes as patch
         "transformers.grounding-dino.zero3.initialize-child-parameters",
         "transformers.mm-grounding-dino.zero3.initialize-child-parameters",
         "transformers.unispeech-sat.zero3.initialize-audio-children",
+        "transformers.unispeech.zero3.initialize-audio-children",
+        "transformers.wavlm.zero3.initialize-audio-children",
         "transformers.wav2vec2.zero3.initialize-audio-children",
         "transformers.wav2vec2-conformer.zero3.initialize-audio-children",
     ],
