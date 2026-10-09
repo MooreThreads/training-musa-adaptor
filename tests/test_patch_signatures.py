@@ -356,6 +356,46 @@ def test_validation_defaults_and_errors_precede_mutation(monkeypatch, factory_na
 # Every remaining variadic definition has an audited upstream/generic role.
 AUDITED_VARIADIC = {
     (
+        "megatron/attention.py",
+        "_native_dpa_dispatch.forward",
+    ): "native TE release-specific options; bind captured signature and delegate unsupported calls",
+    (
+        "megatron/attention.py",
+        "_native_dpa_dispatch.forward.call_original",
+    ): "internal dispatcher callback forwards the exact captured caller arguments",
+    (
+        "megatron/rope.py",
+        "_dispatch_rope",
+    ): "internal body shared by fixed-signature pre-0.19 and 0.19 dispatcher variants",
+    (
+        "megatron_bridge/energon.py",
+        "wrap_chatml_init.__init__",
+    ): "Bridge 0.4.2 constructor forwarding with the documented vision_root extension",
+    (
+        "megatron_bridge/qwen3_vl_data.py",
+        "_warn_once",
+    ): "internal logging format arguments",
+    (
+        "megatron_bridge/qwen3_vl_model.py",
+        "wrap_attention_forward.forward",
+    ): "Bridge 0.4.2 attention forwarding; positional extras retain the original path",
+    (
+        "megatron_bridge/qwen3_vl_model.py",
+        "qwen3_vl_forward",
+    ): "source-digest-gated Bridge 0.4.2 model forwards extra kwargs to the language model",
+    (
+        "megatron_bridge/qwen3_vl_patch_embed.py",
+        "wrap_patch_embed_init.__init__",
+    ): "Bridge 0.4.2 constructor runs with original arguments before projection adaptation",
+    (
+        "torch_sort.py",
+        "_argsort_via_uint8.argsort",
+    ): "native Torch sorting overloads retain positional and keyword argument parsing",
+    (
+        "torch_sort.py",
+        "_sort_via_uint8.sort",
+    ): "native Torch sorting overloads retain positional and keyword argument parsing",
+    (
         "distributed_backend.py",
         "replace_group_creation.create",
     ): "different init_process_group/new_group signatures; bind before mapping",

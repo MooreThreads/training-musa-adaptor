@@ -7,6 +7,7 @@ import typing
 
 import pytest
 
+from training_musa_adaptor import _compat
 from training_musa_adaptor.patches import python_compat as _python_compat
 
 
@@ -195,6 +196,16 @@ def test_hooks_run_before_emerging_optimizers_executes(
 ):
     """The failure these patches exist for: module-scope ``override`` and
     ``Concatenate[X, ...]`` in emerging_optimizers on CPython 3.10."""
+    # This synthetic module models 0.2's Concatenate use, independently of
+    # the host's installed emerging-optimizers (0.1 has no such annotation).
+    distribution_version = _compat.distribution_version
+    monkeypatch.setattr(
+        _compat,
+        "distribution_version",
+        lambda name: (
+            "0.2.0" if name == "emerging-optimizers" else distribution_version(name)
+        ),
+    )
     monkeypatch.delitem(sys.modules, "emerging_optimizers", raising=False)
     name = fake_package(
         "emerging_optimizers",

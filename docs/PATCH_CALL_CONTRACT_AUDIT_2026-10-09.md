@@ -205,3 +205,42 @@ CPU 的 4 个 skip 为 3 个需要 torch_musa >=2.9 的 cuda-graph 用例，以�
 MUSA 首轮命令的文件范围为：`tests/integration/test_rms_norm_musa.py`、`tests/test_transformers_model_initialization.py`、`tests/test_transformers_model_shapes.py`、`tests/test_transformers_model_loading.py`、`tests/test_offload_fallback.py`、`tests/test_tied_disk_index.py`、`tests/test_diffusion_rope.py`、`tests/test_torch_ops.py`、`tests/test_musa_operator_repairs.py`、`tests/test_deepspeed.py`、`tests/test_moshi_mask.py`、`tests/test_fla_precision_launch.py`、`tests/test_transformers_position_embeddings.py`、`tests/test_zero_blt.py`、`tests/test_zero_frozen_bn.py`，执行 `python3 -m pytest <上述文件> -m musa -q --tb=short`。失败重跑精确选择对应 6 个节点；JUnit 中保留完整节点名称。
 
 本轮未运行完整模型训练吞吐基准，不作性能提升承诺。其他版本、完整多 rank 训练/恢复与 compile 支持不因本次接口检查而新增承诺。
+
+
+## gitlab/master rebase 补充核对（2026-10-09）
+
+合入 `gitlab/master` 的 `7ebe294` 后，原本地清单还需覆盖远端新增的十个
+可变参数定义。逐项读取实现及现有 attention、RoPE、Bridge、bool sort 测试后，
+将以下定义加入精确清单；不修改生产接口、版本范围或审计集合相等断言。
+这次记录的是转发机制核对，不扩大既有设备/版本验收声明。
+
+| 文件内定义 | 保留理由 |
+|---|---|
+| `megatron/attention.py:_native_dpa_dispatch.forward` | TE 各版本选项由捕获的真实签名绑定；未知选项和不支持路径原样调用目标 |
+| `megatron/attention.py:_native_dpa_dispatch.forward.call_original` | 内部派发回调；忽略内部占位实参，使用捕获的原始调用参数 |
+| `megatron/rope.py:_dispatch_rope` | 内部共享实现；外层分别保持 core <0.19 与 0.19 的固定签名，extra 转发新版参数 |
+| `megatron_bridge/energon.py:wrap_chatml_init.__init__` | Bridge 0.4.2 构造器透传；vision_root 是远端已公开的扩展，其他参数由原构造器解析 |
+| `megatron_bridge/qwen3_vl_data.py:_warn_once` | 内部日志格式化辅助函数 |
+| `megatron_bridge/qwen3_vl_model.py:wrap_attention_forward.forward` | Bridge 0.4.2 注意力透传；额外位置参数直接走原路径，关键字参数继续传给目标 |
+| `megatron_bridge/qwen3_vl_model.py:qwen3_vl_forward` | 仅源代码摘要匹配的 Bridge 0.4.2 方法启用；kwargs 传给 language_model |
+| `megatron_bridge/qwen3_vl_patch_embed.py:wrap_patch_embed_init.__init__` | 原构造器先解析全部调用参数，成功后才适配窗口投影 |
+| `torch_sort.py:_argsort_via_uint8.argsort` | 保留 Torch 原生排序重载的参数解析 |
+| `torch_sort.py:_sort_via_uint8.sort` | 保留 Torch 原生排序重载的参数解析 |
+
+同时，`test_hooks_run_before_emerging_optimizers_executes` 的合成模块模拟
+emerging-optimizers 0.2 的 Concatenate 用法，但原测试读取本机 0.1.0 元数据，
+导致 Hook 被门控拒绝；在未修改的 `7ebe294` 上可复现同一失败。
+仅给该合成测试提供 0.2.0 版本桩，其他包仍查真实元数据，保留生产门控和全部断言。
+
+`test_core19_dispatcher_forwards_mla_rotary_interleaved` 在同一远端基线上也复现
+类似问题：0.19 形状的合成 dispatcher 读取本机 0.16.1 元数据。
+在 `_dispatcher_core19` 中仅模拟 megatron-core 0.19.0，保留旧/新变体状态断言。
+
+本次验证：注册/激活/设备兼容/torch_ops/FA2/门控轮次首跑 225 passed、1 failed；
+该失败为上述 Python 版本桩问题。修复后，Python 兼容、签名、attention、RoPE、
+bool sort、Bridge 轮次 191 passed、1 failed、11 skipped；唯一失败为上述 RoPE
+版本桩问题，随后 RoPE 文件复测 32 passed、2 skipped。两个原失败均已消除。
+11 项跳过分别为 2 个未启用的 RoPE 集成测试、1 个未在该进程加载 MUSA 的排序测试、
+8 个缺少可导入 Megatron-Bridge 的真实框架测试；不计为通过。
+ruff/black/isort、mypy（66 个源码文件）及 git diff --check 通过。
+日志保存在 `/tmp/tma-rebase-20261009-n8owgpoa/`；未执行全量训练或性能基准。

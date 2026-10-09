@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from training_musa_adaptor import _compat
 from training_musa_adaptor.patches.megatron import rope as _rope
 
 ROPE_UTILS = "megatron.core.models.common.embeddings.rope_utils"
@@ -558,6 +559,16 @@ def test_unfused_route_passes_through_without_apex_kernels(
 
 def _dispatcher_core19(engine, stub_module, monkeypatch, *, calls):
     """The fallback trio against a core_v0.19.0-shaped dispatcher."""
+    # The synthetic dispatcher's source contract is 0.19, even on a host
+    # that installs an older Megatron-Core release.
+    distribution_version = _compat.distribution_version
+    monkeypatch.setattr(
+        _compat,
+        "distribution_version",
+        lambda name: (
+            "0.19.0" if name == "megatron-core" else distribution_version(name)
+        ),
+    )
     _no_aten(monkeypatch)
     _stub_apex(stub_module)
 
