@@ -65,8 +65,15 @@
   安全边界加载。bootstrap 不解析完整 TOML、不加载 packaging 或加速库。
 - AttrPatch 工厂只返回 replacement，不能自己写目标。`None` 是主动拒绝，异常不能
   被当作 None；Hook 的拒绝值则是 False，失败时须自行清理部分副作用。
-- 捕获传入的原始句柄，不从被替换的公开函数重新查找入口。保留签名、返回结构、
-  descriptor/继承、tensor subclass、dtype/device 和非 MUSA 行为。
+- 捕获传入的原始句柄，不从被替换的公开函数重新查找入口。保留 descriptor/继承、
+  tensor subclass、dtype/device 和非 MUSA 行为。
+- **保持调用契约一致。** 替换已有方法或函数时，默认保持目标签名，包括参数名称、
+  顺序、种类（仅限位置参数、仅限关键字参数等）、默认值和类型注解；保持返回结构和
+  非法调用的拒绝行为。目标具有明确签名时，不为假想的未来扩展添加 `*args` / `**kwargs`。
+  `functools.wraps` 保留的元数据不能替代实现层面的签名一致。确需覆盖多个已核实的上游
+  签名或实现通用透传包装时，须说明理由、限定适用范围，并验证各目标的调用契约。
+  验证不能只依赖默认的 `inspect.signature()`（它会跟随 `__wrapped__`），还应检查包装
+  函数的实际参数声明及调用行为。
 - Hook 仅在真实 exec 边界执行；finder 只查找/包装，namespace 根包不是 Hook 边界。
   不新增全局 eager import 扫描来弥补漏掉的导入时机。
 - `requires` 仅引用同模块不同属性的 AttrPatch；不允许循环、跨模块或同目标依赖。
@@ -291,3 +298,12 @@ version_gates 源码核查范围、上下界理由与证据位置：
 台账/文档：
 尚未完成的验收与原因：
 ```
+
+## 9. 本项目 torch.compile/inductor 范围说明（2026-09-29）
+
+当前适配目标为 torch_musa 2.7.1。torch.compile/inductor 在 torch_musa >=2.9 才进入支持范围，因此本仓库针对 torch_musa 2.7.1 的全量 Transformers 适配不修复 compile、inductor、Dynamo fullgraph 或 Inductor codegen 失败用例，也不通过修改 compile 图、放宽 compile 断言或伪造后端能力把它们计为通过。报告和验证必须将这些节点单独标记为 deferred_compile；eager Triton/TileLang JIT、普通 eager 前向/反向、checkpoint 和多 rank 训练仍属于本项目范围。
+
+Continuous batching / graph 用例需按解析后的 compile 配置与真实调用链分类，不能凭名称延期。
+`use_cuda_graph=True` 的预热后 eager 图捕获不等于 torch.compile；它仍在适配范围。
+若实际路径创建并执行 torch.compile（例如SDPA与default_compile_level=1），单独记为
+`deferred_compile`，保留原JUnit outcome，不把延期写成通过。

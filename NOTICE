@@ -1,0 +1,34 @@
+Additional runtime-provider attribution
+
+The optional DeepSpeed FusedAdam bridge invokes multi_tensor_adam from the
+separately installed Apex MUSA amp_C extension. Relevant provider sources are
+Apex's csrc_musa/multi_tensor_adam.mu and apex/optimizers/fused_adam.py.
+
+The integration preserves the DeepSpeed FusedAdam optimizer and uses its
+FusedAdamBuilder loading interface. Relevant reference sources are
+DeepSpeed's deepspeed/ops/adam/fused_adam.py and
+csrc/adam/multi_tensor_adam.cu.
+
+Provider code, binaries, licenses and notices are supplied by their respective
+installed distributions. This repository's bridge and numerical acceptance
+code are maintained independently; native provider kernels are runtime
+requirements of this optional patch.
+
+The CPU GDN routing integration wraps the Transformers
+use_kernel_func_from_hub_with_fallback API and preserves the kernels package's
+generated function-module and kernel replacement interfaces. Numerical CPU
+implementations remain the Torch functions supplied by Transformers.
+
+The optional FLA precision integration adjusts compile options for explicitly
+listed fla-core kernels through the installed Triton JIT runtime. FLA kernel
+implementations and the Triton compiler remain in their respective runtime
+distributions; no kernel source is copied into this integration.
+
+The sampling integration uses torchada's documented per-operator registration
+switch and preserves native torch_musa sampling. The independent FP64 repair
+uses exponential-race and inverse-CDF sampling, with reference to PyTorch and
+torch_musa Multinomial.cpp; provider kernels remain in their distributions.
+
+The optional offload fallback calls Accelerate's existing infer_auto_device_map
+with fallback_allocation after matching Transformers sizing and tied groups.
+The planner implementation remains in the installed Accelerate distribution.
