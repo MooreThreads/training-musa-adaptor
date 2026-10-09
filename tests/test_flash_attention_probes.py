@@ -49,6 +49,7 @@ def test_registration_and_suite():
         resize_embeddings,
         rms_norm,
         zero_init,
+        zero_init_shapes,
     )
 
     assert [p.id for p in _probes.PATCHES] == [FA2_ID]
@@ -65,6 +66,7 @@ def test_registration_and_suite():
         resize_embeddings,
         dtensor_compat,
         zero_init,
+        zero_init_shapes,
         rms_norm,
     )
     assert PATCH_SUITES[FA2_ID] == "transformers"

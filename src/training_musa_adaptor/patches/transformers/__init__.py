@@ -12,6 +12,7 @@ from . import (
     resize_embeddings,
     rms_norm,
     zero_init,
+    zero_init_shapes,
 )
 
 __all__ = [
@@ -28,4 +29,5 @@ __all__ = [
     "resize_embeddings",
     "rms_norm",
     "zero_init",
+    "zero_init_shapes",
 ]

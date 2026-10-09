@@ -9,7 +9,27 @@ import torch
 from training_musa_adaptor.patches.transformers import zero_init as patch
 
 
-def test_partitioned_initialization_runs_inside_gather(stub_module, monkeypatch):
+def test_recursive_gather_is_limited_to_audited_parametrized_audio_modules():
+    class AudioModel:
+        pass
+
+    AudioModel.__module__ = "transformers.models.sew.modeling_sew"
+    conv = torch.nn.Conv1d(2, 2, 1)
+    conv.parametrizations = object()
+    assert patch._needs_recursive_zero_gather(AudioModel(), conv)
+    Container = type(
+        "SEWPositionalConvEmbedding", (), {"__module__": AudioModel.__module__}
+    )
+    container = Container()
+    container.conv = conv
+    assert patch._needs_recursive_zero_gather(AudioModel(), container)
+    assert not patch._needs_recursive_zero_gather(AudioModel(), torch.nn.Linear(2, 2))
+
+
+@pytest.mark.parametrize("keyword", [False, True])
+def test_partitioned_initialization_runs_inside_gather(
+    stub_module, monkeypatch, keyword
+):
     monkeypatch.setattr(
         torch, "musa", SimpleNamespace(is_available=lambda: True), raising=False
     )
@@ -28,16 +48,64 @@ def test_partitioned_initialization_runs_inside_gather(stub_module, monkeypatch)
 
     stub_module("deepspeed", zero=SimpleNamespace(GatheredParameters=gather))
 
-    def original(self, mod, *args, **kwargs):
+    def original(self, mod, is_custom_code=False):
         assert events[-1] == "gather"
-        events.append(("initialize", args, kwargs))
+        events.append(("initialize", is_custom_code))
         return "initialized"
 
-    assert (
-        patch.replace_initialize_weights(original)("model", module, True)
-        == "initialized"
+    wrapped = patch.replace_initialize_weights(original)
+    result = (
+        wrapped("model", module, is_custom_code=True)
+        if keyword
+        else wrapped("model", module, True)
     )
-    assert events == ["gather", ("initialize", (True,), {}), "partition"]
+    assert result == "initialized"
+    assert events == ["gather", ("initialize", True), "partition"]
+
+
+def test_nested_gather_filters_outer_parameters():
+    from contextlib import nullcontext
+
+    outer = SimpleNamespace(_ds_z3_gathered_param_context_depth=1)
+    inner = SimpleNamespace(_ds_z3_gathered_param_context_depth=0)
+    calls = []
+
+    def gather(params, modifier_rank=None, fwd_module=None, enabled=True):
+        calls.append((params, modifier_rank, fwd_module, enabled))
+        return nullcontext()
+
+    wrapped = patch._non_overlapping_gather_factory(gather)
+    with wrapped([outer, inner], modifier_rank=0):
+        pass
+    assert calls == [([inner], 0, None, True)]
+    with wrapped(outer, modifier_rank=0):
+        pass
+    assert calls == [([inner], 0, None, True)]
+
+    owner = object()
+    with wrapped([outer, inner], modifier_rank=1, fwd_module=owner, enabled=False):
+        pass
+    assert calls[-1] == ([inner], 1, owner, False)
+
+
+def test_model_initializer_restores_deepspeed_binding_on_error(
+    stub_module, monkeypatch
+):
+    monkeypatch.setattr(
+        torch, "musa", SimpleNamespace(is_available=lambda: True), raising=False
+    )
+    original_gather = object()
+    zero = SimpleNamespace(GatheredParameters=original_gather)
+    stub_module("deepspeed", zero=zero)
+
+    def original(*args, **kwargs):
+        assert zero.GatheredParameters is not original_gather
+        raise ValueError("initializer failed")
+
+    wrapped = patch.replace_model_owned_initializer(original)
+    with pytest.raises(ValueError, match="initializer failed"):
+        wrapped(None, object())
+    assert zero.GatheredParameters is original_gather
 
 
 def test_failure_repartitions_and_propagates(stub_module, monkeypatch):
@@ -58,7 +126,8 @@ def test_failure_repartitions_and_propagates(stub_module, monkeypatch):
     stub_module("deepspeed", zero=SimpleNamespace(GatheredParameters=gather))
     error = ValueError("initialization failed")
 
-    def original(*args):
+    def original(self, module, is_custom_code=False):
+        assert is_custom_code is False
         raise error
 
     with pytest.raises(ValueError) as caught:
@@ -75,10 +144,12 @@ def test_ordinary_or_initialized_module_delegates(monkeypatch):
         _is_hf_initialized=True, parameters=lambda recurse: []
     )
     seen = []
-    wrapped = patch.replace_initialize_weights(lambda self, module: seen.append(module))
+    wrapped = patch.replace_initialize_weights(
+        lambda self, module, is_custom_code=False: seen.append((module, is_custom_code))
+    )
     wrapped(None, ordinary)
     wrapped(None, initialized)
-    assert seen == [ordinary, initialized]
+    assert seen == [(ordinary, False), (initialized, False)]
 
 
 def test_partitioner_boundary_is_idempotent_and_preserves_later_writer(
@@ -89,7 +160,7 @@ def test_partitioner_boundary_is_idempotent_and_preserves_later_writer(
     )
 
     class Model:
-        def _initialize_weights(self, module):
+        def _initialize_weights(self, module, is_custom_code=False):
             return module
 
     original = Model._initialize_weights
@@ -139,9 +210,11 @@ def test_local_initialized_flag_cannot_skip_collective(stub_module, monkeypatch)
         events.append("partition")
 
     stub_module("deepspeed", zero=SimpleNamespace(GatheredParameters=gather))
-    original = lambda self, module: events.append("delegate")
+    original = lambda self, module, is_custom_code=False: events.append(
+        ("delegate", is_custom_code)
+    )
     patch.replace_initialize_weights(original)(None, module)
-    assert events == ["gather", "delegate", "partition"]
+    assert events == ["gather", ("delegate", False), "partition"]
 
 
 @pytest.fixture

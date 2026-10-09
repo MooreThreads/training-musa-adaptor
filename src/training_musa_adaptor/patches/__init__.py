@@ -73,6 +73,7 @@ from .transformers import (
     resize_embeddings,
     rms_norm,
     zero_init,
+    zero_init_shapes,
 )
 
 MODULES = (
@@ -122,6 +123,7 @@ MODULES = (
     resize_embeddings,
     dtensor_compat,
     zero_init,
+    zero_init_shapes,
     rms_norm,
     peft,
     deepspeed,
@@ -167,6 +169,7 @@ SUITES = {
         resize_embeddings,
         dtensor_compat,
         zero_init,
+        zero_init_shapes,
         rms_norm,
     ),
     "torch_ops": (

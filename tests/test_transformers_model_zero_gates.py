@@ -8,6 +8,7 @@ import pytest
 from training_musa_adaptor import _compat
 from training_musa_adaptor.patches.transformers import (
     model_initialization,
+    model_shapes,
     moe_counts,
     zero_init,
 )
@@ -17,6 +18,10 @@ NEW_ZERO_IDS = {
     "transformers.zero3.from-config.partitioner-boundary",
     "transformers.funnel.zero3.initialize-child-parameters",
     "transformers.t5gemma.zero3.initialize-child-parameters",
+    "transformers.sew.zero3.initialize-nested-gather",
+    "transformers.sew_d.zero3.initialize-nested-gather",
+    "transformers.hubert.zero3.initialize-nested-gather",
+    "transformers.patchtst.zero3.initialize-nested-gather",
 }
 
 
@@ -24,7 +29,7 @@ def test_declared_pins_match_audited_deployment():
     for item in model_initialization.PATCHES + moe_counts.PATCHES:
         assert item.version_gates == ("transformers ==5.16.1", "torch_musa ==2.7.1")
     selected = [item for item in zero_init.PATCHES if item.id in NEW_ZERO_IDS]
-    assert len(selected) == 4
+    assert len(selected) == 8
     for item in selected:
         assert item.version_gates == (
             "transformers ==5.16.1",
@@ -89,3 +94,70 @@ def test_moe_registry_dependency_is_explicit_and_not_implicitly_enabled(
     assert target.first is first and target.second is second
     for factory in factories:
         factory.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "patch_id",
+    [
+        "transformers.gemma4.ple.scalar-opmath",
+        "transformers.moshi.eager.missing-causal-mask",
+        "transformers.bark.flash.cache-head-layout",
+        "transformers.gemma3n.initialize.half-constant-buffers",
+        "transformers.reformer.initialize.half-constant-buffers",
+        "transformers.ibert.quant.fixed-point-double-round",
+        "transformers.ibert.quant.residual-gradient-slot",
+        "transformers.zaya.qk-norm.contiguous-operand",
+        "transformers.qwen4-exp.qsa.cpu-scatter-indices",
+        "transformers.qwen4-exp.eager.masked-rows",
+        "transformers.patchtst.batchnorm.contiguous-input",
+        "transformers.deepseek-v3.router.valid-topk-indices",
+        "transformers.kimi-k25.position.weighted-bags",
+        "transformers.eomt.sdpa.fp32-additive-mask",
+        "transformers.oneformer.loss.double-exp",
+        "transformers.oneformer.loss.contiguous-cross-entropy",
+    ],
+)
+@pytest.mark.parametrize(
+    "transformers_version,musa_version,allowed",
+    [
+        ("5.16.0", "2.7.1", False),
+        ("5.16.1rc1", "2.7.1", False),
+        ("5.16.1", "2.7.1", True),
+        ("5.16.1+vendor", "2.7.1+vendor", True),
+        ("5.17.0", "2.7.1", False),
+        ("5.16.1", "2.7.0", False),
+        ("5.16.1", "2.7.2", False),
+    ],
+)
+def test_double_fallback_gate_boundaries(
+    engine,
+    stub_module,
+    monkeypatch,
+    patch_id,
+    transformers_version,
+    musa_version,
+    allowed,
+):
+    versions = {"transformers": transformers_version, "torch-musa": musa_version}
+    monkeypatch.setattr(_compat, "distribution_version", lambda name: versions[name])
+    original, replacement = object(), object()
+    target = stub_module("double_fallback_target", value=original)
+    factory = Mock(return_value=replacement)
+    item = next(
+        p
+        for p in model_initialization.PATCHES + model_shapes.PATCHES
+        if p.id == patch_id
+    )
+    engine.register(
+        [replace(item, target="double_fallback_target:value", replace=factory)]
+    )
+    engine.install()
+    record = engine.report()["patches"][0]
+    if allowed:
+        assert record["status"] == "applied"
+        factory.assert_called_once_with(original)
+        assert target.value is replacement
+    else:
+        assert record["status"] == "skipped" and "does not match" in record["detail"]
+        factory.assert_not_called()
+        assert target.value is original
