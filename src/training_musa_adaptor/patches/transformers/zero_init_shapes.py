@@ -180,3 +180,94 @@ PATCHES += tuple(
         ("wav2vec2_conformer", "Wav2Vec2ConformerPreTrainedModel"),
     )
 )
+
+
+def replace_mamba_state_initializer(original: Any) -> Any:
+    """This method also runs before out_proj exists during mixer construction."""
+    import torch
+
+    if not hasattr(torch, "musa") or not torch.musa.is_available():
+        return None
+
+    @functools.wraps(original)
+    def initialize(self):
+        parameters = [self.A_log, self.D, self.dt_proj.weight, self.dt_proj.bias]
+        partitioned = list(
+            {
+                id(p): p
+                for p in parameters
+                if hasattr(p, "ds_id")
+                and getattr(p, "_ds_z3_gathered_param_context_depth", 0) == 0
+            }.values()
+        )
+        if not partitioned:
+            return original(self)
+        import deepspeed
+
+        with deepspeed.zero.GatheredParameters(partitioned, modifier_rank=0):
+            return original(self)
+
+    return initialize
+
+
+def replace_mamba_parent_initializer(original: Any) -> Any:
+    import torch
+
+    if not hasattr(torch, "musa") or not torch.musa.is_available():
+        return None
+    mixer_type = inspect.unwrap(original).__globals__["MambaMixer"]
+
+    @functools.wraps(original)
+    def initialize(self, module):
+        if not isinstance(module, mixer_type):
+            return original(self, module)
+        parameters = [module.conv1d.weight, module.conv1d.bias, module.out_proj.weight]
+        partitioned = list(
+            {
+                id(p): p
+                for p in parameters
+                if hasattr(p, "ds_id")
+                and getattr(p, "_ds_z3_gathered_param_context_depth", 0) == 0
+            }.values()
+        )
+        if not partitioned:
+            return original(self, module)
+        import deepspeed
+
+        with deepspeed.zero.GatheredParameters(partitioned, modifier_rank=0):
+            return original(self, module)
+
+    return initialize
+
+
+PATCHES += (
+    AttrPatch(
+        id="transformers.mamba.zero3.initialize-state-parameters",
+        target="transformers.models.mamba.modeling_mamba:MambaMixer.init_mamba_weights",
+        replace=replace_mamba_state_initializer,
+        version_gates=(
+            "transformers ==5.16.1",
+            "deepspeed ==0.19.7",
+            "torch_musa ==2.7.1",
+        ),
+        rationale="Mamba's time-step projection is already partitioned when the mixer initializes its state parameters, both from its constructor and from the parent HF initializer.",
+        strategy="Gather only A_log, D and dt_proj weight/bias that carry ds_id and are not outer-owned, then delegate the original S4D/time-step initialization and broadcast rank zero. Preserve parameter identity, metadata, initialization guards and RNG; do not access out_proj, which is not yet constructed on the direct constructor path.",
+        upstream="MambaMixer.__init__/init_mamba_weights, MambaBlock.__init__ and MambaPreTrainedModel._init_weights audited unchanged across HF5.15.1/5.16.0/5.16.1/5.17.0; DS ownership pinned to0.19.7.",
+        remove_when="Remove when native Mamba ZeRO construction and state initialization handle partitioned dt projections; verify time-step bounds, A_log/D values, parameter flags, RNG and both original resize nodes without the patch.",
+    ),
+    AttrPatch(
+        id="transformers.mamba.zero3.initialize-parent-projections",
+        target="transformers.models.mamba.modeling_mamba:MambaPreTrainedModel._init_weights",
+        replace=replace_mamba_parent_initializer,
+        requires=("transformers.mamba.zero3.initialize-state-parameters",),
+        version_gates=(
+            "transformers ==5.16.1",
+            "deepspeed ==0.19.7",
+            "torch_musa ==2.7.1",
+        ),
+        rationale="After state initialization, the Mamba parent initializes its convolution and output projection and applies optional residual rescaling; those child weights are also partitioned.",
+        strategy="Gather only conv1d weight/bias and out_proj weight, preserving outer ownership and delegating the complete original initializer. Require the separate state-method patch for its nested call; keep original RNG and residual-rescaling order and avoid gathering in_proj/x_proj or changing optimizer metadata.",
+        upstream="Same four-version Mamba initializer source audit as the state-method patch; the two targets share one upstream module and the dependency is explicit.",
+        remove_when="Remove when upstream initializes and rescales partitioned Mamba child projections correctly; verify both rescale settings, two-rank parameter/RNG parity and original tied/untied resize nodes without the patch.",
+    ),
+)

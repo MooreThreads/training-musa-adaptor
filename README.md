@@ -57,6 +57,7 @@ SDPA 的[广播 mask/stride 修复](docs/TRANSFORMERS_MUSA_SDPA_BROADCAST_2026-1
 [BLT ZeRO初始化修复](docs/TRANSFORMERS_MUSA_ZERO_BLT_2026-10-09.md)使两个原始resize节点通过；两rank参数与CPU/MUSA RNG均与原初始化器逐位一致。
 [T5Gemma2/Whisper/Siglip2 ZeRO修复](docs/TRANSFORMERS_MUSA_ZERO_SHAPE_CHILDREN_2026-10-09.md)恢复父初始化器需要的子参数形状；五个原始节点与两rank值/RNG验证通过。
 [音频ZeRO初始化修复](docs/TRANSFORMERS_MUSA_ZERO_AUDIO_2026-10-09.md)覆盖参数化卷积及明确的子投影；四个原始节点、两rank有效权重/梯度/RNG检查通过。
+[Mamba ZeRO初始化修复](docs/TRANSFORMERS_MUSA_ZERO_MAMBA_2026-10-09.md)覆盖状态与父投影的两个入口；两个原始节点、两rank公式/RNG/参数标志验证通过。
 
 SynthID 的[FP64 算子适配](docs/TRANSFORMERS_MUSA_DOUBLE_OPS_2026-10-09.md)已关闭三个统计失败，整份 logits processor 文件46项通过；保持 double 精度及 MUSA 设备，主机复制成本和 API 边界有明确记录。
 

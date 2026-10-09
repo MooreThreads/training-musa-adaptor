@@ -59,6 +59,7 @@ The [detector ZeRO initialization repair](docs/TRANSFORMERS_MUSA_ZERO_DETECTORS_
 The [BLT ZeRO initialization repair](docs/TRANSFORMERS_MUSA_ZERO_BLT_2026-10-09.md) fixes two original resize cases; two-rank parameters and CPU/MUSA RNG match the original initializer exactly.
 The [T5Gemma2/Whisper/Siglip2 ZeRO repair](docs/TRANSFORMERS_MUSA_ZERO_SHAPE_CHILDREN_2026-10-09.md) restores child parameter shapes for parent initialization. Five original cases and two-rank value/RNG checks pass.
 The [audio ZeRO initialization repair](docs/TRANSFORMERS_MUSA_ZERO_AUDIO_2026-10-09.md) covers parametrized convolutions and selected child projections. Four original cases and two-rank effective-weight, gradient and RNG checks pass.
+The [Mamba ZeRO initialization repair](docs/TRANSFORMERS_MUSA_ZERO_MAMBA_2026-10-09.md) covers state and parent projections. Two original cases and two-rank formula, RNG and parameter-metadata checks pass.
 
 The [FP64 operator bridge](docs/TRANSFORMERS_MUSA_DOUBLE_OPS_2026-10-09.md) resolves all three SynthID statistical failures; all 46 logits-processor tests pass. Double precision and MUSA outputs are preserved, with documented host-copy costs and API limits.
 
