@@ -35,7 +35,15 @@ def test_non_musa_preserves_arguments(device):
 
 
 def test_original_error_propagates():
-    def invalid(height, width, **kwargs):
+    def invalid(
+        height,
+        width,
+        embed_dim=256,
+        temperature=10000.0,
+        cls_token=False,
+        device=None,
+        dtype=torch.float32,
+    ):
         raise ValueError("bad dimensions")
 
     with pytest.raises(ValueError, match="bad dimensions"):

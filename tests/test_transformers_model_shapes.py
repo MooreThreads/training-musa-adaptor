@@ -136,3 +136,354 @@ def test_topk_index_promotion_is_local(stub_module):
     )
     for untouched in [Tensor("int64"), Tensor(device="cpu")]:
         assert wrapped(owner, untouched, query, 9) == (owner, untouched, query, 9)
+
+
+def test_zaya_norm_preserves_cpu_inputs_arguments_and_failure(monkeypatch):
+    from torch.overrides import _get_current_function_mode_stack
+
+    monkeypatch.setattr(
+        torch, "musa", SimpleNamespace(is_available=lambda: True), raising=False
+    )
+    q = torch.arange(48, dtype=torch.float32).reshape(2, 2, 4, 3).permute(0, 3, 1, 2)
+    k = q + 1
+
+    def original(owner, query_states, key_states):
+        assert query_states is q and key_states is k
+        return query_states.norm(p=2, dim=-1, keepdim=True), key_states.norm(
+            p=2, dim=-1, keepdim=True
+        )
+
+    wrapped = patch.replace_zaya_qk_norm(original)
+    before = _get_current_function_mode_stack()
+    actual = wrapped(None, query_states=q, key_states=k)
+    for a, b in zip(actual, original(None, q, k), strict=True):
+        torch.testing.assert_close(a, b, rtol=0, atol=0)
+
+    def fail(*args, **kwargs):
+        raise ValueError("norm failed")
+
+    with pytest.raises(ValueError, match="norm failed"):
+        patch.replace_zaya_qk_norm(fail)(None, q, k)
+    assert _get_current_function_mode_stack() == before
+    monkeypatch.setattr(torch.musa, "is_available", lambda: False)
+    assert patch.replace_zaya_qk_norm(original) is None
+
+
+@pytest.mark.parametrize("wrapped_public_method", [False, True])
+def test_qwen_cpu_scatter_scope_preserves_indices_and_global_error(
+    monkeypatch, wrapped_public_method
+):
+    import functools
+
+    monkeypatch.setattr(
+        torch, "musa", SimpleNamespace(is_available=lambda: True), raising=False
+    )
+    native = torch.Tensor.scatter
+    if wrapped_public_method:
+
+        @functools.wraps(native)
+        def existing(self, *args, **kwargs):
+            return native(self, *args, **kwargs)
+
+        monkeypatch.setattr(torch.Tensor, "scatter", existing)
+    indices = torch.tensor([[[0, 2, 3], [1, 1, 3]]], dtype=torch.int32)
+    mask = torch.zeros(1, 2, 4, dtype=torch.bool)
+
+    def original(
+        owner, hidden_states, position_embeddings, attention_mask, past_key_values
+    ):
+        assert hidden_states is mask
+        return mask.scatter(-1, indices, True)[..., :3]
+
+    expected = torch.tensor([[[True, False, True], [False, True, False]]])
+    with pytest.raises(RuntimeError, match="int64"):
+        original(None, mask, None, None, None)
+    actual = patch.replace_qwen4_cpu_scatter(original)(None, mask, None, None, None)
+    torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+    assert indices.dtype == torch.int32 and not mask.any()
+    with pytest.raises(RuntimeError, match="int64"):
+        original(None, mask, None, None, None)
+    monkeypatch.setattr(torch.musa, "is_available", lambda: False)
+    assert patch.replace_qwen4_cpu_scatter(original) is None
+
+
+def test_qwen_eager_cpu_passthrough_and_factory_decline(monkeypatch):
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(
+        torch, "musa", SimpleNamespace(is_available=lambda: True), raising=False
+    )
+    original = Mock(return_value=object())
+    wrapped = patch.replace_qwen4_eager_masked_rows(original)
+    owner = object()
+    q = torch.ones(1, 1, 2, 4)
+    mask = torch.full((1, 1, 2, 2), -torch.inf)
+    softmax = torch.nn.functional.softmax
+    assert wrapped(owner, q, q, q, mask, 0.5, dropout=0.2) is original.return_value
+    original.assert_called_once_with(owner, q, q, q, mask, 0.5, dropout=0.2)
+    assert torch.nn.functional.softmax is softmax
+    monkeypatch.setattr(torch.musa, "is_available", lambda: False)
+    assert patch.replace_qwen4_eager_masked_rows(original) is None
+
+
+@pytest.mark.musa
+def test_qwen_eager_masked_row_device_reference():
+    import importlib.util
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    if importlib.util.find_spec("torch_musa") is None:
+        pytest.skip("torch_musa unavailable")
+    script = Path(__file__).with_name("qwen4_masked_rows_smoke.py")
+    env = dict(os.environ, TORCH_DEVICE_BACKEND_AUTOLOAD="0")
+    env["PYTHONPATH"] = (
+        str(script.parents[1] / "src") + os.pathsep + env.get("PYTHONPATH", "")
+    )
+    result = subprocess.run(
+        [sys.executable, str(script)],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    if result.returncode == 77:
+        pytest.skip("no visible MUSA device")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert '"status": "passed"' in result.stdout
+
+
+def test_patchtst_bn_cpu_delegates_and_factory_declines(monkeypatch):
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(
+        torch, "musa", SimpleNamespace(is_available=lambda: True), raising=False
+    )
+    original = Mock(return_value=object())
+    owner = object()
+    value = torch.ones(2, 3, 4)
+    assert (
+        patch.replace_patchtst_batchnorm_layout(original)(owner, value)
+        is original.return_value
+    )
+    original.assert_called_once_with(owner, value)
+    monkeypatch.setattr(torch.musa, "is_available", lambda: False)
+    assert patch.replace_patchtst_batchnorm_layout(original) is None
+
+
+@pytest.mark.musa
+def test_patchtst_bn_device_statistics_and_gradients():
+    import importlib.util
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    if importlib.util.find_spec("torch_musa") is None:
+        pytest.skip("torch_musa unavailable")
+    script = Path(__file__).with_name("patchtst_batchnorm_smoke.py")
+    env = dict(os.environ, TORCH_DEVICE_BACKEND_AUTOLOAD="0")
+    env["PYTHONPATH"] = (
+        str(script.parents[1] / "src") + os.pathsep + env.get("PYTHONPATH", "")
+    )
+    result = subprocess.run(
+        [sys.executable, str(script)],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    if result.returncode == 77:
+        pytest.skip("no visible MUSA device")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert '"status": "passed"' in result.stdout
+
+
+def test_deepseek_router_cpu_delegates_and_factory_declines(monkeypatch):
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(
+        torch, "musa", SimpleNamespace(is_available=lambda: True), raising=False
+    )
+    original = Mock(return_value=object())
+    owner = SimpleNamespace(num_experts=8)
+    value = torch.ones(2, 3, 4)
+    assert (
+        patch.replace_deepseek_router_topk(original)(owner, value)
+        is original.return_value
+    )
+    original.assert_called_once_with(owner, value)
+    monkeypatch.setattr(torch.musa, "is_available", lambda: False)
+    assert patch.replace_deepseek_router_topk(original) is None
+
+
+@pytest.mark.musa
+def test_deepseek_router_device_weights_and_gradients():
+    import importlib.util
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    if importlib.util.find_spec("torch_musa") is None:
+        pytest.skip("torch_musa unavailable")
+    script = Path(__file__).with_name("deepseek_router_smoke.py")
+    env = dict(os.environ, TORCH_DEVICE_BACKEND_AUTOLOAD="0")
+    env["PYTHONPATH"] = (
+        str(script.parents[1] / "src") + os.pathsep + env.get("PYTHONPATH", "")
+    )
+    result = subprocess.run(
+        [sys.executable, str(script)],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    if result.returncode == 77:
+        pytest.skip("no visible MUSA device")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.count('"status": "passed"') == 18
+
+
+def test_kimi_position_cpu_delegates_and_factory_declines(monkeypatch):
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(
+        torch, "musa", SimpleNamespace(is_available=lambda: True), raising=False
+    )
+    original = Mock(return_value=object())
+    owner, value, grid = object(), torch.ones(2, 8), torch.tensor([[1, 1, 2]])
+    assert (
+        patch.replace_kimi_position_embedding_bag(original)(owner, value, grid)
+        is original.return_value
+    )
+    original.assert_called_once_with(owner, value, grid)
+    monkeypatch.setattr(torch.musa, "is_available", lambda: False)
+    assert patch.replace_kimi_position_embedding_bag(original) is None
+
+
+@pytest.mark.musa
+def test_kimi_position_device_values_and_gradients():
+    import importlib.util
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    if importlib.util.find_spec("torch_musa") is None:
+        pytest.skip("torch_musa unavailable")
+    script = Path(__file__).with_name("kimi_position_smoke.py")
+    env = dict(os.environ, TORCH_DEVICE_BACKEND_AUTOLOAD="0")
+    env["PYTHONPATH"] = (
+        str(script.parents[1] / "src") + os.pathsep + env.get("PYTHONPATH", "")
+    )
+    result = subprocess.run(
+        [sys.executable, str(script)],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    if result.returncode == 77:
+        pytest.skip("no visible MUSA device")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.count('"status": "passed"') == 8
+    assert result.stdout.count("image/video position outputs and gradients passed") == 2
+
+
+def test_eomt_sdpa_cpu_delegates_and_factory_declines(monkeypatch):
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(
+        torch, "musa", SimpleNamespace(is_available=lambda: True), raising=False
+    )
+    original = Mock(return_value=object())
+    owner, value = object(), torch.ones(2, 8)
+    assert (
+        patch.replace_eomt_sdpa_mask_dtype(original)(owner, value)
+        is original.return_value
+    )
+    original.assert_called_once_with(owner, value, attention_mask=None)
+    monkeypatch.setattr(torch.musa, "is_available", lambda: False)
+    assert patch.replace_eomt_sdpa_mask_dtype(original) is None
+
+
+@pytest.mark.musa
+def test_eomt_sdpa_device_values_gradients_and_backend_ownership():
+    import importlib.util
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    if importlib.util.find_spec("torch_musa") is None:
+        pytest.skip("torch_musa unavailable")
+    script = Path(__file__).with_name("eomt_mask_smoke.py")
+    env = dict(os.environ, TORCH_DEVICE_BACKEND_AUTOLOAD="0")
+    env["PYTHONPATH"] = (
+        str(script.parents[1] / "src") + os.pathsep + env.get("PYTHONPATH", "")
+    )
+    result = subprocess.run(
+        [sys.executable, str(script)],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    if result.returncode == 77:
+        pytest.skip("no visible MUSA device")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.count('"status": "passed"') == 6
+    assert "OWNERSHIP:" in result.stdout
+
+
+def test_bark_cache_cpu_and_absent_cache_delegate():
+    calls = []
+
+    def original(
+        self,
+        hidden_states,
+        attention_mask=None,
+        past_key_values=None,
+        use_cache=False,
+        output_attentions=False,
+        **kwargs,
+    ):
+        calls.append((self, hidden_states, past_key_values, kwargs))
+        return hidden_states
+
+    wrapped = patch.replace_bark_flash_cache_layout(original)
+    value = torch.ones(1, 3, 8)
+    cache = object()
+    assert wrapped(None, value, past_key_values=cache, marker=9) is value
+    assert calls == [(None, value, cache, {"marker": 9})]
+
+
+@pytest.mark.musa
+def test_bark_cache_real_layout_and_gradients():
+    import importlib.util
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    if importlib.util.find_spec("torch_musa") is None:
+        pytest.skip("torch_musa unavailable")
+    script = Path(__file__).with_name("bark_cache_smoke.py")
+    env = dict(os.environ, TORCH_DEVICE_BACKEND_AUTOLOAD="0")
+    env["PYTHONPATH"] = (
+        str(script.parents[1] / "src") + os.pathsep + env.get("PYTHONPATH", "")
+    )
+    result = subprocess.run(
+        [sys.executable, str(script)],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    if result.returncode == 77:
+        pytest.skip("no visible MUSA device")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.count('"status": "passed"') == 3
+    assert "STATIC:" in result.stdout
