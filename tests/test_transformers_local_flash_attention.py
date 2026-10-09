@@ -38,7 +38,8 @@ def bridge(stub_module):
         are_deterministic_algorithms_enabled=lambda: False,
     )
     calls = []
-    sentinel = object()
+    # Real MATE returns a Tensor; this no-grad sentinel preserves its minimal contract.
+    sentinel = types.SimpleNamespace(requires_grad=False)
 
     def kernel(*args, **kwargs):
         calls.append((args, kwargs))
@@ -214,11 +215,12 @@ def test_cpu_and_factory_decline(bridge):
     assert patch.replace_local_fa2_imports(bridge.original) is None
 
 
-def test_narrow_padding_preserves_scale_values_and_gradients():
+@pytest.mark.parametrize("width", [8, 12, 48])
+def test_narrow_padding_preserves_scale_values_and_gradients(width):
     import torch
 
     q, k, v = (
-        torch.randn(2, 5, 3, 8, dtype=torch.float64, requires_grad=True)
+        torch.randn(2, 5, 3, width, dtype=torch.float64, requires_grad=True)
         for _ in range(3)
     )
 
@@ -229,7 +231,7 @@ def test_narrow_padding_preserves_scale_values_and_gradients():
         )
 
     result = patch._run_mate(reference, q, k, v, softmax_scale=None)
-    expected = reference(q, k, v, 8**-0.5)
+    expected = reference(q, k, v, width**-0.5)
     torch.testing.assert_close(result, expected)
     grad = torch.randn_like(result)
     actual_grads = torch.autograd.grad(result, (q, k, v), grad, retain_graph=True)
@@ -282,3 +284,160 @@ def test_registered_version_gate(
         assert record["status"] == "skipped" and "does not match" in record["detail"]
         assert target.value is old
         factory.assert_not_called()
+
+
+def test_mate_reduction_gradient_is_contiguous_without_changing_values():
+    import torch
+
+    class ContiguousBackward(torch.autograd.Function):
+        @staticmethod
+        def forward(ctx, q, k, v):
+            return q + k + v
+
+        @staticmethod
+        def backward(ctx, grad):
+            if grad.stride(-1) != 1:
+                raise ValueError("dout must have contiguous last dimension")
+            return grad, grad, grad
+
+    def backend(q, k, v, **kwargs):
+        return ContiguousBackward.apply(q, k, v)
+
+    values = [torch.randn(1, 3, 2, 64, requires_grad=True) for _ in range(3)]
+    with pytest.raises(ValueError, match="contiguous last dimension"):
+        backend(*values).sum().backward()
+    result = patch._run_mate(backend, *values, softmax_scale=None)
+    result.sum().backward()
+    for value in values:
+        torch.testing.assert_close(value.grad, torch.ones_like(value), rtol=0, atol=0)
+
+
+@pytest.mark.musa
+def test_real_mate_reduction_gradients():
+    import importlib.util
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    if (
+        importlib.util.find_spec("torch_musa") is None
+        or importlib.util.find_spec("mate") is None
+    ):
+        pytest.skip("MUSA/MATE unavailable")
+    script = Path(__file__).with_name("mate_reduction_smoke.py")
+    env = dict(os.environ, TORCH_DEVICE_BACKEND_AUTOLOAD="0")
+    env["PYTHONPATH"] = (
+        str(script.parents[1] / "src") + os.pathsep + env.get("PYTHONPATH", "")
+    )
+    result = subprocess.run(
+        [sys.executable, str(script)],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    if result.returncode == 77:
+        pytest.skip("no visible MUSA device")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.count('"status": "passed"') == 4
+
+
+def test_paged_preload_and_exact_wrapper_use_local_varlen(bridge, stub_module):
+    def wrapper(*args):
+        return None
+
+    stub_module(
+        "transformers.integrations.flash_paged", paged_attention_forward=wrapper
+    )
+    for requested_wrapper in (None, wrapper):
+        functions = bridge.load("paged|flash_attention_2", requested_wrapper)
+        assert functions[2] is None  # no fused KV updater is advertised
+        q = bridge.Tensor((8, 4, 64))
+        offsets = bridge.Tensor((3,), "int32")
+        assert functions[1](q, q, q, offsets, offsets, 5, 5) is bridge.sentinel
+    assert not bridge.original_calls
+    bridge.load("paged|flash_attention_2", object())
+    assert len(bridge.original_calls) == 1
+
+
+def test_paged_graph_scope_and_unverified_features_rejected(bridge):
+    q = bridge.Tensor((8, 4, 64))
+    offsets = bridge.Tensor((3,), "int32")
+    varlen = bridge.load("paged|flash_attention_2")[1]
+    bridge.torch.musa.is_current_stream_capturing = lambda: True
+    bridge.torch.is_grad_enabled = lambda: False
+    assert varlen(q, q, q, offsets, offsets, 5, 5) is bridge.sentinel
+    bridge.calls.clear()
+    for options in ({"window_size": (2, 0)}, {"softcap": 2.0}):
+        with pytest.raises(NotImplementedError, match="full attention"):
+            varlen(q, q, q, offsets, offsets, 5, 5, **options)
+    narrow = bridge.Tensor((8, 4, 32))
+    with pytest.raises(NotImplementedError, match="64 or 128"):
+        varlen(narrow, narrow, narrow, offsets, offsets, 5, 5)
+    bridge.torch.is_grad_enabled = lambda: True
+    with pytest.raises(NotImplementedError, match="eager"):
+        varlen(q, q, q, offsets, offsets, 5, 5)
+    assert not bridge.calls
+
+
+@pytest.mark.musa
+def test_real_paged_fa2_graph_replay():
+    import importlib.util
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    if (
+        importlib.util.find_spec("torch_musa") is None
+        or importlib.util.find_spec("mate") is None
+    ):
+        pytest.skip("MUSA/MATE unavailable")
+    script = Path(__file__).with_name("paged_fa2_graph_smoke.py")
+    env = dict(os.environ, TORCH_DEVICE_BACKEND_AUTOLOAD="1")
+    env["PYTHONPATH"] = (
+        str(script.parents[1] / "src") + os.pathsep + env.get("PYTHONPATH", "")
+    )
+    result = subprocess.run(
+        [sys.executable, str(script)],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=240,
+    )
+    if result.returncode == 77:
+        pytest.skip("no visible MUSA device")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.count('"status": "passed"') == 12
+
+
+@pytest.mark.musa
+def test_real_paged_fa2_generation_matches_ordinary():
+    import importlib.util
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    if (
+        importlib.util.find_spec("torch_musa") is None
+        or importlib.util.find_spec("mate") is None
+    ):
+        pytest.skip("MUSA/MATE unavailable")
+    script = Path(__file__).with_name("paged_fa2_generation_smoke.py")
+    env = dict(os.environ, TORCH_DEVICE_BACKEND_AUTOLOAD="1")
+    env["PYTHONPATH"] = (
+        str(script.parents[1] / "src") + os.pathsep + env.get("PYTHONPATH", "")
+    )
+    result = subprocess.run(
+        [sys.executable, str(script)],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=240,
+    )
+    if result.returncode == 77:
+        pytest.skip("no visible MUSA device")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.count('"status": "passed"') == 2

@@ -1,7 +1,8 @@
 """A bounded FA2 calling convention for the installed MATE MUSA kernels.
 
-This serves ordinary dense/true-packed Transformers attention only. It does
-not relabel FA3, register a remote kernel, or claim paged KV-cache support.
+This serves ordinary dense/true-packed attention and the standard paged FA2
+read/write-index path. It does not provide a fused KV-cache update kernel,
+relabel FA3, or register a remote kernel.
 Explicit feature arguments remain visible to HF's signature introspection:
 unsupported dropout/sinks/auxiliary outputs are rejected before execution.
 """
@@ -14,7 +15,7 @@ from typing import Any
 from ..._engine import AttrPatch
 
 
-def _validate(q, k, v, *, packed, dropout_p, return_attn_probs, s_aux):
+def _validate(q, k, v, *, packed, dropout_p, return_attn_probs, s_aux, paged=False):
     import torch
 
     if dropout_p != 0:
@@ -41,11 +42,11 @@ def _validate(q, k, v, *, packed, dropout_p, return_attn_probs, s_aux):
         raise NotImplementedError(
             "Local MUSA FA2 bridge requires nonempty dense/packed tensors"
         )
-    if q.shape[-1] not in (4, 8, 16, 32, 64, 128) or any(
+    if q.shape[-1] not in (4, 8, 12, 16, 32, 48, 64, 128) or any(
         t.shape[-1] != q.shape[-1] for t in tensors
     ):
         raise NotImplementedError(
-            "Local MUSA FA2 bridge: equal head widths 4/8/16/32/64/128 only"
+            "Local MUSA FA2 bridge: equal head widths 4/8/12/16/32/48/64/128 only"
         )
     if k.shape != v.shape or q.shape[-2] % k.shape[-2]:
         raise ValueError(
@@ -53,8 +54,14 @@ def _validate(q, k, v, *, packed, dropout_p, return_attn_probs, s_aux):
         )
     if not packed and q.shape[0] != k.shape[0]:
         raise ValueError("Local MUSA FA2 bridge requires matching batch sizes")
+    if paged and q.shape[-1] not in (64, 128):
+        raise NotImplementedError("Local paged FA2 requires head width 64 or 128")
     musa = getattr(torch, "musa", None)
-    if musa is not None and musa.is_current_stream_capturing():
+    if (
+        musa is not None
+        and musa.is_current_stream_capturing()
+        and not (paged and not torch.is_grad_enabled())
+    ):
         raise NotImplementedError(
             "Local MUSA FA2 bridge is validated for eager execution only"
         )
@@ -71,6 +78,10 @@ def _run_mate(fn, q, k, v, *, softmax_scale, **kwargs):
 
         q, k, v = (F.pad(t, (0, 64 - width)) for t in (q, k, v))
     result = fn(q, k, v, softmax_scale=softmax_scale, **kwargs)
+    if result.requires_grad:
+        # Reductions can deliver a zero-stride gradient; MATE's backward
+        # requires a contiguous feature dimension. Preserve gradient values.
+        result.register_hook(lambda grad: grad.contiguous())
     return result[..., :width].contiguous() if width < 64 else result
 
 
@@ -87,7 +98,19 @@ def replace_local_fa2_imports(original: Any) -> Any:
 
     @functools.wraps(original)
     def load(implementation, attention_wrapper=None, allow_all_kernels=False):
-        if implementation != "flash_attention_2" or attention_wrapper is not None:
+        paged = implementation == "paged|flash_attention_2"
+        if paged and attention_wrapper is not None:
+            from transformers.integrations.flash_paged import paged_attention_forward
+
+            if attention_wrapper is not paged_attention_forward:
+                return original(
+                    implementation,
+                    attention_wrapper,
+                    allow_all_kernels=allow_all_kernels,
+                )
+        elif not paged and (
+            implementation != "flash_attention_2" or attention_wrapper is not None
+        ):
             return original(
                 implementation, attention_wrapper, allow_all_kernels=allow_all_kernels
             )
@@ -215,6 +238,7 @@ def replace_local_fa2_imports(original: Any) -> Any:
                 dropout_p=dropout_p,
                 return_attn_probs=return_attn_probs,
                 s_aux=s_aux,
+                paged=paged,
             )
             for offsets in (cu_seqlens_q, cu_seqlens_k):
                 if (
@@ -229,6 +253,15 @@ def replace_local_fa2_imports(original: Any) -> Any:
             if cu_seqlens_q.numel() != cu_seqlens_k.numel() or cu_seqlens_q.numel() < 2:
                 raise ValueError(
                     "Local MUSA FA2 bridge requires matching cu_seqlens batch sizes"
+                )
+            if paged and (
+                window_size != (-1, -1)
+                or softcap != 0.0
+                or type(max_seqlen_q) is not int
+                or type(max_seqlen_k) is not int
+            ):
+                raise NotImplementedError(
+                    "Local paged FA2 requires full attention, no softcap and Python maximum lengths"
                 )
             same_max = max_seqlen_q is max_seqlen_k
             # HF's position-id path supplies scalar tensors. MATE's JIT
@@ -269,7 +302,7 @@ PATCHES = (
         replace=replace_local_fa2_imports,
         version_gates=("transformers ==5.16.1", "torch_musa ==2.7.1", "mate ==0.2.6"),
         rationale="The installed mate-flash-attention shim shadows flash_attn, lacks dense FA2 and passes an incompatible keyword; the Hub FA2 repository has no MUSA build.",
-        strategy="Serve ordinary explicit FA2 dense/true-packed calls with local MATE, HF padding and explicit feature validation; preserve original scale for narrow-head padding, reject nonzero dropout/sinks, keep FA3/custom repositories/paged callers upstream, and never retry kernel errors.",
+        strategy="Serve ordinary explicit FA2 dense/true-packed calls with local MATE, HF padding and explicit feature validation; preserve original scale for narrow-head padding, reject nonzero dropout/sinks, serve the standard paged FA2 read/write-index wrapper for full-attention head64/128 with Python lengths and prewarmed no-grad graph capture; advertise no fused KV updater, keep FA3/custom wrappers/repositories upstream, and never retry kernel errors.",
         upstream="Transformers v5.15.1/v5.16.0/v5.16.1/v5.17.0 modeling_flash_attention_utils loader, kwargs processor and forward; installed MATE 0.2.6. Runtime gate pins the tested vendor combination; see local-kernel assessment.",
         remove_when="Remove when a compatible local FA2 package or MUSA Hub build provides the complete required contract; rerun output/gradient, padding, packed, dropout rejection, checkpoint and model tests with the bridge disabled.",
     ),

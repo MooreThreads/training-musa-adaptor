@@ -1,0 +1,134 @@
+"""CPU dispatch keeps the native Hub wrapper and explicit replacements intact."""
+
+import functools
+import inspect
+from types import SimpleNamespace
+
+import pytest
+import torch
+
+from training_musa_adaptor.patches.transformers import hub_kernels as patch
+
+
+@pytest.mark.parametrize("module", [False, True])
+def test_cpu_reference_gradients_and_kernel_ownership(monkeypatch, module):
+    monkeypatch.setattr(
+        torch, "musa", SimpleNamespace(is_available=lambda: True), raising=False
+    )
+    created, dispatched = [], []
+    marker = object()
+
+    def original_factory(name, package, internal_path=None):
+        assert package == "fla" and internal_path == "ops.gated_delta_rule"
+
+        def decorate(function):
+            @functools.wraps(function)
+            def accelerated(*args, **kwargs):
+                dispatched.append((args, kwargs))
+                return marker
+
+            result = accelerated
+            if module:
+                from kernels import use_kernel_forward_from_hub
+
+                result = use_kernel_forward_from_hub(name)(accelerated)
+            created.append(result)
+            return result
+
+        return decorate
+
+    def reference(query, *, multiplier=2.0, **kwargs):
+        return query.square() * multiplier
+
+    decorate = patch.replace_fla_cpu_fallback(original_factory)(
+        "chunk_gated_delta_rule", "fla", internal_path="ops.gated_delta_rule"
+    )
+    wrapped = decorate(reference)
+    query = torch.tensor([1.5, -0.75], requires_grad=True)
+    actual = wrapped(query=query, multiplier=3.0)
+    actual.sum().backward()
+    torch.testing.assert_close(actual, query.detach().square() * 3, rtol=0, atol=0)
+    torch.testing.assert_close(query.grad, query.detach() * 6, rtol=0, atol=0)
+    assert not dispatched
+    # Keep original dispatch for non-CPU and unsupported packed/scale requests.
+    other = torch.empty(2, device="meta")
+    assert wrapped(other, multiplier=3) is marker
+    assert dispatched[-1] == ((other,), {"multiplier": 3})
+    assert wrapped(query, scale=0.25) is marker
+    assert wrapped(query, cu_seqlens=torch.tensor([0, 2])) is marker
+    if module:
+        from kernels.layer.layer import _replace_forward
+
+        assert wrapped is created[0]
+        assert wrapped.kernel_layer_name == "chunk_gated_delta_rule"
+        assert inspect.signature(wrapped.forward) == inspect.signature(reference)
+        original_class = type(wrapped)
+
+        class ExplicitKernel(torch.nn.Module):
+            def forward(self, *args, **kwargs):
+                return "explicit kernel"
+
+        _replace_forward(wrapped, ExplicitKernel)
+        assert wrapped(query) == "explicit kernel"
+        # Kernelize's own fallback restores the generated class implementation.
+        _replace_forward(wrapped, original_class)
+        torch.testing.assert_close(wrapped(query), reference(query))
+    else:
+        assert inspect.signature(wrapped) == inspect.signature(reference)
+
+
+def test_other_packages_decline_and_exceptions(monkeypatch):
+    monkeypatch.setattr(
+        torch, "musa", SimpleNamespace(is_available=lambda: True), raising=False
+    )
+    decorate = object()
+    factory = patch.replace_fla_cpu_fallback(lambda *args, **kwargs: decorate)
+    assert factory("causal_conv1d_fn", "causal_conv1d") is decorate
+    assert factory("chunk_kda", "fla") is decorate
+    error = RuntimeError("original import failure")
+
+    def fail(*args, **kwargs):
+        raise error
+
+    with pytest.raises(RuntimeError) as caught:
+        patch.replace_fla_cpu_fallback(fail)("chunk_gated_delta_rule", "fla")
+    assert caught.value is error
+    monkeypatch.setattr(torch.musa, "is_available", lambda: False)
+    assert patch.replace_fla_cpu_fallback(fail) is None
+
+
+@pytest.mark.parametrize(
+    "package,value",
+    [
+        ("transformers", "5.16.0"),
+        ("transformers", "5.17.0"),
+        ("kernels", "0.16.1"),
+        ("kernels", "0.16.3"),
+        ("torch-musa", "2.7.2"),
+    ],
+)
+def test_fallback_gate_rejects_before_factory(
+    engine, stub_module, monkeypatch, package, value
+):
+    from dataclasses import replace
+    from unittest.mock import Mock
+
+    from training_musa_adaptor import _compat
+
+    versions = {"transformers": "5.16.1", "kernels": "0.16.2", "torch-musa": "2.7.1"}
+    versions[package] = value
+    monkeypatch.setattr(_compat, "distribution_version", lambda name: versions[name])
+    original = object()
+    target = stub_module("cpu_fallback_gate_target", decorator=original)
+    factory = Mock()
+    spec = next(
+        p for p in patch.PATCHES if p.id == "transformers.hub-kernels.fla-cpu-fallback"
+    )
+    engine.register(
+        [replace(spec, target="cpu_fallback_gate_target:decorator", replace=factory)]
+    )
+    engine.install()
+    record = engine.report()["patches"][0]
+    assert record["status"] == "skipped" and "does not match" in record["detail"]
+    assert target.decorator is original
+    factory.assert_not_called()

@@ -46,8 +46,14 @@ def numerical():
     assert kv is None
     records = []
     for dtype in (torch.float16, torch.bfloat16):
-        cases = [("narrow", d, [5, 5], [5, 5], False, False) for d in (4, 8, 16, 32)]
+        cases = [
+            ("narrow", d, [5, 5], [5, 5], False, False) for d in (4, 8, 12, 16, 32, 48)
+        ]
         cases += [
+            ("mla_scale", 48, [5, 5], [7, 7], False, True),
+            ("mla_decode", 48, [1, 1], [7, 7], False, True),
+            ("mla_packed", 48, [3, 5], [5, 7], True, True),
+            ("mla_zero_rows", 48, [5, 7], [3, 5], True, True),
             ("dense", 128, [7, 7], [7, 7], False, False),
             ("causal_gqa", 64, [5, 5], [7, 7], False, True),
             ("decode", 64, [1, 1], [7, 7], False, True),
@@ -55,6 +61,11 @@ def numerical():
             ("empty_member", 64, [0, 5], [0, 7], True, True),
             ("zero_rows", 64, [5, 7], [3, 5], True, True),
             ("window_softcap", 64, [3, 5], [5, 7], True, True),
+        ]
+        cases += [
+            (name, 12, lq, lk, packed, causal)
+            for name, dim, lq, lk, packed, causal in cases
+            if dim == 48 and name.startswith("mla_")
         ]
         for name, dim, lq, lk, packed, causal in cases:
             print("START", name, dim, str(dtype), flush=True)
@@ -68,11 +79,22 @@ def numerical():
             dev = [
                 x.detach().to(device="musa", dtype=dtype).requires_grad_() for x in host
             ]
+            if dim in (12, 48) and not packed:
+                dev = [
+                    x.detach()
+                    .transpose(1, 2)
+                    .contiguous()
+                    .transpose(1, 2)
+                    .requires_grad_()
+                    for x in dev
+                ]
             window = (2, 0) if name == "window_softcap" else (-1, -1)
             cap = 2.0 if name == "window_softcap" else 0.0
+            default_scale = dim in (12, 48) and name != "mla_scale"
+            scale = dim**-0.5 if default_scale else 0.17
             kw = dict(
                 causal=causal,
-                softmax_scale=0.17,
+                softmax_scale=None if default_scale else scale,
                 window_size=window,
                 softcap=cap,
                 deterministic=True,
@@ -93,7 +115,7 @@ def numerical():
                             host[1][ck[i] : ck[i + 1]],
                             host[2][ck[i] : ck[i + 1]],
                             causal,
-                            0.17,
+                            scale,
                             window,
                             cap,
                         )
@@ -104,7 +126,7 @@ def numerical():
                 actual = dense(*dev, **kw)
                 expected = torch.stack(
                     [
-                        reference(*(x[i] for x in host), causal, 0.17, window, cap)
+                        reference(*(x[i] for x in host), causal, scale, window, cap)
                         for i in range(2)
                     ]
                 )
@@ -145,10 +167,10 @@ def numerical():
     print("NUMERICAL", json.dumps(records), flush=True)
 
 
-def checkpoint_training_and_rejections():
+def checkpoint_training_and_rejections(width=8):
     torch.manual_seed(70)
     start = [
-        torch.randn(2, 5, 4, 8, device="musa", dtype=torch.float32) * 0.1
+        torch.randn(2, 5, 4, width, device="musa", dtype=torch.float32) * 0.1
         for _ in range(3)
     ]
     all_runs = []
@@ -203,11 +225,12 @@ def checkpoint_training_and_rejections():
         raise AssertionError("nonzero FA2 dropout was silently discarded")
     assert torch.equal(before, torch.musa.get_rng_state())
     print(
-        "CHECKPOINT: Adam parameters/loss/RNG identical over three steps; dropout rejection preserves RNG",
+        f"CHECKPOINT width={width}: Adam parameters/loss/RNG identical over three steps; dropout rejection preserves RNG",
         flush=True,
     )
 
 
 if __name__ == "__main__":
     numerical()
-    checkpoint_training_and_rejections()
+    for width in (8, 12, 48):
+        checkpoint_training_and_rejections(width)

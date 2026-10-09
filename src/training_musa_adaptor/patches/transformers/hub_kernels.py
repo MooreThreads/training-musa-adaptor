@@ -20,8 +20,8 @@ def replace_api_factory(original: Any) -> Any:
         return None
 
     @functools.wraps(original)
-    def create(*args, **kwargs):
-        api = original(*args, **kwargs)
+    def create(user_agent=None):
+        api = original(user_agent=user_agent)
         if api.user_agent == "":
             api.user_agent = None
         return api
@@ -29,7 +29,7 @@ def replace_api_factory(original: Any) -> Any:
     return create
 
 
-PATCHES = (
+PATCHES: tuple[AttrPatch, ...] = (
     AttrPatch(
         id="transformers.hub-kernels.empty-user-agent",
         target="kernels.utils:_get_hf_api",
@@ -43,5 +43,123 @@ PATCHES = (
         strategy="Normalize only the empty optional user_agent on the returned HfApi to None on MUSA; preserve object identity, arguments, credentials, nonempty metadata, trust checks and all exceptions. Deployment is pinned to the reproduced dependency pair.",
         upstream="huggingface/kernels v0.15.2-v0.16.2 kernels/src/kernels/utils.py:_get_hf_api; huggingface_hub 1.31.0 utils/_headers.py:_http_user_agent; round report source audit",
         remove_when="Remove when telemetry-disabled kernel metadata lookup builds a legal header without this normalization on the supported dependency pair.",
+    ),
+)
+
+
+def replace_fla_cpu_fallback(original: Any) -> Any:
+    """Keep CPU GDN calls on the captured Torch fallback, preserving Hub layers."""
+    import inspect
+
+    import torch
+
+    musa = getattr(torch, "musa", None)
+    if musa is None or not musa.is_available():
+        return None
+
+    @functools.wraps(original)
+    def factory(func_name, package, internal_path=None):
+        decorate = original(func_name, package, internal_path=internal_path)
+        if package != "fla" or func_name not in (
+            "chunk_gated_delta_rule",
+            "fused_recurrent_gated_delta_rule",
+        ):
+            return decorate
+
+        @functools.wraps(decorate)
+        def decorate_cpu(torch_function):
+            wrapped = decorate(torch_function)
+            # This is the decorator's generic dispatch layer for two distinct
+            # GDN callables (and Func.forward), not a fixed model forward.
+            # The selected captured callable still validates its own arguments.
+            first_name = next(iter(inspect.signature(torch_function).parameters))
+
+            def use_torch(args, kwargs):
+                query = args[0] if args else kwargs.get(first_name)
+                return (
+                    type(query) is torch.Tensor
+                    and query.device.type == "cpu"
+                    and kwargs.get("cu_seqlens") is None
+                    and kwargs.get("scale") is None
+                    and kwargs.get("head_first", False) is False
+                )
+
+            if isinstance(wrapped, torch.nn.Module):
+                # The original decorator creates a fresh Func class per call.
+                # Keep that class/instance and its kernel_layer_name/signature.
+                # Hub kernelize can still replace instance.forward explicitly;
+                # its fallback class now retains this CPU dispatch as well.
+                cls: Any = type(wrapped)
+                forward = cls.forward
+
+                @functools.wraps(forward)
+                def cpu_forward(self, *args, **kwargs):
+                    if use_torch(args, kwargs):
+                        return torch_function(*args, **kwargs)
+                    return forward(self, *args, **kwargs)
+
+                cls.forward = cpu_forward
+                return wrapped
+
+            @functools.wraps(wrapped)
+            def cpu_function(*args, **kwargs):
+                if use_torch(args, kwargs):
+                    return torch_function(*args, **kwargs)
+                return wrapped(*args, **kwargs)
+
+            return cpu_function
+
+        return decorate_cpu
+
+    return factory
+
+
+PATCHES += (
+    AttrPatch(
+        id="transformers.hub-kernels.fla-cpu-fallback",
+        target="transformers.integrations.hub_kernels:use_kernel_func_from_hub_with_fallback",
+        replace=replace_fla_cpu_fallback,
+        version_gates=(
+            "transformers ==5.16.1",
+            "kernels ==0.16.2",
+            "torch_musa ==2.7.1",
+        ),
+        rationale="In the MUSA/FLA stack the HF decorator chooses FLA once at import time, so CPU checkpoint loading and CPU training invoke Triton with CPU pointers instead of the existing Torch GDN fallback.",
+        strategy="For the two GDN FLA decorator names, route plain CPU queries with dense default-layout/scale arguments to the captured Torch function before dispatch. Preserve arguments, gradients, dtype, the generated Hub module class/instance/signature and explicit Hub kernel replacements. MUSA/CUDA/subclass and explicit packed/custom-scale requests keep the captured dispatch; no retry after kernel failure.",
+        upstream="HF use_kernel_func_from_hub_with_fallback audited v5.15.1-v5.17.0: export guard appears in 5.16.0 and nested import/warning changes in 5.17.0; CPU dispatch is absent. Current kernel wrapper contract is pinned to kernels 0.16.2.",
+        remove_when="Remove when upstream dispatches CPU GDN to its Torch reference while retaining Hub kernelize ownership; verify CPU gradients/checkpoint nodes and MUSA delegation without this patch.",
+    ),
+)
+
+
+def replace_deepgemm_fp8_padding(original: Any) -> Any:
+    """Keep quantized payload bytes intact while using native byte assignment."""
+    import torch
+
+    @functools.wraps(original)
+    def pad(x, sorted_to_padded, total_padded_rows):
+        if (
+            type(x) is torch.Tensor
+            and x.device.type == "musa"
+            and x.dtype in (torch.float8_e4m3fn, torch.float8_e5m2)
+            and not x.requires_grad
+        ):
+            payload = x.contiguous().view(torch.uint8)
+            return original(payload, sorted_to_padded, total_padded_rows).view(x.dtype)
+        return original(x, sorted_to_padded, total_padded_rows)
+
+    return pad
+
+
+PATCHES += (
+    AttrPatch(
+        id="transformers.deepgemm.fp8-padding-bytes",
+        target="transformers.integrations.deepgemm:_pad_for_deepgemm",
+        replace=replace_deepgemm_fp8_padding,
+        version_gates=("transformers ==5.16.1", "torch ==2.7.1", "torch_musa ==2.7.1"),
+        rationale="MUSA lacks FP8 IndexPut used by DeepGEMM's non-arithmetic padded-row routing helper; a real integration dispatch test stops before its mocked GEMM call.",
+        strategy="For plain non-grad MUSA e4m3fn/e5m2 tensors, delegate the original padding helper on contiguous uint8 views, then restore the FP8 view. Preserve every payload bit, indices, shape, device and undefined padding bytes; retain CPU/subclass/grad and other dtype paths and all kernel capability checks.",
+        upstream="HF _pad_for_deepgemm and deepgemm_fp8_fp4_experts_forward audited at 5.15.1/5.16.0/5.16.1/5.17.0; helper unchanged, dispatch removed to_local weight access at 5.16.0. Runtime is pinned to the audited 5.16.1 MUSA 2.7.1 stack.",
+        remove_when="Remove when native MUSA FP8 indexed assignment preserves all byte patterns and routed layouts; verify the original dispatch case and independent bitwise layout tests without this patch. This patch does not supply DeepGEMM CUDA kernels.",
     ),
 )

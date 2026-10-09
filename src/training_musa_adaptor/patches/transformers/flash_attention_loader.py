@@ -35,11 +35,15 @@ def replace_lazy_loader(original: Any) -> Any:
     lock = threading.RLock()
 
     @functools.wraps(original)
-    def load(*args, **kwargs):
+    def load(implementation, attention_wrapper=None, allow_all_kernels=False):
         with lock:
             before = {name: namespace[name] for name in STATE_NAMES}
             try:
-                return original(*args, **kwargs)
+                return original(
+                    implementation,
+                    attention_wrapper=attention_wrapper,
+                    allow_all_kernels=allow_all_kernels,
+                )
             except BaseException:
                 namespace.update(before)
                 raise

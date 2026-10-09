@@ -45,6 +45,7 @@ def test_registration_and_suite():
         model_shapes,
         moe_counts,
         position_embeddings,
+        resize_embeddings,
         rms_norm,
         zero_init,
     )
@@ -59,6 +60,7 @@ def test_registration_and_suite():
         model_shapes,
         moe_counts,
         position_embeddings,
+        resize_embeddings,
         dtensor_compat,
         zero_init,
         rms_norm,
@@ -73,7 +75,7 @@ def test_original_false_passes_through(monkeypatch):
     wrapped = _wrapped()(original)
     monkeypatch.setitem(sys.modules, "flash_attn", _fake_module(True))
     assert wrapped() is False
-    original.assert_called_once_with()
+    original.assert_called_once_with(kernels_fallback_ok=False)
 
 
 def test_true_with_missing_api_reports_false(monkeypatch):
@@ -129,7 +131,7 @@ def test_import_failures_preserve_their_cause(monkeypatch, target, failure):
         return module
 
     monkeypatch.setattr(importlib, "import_module", import_module)
-    wrapped = _wrapped()(lambda: True)
+    wrapped = _wrapped()(lambda kernels_fallback_ok=False: True)
     if failure == "absent":
         assert wrapped() is False
     else:

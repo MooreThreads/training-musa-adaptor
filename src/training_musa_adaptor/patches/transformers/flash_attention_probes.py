@@ -80,8 +80,8 @@ def _fa2_api_present() -> bool:
 
 def replace_fa2_probe(original: Any) -> Any:
     @functools.wraps(original)
-    def is_flash_attn_2_available(*args, **kwargs):
-        if not original(*args, **kwargs):
+    def is_flash_attn_2_available(kernels_fallback_ok=False):
+        if not original(kernels_fallback_ok=kernels_fallback_ok):
             return False
         return _fa2_api_present()
 
