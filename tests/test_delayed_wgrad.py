@@ -165,7 +165,9 @@ def test_grouped_delayed_return_bias_is_native_list(monkeypatch, stub_module):
 
     owner = Grouped()
     x = torch.randn(4, 3, requires_grad=True)
-    out, biases = patch._delayed_forward(lambda *args: None)(owner, x, [1, 3])
+    out, biases = patch._delayed_forward(lambda self, x, m_splits: None)(
+        owner, x, [1, 3]
+    )
     assert isinstance(biases, list) and biases == [owner.bias0, owner.bias1]
     expected = torch.cat(
         [

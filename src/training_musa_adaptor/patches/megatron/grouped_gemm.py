@@ -119,6 +119,8 @@ def _te_grouped_wgrad(original):
 
     if not musa_available():
         return None
+    # TE releases differ in quantization/workspace options; the GEMM adapter
+    # is shared across those audited signatures and binds before dispatch.
     signature = inspect.signature(original)
 
     @functools.wraps(original)

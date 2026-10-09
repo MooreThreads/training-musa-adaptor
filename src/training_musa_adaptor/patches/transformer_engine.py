@@ -74,8 +74,14 @@ def _install_quantized_model_init() -> bool:
     from transformer_engine.common.recipe import DelayedScaling
 
     @functools.wraps(original)
-    def quantized_model_init(*args, **kwargs):
-        arguments = signature.bind(*args, **kwargs)
+    def quantized_model_init(
+        enabled=True, recipe=None, preserve_high_precision_init_val=False
+    ):
+        arguments = signature.bind(
+            enabled=enabled,
+            recipe=recipe,
+            preserve_high_precision_init_val=preserve_high_precision_init_val,
+        )
         arguments.apply_defaults()
         if arguments.arguments["enabled"] and not isinstance(
             arguments.arguments["recipe"], DelayedScaling
@@ -247,8 +253,14 @@ def _install_jit_script_compat() -> bool:
     signature = inspect.signature(original)
 
     @functools.wraps(original)
-    def script(*args: Any, **kwargs: Any):
-        arguments = signature.bind(*args, **kwargs)
+    def script(obj, optimize=None, _frames_up=0, _rcb=None, example_inputs=None):
+        arguments = signature.bind(
+            obj,
+            optimize=optimize,
+            _frames_up=_frames_up,
+            _rcb=_rcb,
+            example_inputs=example_inputs,
+        )
         # Class scripting resolves names from the caller's frame. Account for
         # this wrapper just as torch.jit.script accounts for its own frame.
         if "_frames_up" in signature.parameters:

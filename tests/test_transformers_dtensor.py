@@ -89,7 +89,7 @@ def test_strided_loader_view_keeps_owner_unchanged(monkeypatch):
     owner = SimpleNamespace(placements=(Shard(0), _StridedShard(1, split_factor=2)))
     before = owner.placements
 
-    def original(view, source):
+    def original(view, source, tensor_idx=None, device=None, dtype=None):
         assert view is not owner
         assert view.placements[0] is before[0]
         assert not view.placements[1].is_shard()

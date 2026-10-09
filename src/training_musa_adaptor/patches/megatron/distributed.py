@@ -113,6 +113,8 @@ class _SubgroupsDistributedProxy:
     def __getattr__(self, name):
         return getattr(self._dist, name)
 
+    # Namespace proxy: preserve the installed c10d constructor's native call
+    # vector, including the group_desc option absent in older Torch releases.
     def new_subgroups_by_enumeration(self, *args, **kwargs):
         backend = kwargs.get("backend")
         positional = None

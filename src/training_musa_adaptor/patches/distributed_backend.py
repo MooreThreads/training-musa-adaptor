@@ -42,6 +42,8 @@ def map_backend(backend: Any) -> Any:
 def replace_group_creation(original: Any) -> Any:
     if not _musa_only():
         return None
+    # init_process_group and new_group have distinct public parameter lists.
+    # This shared mapper binds the exact captured constructor before rewriting.
     signature = inspect.signature(original)
 
     @functools.wraps(original)

@@ -194,38 +194,62 @@ def _moe_unpermute_unfused(original: Any) -> Any:
 
 
 def _moe_permute_unfused_core17(original: Any) -> Any:
-    """core>=0.17 ``permute`` variant: the a2a dispatcher passes explicit
-    ``tokens_per_expert``/``align_size`` keywords (added in core_v0.17.0),
-    so this variant forwards ``*args``/``**kwargs`` untouched and flips only
-    the ``fused`` keyword -- the form every Megatron call site uses."""
+    """core 0.17-0.19 adds expert alignment; 0.18 changes its default to zero."""
+    import inspect
+
+    align_size = inspect.signature(original).parameters["align_size"].default
 
     @functools.wraps(original)
-    def permute(tokens, routing_map, *args, **kwargs):
-        if kwargs.get("fused") and _fused_permute_unsupported(tokens):
-            logger.debug(
-                "MoE permute unfused fallback (core>=0.17): dtype=%s shape=%s",
-                tokens.dtype,
-                tuple(tokens.shape),
-            )
-            return original(tokens, routing_map, *args, **{**kwargs, "fused": False})
-        return original(tokens, routing_map, *args, **kwargs)
+    def permute(
+        tokens,
+        routing_map,
+        probs=None,
+        num_out_tokens=None,
+        fused=False,
+        drop_and_pad=False,
+        tokens_per_expert=None,
+        align_size=align_size,
+    ):
+        demote = fused and _fused_permute_unsupported(tokens)
+        return original(
+            tokens,
+            routing_map,
+            probs=probs,
+            num_out_tokens=num_out_tokens,
+            fused=False if demote else fused,
+            drop_and_pad=drop_and_pad,
+            tokens_per_expert=tokens_per_expert,
+            align_size=align_size,
+        )
 
     return permute
 
 
 def _moe_unpermute_unfused_core17(original: Any) -> Any:
-    """core>=0.17 ``unpermute`` variant; pairs with the core17 permute
-    fallback so both ends keep the same index format."""
+    """core 0.17-0.19 restoration, including positional fused and pad offsets."""
 
     @functools.wraps(original)
-    def unpermute(permuted_tokens, *args, **kwargs):
-        if kwargs.get("fused") and _fused_permute_unsupported(permuted_tokens):
-            logger.debug(
-                "MoE unpermute unfused fallback (core>=0.17): dtype=%s",
-                permuted_tokens.dtype,
-            )
-            return original(permuted_tokens, *args, **{**kwargs, "fused": False})
-        return original(permuted_tokens, *args, **kwargs)
+    def unpermute(
+        permuted_tokens,
+        sorted_indices,
+        restore_shape,
+        probs=None,
+        routing_map=None,
+        fused=False,
+        drop_and_pad=False,
+        pad_offsets=None,
+    ):
+        demote = fused and _fused_permute_unsupported(permuted_tokens)
+        return original(
+            permuted_tokens,
+            sorted_indices,
+            restore_shape,
+            probs=probs,
+            routing_map=routing_map,
+            fused=False if demote else fused,
+            drop_and_pad=drop_and_pad,
+            pad_offsets=pad_offsets,
+        )
 
     return unpermute
 
@@ -458,11 +482,11 @@ PATCHES = (
         ),
         strategy=(
             "Separate variant patch (not a wider signature bolted onto the "
-            "validated 0.11-0.16 one): forward *args/**kwargs untouched and "
-            "flip only the fused keyword -- the form every Megatron call site "
-            "uses -- when the token dtype is a confirmed-broken one on a live "
-            "MUSA device. Positional fused callers are not adapted and keep "
-            "upstream behavior. Use together with the core17 unpermute variant."
+            "validated 0.11-0.16 one): expose the audited core17-19 parameters, "
+            "preserve the captured align_size default (-1 in core17, 0 later), "
+            "and demote fused for either positional or keyword calls when the "
+            "token dtype is a confirmed-broken one on a live MUSA device. "
+            "Use together with the core17 unpermute variant."
         ),
         upstream="NVIDIA/Megatron-LM megatron/core/transformer/moe/moe_utils.py:permute",
         remove_when=(
@@ -490,8 +514,8 @@ PATCHES = (
         ),
         strategy=(
             "Separate variant patch paired with the core17 permute fallback: "
-            "forward *args/**kwargs untouched and flip only the fused keyword "
-            "under the same dtype condition. Declared as requiring the core17 "
+            "expose the audited pad_offsets signature and demote positional "
+            "or keyword fused under the same dtype condition. Requires core17 "
             "permute variant so ONLY/DISABLE cannot activate unpermute without "
             "permute."
         ),

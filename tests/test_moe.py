@@ -189,11 +189,32 @@ def test_unpermute_requires_its_permute_companion(stub_module):
     assert calls[-1] is False
 
 
-def _permute_core17_env(stub_module):
+def _permute_core17_env(stub_module, default_alignment=-1):
     calls = []
 
-    def original(tokens, routing_map, *args, **kwargs):
-        calls.append({"args": args, "kwargs": kwargs})
+    def original(
+        tokens,
+        routing_map,
+        probs=None,
+        num_out_tokens=None,
+        fused=False,
+        drop_and_pad=False,
+        tokens_per_expert=None,
+        align_size=default_alignment,
+    ):
+        calls.append(
+            {
+                "args": (),
+                "kwargs": dict(
+                    probs=probs,
+                    num_out_tokens=num_out_tokens,
+                    fused=fused,
+                    drop_and_pad=drop_and_pad,
+                    tokens_per_expert=tokens_per_expert,
+                    align_size=align_size,
+                ),
+            }
+        )
         return "permuted"
 
     reduce_op = SimpleNamespace(SUM="SUM")
@@ -243,14 +264,33 @@ def test_permute_core17_forwards_new_kwargs_and_demotes(stub_module):
             "num_out_tokens": 8,
             "tokens_per_expert": "t",
             "align_size": 16,
+            "probs": None,
+            "drop_and_pad": False,
         },
     }
     # float16/bfloat16 keep the fused kernel, new kwargs still forwarded
     wrapped(Tensor("fp16"), "map", fused=True, align_size=-1)
-    assert calls[-1]["kwargs"] == {"fused": True, "align_size": -1}
+    assert calls[-1]["kwargs"] == {
+        "fused": True,
+        "align_size": -1,
+        "probs": None,
+        "num_out_tokens": None,
+        "drop_and_pad": False,
+        "tokens_per_expert": None,
+    }
     # a call without the fused keyword passes through untouched
     wrapped(Tensor("fp64"), "map")
-    assert calls[-1] == {"args": (), "kwargs": {}}
+    assert calls[-1] == {
+        "args": (),
+        "kwargs": {
+            "fused": False,
+            "align_size": -1,
+            "probs": None,
+            "num_out_tokens": None,
+            "drop_and_pad": False,
+            "tokens_per_expert": None,
+        },
+    }
 
 
 def test_moe_core17_unpermute_pairs_with_its_permute_companion(stub_module):
@@ -272,8 +312,25 @@ def test_moe_core17_unpermute_pairs_with_its_permute_companion(stub_module):
 
     calls = []
 
-    def original(permuted_tokens, *args, **kwargs):
-        calls.append(kwargs)
+    def original(
+        permuted_tokens,
+        sorted_indices,
+        restore_shape,
+        probs=None,
+        routing_map=None,
+        fused=False,
+        drop_and_pad=False,
+        pad_offsets=None,
+    ):
+        calls.append(
+            dict(
+                probs=probs,
+                routing_map=routing_map,
+                fused=fused,
+                drop_and_pad=drop_and_pad,
+                pad_offsets=pad_offsets,
+            )
+        )
         return "restored"
 
     fp32 = SimpleNamespace(
@@ -287,10 +344,22 @@ def test_moe_core17_unpermute_pairs_with_its_permute_companion(stub_module):
         wrapped(fp32, "idx", torch.Size([4, 2]), fused=True, pad_offsets="p")
         == "restored"
     )
-    assert calls[-1] == {"fused": False, "pad_offsets": "p"}
+    assert calls[-1] == {
+        "fused": False,
+        "pad_offsets": "p",
+        "probs": None,
+        "routing_map": None,
+        "drop_and_pad": False,
+    }
     # bfloat16 keeps the fused kernel
     wrapped(bf16, "idx", torch.Size([4, 2]), fused=True)
-    assert calls[-1] == {"fused": True}
+    assert calls[-1] == {
+        "fused": True,
+        "pad_offsets": None,
+        "probs": None,
+        "routing_map": None,
+        "drop_and_pad": False,
+    }
 
 
 def test_moe_permutation_gates_tile_core_0_11_through_0_19():
@@ -521,3 +590,47 @@ def test_topk_default_dimension_matches_native(with_out):
     expected = torch.topk(scores, 2)
     torch.testing.assert_close(actual.values, expected.values)
     assert torch.equal(actual.indices, expected.indices)
+
+
+@pytest.mark.parametrize("default_alignment", [-1, 0])
+def test_core17_positional_fused_and_version_default(stub_module, default_alignment):
+    import inspect
+
+    wrapped, calls, Tensor = _permute_core17_env(stub_module, default_alignment)
+    assert inspect.signature(wrapped, follow_wrapped=False) == inspect.signature(
+        wrapped.__wrapped__
+    )
+    wrapped(Tensor("fp32"), "map", None, 8, True, False, "counts", 16)
+    assert calls[-1]["kwargs"]["fused"] is False
+    assert calls[-1]["kwargs"]["align_size"] == 16
+    wrapped(Tensor("fp16"), "map")
+    assert calls[-1]["kwargs"]["align_size"] == default_alignment
+    calls.clear()
+    with pytest.raises(TypeError):
+        wrapped(Tensor("fp32"), "map", None, 8, True, fused=True)
+    assert not calls
+
+
+def test_core17_unpermute_positional_fused(monkeypatch):
+    monkeypatch.setattr(_moe, "_fused_permute_unsupported", lambda value: True)
+    calls = []
+
+    def original(
+        permuted_tokens,
+        sorted_indices,
+        restore_shape,
+        probs=None,
+        routing_map=None,
+        fused=False,
+        drop_and_pad=False,
+        pad_offsets=None,
+    ):
+        calls.append((fused, pad_offsets))
+        return permuted_tokens
+
+    wrapped = _moe._moe_unpermute_unfused_core17(original)
+    value = object()
+    assert (
+        wrapped(value, "indices", (4, 2), None, None, True, False, "offsets") is value
+    )
+    assert calls == [(False, "offsets")]

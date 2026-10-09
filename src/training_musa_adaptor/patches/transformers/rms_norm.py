@@ -43,8 +43,6 @@ def replace_rms_norm(original: Any) -> Any:
     the fused op does not cover delegates to the original forward so
     upstream's semantics stay exact:
 
-    - extra positional/keyword arguments (an extended upstream signature is
-      upstream's business, not this patch's re-derivation of it);
     - tensor subclasses (their dispatch belongs to the subclass);
     - non-MUSA activations (CPU/CUDA tensors keep the upstream chain);
     - weight on a different device than the activation;
@@ -58,17 +56,15 @@ def replace_rms_norm(original: Any) -> Any:
     import torch  # the factory runs when the target module is ready
 
     @functools.wraps(original)
-    def forward(self, hidden_states, *args, **kwargs):
+    def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
         if (
-            args
-            or kwargs
-            or type(hidden_states) is not torch.Tensor
+            type(hidden_states) is not torch.Tensor
             or hidden_states.device.type != "musa"
             or self.weight.device != hidden_states.device
             or hidden_states.dtype != self.weight.dtype
             or hidden_states.dtype not in (torch.float16, torch.bfloat16)
         ):
-            return original(self, hidden_states, *args, **kwargs)
+            return original(self, hidden_states)
         return torch.rms_norm(
             hidden_states,
             (hidden_states.shape[-1],),
@@ -98,10 +94,10 @@ PATCHES = (
         strategy=(
             "Replace only the class's forward: the fully matched path (plain "
             "torch.Tensor on a MUSA device, weight on the same device, "
-            "matching fp16/bf16 dtype, no extra arguments) issues a single "
+            "matching fp16/bf16 dtype) issues a single "
             "torch.rms_norm over the last dimension (fused forward kernel, "
-            "ATen autograd-decomposed backward); every other call -- extra "
-            "arguments, tensor subclasses, non-MUSA activations, cross-device "
+            "ATen autograd-decomposed backward); every other supported call -- "
+            "tensor subclasses, non-MUSA activations, cross-device "
             "weight, dtype mismatch (e.g. fp32 weights under autocast, where "
             "upstream's final multiply promotes the output) and fp32 "
             "activations -- delegates to the original forward so its "

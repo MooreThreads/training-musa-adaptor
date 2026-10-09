@@ -102,17 +102,19 @@ def replace_shard_tensor(original: Any) -> Any:
         return None
 
     @functools.wraps(original)
-    def shard_tensor(self, *args, **kwargs):
+    def shard_tensor(self, source, tensor_idx=None, device=None, dtype=None):
         if not any(
             isinstance(p, _StridedShard) and p.is_shard() for p in self.placements
         ):
-            return original(self, *args, **kwargs)
+            return original(
+                self, source, tensor_idx=tensor_idx, device=device, dtype=dtype
+            )
         view = copy.copy(self)
         view.placements = tuple(
             _StridedPlacementView(p) if isinstance(p, _StridedShard) else p
             for p in self.placements
         )
-        return original(view, *args, **kwargs)
+        return original(view, source, tensor_idx=tensor_idx, device=device, dtype=dtype)
 
     return shard_tensor
 

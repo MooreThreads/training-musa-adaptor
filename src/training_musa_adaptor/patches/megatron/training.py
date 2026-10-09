@@ -24,11 +24,15 @@ def _enable_pytorch_profile_validate_args(original: Any) -> Any:
     if not musa_available():
         return None
 
+    import inspect
+
+    defaults = inspect.signature(original).parameters["defaults"].default
+
     @functools.wraps(original)
-    def validate_args(*args, **kwargs):
+    def validate_args(args, defaults=defaults):
         # Normalize the validated result so defaults and replacement namespaces
         # work too; upstream validation errors still propagate unchanged.
-        validated = original(*args, **kwargs)
+        validated = original(args, defaults=defaults)
         if getattr(validated, "profile", False) and not getattr(
             validated, "use_pytorch_profiler", False
         ):
@@ -67,11 +71,14 @@ def _ignore_overlap_flags_validate_args(original: Any) -> Any:
     if not musa_available():
         return None
 
+    import inspect
+
+    defaults = inspect.signature(original).parameters["defaults"].default
+
     @functools.wraps(original)
-    def validate_args(args, *positional, **kwargs):
+    def validate_args(args, defaults=defaults):
         # Apply before upstream checks dependent options. False also prevents
         # upstream's defaults (which only fill None) from re-enabling overlap.
-        defaults = positional[0] if positional else kwargs.get("defaults", {})
         requested = [
             name
             for name in _OVERLAP_FLAGS
@@ -89,7 +96,7 @@ def _ignore_overlap_flags_validate_args(original: Any) -> Any:
                 "with your MUSA/TransformerEngine stack.",
                 ", ".join(requested),
             )
-        return original(args, *positional, **kwargs)
+        return original(args, defaults=defaults)
 
     return validate_args
 

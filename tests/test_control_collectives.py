@@ -316,3 +316,21 @@ def test_two_rank_control_collectives():
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout.count("CONTROL_PASS") == 2
+
+
+def test_checkpoint_invalid_call_does_not_create_group(stub_module):
+    base, dist = make_torch()
+    module = stub_module(
+        "megatron.training.checkpointing",
+        torch=control._checkpoint_torch(base),
+        get_args=lambda: SimpleNamespace(distributed_timeout_minutes=60),
+    )
+    stub_module("megatron.training", checkpointing=module)
+
+    def original(iteration):
+        raise AssertionError("invalid call reached the original checkpoint")
+
+    wrapped = control._checkpoint_save(original)
+    with pytest.raises(TypeError):
+        wrapped(1, unexpected=True)
+    dist.new_group.assert_not_called()

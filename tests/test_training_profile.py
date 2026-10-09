@@ -20,7 +20,11 @@ def overlap_policy():
 
 
 def test_overlap_validator_exception_propagates(overlap_policy):
-    original = Mock(side_effect=ValueError("upstream validation failed"))
+    defaults = {}
+
+    def original(args, defaults=defaults):
+        raise ValueError("upstream validation failed")
+
     with pytest.raises(ValueError, match="upstream validation failed"):
         overlap_policy(original)(SimpleNamespace())
 
@@ -32,7 +36,8 @@ def test_live_argument_patch_chain_never_rewrites_checkpoint_format(
     overlap_policy, ckpt_format
 ):
     args = SimpleNamespace(ckpt_format=ckpt_format, async_save=True, profile=True)
-    wrapped = lambda args: args
+    defaults = {}
+    wrapped = lambda args, defaults=defaults: args
     for patch in _training.PATCHES:
         if patch.target == "megatron.training.arguments:validate_args":
             replacement = patch.replace(wrapped)

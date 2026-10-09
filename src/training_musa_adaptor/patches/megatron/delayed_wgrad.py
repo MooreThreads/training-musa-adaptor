@@ -20,8 +20,15 @@ def _delayed_init(original):
     if not musa_available():
         return None
 
+    # TELinear and TEGroupedLinear constructors differ, and group/name
+    # options change across core 0.13-0.19. Bind before config mutations.
+    import inspect
+
+    signature = inspect.signature(original)
+
     @functools.wraps(original)
     def init(self, *args, config, **kwargs):
+        signature.bind(self, *args, config=config, **kwargs)
         if not config.delay_wgrad_compute:
             return original(self, *args, config=config, **kwargs)
         if getattr(config, "fp8", None) or getattr(config, "fp4", None):
@@ -75,10 +82,7 @@ def _delayed_forward(original):
     if not musa_available():
         return None
 
-    @functools.wraps(original)
-    def forward(self, x, *args, **kwargs):
-        if not hasattr(self, "_musa_pending_wgrads"):
-            return original(self, x, *args, **kwargs)
+    def run(self, x, m_splits=None):
         import torch
         from transformer_engine.pytorch.fp8 import FP8GlobalStateManager
 
@@ -93,8 +97,7 @@ def _delayed_forward(original):
         with self.prepare_forward(x, num_gemms=self.num_gemms if grouped else 1) as inp:
             inp = inp.to(self.activation_dtype)
             if grouped:
-                splits = args[0] if args else kwargs["m_splits"]
-                chunks = inp.reshape(-1, inp.shape[-1]).split(splits)
+                chunks = inp.reshape(-1, inp.shape[-1]).split(m_splits)
                 weights = [getattr(self, f"weight{i}") for i in range(self.num_gemms)]
                 biases = [getattr(self, f"bias{i}") for i in range(self.num_gemms)]
             else:
@@ -124,6 +127,24 @@ def _delayed_forward(original):
             else None
         )
         return out, bias
+
+    import inspect
+
+    if "m_splits" in inspect.signature(original).parameters:
+
+        @functools.wraps(original)
+        def grouped_forward(self, x, m_splits):
+            if not hasattr(self, "_musa_pending_wgrads"):
+                return original(self, x, m_splits)
+            return run(self, x, m_splits)
+
+        return grouped_forward
+
+    @functools.wraps(original)
+    def forward(self, x):
+        if not hasattr(self, "_musa_pending_wgrads"):
+            return original(self, x)
+        return run(self, x)
 
     return forward
 

@@ -7,6 +7,7 @@ collectives and the original startup/checkpoint policy.
 
 from __future__ import annotations
 
+import inspect
 import sys
 from contextvars import ContextVar
 from datetime import timedelta
@@ -23,6 +24,10 @@ class _DistributedProxy:
     def __init__(self, torch, module_name):
         self._torch = torch
         self._dist = torch.distributed
+        # Namespace proxies retain native call forms and enum defaults. Bind
+        # before any control-plane conversion or group creation.
+        self._all_reduce_signature = inspect.signature(self._dist.all_reduce)
+        self._barrier_signature = inspect.signature(self._dist.barrier)
         self._module_name = module_name
         self._world = None
         self._group = None
@@ -43,6 +48,7 @@ class _DistributedProxy:
         return self._group
 
     def all_reduce(self, tensor, *args, **kwargs):
+        self._all_reduce_signature.bind(tensor, *args, **kwargs)
         caller = sys._getframe(1)
         torch, dist = self._torch, self._dist
         op = args[0] if args else kwargs.get("op", dist.ReduceOp.SUM)
@@ -76,6 +82,7 @@ class _DistributedProxy:
         return dist.all_reduce(tensor, *args, **kwargs)
 
     def barrier(self, *args, **kwargs):
+        self._barrier_signature.bind(*args, **kwargs)
         caller = sys._getframe(1)
         group = self._active_group.get()
         saving = (
@@ -106,8 +113,13 @@ def _checkpoint_torch(original):
 
 
 def _checkpoint_save(original):
+    # save_checkpoint adds/removes rank, iterator and process-group options
+    # across core 0.6-0.19; preserve the actual version rather than a union.
+    signature = inspect.signature(original)
+
     @wraps(original)
     def save_checkpoint(*args, **kwargs):
+        signature.bind(*args, **kwargs)
         from megatron.training import checkpointing
 
         torch = checkpointing.torch

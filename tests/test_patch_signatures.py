@@ -1,0 +1,527 @@
+"""Actual wrapper declarations against audited upstream call contracts.
+
+The expected signatures are snapshots of upstream sources, not of the patch.
+See docs/PATCH_CALL_CONTRACT_AUDIT_2026-10-09.md for versions and exceptions.
+Annotations are copied by wraps; parameter binding/defaults must exist in code.
+"""
+
+import ast
+import inspect
+from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
+import torch
+
+from training_musa_adaptor.patches import torch_ops
+from training_musa_adaptor.patches.transformers import rms_norm
+
+# Transformers v5.16.1, DeepSpeed 0.19.7, Torch/MUSA 2.7.1, TE vendor 2.0.
+CONTRACTS = [
+    ("megatron.delayed_wgrad", "_delayed_forward.forward", "self, x"),
+    (
+        "megatron.moe",
+        "_moe_permute_unfused_core17.permute",
+        "tokens, routing_map, probs=None, num_out_tokens=None, fused=False, drop_and_pad=False, tokens_per_expert=None, align_size=align_size",
+    ),
+    (
+        "megatron.moe",
+        "_moe_unpermute_unfused_core17.unpermute",
+        "permuted_tokens, sorted_indices, restore_shape, probs=None, routing_map=None, fused=False, drop_and_pad=False, pad_offsets=None",
+    ),
+    (
+        "megatron.training",
+        "_enable_pytorch_profile_validate_args.validate_args",
+        "args, defaults=defaults",
+    ),
+    (
+        "megatron.training",
+        "_ignore_overlap_flags_validate_args.validate_args",
+        "args, defaults=defaults",
+    ),
+    ("torch_ops", "replace_torchada_cpp_multinomial_loader.load", "force_reload=False"),
+    (
+        "transformers.flash_attention_loader",
+        "replace_lazy_loader.load",
+        "implementation, attention_wrapper=None, allow_all_kernels=False",
+    ),
+    ("transformers.hub_kernels", "replace_api_factory.create", "user_agent=None"),
+    (
+        "transformers.model_initialization",
+        "replace_fixed_point_double_round.forward",
+        "ctx, pre_act, pre_act_scaling_factor, bit_num, z_scaling_factor, identity=None, identity_scaling_factor=None",
+    ),
+    (
+        "transformers.model_initialization",
+        "replace_contrastive_cross_entropy_scope.forward",
+        "self, contrastive_queries_logits, text_queries",
+    ),
+    (
+        "transformers.model_initialization",
+        "replace_double_exp_scope.forward",
+        "self, contrastive_queries_logits, text_queries",
+    ),
+    (
+        "transformers.model_initialization",
+        "replace_silog_target.forward",
+        "self, pred, target",
+    ),
+    (
+        "transformers.model_initialization",
+        "replace_half_constant_buffers.initialize",
+        "self, module",
+    ),
+    (
+        "transformers.model_loading",
+        "replace_empty_no_split_balance.balance",
+        "model, max_memory=None, no_split_module_classes=None, hf_quantizer=None, low_zero=False",
+    ),
+    (
+        "transformers.model_loading",
+        "replace_offload_fallback.infer",
+        "model, device_map, max_memory, hf_quantizer",
+    ),
+    (
+        "transformers.model_loading",
+        "replace_tied_disk_index.dispatch",
+        "model, hf_quantizer, device_map, offload_folder, offload_index, offload_buffers",
+    ),
+    (
+        "transformers.model_shapes",
+        "replace_scale_plan.plan",
+        "temporal_patch_size, patch_size, n_layers, n_channels, device='cpu'",
+    ),
+    ("transformers.model_shapes", "replace_projector.forward", "self, hidden_states"),
+    (
+        "transformers.model_shapes",
+        "replace_zaya_qk_norm.forward",
+        "self, query_states, key_states",
+    ),
+    (
+        "transformers.model_shapes",
+        "replace_qwen4_cpu_scatter.forward",
+        "self, hidden_states, position_embeddings, attention_mask, past_key_values",
+    ),
+    (
+        "transformers.model_shapes",
+        "replace_qwen4_eager_masked_rows.forward",
+        "module, query, key, value, attention_mask, scaling, dropout=0.0, **kwargs",
+    ),
+    (
+        "transformers.model_shapes",
+        "replace_deepseek_router_topk.forward",
+        "self, hidden_states",
+    ),
+    (
+        "transformers.model_shapes",
+        "replace_kimi_position_embedding_bag.forward",
+        "self, hidden_states, grid_thw, **kwargs",
+    ),
+    (
+        "transformers.model_shapes",
+        "replace_eomt_sdpa_mask_dtype.forward",
+        "self, hidden_states, attention_mask=None, **kwargs",
+    ),
+    (
+        "transformers.model_shapes",
+        "replace_bark_flash_cache_layout.forward",
+        "self, hidden_states, attention_mask=None, past_key_values=None, use_cache=False, output_attentions=False, **kwargs",
+    ),
+    (
+        "transformers.model_shapes",
+        "replace_moshi_eager_missing_mask.forward",
+        "self, input_ids=None, attention_mask=None, position_ids=None, past_key_values=None, inputs_embeds=None, use_cache=None, output_attentions=None, output_hidden_states=None, return_dict=None, **kwargs",
+    ),
+    (
+        "transformers.position_embeddings",
+        "replace_position_embedding.build",
+        "height, width, embed_dim=256, temperature=10000.0, cls_token=False, device=None, dtype=torch.float32",
+    ),
+    (
+        "transformers.position_embeddings",
+        "replace_relation_initialization.initialize",
+        "self, module",
+    ),
+    (
+        "transformers.position_embeddings",
+        "replace_diffusion_linear_rope_init.initialize",
+        "self, config, device=None",
+    ),
+    (
+        "transformers.position_embeddings",
+        "replace_diffusion_rope_outer_product.forward",
+        "self, x, position_ids, layer_type",
+    ),
+    (
+        "transformers.dtensor_compat",
+        "replace_shard_tensor.shard_tensor",
+        "self, source, tensor_idx=None, device=None, dtype=None",
+    ),
+    (
+        "transformers.zero_init",
+        "replace_initialize_weights.initialize",
+        "self, module, is_custom_code=False",
+    ),
+    (
+        "transformers.zero_init",
+        "replace_nested_zero_config.from_config",
+        "cls, config, **kwargs",
+    ),
+    ("transformers.zero_init", "replace_child_initializer.initialize", "self, module"),
+    (
+        "transformers.zero_init",
+        "replace_model_owned_initializer.initialize",
+        "self, module",
+    ),
+    ("transformers.zero_init", "replace_siglip_initializer.initialize", "self, module"),
+    (
+        "transformers.zero_init",
+        "replace_detector_child_initializer.initialize",
+        "self, module",
+    ),
+    (
+        "transformers.zero_init",
+        "replace_blt_child_initializer.initialize",
+        "self, module",
+    ),
+    ("transformers.rms_norm", "replace_rms_norm.forward", "self, hidden_states"),
+    (
+        "deepspeed",
+        "replace_warmup_lr_init.initialize",
+        "self, optimizer, warmup_min_lr=0.0, warmup_max_lr=None, warmup_num_steps=1000, warmup_type='log', last_batch_iteration=-1",
+    ),
+    ("deepspeed", "replace_fp16_supported.is_fp16_supported", "self"),
+    (
+        "transformers.flash_attention_probes",
+        "replace_fa2_probe.is_flash_attn_2_available",
+        "kernels_fallback_ok=False",
+    ),
+    ("deepspeed", "replace_fused_adam_load.load", "self, verbose=False"),
+    (
+        "transformers.zero_init",
+        "_non_overlapping_gather_factory.gather",
+        "params, modifier_rank=None, fwd_module=None, enabled=True",
+    ),
+    (
+        "transformer_engine",
+        "_install_quantized_model_init.quantized_model_init",
+        "enabled=True, recipe=None, preserve_high_precision_init_val=False",
+    ),
+    (
+        "triton_compat",
+        "replace_fla_fp32_dot_launch.run",
+        "self, *args, grid, warmup, **kwargs",
+    ),
+    (
+        "torch_ops",
+        "_make_sdpa.scaled_dot_product_attention",
+        "query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, *, scale=None, enable_gqa=False",
+    ),
+    (
+        "torch_ops",
+        "replace_sdpa_value_padding.sdpa",
+        "query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, *, scale=None, enable_gqa=False",
+    ),
+    (
+        "torch_ops",
+        "replace_flash_small_head.sdpa",
+        "query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, *, scale=None, enable_gqa=False",
+    ),
+    (
+        "torch_ops",
+        "replace_sdpa_broadcast_mask.sdpa",
+        "query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, *, scale=None, enable_gqa=False",
+    ),
+    (
+        "torch_ops",
+        "replace_sdpa_last_dim_layout.sdpa",
+        "query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, *, scale=None, enable_gqa=False",
+    ),
+    (
+        "torch_ops",
+        "replace_sdpa_odd_half_head.sdpa",
+        "query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, *, scale=None, enable_gqa=False",
+    ),
+    (
+        "torch_ops",
+        "replace_sdpa_empty_additive_rows.sdpa",
+        "query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, *, scale=None, enable_gqa=False",
+    ),
+]
+
+
+def _arguments(signature):
+    arguments = ast.parse(f"def contract({signature}): pass").body[0].args
+    for argument in [
+        *arguments.posonlyargs,
+        *arguments.args,
+        *arguments.kwonlyargs,
+        arguments.vararg,
+        arguments.kwarg,
+    ]:
+        if argument is not None:
+            argument.annotation = None
+    return ast.dump(arguments)
+
+
+@pytest.mark.parametrize("module, qualname, expected", CONTRACTS)
+def test_actual_parameter_declaration(module, qualname, expected):
+    root = Path(__file__).parents[1] / "src/training_musa_adaptor/patches"
+    tree = ast.parse(root.joinpath(*module.split(".")).with_suffix(".py").read_text())
+    for name in qualname.split("."):
+        tree = next(
+            n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name
+        )
+    assert _arguments(ast.unparse(tree.args)) == _arguments(expected)
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [
+        torch_ops.replace_sdpa,
+        torch_ops.replace_half_sdpa,
+        torch_ops.replace_sdpa_value_padding,
+        torch_ops.replace_flash_small_head,
+        torch_ops.replace_sdpa_broadcast_mask,
+        torch_ops.replace_sdpa_last_dim_layout,
+        torch_ops.replace_sdpa_odd_half_head,
+        torch_ops.replace_sdpa_empty_additive_rows,
+    ],
+)
+def test_sdpa_rejects_invalid_binding_before_dispatch(factory):
+    original = Mock()
+    wrapped = factory(original)
+    value = object()
+    for args, kwargs in [
+        ((value, value), {}),
+        ((value, value, value), {"query": value}),
+        ((value, value, value, None, 0.0, False, 0.5), {}),
+        ((value, value, value), {"unknown": True}),
+    ]:
+        with pytest.raises(TypeError):
+            wrapped(*args, **kwargs)
+    original.assert_not_called()
+
+
+def test_rmsnorm_real_signature_keyword_call_and_rejection():
+    calls = []
+
+    def original(self, hidden_states: torch.Tensor) -> torch.Tensor:
+        calls.append(hidden_states)
+        return hidden_states
+
+    wrapped = rms_norm.replace_rms_norm(original)
+    assert inspect.signature(wrapped, follow_wrapped=False) == inspect.signature(
+        original
+    )
+    value = torch.ones(2, 4, requires_grad=True)
+    assert wrapped(None, hidden_states=value) is value
+    assert calls == [value]
+    for args, kwargs in [
+        ((None, value, 1), {}),
+        ((None, value), {"epsilon": 1e-6}),
+        ((None, value), {"hidden_states": value}),
+    ]:
+        with pytest.raises(TypeError):
+            wrapped(*args, **kwargs)
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    "factory_name",
+    ["_enable_pytorch_profile_validate_args", "_ignore_overlap_flags_validate_args"],
+)
+def test_validation_defaults_and_errors_precede_mutation(monkeypatch, factory_name):
+    from types import SimpleNamespace
+
+    from training_musa_adaptor.patches.megatron import training
+
+    monkeypatch.setattr(training, "musa_available", lambda: True)
+    defaults = {}
+
+    def original(args, defaults=defaults):
+        return args
+
+    wrapped = getattr(training, factory_name)(original)
+    assert inspect.signature(wrapped, follow_wrapped=False) == inspect.signature(
+        original
+    )
+    assert wrapped.__defaults__[0] is defaults
+    arguments = SimpleNamespace(overlap_grad_reduce=True)
+    with pytest.raises(TypeError):
+        wrapped(arguments, defaults, defaults=defaults)
+    assert arguments.overlap_grad_reduce is True
+
+
+# Every remaining variadic definition has an audited upstream/generic role.
+AUDITED_VARIADIC = {
+    (
+        "distributed_backend.py",
+        "replace_group_creation.create",
+    ): "different init_process_group/new_group signatures; bind before mapping",
+    (
+        "megatron/control_collectives.py",
+        "_DistributedProxy.all_reduce",
+    ): "native distributed namespace proxy; bind before control side effects",
+    (
+        "megatron/control_collectives.py",
+        "_DistributedProxy.barrier",
+    ): "native distributed namespace proxy; bind before control side effects",
+    (
+        "megatron/control_collectives.py",
+        "_checkpoint_save.save_checkpoint",
+    ): "checkpoint signatures vary across audited core releases; bind before groups",
+    (
+        "megatron/delayed_wgrad.py",
+        "_delayed_init.init",
+    ): "TELinear/TEGroupedLinear constructors and core release options differ; bind first",
+    (
+        "megatron/distributed.py",
+        "_SubgroupsDistributedProxy.new_subgroups_by_enumeration",
+    ): "transparent c10d namespace proxy with release-specific options",
+    (
+        "megatron/grouped_gemm.py",
+        "_te_grouped_wgrad.grouped",
+    ): "TE grouped GEMM release-specific quantization/workspace options; bind first",
+    (
+        "megatron/layer_norm.py",
+        "_unfused_te_layer_norm_linear.TELayerNormColumnParallelLinear.__new__",
+    ): "subclass/deepcopy construction and stride/name version variants; init binds",
+    (
+        "megatron/layer_norm.py",
+        "_unfused_te_layer_norm_linear.TELayerNormColumnParallelLinear.__init__",
+    ): "subclass/deepcopy construction and stride/name version variants; init binds",
+    (
+        "megatron/layer_norm.py",
+        "_unfused_te_fused_mlp.TEFusedMLPUnfused.forward",
+    ): "upstream forward adds kwargs across core versions; target bind first",
+    (
+        "megatron/offloading.py",
+        "_preserve_offload_markers.prepare",
+    ): "upstream prepare_for_saving is variadic",
+    ("megatron/rope.py", "_warn_once"): "internal logging format arguments",
+    (
+        "torch_double.py",
+        "_DoubleBuiltin.__call__",
+    ): "generic builtin adapter shared by overloaded torch operations",
+    (
+        "torch_double.py",
+        "_make_reduction.call",
+    ): "native torch function/method reduction overload resolution",
+    (
+        "torch_double.py",
+        "_make_where.call",
+    ): "native scalar/tensor/unary where overload resolution",
+    (
+        "torch_ops.py",
+        "_make_scatter.scatter",
+    ): "native scalar value/tensor src/reduce overload resolution",
+    (
+        "torch_ops.py",
+        "_make_double_multinomial.multinomial",
+    ): "shared native function/method adapter with different out/input contracts",
+    (
+        "transformer_engine.py",
+        "_install_safe_te_utils_module.musa_assert_dim_for_fp8_exec",
+    ): "upstream FP8 utility takes arbitrary tensors",
+    (
+        "transformers/hub_kernels.py",
+        "replace_fla_cpu_fallback.factory.decorate_cpu.cpu_forward",
+    ): "generic dispatch decorator for two GDN functions and generated Func.forward",
+    (
+        "transformers/hub_kernels.py",
+        "replace_fla_cpu_fallback.factory.decorate_cpu.cpu_function",
+    ): "generic dispatch decorator for two GDN functions and generated Func.forward",
+    (
+        "transformers/local_flash_attention.py",
+        "_run_mate",
+    ): "internal helper forwarding verified flash provider options",
+    (
+        "transformers/model_initialization.py",
+        "replace_log_arange_scope.initialize",
+    ): "five initializers and Jamba constructor share one scope; exact bind first",
+    (
+        "transformers/model_shapes.py",
+        "replace_qwen4_eager_masked_rows.forward",
+    ): "upstream declares kwargs",
+    (
+        "transformers/model_shapes.py",
+        "replace_kimi_position_embedding_bag.forward",
+    ): "upstream declares kwargs",
+    (
+        "transformers/model_shapes.py",
+        "replace_eomt_sdpa_mask_dtype.forward",
+    ): "upstream declares kwargs",
+    (
+        "transformers/model_shapes.py",
+        "replace_bark_flash_cache_layout.CacheView.update",
+    ): "upstream forward kwargs and transparent polymorphic Cache.update view",
+    (
+        "transformers/model_shapes.py",
+        "replace_bark_flash_cache_layout.forward",
+    ): "upstream forward kwargs and transparent polymorphic Cache.update view",
+    (
+        "transformers/model_shapes.py",
+        "replace_moshi_eager_missing_mask.forward",
+    ): "upstream declares kwargs",
+    (
+        "transformers/model_shapes.py",
+        "replace_keypoint_matching_max_layout.matching",
+    ): "LightGlue function/SuperGlue method share one scope; exact bind first",
+    (
+        "transformers/zero_init.py",
+        "replace_nested_zero_config.from_config",
+    ): "upstream _from_config declares kwargs",
+    (
+        "transformers/zero_init.py",
+        "replace_detector_child_initializer.is_kind",
+    ): "internal isinstance helper accepts class-name alternatives",
+    (
+        "triton_compat.py",
+        "replace_fla_fp32_dot_launch.run",
+    ): "upstream run has variadic kernel args and required grid/warmup keywords",
+}
+
+
+def test_no_unreviewed_variadic_patch_interfaces():
+    root = Path(__file__).parents[1] / "src/training_musa_adaptor/patches"
+    found = set()
+
+    class Visitor(ast.NodeVisitor):
+        def __init__(self, path):
+            self.path = path
+            self.stack = []
+
+        def visit_ClassDef(self, node):
+            self.stack.append(node.name)
+            self.generic_visit(node)
+            self.stack.pop()
+
+        def visit_FunctionDef(self, node):
+            self.stack.append(node.name)
+            if node.args.vararg or node.args.kwarg:
+                found.add((str(self.path.relative_to(root)), ".".join(self.stack)))
+            self.generic_visit(node)
+            self.stack.pop()
+
+    for path in root.rglob("*.py"):
+        Visitor(path).visit(ast.parse(path.read_text()))
+    assert found == set(AUDITED_VARIADIC)
+
+
+def test_delayed_init_rejects_before_config_policy(monkeypatch):
+    from types import SimpleNamespace
+
+    from training_musa_adaptor.patches.megatron import delayed_wgrad
+
+    monkeypatch.setattr(delayed_wgrad, "musa_available", lambda: True)
+    calls = []
+
+    def original(self, input_size, output_size, *, config):
+        calls.append(config)
+
+    wrapped = delayed_wgrad._delayed_init(original)
+    config = SimpleNamespace(delay_wgrad_compute=True, fp8=True)
+    with pytest.raises(TypeError):
+        wrapped(None, 4, 8, config=config, unknown=True)
+    assert not calls and config.delay_wgrad_compute is True

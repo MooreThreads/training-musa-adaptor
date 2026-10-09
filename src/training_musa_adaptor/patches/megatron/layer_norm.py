@@ -12,6 +12,8 @@ differ from fused implementations and must be checked on stack upgrades.
 
 from __future__ import annotations
 
+import functools
+import inspect
 import numbers
 from typing import Any
 
@@ -203,6 +205,11 @@ def _unfused_te_layer_norm_linear(original: Any) -> Any:
     except Exception:  # noqa: BLE001 - stubbed or broken TE skips registration
         te_layernorm_linear = None
 
+    # core 0.13-0.19 adds stride/name options; subclasses may also have their
+    # own __new__ call shape. Keep constructor forwarding, but validate the
+    # captured base __init__ before allocating fallback parameters.
+    init_signature = inspect.signature(original.__init__)
+
     class _NormLinearDispatchMeta(type(TEColumnParallelLinear)):
         def __instancecheck__(cls, instance):
             # Megatron's FP8 parameter gathering identifies column-parallel
@@ -235,7 +242,9 @@ def _unfused_te_layer_norm_linear(original: Any) -> Any:
                 return original(*args, **kwargs)
             return super().__new__(cls)
 
+        @functools.wraps(original.__init__)
         def __init__(self, input_size, output_size, *, config, **kwargs):
+            init_signature.bind(self, input_size, output_size, config=config, **kwargs)
             if kwargs.get("is_expert", False):
                 raise ValueError(
                     "Transformer Engine norm-linear layers do not support MoE"
@@ -546,10 +555,16 @@ def _unfused_te_fused_mlp(original: Any) -> Any:
         return None
     from megatron.core.transformer.mlp import MLP
 
+    # Older cores accept only hidden_states; newer MLPs forward **kwargs.
+    # Validate against the installed source before choosing the fallback.
+    forward_signature = inspect.signature(original.forward)
+
     class TEFusedMLPUnfused(original):  # type: ignore[misc,valid-type]
         _tma_fallback = True
 
+        @functools.wraps(original.forward)
         def forward(self, hidden_states, **kwargs):
+            forward_signature.bind(self, hidden_states, **kwargs)
             config = getattr(self, "config", None)
             if config is not None and getattr(config, "fp8", False):
                 # FP8 needs TE's fused quantization; keep upstream so its own
@@ -591,8 +606,6 @@ def _te_norm_unfused(original: Any) -> Any:
         return None
     if not _musa_live():
         return None
-
-    import numbers
 
     import torch
     import transformer_engine as te
