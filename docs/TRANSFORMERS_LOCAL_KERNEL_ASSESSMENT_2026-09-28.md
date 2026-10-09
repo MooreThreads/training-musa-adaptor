@@ -1,5 +1,7 @@
 # Transformers MUSA：本地 attention 替换与剩余工作项评估
 
+> 后续范围更新：标准paged FA2 read/write-index及预热推理graph已单独验收，见[2026-10-09记录](TRANSFORMERS_MUSA_PAGED_FA2_2026-10-09.md)。下文保留当时的未接入状态；融合KV更新仍未接入。
+
 本记录接续 [上一轮开发记录](TRANSFORMERS_ADAPTATION_ROUND_2026-09-28.md) 和 [适配指导](TRANSFORMERS_MUSA_ADAPTATION_GUIDE_2026-09-28.md)。本轮起点为适配器 `23efac7`；不修改 Transformers 测试、安装包或原始 sweep，不升级软件栈，不处理 torch.compile/inductor。**eager Triton/TileLang JIT 仍属于适配范围。**
 
 ## 1. 结论与已实现内容
@@ -245,3 +247,11 @@ FA2剩余11条的下一步已明确拆分：
 KDA反向的精确后续入口：`fla.ops.kda.chunk_bwd.chunk_kda_bwd_wy_dqkg_fused` → `chunk_kda_bwd_kernel_wy_dqkg_fused` → autotuner → `MUSABackend.make_mubin` → `mtgpu.translate_llvmir_to_mubin`。只读进程栈和pytest超时栈均保留。下一步在独立进程分别导出该输入/配置的IR和候选autotune配置，逐配置设置编译超时，定位导致长编译的BK/BV/warps/stages组合；有正确性与性能证据后再做MUSA专用候选集补丁或编译器修复。不能把整个反向替换为前向kernel、禁用梯度，或归入torch.compile暂缓。
 
 证据入口：[本轮归档](../../transformers-musa-report/development/20260928-local-kernels/ARTIFACTS.md)、[可复算统计](../../transformers-musa-report/development/20260928-local-kernels/summary.json)、[逐节点剩余开发队列](../../transformers-musa-report/development/20260928-local-kernels/remaining-work-items.jsonl)、[剩余nodeids](../../transformers-musa-report/development/20260928-local-kernels/remaining.nodes)。
+
+## 2026-09-29 续轮：MLA 混合 head-width 实验结论
+
+对报告中 AXK1/DeepSeekV3 的剩余 FA2 节点，使用当前 MATE 0.2.6 在真实 MUSA 上独立测试了 `Q/K=192, V=128`：
+
+- 非 causal、`fp16/bf16` 小输入可以完成前向和反向，但与 CPU 参考存在约 `6e-4` 前向、约 `1e-3` 梯度最大误差，尚未形成模型级接受窗口；
+- **2026-10-08 更正**：此前 causal 且 `seq_q < seq_k` 的 decode 对照误差约为 `3`，不能作为 MATE 不支持的证据。该实验混用了 SDPA 上左 causal 与 FA2 右下 causal，后续手工 mask 的允许/屏蔽极性也未正确对齐；撤回据此给出的 kernel 不兼容结论。
+- 当前仍不扩大 `transformers.flash-attention.fa2-local-mate` 的等宽窗口：缺少有效模型输入和一致参考的验收，不代表已证明 kernel 不支持。下一步先记录四个节点的实际 Q/K/V 宽度与 cache offset，再用 `key_index <= query_index + seq_k - seq_q` 的允许 mask、全屏蔽行处理和独立 CPU float64 参考比较输出及梯度。不能把 `(192,128)` 实验输入当成四个节点的真实输入，也不能从 Megatron 的已验证窗口直接推广。

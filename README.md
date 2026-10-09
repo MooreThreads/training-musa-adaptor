@@ -19,6 +19,50 @@
 
 同日续轮提供有明确输入边界的本地 MATE → 普通 FA2 桥接、ViTMAE fp64 noise 排序、checkpoint MUSA RNG、SGLang/Triton constexpr 与 GLM5 Next 索引修复。包含 TransformerEngine 实测和剩余各项 patch 方案的[评估文档](docs/TRANSFORMERS_LOCAL_KERNEL_ASSESSMENT_2026-09-28.md)区分普通 attention、paged cache、dropout 和各库实际能力；本地桥接不提供缺失的 Hub 构建。
 
+FA2 本地桥接已补充 12/48 维 head：独立算子及训练重算验证通过，AXK1/Longcat 原失败节点通过；DeepSeek/Kimi 的续写 logits 差异已由[局部 router topk 修复](docs/TRANSFORMERS_MUSA_ROUTER_TOPK_2026-10-08.md)解决并通过三个固定种子复验。详见[本轮验证与后续计划](docs/TRANSFORMERS_MUSA_FA2_WIDTHS_2026-10-08.md)。
+
+Kimi 半精度视觉位置插值的[加权 bag 修复](docs/TRANSFORMERS_MUSA_KIMI_POSITION_2026-10-08.md)也已通过原 static-cache 节点及独立前后向验证；文档包含展开张量的显存成本。
+
+EOMT 的[FP32 加性 mask 适配](docs/TRANSFORMERS_MUSA_EOMT_MASK_2026-10-08.md)已关闭 16 个原始 SDPA 失败；只在允许 Math 时提升 Q/K/V，显式 Flash-only 请求保持原路径。
+
+SDPA 的[广播 mask/stride 修复](docs/TRANSFORMERS_MUSA_SDPA_BROADCAST_2026-10-08.md)已使 BLIP-2、Pix2Struct、T5 家族等 50 个历史失败中的 47 个通过；其余 3 个缓存生成问题已由[采样 RNG 修复](docs/TRANSFORMERS_MUSA_SAMPLING_RNG_2026-10-08.md)关闭，最终 50 个节点全部通过。该修复也补齐 FP64 公共采样 API，保留设备 RNG，说明了首次加载和主机选择的边界。
+
+续轮的[SDPA 布局与奇数 head 修复](docs/TRANSFORMERS_MUSA_SDPA_LAYOUT_2026-10-09.md)已使剩余 115 个 MuDNN SDPA 历史失败全部通过；其中 96 个由本轮新增补丁关闭。强制 Flash-only 请求保持原路径。
+
+[SDPA 全屏蔽行修复](docs/TRANSFORMERS_MUSA_EMPTY_MASK_ROWS_2026-10-09.md)使 Parakeet/Nemotron ASR 的 36 个原始失败通过，181 个相关回归通过；共享设备竞争下的性能验收仍待完成。
+
+[加载规划空集合修复](docs/TRANSFORMERS_MUSA_EMPTY_NO_SPLIT_2026-10-09.md)使 DepthPro、SAM/SAM-HQ 的 12 个 CPU/disk offload 原始失败通过，保留真实不可拆分约束和内存预算。
+
+[Half 常量初始化修复](docs/TRANSFORMERS_MUSA_HALF_CONSTANT_BUFFERS_2026-10-09.md)使 Gemma3n/Reformer 的3个原始dtype加载失败通过，保留FP32初始化后转Half的常量语义及已加载buffer保护。
+
+[FA2/MATE reduction梯度修复](docs/TRANSFORMERS_MUSA_MATE_REDUCTION_2026-10-09.md)支持既有宽度的广播梯度反向；未扩大256维或强制Efficient后端支持范围。
+
+[Timm offload执行设备修复](docs/TRANSFORMERS_MUSA_TIMM_OFFLOAD_2026-10-09.md)关闭 PE AudioVideo 的3个meta输入拷贝失败，保留原权重offload与预算。
+
+[Bark FA2缓存布局修复](docs/TRANSFORMERS_MUSA_BARK_CACHE_2026-10-09.md)关闭Semantic/Coarse两个续写失败，保留标准缓存存储、长度与梯度。
+
+[磁盘 tied-weight索引修复](docs/TRANSFORMERS_MUSA_TIED_DISK_INDEX_2026-10-09.md)关闭GLM4V-MoE的bin offload失败，别名复用真实canonical文件，不复制权重或改变预算。
+
+[Paged FA2接入](docs/TRANSFORMERS_MUSA_PAGED_FA2_2026-10-09.md)支持标准read/write-index缓存路径和已预热的推理graph（head64/128），两个原始CB用例、动态offset重放及实际前缀共享生成对照通过；不提供融合KV更新。
+
+[Moshi eager掩码修复](docs/TRANSFORMERS_MUSA_MOSHI_MASK_2026-10-09.md)关闭packed输入的原始数值失败，并通过独立完整模型梯度、序列隔离及缓存续写验证；Gemma4的后续修复见下文。
+
+[Gemma4 PLE标量修复](docs/TRANSFORMERS_MUSA_GEMMA4_REPRO_2026-10-09.md)保留系数的FP32中间精度及BF16输出，原始packed节点和冻结反例通过，未改专家路由或容差。
+
+[DiffusionGemma RoPE修复](docs/TRANSFORMERS_MUSA_DIFFUSION_ROPE_2026-10-09.md)统一线性频率常量并保证FP32外积精度，原始缩放用例和27项相关回归通过；五个上游参考设备问题仍保留。
+[FX设备常量修复](docs/TRANSFORMERS_MUSA_FX_DEVICE_2026-10-09.md)使两个原始缓存导出节点通过；多次导出节点仍缺少有界动态提示API支持。
+[关键点匹配修复](docs/TRANSFORMERS_MUSA_KEYPOINT_MAX_2026-10-09.md)修复单批次分数切片的MUSA max布局错误；LightGlue/SuperGlue原始批量等价用例通过，并验证值、索引和梯度。
+[FP8 padding修复](docs/TRANSFORMERS_MUSA_FP8_PADDING_2026-10-09.md)通过字节视图保留量化payload，修复原始DeepGEMM路由用例；不代表其CUDA kernel已支持MUSA。
+[检测模型ZeRO初始化修复](docs/TRANSFORMERS_MUSA_ZERO_DETECTORS_2026-10-09.md)覆盖BN冻结转换及特殊子参数初始化；四个原始节点和两rank参数/前向检查通过，完整训练恢复仍未验收。
+[BLT ZeRO初始化修复](docs/TRANSFORMERS_MUSA_ZERO_BLT_2026-10-09.md)使两个原始resize节点通过；两rank参数与CPU/MUSA RNG均与原初始化器逐位一致。
+[T5Gemma2/Whisper/Siglip2 ZeRO修复](docs/TRANSFORMERS_MUSA_ZERO_SHAPE_CHILDREN_2026-10-09.md)恢复父初始化器需要的子参数形状；五个原始节点与两rank值/RNG验证通过。
+[音频ZeRO初始化修复](docs/TRANSFORMERS_MUSA_ZERO_AUDIO_2026-10-09.md)覆盖参数化卷积及明确的子投影；四个原始节点、两rank有效权重/梯度/RNG检查通过。
+
+SynthID 的[FP64 算子适配](docs/TRANSFORMERS_MUSA_DOUBLE_OPS_2026-10-09.md)已关闭三个统计失败，整份 logits processor 文件46项通过；保持 double 精度及 MUSA 设备，主机复制成本和 API 边界有明确记录。
+
+Qwen4 的[预算内 offload 后备分配](docs/TRANSFORMERS_MUSA_OFFLOAD_FALLBACK_2026-10-09.md)已通过三个原始 CPU/disk 节点，保留显式 sequential 策略；同轮修复了 FP64 算子包装器的 TorchScript 导入回归。
+
+
 下一轮优先级与逐项 patch 规划见 [2026-09-29 计划](docs/TRANSFORMERS_NEXT_ROUND_PLAN_2026-09-29.md)。
 
 随后完成外层 ZeRO 复用、Funnel/T5Gemma 子参数初始化、SSM/GLPN 整数提升和确定性 MoE 计数；[本轮开发与验证记录](docs/TRANSFORMERS_MODEL_ZERO_ROUND_2026-09-28.md)列出版本边界、真实两 rank 训练恢复和剩余节点。
@@ -154,6 +198,21 @@ ONLY 也会过滤设备 Hook 和前置补丁，不会自动补齐依赖。仅排
 ```bash
 export TRAINING_MUSA_ADAPTOR_DISABLE=transformers.qwen3-vl.text-rms-norm.fused-torch
 ```
+
+DeepSpeed zero-warmup 构造补丁依赖 `deepspeed.lr-scheduler.zero-warmup-initial-lr`。
+手工设置 ONLY 时需同时包含它和 `deepspeed.lr-scheduler.zero-warmup`，或选用 deepspeed 套件；
+默认配置会包含两者。版本和恢复/退出边界见[验收记录](docs/DEEPSPEED_ZERO_WARMUP_FIX_2026-10-08.md)。
+
+DeepSpeed FusedAdam 可复用本栈已安装的 Apex MUSA `amp_C` 算子；Apex 的通用版本号
+`0.1` 不足以证明兼容，补丁还检查 provider 的 fp32 moment 源码契约。版本、checkpoint
+及未关闭项见[optimizer 验收](docs/DEEPSPEED_MUSA_FUSED_ADAM_2026-10-08.md)。
+
+Qwen4-exp 左 padding 和 cached/full 精度问题已有局部修复。TF32 关闭时，经过版本门控的 FLA BT=64/fp32 kernels 使用 IEEE 编译选项；显式 Triton 精度设置保留。性能成本与验收见[记录](docs/TRANSFORMERS_MUSA_GDN_PRECISION_2026-10-08.md)。
+
+单设备 `from_pretrained` 加载会保留实际解析的 `hf_device_map`，不会为满足混合 offload 断言改变预算或放置；导入边界与验证范围见[映射记录](docs/TRANSFORMERS_MUSA_OFFLOAD_ANALYSIS_2026-10-08.md)。
+
+PatchTST 的 MUSA fp32 BatchNorm 非连续布局已有局部修复；半精度 BatchNorm 仍未验证。
+详情见[PatchTST BN 记录](docs/TRANSFORMERS_MUSA_PATCHTST_BN_2026-10-08.md)。
 
 ### Attention 策略
 

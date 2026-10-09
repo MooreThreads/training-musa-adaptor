@@ -19,7 +19,51 @@ end-to-end training validation are different milestones. The
 
 The 2026-09-28 Transformers eager update adds scoped position-constant, SDPA, ZeRO initialization, DTensor/backend and model-shape repairs. See the [development record](docs/TRANSFORMERS_ADAPTATION_ROUND_2026-09-28.md) for measured coverage and remaining failures. This does not add torch.compile/inductor support to torch_musa 2.7.1.
 
-A follow-up adds a bounded local MATE bridge for ordinary FA2 calls, exact ViTMAE double-noise sorting, MUSA checkpoint RNG preservation, SGLang/Triton constexpr compatibility, and GLM5 Next mask-index promotion. The [kernel assessment and remaining-work guide](docs/TRANSFORMERS_LOCAL_KERNEL_ASSESSMENT_2026-09-28.md) includes measured TransformerEngine behavior. Nonzero FA2 dropout and paged KV-cache integration remain outside the bridge; no Hub build is supplied.
+A follow-up adds a bounded local MATE bridge for ordinary FA2 calls, exact ViTMAE double-noise sorting, MUSA checkpoint RNG preservation, SGLang/Triton constexpr compatibility, and GLM5 Next mask-index promotion. The [kernel assessment and remaining-work guide](docs/TRANSFORMERS_LOCAL_KERNEL_ASSESSMENT_2026-09-28.md) includes measured TransformerEngine behavior. Nonzero FA2 dropout and fused KV-cache updates remain outside the bridge; no Hub build is supplied.
+
+The local FA2 bridge now accepts head widths 12 and 48, with independent forward/backward and checkpoint validation. AXK1/Longcat regression nodes pass; A [local router topk repair](docs/TRANSFORMERS_MUSA_ROUTER_TOPK_2026-10-08.md) also resolves the DeepSeek/Kimi continuation-logit regressions across three fixed seeds. See the [validation and next steps](docs/TRANSFORMERS_MUSA_FA2_WIDTHS_2026-10-08.md).
+
+The [Kimi weighted position-bag repair](docs/TRANSFORMERS_MUSA_KIMI_POSITION_2026-10-08.md) also passes the original static-cache node and independent gradient checks; its expanded-tensor memory cost is documented.
+
+The [EOMT FP32 additive-mask repair](docs/TRANSFORMERS_MUSA_EOMT_MASK_2026-10-08.md) passes all 16 original SDPA failures. It promotes Q/K/V only when Math is allowed and preserves explicit Flash-only requests.
+
+The [SDPA broadcast-mask/stride repair](docs/TRANSFORMERS_MUSA_SDPA_BROADCAST_2026-10-08.md) passes 47 of 50 historical failures across BLIP-2, Pix2Struct and T5-family models; the remaining three cached-generation failures are resolved by the [sampling RNG repair](docs/TRANSFORMERS_MUSA_SAMPLING_RNG_2026-10-08.md), bringing the final rerun to 50 passes. Its FP64 sampling path preserves device RNG; startup and host-selection limits are documented.
+
+The [SDPA layout and odd-head repairs](docs/TRANSFORMERS_MUSA_SDPA_LAYOUT_2026-10-09.md) pass all 115 remaining historical MuDNN SDPA failures, including 96 resolved by these new patches. Explicit Flash-only requests remain upstream.
+
+The [fully masked SDPA row repair](docs/TRANSFORMERS_MUSA_EMPTY_MASK_ROWS_2026-10-09.md) passes 36 original Parakeet/Nemotron ASR failures and 181 related regressions. Performance acceptance remains pending because devices are shared with training jobs.
+
+The [empty no-split matching repair](docs/TRANSFORMERS_MUSA_EMPTY_NO_SPLIT_2026-10-09.md) passes 12 original DepthPro and SAM/SAM-HQ CPU/disk offload failures while preserving actual block constraints and memory budgets.
+
+The [Half constant-buffer repair](docs/TRANSFORMERS_MUSA_HALF_CONSTANT_BUFFERS_2026-10-09.md) passes three original Gemma3n/Reformer dtype-loading failures, preserving FP32-to-Half constant semantics and initialized-buffer guards.
+
+The [FA2/MATE reduction-gradient repair](docs/TRANSFORMERS_MUSA_MATE_REDUCTION_2026-10-09.md) handles broadcast backward gradients for existing supported widths. It does not extend support to 256-wide heads or forced Efficient SDPA.
+
+The [Timm offload execution-device repair](docs/TRANSFORMERS_MUSA_TIMM_OFFLOAD_2026-10-09.md) resolves three PE AudioVideo meta-input failures while preserving weight offloading and budgets.
+
+The [Bark FA2 cache-layout repair](docs/TRANSFORMERS_MUSA_BARK_CACHE_2026-10-09.md) resolves two Semantic/Coarse continuation failures while preserving canonical cache storage, lengths and gradients.
+
+The [tied disk-index repair](docs/TRANSFORMERS_MUSA_TIED_DISK_INDEX_2026-10-09.md) resolves GLM4V-MoE bin offloading by reusing the canonical weight file for verified aliases, without duplicating weights or changing budgets.
+
+The [paged FA2 bridge](docs/TRANSFORMERS_MUSA_PAGED_FA2_2026-10-09.md) supports standard read/write-index caching and prewarmed inference graphs for head64/128. Two original CB cases, changing-offset replay and actual prefix-sharing parity pass; fused KV updates remain unavailable.
+
+The [Moshi eager-mask repair](docs/TRANSFORMERS_MUSA_MOSHI_MASK_2026-10-09.md) resolves packed-input parity and passes independent model-gradient, sequence-isolation and cached-decoding checks. See the subsequent Gemma4 repair below.
+
+The [Gemma4 PLE scalar repair](docs/TRANSFORMERS_MUSA_GEMMA4_REPRO_2026-10-09.md) preserves FP32 coefficient arithmetic and BF16 outputs. The original packed case and saved counterexample pass without changing expert routing or tolerances.
+
+The [DiffusionGemma RoPE repair](docs/TRANSFORMERS_MUSA_DIFFUSION_ROPE_2026-10-09.md) aligns linear constants and preserves FP32 outer-product precision. The original scaling case and 27 related checks pass; five upstream reference-device failures remain open.
+The [FX device literal repair](docs/TRANSFORMERS_MUSA_FX_DEVICE_2026-10-09.md) fixes two original cache export cases; the multiple-run case still requires bounded dynamic-hint API support.
+The [keypoint matching repair](docs/TRANSFORMERS_MUSA_KEYPOINT_MAX_2026-10-09.md) fixes MUSA max on sliced single-batch scores. Original LightGlue/SuperGlue batching cases pass, with independent value, index and gradient checks.
+The [FP8 padding repair](docs/TRANSFORMERS_MUSA_FP8_PADDING_2026-10-09.md) preserves quantized payload bytes and fixes the original DeepGEMM routing case; it does not enable its CUDA kernels on MUSA.
+The [detector ZeRO initialization repair](docs/TRANSFORMERS_MUSA_ZERO_DETECTORS_2026-10-09.md) covers BN freezing and selected child initializers. Four original cases and two-rank parameter/forward checks pass; full training and resume remain unverified.
+The [BLT ZeRO initialization repair](docs/TRANSFORMERS_MUSA_ZERO_BLT_2026-10-09.md) fixes two original resize cases; two-rank parameters and CPU/MUSA RNG match the original initializer exactly.
+The [T5Gemma2/Whisper/Siglip2 ZeRO repair](docs/TRANSFORMERS_MUSA_ZERO_SHAPE_CHILDREN_2026-10-09.md) restores child parameter shapes for parent initialization. Five original cases and two-rank value/RNG checks pass.
+The [audio ZeRO initialization repair](docs/TRANSFORMERS_MUSA_ZERO_AUDIO_2026-10-09.md) covers parametrized convolutions and selected child projections. Four original cases and two-rank effective-weight, gradient and RNG checks pass.
+
+The [FP64 operator bridge](docs/TRANSFORMERS_MUSA_DOUBLE_OPS_2026-10-09.md) resolves all three SynthID statistical failures; all 46 logits-processor tests pass. Double precision and MUSA outputs are preserved, with documented host-copy costs and API limits.
+
+The [budget-preserving offload fallback](docs/TRANSFORMERS_MUSA_OFFLOAD_FALLBACK_2026-10-09.md) passes all three original Qwen4 CPU/disk nodes while preserving explicit sequential placement. The same round repairs TorchScript builtin recognition for the FP64 operator wrappers.
+
 
 The next-round priorities and patch plan are in the [2026-09-29 plan](docs/TRANSFORMERS_NEXT_ROUND_PLAN_2026-09-29.md).
 
@@ -136,6 +180,21 @@ to another implementation wholesale:
 ```bash
 export TRAINING_MUSA_ADAPTOR_DISABLE=megatron
 ```
+
+The DeepSpeed zero-warmup constructor patch requires
+`deepspeed.lr-scheduler.zero-warmup-initial-lr`. A manual ONLY list must include
+both that ID and `deepspeed.lr-scheduler.zero-warmup`, or the deepspeed suite.
+The default configuration includes both. See the [validation and limitations](docs/DEEPSPEED_ZERO_WARMUP_FIX_2026-10-08.md).
+
+DeepSpeed FusedAdam can use the installed Apex MUSA `amp_C` provider on the verified
+stack. The generic Apex `0.1` version is insufficient: the patch also checks the
+provider source contract for fp32 moments. See [optimizer validation and limitations](docs/DEEPSPEED_MUSA_FUSED_ADAM_2026-10-08.md).
+
+Qwen4-exp left-padding and cached/full precision repairs are available on the verified stack. With TF32 disabled, selected FLA BT=64/fp32 kernels use IEEE compile options; explicit Triton precision settings retain precedence. See [validation and performance costs](docs/TRANSFORMERS_MUSA_GDN_PRECISION_2026-10-08.md).
+
+Single-device `from_pretrained` loading retains the resolved `hf_device_map` without changing budgets or placement. See [import-order coverage and validation](docs/TRANSFORMERS_MUSA_OFFLOAD_ANALYSIS_2026-10-08.md).
+
+PatchTST noncontiguous fp32 BatchNorm input has a scoped MUSA repair; half-precision BatchNorm remains unverified. See the [PatchTST BN record](docs/TRANSFORMERS_MUSA_PATCHTST_BN_2026-10-08.md).
 
 | Policy | Implementations | Behavior |
 |---|---|---|
