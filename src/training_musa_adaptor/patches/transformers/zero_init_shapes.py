@@ -271,3 +271,366 @@ PATCHES += (
         remove_when="Remove when upstream initializes and rescales partitioned Mamba child projections correctly; verify both rescale settings, two-rank parameter/RNG parity and original tied/untied resize nodes without the patch.",
     ),
 )
+
+
+def replace_omdet_initializer(original: Any) -> Any:
+    import torch
+
+    if not hasattr(torch, "musa") or not torch.musa.is_available():
+        return None
+    namespace = inspect.unwrap(original).__globals__
+    encoder_type = namespace["OmDetTurboEncoderLayer"]
+    decoder_type = namespace["OmDetTurboDecoder"]
+
+    @functools.wraps(original)
+    def initialize(self, module):
+        parameters = []
+        if isinstance(module, encoder_type):
+            parameters = [
+                module.fc1.weight,
+                module.fc1.bias,
+                module.fc2.weight,
+                module.fc2.bias,
+            ]
+        elif isinstance(module, decoder_type):
+            leaves = [
+                module.encoder_bbox_head.layers[-1],
+                module.encoder_vision_features[0],
+            ]
+            leaves.extend(mlp.layers[-1] for mlp in module.decoder_bbox_head)
+            parameters = [
+                getattr(leaf, field, None)
+                for leaf in leaves
+                for field in ("weight", "bias")
+            ]
+            if module.learn_initial_query:
+                parameters.append(module.tgt_embed.weight)
+            parameters.extend(
+                [
+                    module.query_position_head.layers[0].weight,
+                    module.query_position_head.layers[1].weight,
+                ]
+            )
+            parameters.extend(
+                layer[0].weight for layer in module.channel_projection_layers
+            )
+        partitioned = list(
+            {
+                id(p): p
+                for p in parameters
+                if hasattr(p, "ds_id")
+                and getattr(p, "_ds_z3_gathered_param_context_depth", 0) == 0
+            }.values()
+        )
+        if not partitioned:
+            return original(self, module)
+        import deepspeed
+
+        with deepspeed.zero.GatheredParameters(partitioned, modifier_rank=0):
+            return original(self, module)
+
+    return initialize
+
+
+PATCHES += (
+    AttrPatch(
+        id="transformers.omdet-turbo.zero3.initialize-child-parameters",
+        target="transformers.models.omdet_turbo.modeling_omdet_turbo:OmDetTurboPreTrainedModel._init_weights",
+        replace=replace_omdet_initializer,
+        version_gates=(
+            "transformers ==5.16.1",
+            "deepspeed ==0.19.7",
+            "torch_musa ==2.7.1",
+        ),
+        rationale="OmDetTurbo reads child Linear output dimensions to choose uniform bounds after ZeRO partitions their weights, raising division by zero; decoder special initialization also writes selected child projections.",
+        strategy="Gather only encoder fc1/fc2 and the exact decoder bbox/output/query/channel projection parameters touched by the original branches. Deduplicate and preserve outer ownership, then delegate the original initializer including its uniform-then-Xavier order and broadcast rank zero. Do not gather a whole detector or replace shape-dependent formulas.",
+        upstream="OmDetTurboPreTrainedModel._init_weights audited source-identical in HF5.15.1/5.16.0/5.16.1/5.17.0; gate pins the tested HF5.16.1/DS0.19.7/MUSA2.7.1 ownership contract.",
+        remove_when="Remove when native OmDetTurbo ZeRO initialization reads full child shapes and preserves decoder initialization values; verify original resize, original RNG/value parity and two-rank ownership without the patch.",
+    ),
+)
+
+
+def replace_grounding_initializer(original: Any) -> Any:
+    import torch
+
+    if not hasattr(torch, "musa") or not torch.musa.is_available():
+        return None
+    namespace = inspect.unwrap(original).__globals__
+    prefix = (
+        "MMGroundingDino"
+        if "MMGroundingDinoPreTrainedModel" in namespace
+        else "GroundingDino"
+    )
+
+    def is_kind(module, suffix):
+        cls = namespace.get(prefix + suffix)
+        return cls is not None and isinstance(module, cls)
+
+    @functools.wraps(original)
+    def initialize(self, module):
+        parameters = []
+        leaves = []
+        if is_kind(module, "LearnedPositionEmbedding"):
+            parameters = [module.row_embeddings.weight, module.column_embeddings.weight]
+        elif is_kind(module, "MultiscaleDeformableAttention"):
+            leaves = [
+                module.sampling_offsets,
+                module.attention_weights,
+                module.value_proj,
+                module.output_proj,
+            ]
+        elif is_kind(module, "BiMultiHeadAttention"):
+            leaves = [
+                getattr(module, name)
+                for name in (
+                    "vision_proj",
+                    "text_proj",
+                    "values_vision_proj",
+                    "values_text_proj",
+                    "out_vision_proj",
+                    "out_text_proj",
+                )
+            ]
+        elif is_kind(module, "FusionLayer"):
+            parameters = [module.vision_param, module.text_param]
+        elif is_kind(module, "MLPPredictionHead"):
+            leaves = [module.layers[-1]]
+        if hasattr(module, "reference_points") and not self.config.two_stage:
+            leaves.append(module.reference_points)
+        if hasattr(module, "level_embed"):
+            parameters.append(module.level_embed)
+        if prefix == "MMGroundingDino" and is_kind(module, "ContrastiveEmbedding"):
+            parameters.append(module.bias)
+        parameters.extend(
+            getattr(leaf, field, None)
+            for leaf in leaves
+            for field in ("weight", "bias")
+        )
+        partitioned = list(
+            {
+                id(p): p
+                for p in parameters
+                if hasattr(p, "ds_id")
+                and getattr(p, "_ds_z3_gathered_param_context_depth", 0) == 0
+            }.values()
+        )
+        if not partitioned:
+            return original(self, module)
+        import deepspeed
+
+        with deepspeed.zero.GatheredParameters(partitioned, modifier_rank=0):
+            return original(self, module)
+
+    return initialize
+
+
+PATCHES += tuple(
+    AttrPatch(
+        id=f"transformers.{model.replace('_', '-')}.zero3.initialize-child-parameters",
+        target=f"transformers.models.{model}.modeling_{model}:{owner}._init_weights",
+        replace=replace_grounding_initializer,
+        version_gates=(
+            "transformers ==5.16.1",
+            "deepspeed ==0.19.7",
+            "torch_musa ==2.7.1",
+        ),
+        rationale="Grounding detector parent initializers apply fan-in/grid/head initialization to child projections after ZeRO partitions them, outside the generic direct-parameter boundary.",
+        strategy="Gather only the exact position/attention/fusion/prediction/reference parameters touched by each original type branch, with the MM-only contrastive bias kept distinct. Deduplicate and preserve outer ownership; delegate all original formulas, flags and RNG, broadcast rank zero and repartition without recursively gathering a detector.",
+        upstream="GroundingDino and MMGroundingDino _init_weights audited unchanged in HF5.15.1/5.16.0/5.16.1/5.17.0; runtime pins tested HF5.16.1/DS0.19.7/MUSA2.7.1.",
+        remove_when="Remove when upstream initializes partitioned grounding children with full shapes; verify original ZeRO nodes, grid/head values, original RNG parity and two-rank ownership without the patch.",
+    )
+    for model, owner in (
+        ("grounding_dino", "GroundingDinoPreTrainedModel"),
+        ("mm_grounding_dino", "MMGroundingDinoPreTrainedModel"),
+    )
+)
+
+
+def _maskformer_initializer(original: Any, *, detr: bool) -> Any:
+    import torch
+
+    if not hasattr(torch, "musa") or not torch.musa.is_available():
+        return None
+    namespace = inspect.unwrap(original).__globals__
+
+    def is_kind(module, name):
+        cls = namespace.get(name)
+        return cls is not None and isinstance(module, cls)
+
+    @functools.wraps(original)
+    def initialize(self, module):
+        parameters = []
+        leaves: list[Any] = []
+        if detr:
+            if is_kind(module, "MaskFormerDetrMaskHeadSmallConv"):
+                leaves = [
+                    child
+                    for child in module.modules()
+                    if isinstance(child, torch.nn.Conv2d)
+                ]
+            elif is_kind(module, "MaskFormerDetrMHAttentionMap"):
+                leaves = [module.k_proj, module.q_proj]
+            elif is_kind(module, "MaskFormerDetrLearnedPositionEmbedding"):
+                parameters = [
+                    module.row_embeddings.weight,
+                    module.column_embeddings.weight,
+                ]
+        else:
+            if is_kind(module, "MaskFormerTransformerModule"):
+                if module.input_projection is not None:
+                    leaves = [module.input_projection]
+            elif is_kind(module, "MaskFormerFPNModel"):
+                parameters = [module.stem.get_submodule("0").weight]
+            elif is_kind(module, "MaskFormerFPNLayer"):
+                parameters = [module.proj[0].weight]
+            elif is_kind(module, "MaskFormerFPNConvLayer"):
+                parameters = [module.get_submodule("0").weight]
+            elif is_kind(module, "MaskformerMLPPredictionHead"):
+                leaves = [
+                    child
+                    for child in module.modules()
+                    if isinstance(child, torch.nn.Linear)
+                ]
+        parameters.extend(
+            getattr(leaf, field, None)
+            for leaf in leaves
+            for field in ("weight", "bias")
+        )
+        partitioned = list(
+            {
+                id(p): p
+                for p in parameters
+                if hasattr(p, "ds_id")
+                and getattr(p, "_ds_z3_gathered_param_context_depth", 0) == 0
+            }.values()
+        )
+        if not partitioned:
+            return original(self, module)
+        import deepspeed
+
+        with deepspeed.zero.GatheredParameters(partitioned, modifier_rank=0):
+            return original(self, module)
+
+    return initialize
+
+
+def replace_maskformer_detr_initializer(original: Any) -> Any:
+    return _maskformer_initializer(original, detr=True)
+
+
+def replace_maskformer_initializer(original: Any) -> Any:
+    return _maskformer_initializer(original, detr=False)
+
+
+PATCHES += tuple(
+    AttrPatch(
+        id=f"transformers.maskformer.zero3.{variant}-children",
+        target=f"transformers.models.maskformer.modeling_maskformer:{owner}._init_weights",
+        replace=factory,
+        version_gates=(
+            "transformers ==5.16.1",
+            "deepspeed ==0.19.7",
+            "torch_musa ==2.7.1",
+        ),
+        rationale="MaskFormer's two parent initializer classes access partitioned child Conv/Linear/Embedding weights when applying special head and FPN initialization, beyond the direct-parameter gather boundary.",
+        strategy="Keep the DETR and main-model branches separate; gather only the exact leaves visited by the original typed head/FPN/MLP branches, deduplicate and exclude outer ownership, then delegate the original formula/RNG and broadcast rank zero. Preserve input_projection=None, direct BatchNorm handling and loss-buffer initialization; no recursive whole-model gather.",
+        upstream="Both MaskFormer parent _init_weights implementations audited unchanged across HF5.15.1/5.16.0/5.16.1/5.17.0; runtime pins HF5.16.1/DS0.19.7/MUSA2.7.1 ownership contract.",
+        remove_when="Remove when upstream initializes partitioned MaskFormer child heads/FPN correctly; verify the original ZeRO node, both parent branches, original parameter/RNG parity and two-rank ownership without the patch.",
+    )
+    for variant, owner, factory in (
+        (
+            "initialize-detr",
+            "MaskFormerDetrPreTrainedModel",
+            replace_maskformer_detr_initializer,
+        ),
+        (
+            "initialize-main",
+            "MaskFormerPreTrainedModel",
+            replace_maskformer_initializer,
+        ),
+    )
+)
+
+
+def replace_detr_family_initializer(original: Any) -> Any:
+    import torch
+
+    if not hasattr(torch, "musa") or not torch.musa.is_available():
+        return None
+    namespace = inspect.unwrap(original).__globals__
+    prefix = next(
+        p
+        for p in ("ConditionalDetr", "DabDetr", "Detr")
+        if p + "PreTrainedModel" in namespace
+    )
+
+    def is_kind(module, suffix):
+        cls = namespace.get(prefix + suffix)
+        return cls is not None and isinstance(module, cls)
+
+    @functools.wraps(original)
+    def initialize(self, module):
+        parameters = []
+        leaves: list[Any] = []
+        if prefix == "DabDetr":
+            if is_kind(module, "MHAttentionMap"):
+                leaves = [module.k_linear, module.q_linear]
+            if is_kind(module, "ForObjectDetection"):
+                leaves.append(module.bbox_predictor.layers[-1])
+                parameters.append(module.class_embed.bias)
+            elif isinstance(module, torch.nn.PReLU):
+                parameters.append(module.weight)
+        elif is_kind(module, "MaskHeadSmallConv"):
+            leaves = [
+                child
+                for child in module.modules()
+                if isinstance(child, torch.nn.Conv2d)
+            ]
+        elif is_kind(module, "MHAttentionMap"):
+            leaves = [module.k_proj, module.q_proj]
+        elif is_kind(module, "LearnedPositionEmbedding"):
+            parameters = [module.row_embeddings.weight, module.column_embeddings.weight]
+        parameters.extend(
+            getattr(leaf, field, None)
+            for leaf in leaves
+            for field in ("weight", "bias")
+        )
+        partitioned = list(
+            {
+                id(p): p
+                for p in parameters
+                if hasattr(p, "ds_id")
+                and getattr(p, "_ds_z3_gathered_param_context_depth", 0) == 0
+            }.values()
+        )
+        if not partitioned:
+            return original(self, module)
+        import deepspeed
+
+        with deepspeed.zero.GatheredParameters(partitioned, modifier_rank=0):
+            return original(self, module)
+
+    return initialize
+
+
+PATCHES += tuple(
+    AttrPatch(
+        id=f"transformers.{model.replace('_', '-')}.zero3.initialize-child-parameters",
+        target=f"transformers.models.{model}.modeling_{model}:{owner}._init_weights",
+        replace=replace_detr_family_initializer,
+        version_gates=(
+            "transformers ==5.16.1",
+            "deepspeed ==0.19.7",
+            "torch_musa ==2.7.1",
+        ),
+        rationale="DETR-family parent initializers access nested mask/attention/position/head weights after ZeRO partitions them, beyond the generic direct-parameter gather boundary.",
+        strategy="Select only original typed branches; keep DAB's q_linear/k_linear, bbox-final/class-bias and PReLU rules distinct from DETR/ConditionalDETR. Deduplicate and exclude outer-owned parameters, delegate original formulas/RNG, broadcast rank zero and repartition. Do not gather an entire detector.",
+        upstream="All three parent initializers audited source-identical across HF5.15.1/5.16.0/5.16.1/5.17.0; runtime pins the tested HF5.16.1/DS0.19.7/MUSA2.7.1 stack.",
+        remove_when="Remove when native DETR-family ZeRO construction and special initialization handle full child shapes; verify original nodes, numerical/RNG parity and two-rank outer ownership without the patch.",
+    )
+    for model, owner in (
+        ("detr", "DetrPreTrainedModel"),
+        ("conditional_detr", "ConditionalDetrPreTrainedModel"),
+        ("dab_detr", "DabDetrPreTrainedModel"),
+    )
+)

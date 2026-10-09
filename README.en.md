@@ -60,6 +60,10 @@ The [BLT ZeRO initialization repair](docs/TRANSFORMERS_MUSA_ZERO_BLT_2026-10-09.
 The [T5Gemma2/Whisper/Siglip2 ZeRO repair](docs/TRANSFORMERS_MUSA_ZERO_SHAPE_CHILDREN_2026-10-09.md) restores child parameter shapes for parent initialization. Five original cases and two-rank value/RNG checks pass.
 The [audio ZeRO initialization repair](docs/TRANSFORMERS_MUSA_ZERO_AUDIO_2026-10-09.md) covers parametrized convolutions and selected child projections. Four original cases and two-rank effective-weight, gradient and RNG checks pass.
 The [Mamba ZeRO initialization repair](docs/TRANSFORMERS_MUSA_ZERO_MAMBA_2026-10-09.md) covers state and parent projections. Two original cases and two-rank formula, RNG and parameter-metadata checks pass.
+The [OmDetTurbo ZeRO repair](docs/TRANSFORMERS_MUSA_ZERO_OMDET_2026-10-09.md) restores child shapes needed by parent initialization; the original case and two-rank parameter/RNG checks pass.
+The [GroundingDino/MMGroundingDino ZeRO repair](docs/TRANSFORMERS_MUSA_ZERO_GROUNDING_2026-10-09.md) covers bounded child initialization; two original cases and two-rank value/RNG and conditional-branch checks pass.
+The [MaskFormer ZeRO repair](docs/TRANSFORMERS_MUSA_ZERO_MASKFORMER_2026-10-09.md) covers both parent initializers; the original case and two-rank parameter, buffer and RNG checks pass.
+The [launcher batch and DETR-family repair](docs/TRANSFORMERS_MUSA_ZERO_LAUNCHER_DETR_2026-10-09.md) rechecks 297 historical cases: 286 now pass, with 11 initialization failures open. Three DETR variants receive scoped ZeRO repairs.
 
 The [FP64 operator bridge](docs/TRANSFORMERS_MUSA_DOUBLE_OPS_2026-10-09.md) resolves all three SynthID statistical failures; all 46 logits-processor tests pass. Double precision and MUSA outputs are preserved, with documented host-copy costs and API limits.
 

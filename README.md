@@ -58,6 +58,10 @@ SDPA 的[广播 mask/stride 修复](docs/TRANSFORMERS_MUSA_SDPA_BROADCAST_2026-1
 [T5Gemma2/Whisper/Siglip2 ZeRO修复](docs/TRANSFORMERS_MUSA_ZERO_SHAPE_CHILDREN_2026-10-09.md)恢复父初始化器需要的子参数形状；五个原始节点与两rank值/RNG验证通过。
 [音频ZeRO初始化修复](docs/TRANSFORMERS_MUSA_ZERO_AUDIO_2026-10-09.md)覆盖参数化卷积及明确的子投影；四个原始节点、两rank有效权重/梯度/RNG检查通过。
 [Mamba ZeRO初始化修复](docs/TRANSFORMERS_MUSA_ZERO_MAMBA_2026-10-09.md)覆盖状态与父投影的两个入口；两个原始节点、两rank公式/RNG/参数标志验证通过。
+[OmDetTurbo ZeRO修复](docs/TRANSFORMERS_MUSA_ZERO_OMDET_2026-10-09.md)恢复父初始化器所需子参数形状，原始节点及两rank参数/RNG验收通过。
+[GroundingDino/MMGroundingDino ZeRO修复](docs/TRANSFORMERS_MUSA_ZERO_GROUNDING_2026-10-09.md)覆盖父初始化器的有限子参数；两个原始节点、两rank值/RNG及条件分支检查通过。
+[MaskFormer ZeRO修复](docs/TRANSFORMERS_MUSA_ZERO_MASKFORMER_2026-10-09.md)分别覆盖两个父初始化入口；原始节点、两rank参数/buffer/RNG验证通过。
+[端口批次与DETR-family修复](docs/TRANSFORMERS_MUSA_ZERO_LAUNCHER_DETR_2026-10-09.md)复测297个历史节点，目前286通过、11个初始化问题仍开放；三个DETR变体新增局部ZeRO修复。
 
 SynthID 的[FP64 算子适配](docs/TRANSFORMERS_MUSA_DOUBLE_OPS_2026-10-09.md)已关闭三个统计失败，整份 logits processor 文件46项通过；保持 double 精度及 MUSA 设备，主机复制成本和 API 边界有明确记录。
 

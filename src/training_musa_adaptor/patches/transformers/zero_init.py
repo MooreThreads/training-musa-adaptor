@@ -650,3 +650,18 @@ PATCHES += (
         remove_when="Remove when native BLT ZeRO initialization can access full child projection shapes; verify both original resize nodes, truncated-normal values, RNG, outer gather ownership and two-rank consistency without this patch.",
     ),
 )
+
+
+PATCHES += tuple(
+    AttrPatch(
+        id=f"transformers.{model.replace('_', '-')}.zero3.frozen-batch-norm",
+        target=f"transformers.models.{model}.modeling_{model}:replace_batch_norm",
+        replace=replace_frozen_batch_norm_conversion,
+        version_gates=_ZERO_GATES,
+        rationale="The DETR backbone freezes BatchNorm after ZeRO partitions its affine parameters; copying empty local shards into full frozen buffers fails before parent initialization.",
+        strategy="Reuse the audited read-only gather boundary for direct BatchNorm child weight/bias, excluding outer-owned parameters, then run the complete original conversion. Preserve buffers, traversal, other modules, exceptions and repartitioning without gathering a whole backbone.",
+        upstream="DETR, ConditionalDETR and DAB-DETR replace_batch_norm and parent initializers audited unchanged in HF5.15.1/5.16.0/5.16.1/5.17.0; runtime pins HF5.16.1/DS0.19.7/MUSA2.7.1.",
+        remove_when="Remove when the original detector ZeRO nodes and two-rank frozen-BN buffer/forward tests pass without the boundary, including outer gather ownership.",
+    )
+    for model in ("detr", "conditional_detr", "dab_detr")
+)

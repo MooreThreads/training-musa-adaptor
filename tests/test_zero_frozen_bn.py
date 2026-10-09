@@ -13,10 +13,16 @@ from training_musa_adaptor.patches.transformers import zero_init as patch
 
 
 @pytest.mark.parametrize(
-    "suffix", ["frozen-batch-norm", "initialize-detector-children"]
-)
-@pytest.mark.parametrize(
-    "model", ["d-fine", "deformable-detr", "pp-doclayout-v3", "rt-detr"]
+    "model,suffix",
+    [
+        (model, suffix)
+        for model in ("d-fine", "deformable-detr", "pp-doclayout-v3", "rt-detr")
+        for suffix in ("frozen-batch-norm", "initialize-detector-children")
+    ]
+    + [
+        (model, "frozen-batch-norm")
+        for model in ("detr", "conditional-detr", "dab-detr")
+    ],
 )
 @pytest.mark.parametrize(
     "package,version,allowed",
