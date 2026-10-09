@@ -63,6 +63,7 @@ The [Mamba ZeRO initialization repair](docs/TRANSFORMERS_MUSA_ZERO_MAMBA_2026-10
 The [OmDetTurbo ZeRO repair](docs/TRANSFORMERS_MUSA_ZERO_OMDET_2026-10-09.md) restores child shapes needed by parent initialization; the original case and two-rank parameter/RNG checks pass.
 The [GroundingDino/MMGroundingDino ZeRO repair](docs/TRANSFORMERS_MUSA_ZERO_GROUNDING_2026-10-09.md) covers bounded child initialization; two original cases and two-rank value/RNG and conditional-branch checks pass.
 The [MaskFormer ZeRO repair](docs/TRANSFORMERS_MUSA_ZERO_MASKFORMER_2026-10-09.md) covers both parent initializers; the original case and two-rank parameter, buffer and RNG checks pass.
+The [DiffusionGemma ZeRO resize repair](docs/TRANSFORMERS_MUSA_DIFFUSION_RESIZE_2026-10-09.md) prevents retying to the old vocabulary; the original case and two-rank resize, frozen-parameter, RNG and weight-tie restoration checks pass.
 The [launcher batch and DETR-family repair](docs/TRANSFORMERS_MUSA_ZERO_LAUNCHER_DETR_2026-10-09.md) rechecks 297 historical cases: 286 now pass, with 11 initialization failures open. Three DETR variants receive scoped ZeRO repairs.
 The [ChineseCLIP ZeRO repair](docs/TRANSFORMERS_MUSA_ZERO_CHINESE_CLIP_2026-10-09.md) fixes parent access to partitioned child embeddings; two original cases and two-rank parameter, buffer and RNG checks pass.
 The [UniSpeech/WavLM ZeRO repair](docs/TRANSFORMERS_MUSA_ZERO_UNISPEECH_WAVLM_2026-10-09.md) fixes two original cases and extends two-rank value, gradient and RNG checks to five audio models.

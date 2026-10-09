@@ -155,3 +155,89 @@ PATCHES += (
         remove_when="Remove when all supported framework-first paths apply the normal resize AttrPatch before DeepSpeed partitioning; verify third-party post-write ownership.",
     ),
 )
+
+
+def replace_diffusion_tied_embeddings(original: Any) -> Any:
+    """Preserve existing aliases when ZeRO resize replaces an input Parameter."""
+    import torch
+    from transformers.integrations import is_deepspeed_zero3_enabled
+    from transformers.models.diffusion_gemma.modeling_diffusion_gemma import (
+        DiffusionGemmaForBlockDiffusion,
+        DiffusionGemmaModel,
+        DiffusionGemmaTextScaledWordEmbedding,
+    )
+
+    @functools.wraps(original)
+    def resize(
+        self,
+        old_embeddings,
+        new_num_tokens=None,
+        pad_to_multiple_of=None,
+        mean_resizing=True,
+    ):
+        core = self.model if isinstance(self, DiffusionGemmaForBlockDiffusion) else self
+        old_weight = getattr(old_embeddings, "weight", None)
+        if (
+            not isinstance(core, DiffusionGemmaModel)
+            or type(old_weight) is not torch.nn.Parameter
+            or old_weight.device.type != "musa"
+            or not is_deepspeed_zero3_enabled()
+            or getattr(self, "hf_quantizer", None) is not None
+            or old_embeddings is not core.get_input_embeddings()
+            or type(core.decoder.embed_tokens)
+            is not DiffusionGemmaTextScaledWordEmbedding
+        ):
+            return original(
+                self, old_embeddings, new_num_tokens, pad_to_multiple_of, mean_resizing
+            )
+        decoder = core.decoder.embed_tokens
+        if decoder.weight is not old_weight:
+            return original(
+                self, old_embeddings, new_num_tokens, pad_to_multiple_of, mean_resizing
+            )
+        requires_grad = old_weight.requires_grad
+        # With no explicit count, upstream pads from weight.shape before its
+        # gather. A partitioned weight has local shape [0], not its vocabulary.
+        count = new_num_tokens
+        if (
+            count is None
+            and pad_to_multiple_of is not None
+            and hasattr(old_weight, "ds_shape")
+        ):
+            count = old_weight.ds_shape[0]
+        resized = original(
+            self, old_embeddings, count, pad_to_multiple_of, mean_resizing
+        )
+        if resized.weight is not old_weight:
+            # Upstream reads requires_grad from the reused embedding after its
+            # Parameter replacement; preserve the pre-resize trainability.
+            resized.weight.requires_grad_(requires_grad)
+            if core.decoder.embed_tokens is decoder and decoder.weight is old_weight:
+                decoder.weight = resized.weight
+                decoder.num_embeddings = resized.num_embeddings
+                if (
+                    decoder.padding_idx is not None
+                    and decoder.padding_idx >= resized.num_embeddings
+                ):
+                    decoder.padding_idx = None
+        return resized
+
+    return resize
+
+
+PATCHES += (
+    AttrPatch(
+        id="transformers.diffusion-gemma.zero3.resize-tied-embeddings",
+        target="transformers.models.diffusion_gemma.modeling_diffusion_gemma:DiffusionGemmaPreTrainedModel._get_resized_embeddings",
+        replace=replace_diffusion_tied_embeddings,
+        version_gates=(
+            "transformers ==5.16.1",
+            "deepspeed ==0.19.7",
+            "torch_musa ==2.7.1",
+        ),
+        rationale="ZeRO resize replaces the encoder input Parameter, but DiffusionGemma's decoder is the canonical tie source. Subsequent tie_weights restores its old vocabulary, leaving config at 109 while all tied weights still have 99 rows.",
+        strategy="For native MUSA ZeRO input embeddings only, remember the existing canonical decoder Parameter alias before upstream resize, then propagate its returned Parameter and embedding metadata to that alias if still owned by the old Parameter; leave output-head resize and final LM tying to upstream. Preserve module types, padding semantics, pre-resize trainability, explicit untied weights and original input initialization/RNG. Use ds_shape for implicit initial padding rather than local shard length.",
+        upstream="HF resize_token_embeddings/_resize_token_embeddings/_get_resized_embeddings and DiffusionGemma model/decoder/LM-head tie definitions audited unchanged across5.15.1/5.16.0/5.16.1/5.17.0. Runtime pins the tested HF5.16.1/DS0.19.7/MUSA2.7.1 stack.",
+        remove_when="Remove when native ZeRO resize retains DiffusionGemma encoder/decoder/LM aliases with the requested vocabulary; verify no-op, grow/shrink/pad, existing row values, module types, untied guards and two-rank behavior without the patch.",
+    ),
+)
