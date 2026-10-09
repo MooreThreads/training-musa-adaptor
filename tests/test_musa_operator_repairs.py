@@ -60,4 +60,6 @@ def test_half_mask_tensor_subclass_delegates():
     mask = torch.ones(1, dtype=torch.bool)
     original = Mock(return_value="subclass")
     assert patch.replace_half_sdpa(original)(q, q, q, mask) == "subclass"
-    original.assert_called_once_with(q, q, q, mask)
+    original.assert_called_once_with(
+        q, q, q, mask, 0.0, False, scale=None, enable_gqa=False
+    )

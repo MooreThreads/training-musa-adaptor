@@ -1,0 +1,183 @@
+"""FLA precision routing is local, respects explicit choices and never retries."""
+
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+
+from training_musa_adaptor import _compat
+from training_musa_adaptor.patches import triton_compat as patch
+
+
+@pytest.fixture
+def launch_runtime(stub_module, monkeypatch):
+    monkeypatch.delenv("TRITON_F32_DEFAULT", raising=False)
+    monkeypatch.setattr(_compat, "distribution_version", lambda name: "known")
+    monkeypatch.setattr(_compat, "module_source_contains", lambda *args: True)
+
+    class Tensor:
+        def __init__(self, device="musa", dtype="fp32"):
+            self.device = SimpleNamespace(type=device)
+            self.dtype = dtype
+
+    runtime = stub_module(
+        "torch",
+        Tensor=Tensor,
+        float32="fp32",
+        musa=SimpleNamespace(is_available=lambda: True),
+        backends=SimpleNamespace(mudnn=SimpleNamespace(allow_tf32=False)),
+    )
+    owner = SimpleNamespace(
+        fn=SimpleNamespace(
+            __module__="fla.ops.common.chunk_o", __name__="chunk_fwd_kernel_o"
+        ),
+        arg_names=["q", "k", "v"],
+    )
+    return runtime, owner
+
+
+@pytest.mark.parametrize("form", ["positional", "keyword"])
+def test_ieee_uses_distinct_launch_options_without_mutating_inputs(
+    launch_runtime, form
+):
+    runtime, owner = launch_runtime
+    tensor = runtime.Tensor()
+    original = Mock(return_value=object())
+    wrapped = patch.replace_fla_fp32_dot_launch(original)
+    args, kwargs = ((tensor,), {}) if form == "positional" else ((), {"q": tensor})
+    kwargs.update(grid=(1,), warmup=False, BT=64)
+    before = dict(kwargs)
+    assert wrapped(owner, *args, **kwargs) is original.return_value
+    original.assert_called_once_with(
+        owner,
+        *args,
+        **kwargs,
+        allowed_dot_input_precisions=("ieee",),
+        default_dot_input_precision="ieee",
+    )
+    assert kwargs == before
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "cpu",
+        "half",
+        "tf32",
+        "other_kernel",
+        "explicit_allowed",
+        "explicit_default",
+        "subclass",
+        "short_chunk",
+    ],
+)
+def test_other_precision_paths_delegate_exactly(launch_runtime, case):
+    runtime, owner = launch_runtime
+    tensor = runtime.Tensor()
+    kwargs = {"q": tensor, "grid": (1,), "warmup": False, "BT": 64}
+    if case == "cpu":
+        tensor.device.type = "cpu"
+    if case == "half":
+        tensor.dtype = "fp16"
+    if case == "tf32":
+        runtime.backends.mudnn.allow_tf32 = True
+    if case == "other_kernel":
+        owner.fn.__module__ = "unrelated"
+    if case == "explicit_allowed":
+        kwargs["allowed_dot_input_precisions"] = ("tf32", "ieee")
+    if case == "explicit_default":
+        kwargs["default_dot_input_precision"] = "tf32"
+    if case == "short_chunk":
+        kwargs["BT"] = 16
+    if case == "subclass":
+
+        class Child(runtime.Tensor):
+            pass
+
+        kwargs["q"] = Child()
+    original = Mock(return_value=object())
+    assert (
+        patch.replace_fla_fp32_dot_launch(original)(owner, **kwargs)
+        is original.return_value
+    )
+    original.assert_called_once_with(owner, **kwargs)
+
+
+def test_backend_error_is_not_retried(launch_runtime):
+    runtime, owner = launch_runtime
+    failure = RuntimeError("compiler error")
+    original = Mock(side_effect=failure)
+    with pytest.raises(RuntimeError) as caught:
+        patch.replace_fla_fp32_dot_launch(original)(
+            owner, q=runtime.Tensor(), BT=64, grid=(1,), warmup=False
+        )
+    assert caught.value is failure
+    assert original.call_count == 1
+
+
+def test_explicit_environment_and_unknown_vendor_decline(launch_runtime, monkeypatch):
+    monkeypatch.setenv("TRITON_F32_DEFAULT", "tf32")
+    assert patch.replace_fla_fp32_dot_launch(Mock()) is None
+    monkeypatch.delenv("TRITON_F32_DEFAULT")
+    monkeypatch.setattr(_compat, "module_source_contains", lambda *args: None)
+    assert patch.replace_fla_fp32_dot_launch(Mock()) is None
+    monkeypatch.setattr(_compat, "distribution_version", lambda name: None)
+    assert patch.replace_fla_fp32_dot_launch(Mock()) is None
+
+
+@pytest.mark.parametrize(
+    "package,version",
+    [
+        ("triton", "3.1.0"),
+        ("triton", "3.3.0"),
+        ("fla-core", "0.5.1"),
+        ("fla-core", "0.5.3"),
+        ("torch-musa", "2.7.2"),
+    ],
+)
+def test_precision_gate_rejects_before_factory(
+    engine, stub_module, monkeypatch, package, version
+):
+    from dataclasses import replace
+
+    versions = {"triton": "3.2.0", "fla-core": "0.5.2", "torch-musa": "2.7.1"}
+    versions[package] = version
+    monkeypatch.setattr(_compat, "distribution_version", lambda name: versions[name])
+    target = stub_module("fla_precision_target", run=object())
+    original = target.run
+    factory = Mock()
+    spec = next(p for p in patch.PATCHES if p.id == "triton.fla.fp32-chunk-ieee")
+    engine.register([replace(spec, target="fla_precision_target:run", replace=factory)])
+    engine.install()
+    record = engine.report()["patches"][0]
+    assert record["status"] == "skipped" and "does not match" in record["detail"]
+    factory.assert_not_called()
+    assert target.run is original
+
+
+@pytest.mark.musa
+def test_real_chunk_gradients_and_precision_cache():
+    import importlib.util
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    if importlib.util.find_spec("torch_musa") is None:
+        pytest.skip("torch_musa unavailable")
+    script = Path(__file__).with_name("fla_precision_smoke.py")
+    env = dict(os.environ, TORCH_DEVICE_BACKEND_AUTOLOAD="1")
+    env["PYTHONPATH"] = (
+        str(script.parents[1] / "src") + os.pathsep + env.get("PYTHONPATH", "")
+    )
+    result = subprocess.run(
+        [sys.executable, str(script)],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
+    if result.returncode == 77:
+        pytest.skip("no visible MUSA device")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert '"status": "passed"' in result.stdout

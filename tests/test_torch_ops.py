@@ -22,6 +22,8 @@ from training_musa_adaptor.patches import (
     SUITES,
     distributed_backend,
     torch_checkpoint,
+    torch_double,
+    torch_fx,
 )
 from training_musa_adaptor.patches import torch_ops as _torch_ops
 from training_musa_adaptor.patches import triton_compat
@@ -63,9 +65,18 @@ def test_registration_and_suite():
         "torch.ops.sdpa.short-value-pad",
         "torch.ops.pad.long-right-replicate",
         "torch.ops.sdpa.flash-small-head-pad",
+        "torch.ops.sdpa.materialize-broadcast-mask",
+        "torchada.multinomial.preserve-native-rng",
+        "torch.ops.multinomial.double-selection",
+        "torch.ops.multinomial.double-tensor-selection",
+        "torch.ops.sdpa.unit-stride-operands",
+        "torch.ops.sdpa.odd-half-head-math",
+        "torch.ops.sdpa.empty-additive-rows",
     }
     assert SUITES["torch_ops"] == (
         torch_checkpoint,
+        torch_double,
+        torch_fx,
         _torch_ops,
         triton_compat,
         distributed_backend,
@@ -138,7 +149,7 @@ def test_sdpa_mask_passed_positionally_is_handled_slotwise():
     assert out == "sentinel"
     # CPU tensors: no rewrite at all, positional shape preserved
     assert calls["args"] == ("q", "k", "v", mask, 0.5, True)
-    assert calls["kwargs"] == {}
+    assert calls["kwargs"] == {"scale": None, "enable_gqa": False}
 
 
 def test_sdpa_non_float32_or_non_bool_untouched(monkeypatch):
@@ -433,6 +444,47 @@ def test_scatter_musa_int32_promoted(monkeypatch):
     assert seen["index"].dtype == torch.int64
 
 
+@pytest.mark.parametrize("selection", ["both", "only", "disable"])
+def test_scatter_binds_while_torch_root_is_initializing(engine, monkeypatch, selection):
+    import inspect
+
+    from training_musa_adaptor import _compat
+
+    specs = [p for p in _torch_ops.PATCHES if p.id in {SCATTER_ID, SCATTER_I_ID}]
+    assert {p.module_name for p in specs} == {"torch._tensor"}
+    originals = [inspect.getattr_static(torch.Tensor, p.attr_leaf) for p in specs]
+    owned = [p.attr_leaf in vars(torch.Tensor) for p in specs]
+    monkeypatch.setattr(_compat, "distribution_version", lambda name: "2.7.1")
+    monkeypatch.setattr(torch.__spec__, "_initializing", True)
+    if selection == "only":
+        monkeypatch.setenv("TRAINING_MUSA_ADAPTOR_ONLY", SCATTER_ID)
+    elif selection == "disable":
+        monkeypatch.setenv("TRAINING_MUSA_ADAPTOR_DISABLE", SCATTER_I_ID)
+    engine.register(specs)
+    engine.install(eager=False)
+    # Equivalent to the first watched module after torch.backends activation.
+    engine._ensure_config()
+    try:
+        for spec, original in zip(specs, originals, strict=True):
+            current = inspect.getattr_static(torch.Tensor, spec.attr_leaf)
+            if spec.id == SCATTER_I_ID and selection != "both":
+                assert current is original
+                record = next(
+                    p for p in engine.report()["patches"] if p["id"] == spec.id
+                )
+                assert record["status"] == "skipped"
+                assert record["detail"] == "disabled by configuration"
+            else:
+                assert current.__wrapped__ is original
+                assert engine.is_applied(spec.id)
+        engine.install()
+    finally:
+        engine.uninstall()
+    for spec, original, was_owned in zip(specs, originals, owned, strict=True):
+        assert inspect.getattr_static(torch.Tensor, spec.attr_leaf) is original
+        assert (spec.attr_leaf in vars(torch.Tensor)) == was_owned
+
+
 @pytest.mark.musa
 def test_scatter_musa_real_tensors(torch_musa_runtime):
     """Real musa tensors: int32 index scatter works and matches int64
@@ -475,3 +527,187 @@ def test_sdpa_half_precision_passthrough(torch_musa_runtime, dtype):
     actual = wrapped(q, q, q, mask)
     assert torch.isfinite(actual).all().item()
     torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+
+
+def test_broadcast_mask_cpu_preserves_call_and_exception():
+    from unittest.mock import Mock
+
+    original = Mock(return_value=object())
+    wrapped = _torch_ops.replace_sdpa_broadcast_mask(original)
+    q = torch.ones(2, 3, 5, 8)
+    mask = torch.ones(1, 3, 5, 5)
+    assert wrapped(q, q, q, mask, 0.1, False, scale=0.7) is original.return_value
+    original.assert_called_once_with(
+        q, q, q, mask, 0.1, False, scale=0.7, enable_gqa=False
+    )
+    original.side_effect = RuntimeError("native failure")
+    with pytest.raises(RuntimeError, match="native failure"):
+        wrapped(query=q, key=q, value=q, attn_mask=mask)
+    assert original.call_count == 2
+
+
+@pytest.mark.parametrize(
+    "torch_version,musa_version,accepted",
+    [
+        ("2.7.1", "2.7.1", True),
+        ("2.7.1+vendor", "2.7.1+vendor", True),
+        ("2.7.0", "2.7.1", False),
+        ("2.7.2", "2.7.1", False),
+        ("2.7.1rc1", "2.7.1", False),
+        ("2.7.1", "2.7.0", False),
+        ("2.7.1", "2.7.2", False),
+    ],
+)
+@pytest.mark.parametrize(
+    "patch_id",
+    [
+        "torch.ops.sdpa.materialize-broadcast-mask",
+        "torch.ops.sdpa.unit-stride-operands",
+        "torch.ops.sdpa.odd-half-head-math",
+        "torch.ops.sdpa.empty-additive-rows",
+    ],
+)
+def test_broadcast_mask_version_gate(
+    engine, stub_module, monkeypatch, torch_version, musa_version, accepted, patch_id
+):
+    from dataclasses import replace
+    from unittest.mock import Mock
+
+    from training_musa_adaptor import _compat
+
+    versions = {"torch": torch_version, "torch-musa": musa_version}
+    monkeypatch.setattr(_compat, "distribution_version", lambda name: versions[name])
+    old, new = object(), object()
+    target = stub_module("broadcast_mask_gate_target", value=old)
+    factory = Mock(return_value=new)
+    spec = next(p for p in _torch_ops.PATCHES if p.id == patch_id)
+    engine.register(
+        [replace(spec, target="broadcast_mask_gate_target:value", replace=factory)]
+    )
+    engine.install()
+    record = engine.report()["patches"][0]
+    if accepted:
+        assert record["status"] == "applied" and target.value is new
+        factory.assert_called_once_with(old)
+    else:
+        assert record["status"] == "skipped" and "does not match" in record["detail"]
+        assert target.value is old
+        factory.assert_not_called()
+
+
+@pytest.mark.musa
+def test_broadcast_mask_device_gradients():
+    import importlib.util
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    if importlib.util.find_spec("torch_musa") is None:
+        pytest.skip("torch_musa unavailable")
+    script = Path(__file__).with_name("sdpa_broadcast_smoke.py")
+    env = dict(os.environ, TORCH_DEVICE_BACKEND_AUTOLOAD="0")
+    env["PYTHONPATH"] = (
+        str(script.parents[1] / "src") + os.pathsep + env.get("PYTHONPATH", "")
+    )
+    result = subprocess.run(
+        [sys.executable, str(script)],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    if result.returncode == 77:
+        pytest.skip("no visible MUSA device")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.count('"status": "passed"') == 13
+    assert "SINGLETON:" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [_torch_ops.replace_sdpa_last_dim_layout, _torch_ops.replace_sdpa_odd_half_head],
+)
+def test_sdpa_layout_cpu_delegates(factory):
+    from unittest.mock import Mock
+
+    original = Mock(return_value=object())
+    q = torch.ones(2, 3, 4, 9)
+    assert factory(original)(q, q, q, dropout_p=0.2) is original.return_value
+    original.assert_called_once_with(
+        q, q, q, None, 0.2, False, scale=None, enable_gqa=False
+    )
+
+
+@pytest.mark.musa
+def test_sdpa_layout_device_gradients_and_autocast():
+    import importlib.util
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    if importlib.util.find_spec("torch_musa") is None:
+        pytest.skip("torch_musa unavailable")
+    script = Path(__file__).with_name("sdpa_layout_smoke.py")
+    env = dict(os.environ, TORCH_DEVICE_BACKEND_AUTOLOAD="0")
+    env["PYTHONPATH"] = (
+        str(script.parents[1] / "src") + os.pathsep + env.get("PYTHONPATH", "")
+    )
+    result = subprocess.run(
+        [sys.executable, str(script)],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    if result.returncode == 77:
+        pytest.skip("no visible MUSA device")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.count('"status": "passed"') == 17
+    assert "DELEGATION:" in result.stdout
+
+
+def test_empty_additive_rows_cpu_delegates_and_order():
+    from unittest.mock import Mock
+
+    original = Mock(return_value=object())
+    q = torch.ones(1, 2, 3, 4)
+    mask = torch.full((1, 2, 3, 3), -float("inf"))
+    wrapped = _torch_ops.replace_sdpa_empty_additive_rows(original)
+    assert wrapped(q, q, q, mask, 0.2, False) is original.return_value
+    original.assert_called_once_with(
+        q, q, q, mask, 0.2, False, scale=None, enable_gqa=False
+    )
+    ids = [p.id for p in _torch_ops.PATCHES]
+    assert ids.index("torch.ops.sdpa.empty-additive-rows") < ids.index(
+        "torch.ops.sdpa.materialize-broadcast-mask"
+    )
+
+
+@pytest.mark.musa
+def test_empty_additive_rows_device_reference():
+    import importlib.util
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    if importlib.util.find_spec("torch_musa") is None:
+        pytest.skip("torch_musa unavailable")
+    script = Path(__file__).with_name("sdpa_empty_rows_smoke.py")
+    env = dict(os.environ, TORCH_DEVICE_BACKEND_AUTOLOAD="0")
+    env["PYTHONPATH"] = (
+        str(script.parents[1] / "src") + os.pathsep + env.get("PYTHONPATH", "")
+    )
+    result = subprocess.run(
+        [sys.executable, str(script)],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    if result.returncode == 77:
+        pytest.skip("no visible MUSA device")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.count('"status": "passed"') == 4

@@ -1,0 +1,162 @@
+"""Loader ownership, external configuration and RNG repair gates."""
+
+import os
+import types
+from unittest.mock import Mock
+
+import pytest
+import torch
+
+from training_musa_adaptor.patches import torch_ops
+
+KEY = "TORCHADA_DISABLE_OP_OVERRIDE_multinomial"
+
+
+@pytest.fixture
+def loader(monkeypatch):
+    monkeypatch.delenv(KEY, raising=False)
+    monkeypatch.setattr(
+        torch, "musa", types.SimpleNamespace(is_available=lambda: True), raising=False
+    )
+    calls = []
+    behavior = Mock(return_value=object())
+
+    def original(*args, **kwargs):
+        calls.append((os.environ.get(KEY), args, kwargs))
+        return behavior()
+
+    original = types.FunctionType(
+        original.__code__,
+        dict(original.__globals__, _cpp_ops_module=None),
+        closure=original.__closure__,
+    )
+    return original, calls, behavior
+
+
+def test_loader_scope_cleanup_and_error(loader):
+    original, calls, behavior = loader
+    wrapped = torch_ops.replace_torchada_cpp_multinomial_loader(original)
+    assert wrapped(force_reload=True) is behavior.return_value
+    assert calls == [("1", (), {"force_reload": True})]
+    assert KEY not in os.environ
+    behavior.side_effect = RuntimeError("extension failure")
+    with pytest.raises(RuntimeError, match="extension failure"):
+        wrapped()
+    assert len(calls) == 2 and KEY not in os.environ
+
+
+@pytest.mark.parametrize("value", ["0", "1"])
+def test_loader_honors_explicit_configuration(loader, monkeypatch, value):
+    original, calls, _ = loader
+    wrapped = torch_ops.replace_torchada_cpp_multinomial_loader(original)
+    monkeypatch.setenv(KEY, value)
+    wrapped()
+    assert calls[0][0] == value and os.environ[KEY] == value
+
+
+def test_loader_retains_external_write(loader):
+    original, _, behavior = loader
+    behavior.side_effect = lambda: os.environ.__setitem__(KEY, "external")
+    torch_ops.replace_torchada_cpp_multinomial_loader(original)()
+    assert os.environ[KEY] == "external"
+    del os.environ[KEY]
+
+
+def test_loaded_extension_and_unavailable_device_decline(loader, monkeypatch):
+    original, calls, _ = loader
+    original.__globals__["_cpp_ops_module"] = object()
+    assert torch_ops.replace_torchada_cpp_multinomial_loader(original) is None
+    original.__globals__["_cpp_ops_module"] = None
+    monkeypatch.setattr(torch.musa, "is_available", lambda: False)
+    assert torch_ops.replace_torchada_cpp_multinomial_loader(original) is None
+    assert not calls and KEY not in os.environ
+
+
+@pytest.mark.parametrize(
+    "version,allowed",
+    [
+        ("0.1.84", False),
+        ("0.1.85", False),
+        ("0.1.86rc1", False),
+        ("0.1.86", True),
+        ("0.1.86+vendor", True),
+        ("0.1.87", False),
+    ],
+)
+def test_loader_version_gate(engine, stub_module, monkeypatch, version, allowed):
+    from dataclasses import replace
+
+    from training_musa_adaptor import _compat
+
+    versions = {"torch": "2.7.1", "torch-musa": "2.7.1", "torchada": version}
+    monkeypatch.setattr(_compat, "distribution_version", lambda name: versions[name])
+    target = stub_module("sampling_loader_target", value=object())
+    old = target.value
+    new = object()
+    factory = Mock(return_value=new)
+    spec = next(
+        p
+        for p in torch_ops.PATCHES
+        if p.id == "torchada.multinomial.preserve-native-rng"
+    )
+    engine.register(
+        [replace(spec, target="sampling_loader_target:value", replace=factory)]
+    )
+    engine.install()
+    record = engine.report()["patches"][0]
+    if allowed:
+        assert record["status"] == "applied" and target.value is new
+        factory.assert_called_once_with(old)
+    else:
+        assert record["status"] == "skipped" and "does not match" in record["detail"]
+        assert target.value is old
+        factory.assert_not_called()
+
+
+def test_double_api_delegation_and_declared_pins():
+    original = Mock(return_value=object())
+    value = torch.ones(7, dtype=torch.float64)
+    wrapped = torch_ops.replace_double_multinomial(original)
+    assert wrapped(value, 3, replacement=True) is original.return_value
+    original.assert_called_once_with(value, 3, replacement=True)
+    for item in torch_ops.PATCHES:
+        if item.id in {
+            "torch.ops.multinomial.double-selection",
+            "torch.ops.multinomial.double-tensor-selection",
+        }:
+            assert item.version_gates == ("torch ==2.7.1", "torch_musa ==2.7.1")
+
+
+@pytest.mark.musa
+@pytest.mark.parametrize(
+    "script_name,marker",
+    [
+        ("torchada_sampling_smoke.py", "SAMPLING:"),
+        ("double_sampling_smoke.py", "DOUBLE:"),
+    ],
+)
+def test_sampling_device_contract(script_name, marker):
+    import importlib.util
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    if importlib.util.find_spec("torch_musa") is None:
+        pytest.skip("torch_musa unavailable")
+    script = Path(__file__).with_name(script_name)
+    env = dict(os.environ, TORCH_DEVICE_BACKEND_AUTOLOAD="1")
+    env.pop(KEY, None)
+    env["PYTHONPATH"] = (
+        str(script.parents[1] / "src") + os.pathsep + env.get("PYTHONPATH", "")
+    )
+    result = subprocess.run(
+        [sys.executable, str(script)],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=240,
+    )
+    if result.returncode == 77:
+        pytest.skip("no visible MUSA device")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert marker in result.stdout
