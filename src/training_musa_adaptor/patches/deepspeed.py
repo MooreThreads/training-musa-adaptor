@@ -1,4 +1,9 @@
-"""FP32 gradient-norm dtype for DeepSpeed ZeRO on MUSA.
+"""DeepSpeed MUSA capability repairs.
+
+Scoped repairs cover gradient-norm dtype, fp16 capability, zero-warmup
+scheduler semantics and the installed MUSA Apex fused Adam kernel. Validation
+and backend limitations are tracked per patch in the ledger.
+
 
 DeepSpeed's ZeRO grad-norm reduction accumulates per-tensor norms in fp64
 (``deepspeed.runtime.zero.utils.get_norm_dtype`` returns ``torch.double``
@@ -69,7 +74,121 @@ def replace_get_norm_dtype(original: Any) -> Any:
     return get_norm_dtype
 
 
-PATCHES = (
+def replace_fp16_supported(original: Any) -> Any:
+    """Report the tested MUSA fp16 capability to DeepSpeed."""
+
+    import torch
+
+    @functools.wraps(original)
+    def is_fp16_supported(self):
+        musa = getattr(torch, "musa", None)
+        if (
+            musa is not None
+            and musa.is_available()
+            and torch.cuda.is_available()
+            and torch.device(self.current_device_name()).type == "musa"
+        ):
+            return True
+        return original(self)
+
+    return is_fp16_supported
+
+
+def replace_zero_warmup_get_lr(original: Any) -> Any:
+    """No warmup means max LR even before the first scheduler step."""
+    import torch
+
+    @functools.wraps(original)
+    def get_lr(self):
+        musa = getattr(torch, "musa", None)
+        if (
+            musa is not None
+            and musa.is_available()
+            and self.warmup_num_steps == 0
+            and self.last_batch_iteration < 0
+        ):
+            return list(self.max_lrs)
+        return original(self)
+
+    return get_lr
+
+
+def replace_warmup_lr_init(original: Any) -> Any:
+    """Accept exact zero without moving the scheduler's iteration counter."""
+    import torch
+
+    @functools.wraps(original)
+    def initialize(
+        self,
+        optimizer,
+        warmup_min_lr=0.0,
+        warmup_max_lr=None,
+        warmup_num_steps=1000,
+        warmup_type="log",
+        last_batch_iteration=-1,
+    ):
+        options = dict(
+            warmup_min_lr=warmup_min_lr,
+            warmup_max_lr=warmup_max_lr,
+            warmup_num_steps=warmup_num_steps,
+            warmup_type=warmup_type,
+            last_batch_iteration=last_batch_iteration,
+        )
+        musa = getattr(torch, "musa", None)
+        if musa is None or not musa.is_available():
+            return original(self, optimizer, **options)
+        value = warmup_num_steps
+        if type(value) is not int or value != 0:
+            return original(self, optimizer, **options)
+        # Let the original validate optimizer/groups and establish all fields.
+        # Keep last_batch_iteration verbatim, including explicit resume values.
+        options["warmup_num_steps"] = 1
+        result = original(self, optimizer, **options)
+        self.warmup_num_steps = 0
+        self.inverse_log_warm_up = 0.0
+        if self.last_batch_iteration == -1:
+            self._last_lr = self.get_lr()
+            for group, lr in zip(
+                self.optimizer.param_groups, self._last_lr, strict=True
+            ):
+                group["lr"] = lr
+        return result
+
+    return initialize
+
+
+PATCHES: tuple[AttrPatch, ...] = (
+    AttrPatch(
+        id="deepspeed.lr-scheduler.zero-warmup-initial-lr",
+        target="deepspeed.runtime.lr_schedules:WarmupLR.get_lr",
+        replace=replace_zero_warmup_get_lr,
+        version_gates=("deepspeed ==0.19.7", "torch_musa ==2.7.1"),
+        rationale="WarmupLR.get_lr returns min_lrs before step zero, which contradicts immediate max_lr for an explicitly requested zero-warmup schedule.",
+        strategy="Only in a MUSA process with warmup_num_steps=0 and a negative last_batch_iteration, return a fresh list of max_lrs. Delegate all active, positive-warmup and non-MUSA cases to the captured method, retaining WarmupDecayLR's original decay formula.",
+        upstream="WarmupLR.get_lr and WarmupDecayLR._get_gamma compared in local DeepSpeed 0.17.2, 0.18.9, 0.19.6, 0.19.7 release sources; only 0.19.7 vendor build is enabled and device tested. See 2026-10-08 scheduler audit.",
+        remove_when="Remove with zero-warmup constructor repair once upstream defines zero-warmup LR before step zero and preserves resumed counters and optimizer state.",
+    ),
+    AttrPatch(
+        id="deepspeed.lr-scheduler.zero-warmup",
+        target="deepspeed.runtime.lr_schedules:WarmupLR.__init__",
+        replace=replace_warmup_lr_init,
+        version_gates=("deepspeed ==0.19.7", "torch_musa ==2.7.1"),
+        requires=("deepspeed.lr-scheduler.zero-warmup-initial-lr",),
+        rationale="DeepSpeed 0.19.7 rejects warmup_num_steps=0 although its scheduler formulas naturally define zero warmup as immediate max_lr on the first step; Transformers resume tests use this explicit configuration.",
+        strategy="Only in a MUSA process and for exact integer zero, construct through original validation with a temporary positive value, then restore zero warmup. Preserve last_batch_iteration: -1 starts with max_lr, first step is 0, and explicit resumed counters retain the optimizer LR and native get_last_lr precondition. Requires the initial-LR repair; positive warmup, other validation and non-MUSA calls delegate.",
+        upstream="deepspeed.runtime.lr_schedules.WarmupLR/WarmupDecayLR __init__, _get_gamma and state_dict in 0.19.7; report warmup_num_steps=0 failures.",
+        remove_when="Remove when DeepSpeed accepts and specifies zero warmup; validate zero-warmup optimizer step, scheduler state/resume and WarmupDecayLR on MUSA with this patch disabled.",
+    ),
+    AttrPatch(
+        id="deepspeed.accelerator.musa-fp16-capability",
+        target="deepspeed.accelerator.cuda_accelerator:CUDA_Accelerator.is_fp16_supported",
+        replace=replace_fp16_supported,
+        version_gates=("deepspeed ==0.19.7", "torch_musa ==2.7.1"),
+        rationale="DeepSpeed's CUDA capability probe rejects tested MUSA mp_31 devices as compute capability 3.x even though torch_musa supports the fp16 tensor and kernel paths used by the distributed suite.",
+        strategy="Only when the accelerator current device resolves to MUSA and the CUDA compatibility interface is available, return the device-tested fp16 capability; preserve the original CUDA/CPU probe and all arguments elsewhere. This changes capability discovery only and does not claim fused Adam, loss scaling or checkpoint support.",
+        upstream="deepspeed.runtime.accelerator.cuda_accelerator.CUDA_Accelerator.is_fp16_supported in 0.19.7; torch_musa 2.7.1 fp16 runtime and distributed test failure signature.",
+        remove_when="Remove when DeepSpeed has a MUSA accelerator capability implementation or its probe recognizes mp_31; verify mixed-precision overflow/skip, optimizer and checkpoint nodes with this patch disabled.",
+    ),
     AttrPatch(
         id="deepspeed.zero.grad-norm.fp32",
         target="deepspeed.runtime.zero.utils:get_norm_dtype",
@@ -110,5 +229,150 @@ PATCHES = (
             "of dtype existence; verify by running a ZeRO-3 step with this "
             "patch disabled."
         ),
+    ),
+)
+
+
+def replace_fused_adam_load(original: Any) -> Any:
+    """Serve DeepSpeed's native optimizer with the installed MUSA Apex kernel."""
+    from types import SimpleNamespace
+
+    import torch
+
+    from .._compat import distribution_version, module_source_contains
+
+    if any(
+        distribution_version(name) is None
+        for name in ("torch", "deepspeed", "torch-musa", "apex")
+    ):
+        return None
+
+    # Apex uses a generic 0.1 distribution version for different builds. The
+    # installed provider must explicitly declare this vendor's fp32 moments.
+    if (
+        module_source_contains(
+            "apex.optimizers.fused_adam",
+            "state['exp_avg'] = torch.zeros_like(p.data).float()",
+            "state['exp_avg_sq'] = torch.zeros_like(p.data).float()",
+        )
+        is not True
+    ):
+        return None
+
+    @functools.wraps(original)
+    def load(self, verbose=False):
+        musa = getattr(torch, "musa", None)
+        if musa is None or not musa.is_available() or not torch.cuda.is_available():
+            return original(self, verbose=verbose)
+        from deepspeed.accelerator import get_accelerator
+
+        if torch.device(get_accelerator().current_device_name()).type != "musa":
+            return original(self, verbose=verbose)
+        # Import/ABI/kernel errors must remain visible. Never JIT or substitute
+        # another implementation after this installed backend has failed.
+        import amp_C
+
+        kernel = amp_C.multi_tensor_adam
+
+        @torch.no_grad()
+        def multi_tensor_adam(
+            chunk_size,
+            noop_flag,
+            tensor_lists,
+            lr,
+            beta1,
+            beta2,
+            epsilon,
+            step,
+            adam_w_mode,
+            bias_correction,
+            weight_decay,
+            /,
+        ):
+            if len(tensor_lists) != 4 or not tensor_lists[0]:
+                raise ValueError(
+                    "MUSA fused Adam requires nonempty [grad, param, m, v] lists"
+                )
+            grads, params, moments, variances = tensor_lists
+            count = len(grads)
+            if not all(len(values) == count for values in tensor_lists):
+                raise ValueError("MUSA fused Adam tensor-list lengths must match")
+            first = params[0]
+            if type(first) not in (torch.Tensor, torch.nn.Parameter):
+                raise TypeError("MUSA fused Adam requires plain tensors or parameters")
+            device, dtype = first.device, first.dtype
+            if device.type != "musa" or dtype not in (
+                torch.float16,
+                torch.bfloat16,
+                torch.float32,
+            ):
+                raise ValueError("MUSA fused Adam requires MUSA fp16/bf16/fp32 tensors")
+            for tensors in zip(grads, params, moments, variances, strict=True):
+                size = tensors[0].numel()
+                for value in tensors:
+                    if (
+                        type(value) not in (torch.Tensor, torch.nn.Parameter)
+                        or value.device != device
+                        or value.dtype != dtype
+                        or not value.is_contiguous()
+                        or value.numel() != size
+                    ):
+                        raise ValueError(
+                            "MUSA fused Adam requires matching contiguous tensor groups"
+                        )
+            if (
+                type(noop_flag) is not torch.Tensor
+                or noop_flag.device != device
+                or noop_flag.dtype != torch.int32
+                or noop_flag.numel() != 1
+            ):
+                raise ValueError(
+                    "MUSA fused Adam requires a same-device int32 noop flag"
+                )
+            # This Apex MUSA build stores moments in fp32, whereas DeepSpeed
+            # stores them in parameter dtype. Preserve the checkpoint tensors
+            # and round back after each update, just as DeepSpeed's kernel does.
+            full_m = [value.float() for value in moments]
+            full_v = [value.float() for value in variances]
+            result = kernel(
+                chunk_size,
+                noop_flag,
+                [grads, params, full_m, full_v],
+                lr,
+                beta1,
+                beta2,
+                epsilon,
+                step,
+                adam_w_mode,
+                bias_correction,
+                weight_decay,
+            )
+            if dtype != torch.float32:
+                for dst, src in zip(
+                    (*moments, *variances), full_m + full_v, strict=True
+                ):
+                    dst.copy_(src)
+            return result
+
+        return SimpleNamespace(multi_tensor_adam=multi_tensor_adam)
+
+    return load
+
+
+PATCHES += (
+    AttrPatch(
+        id="deepspeed.fused-adam.local-musa-apex",
+        target="deepspeed.ops.op_builder.fused_adam:FusedAdamBuilder.load",
+        replace=replace_fused_adam_load,
+        version_gates=(
+            "torch ==2.7.1",
+            "deepspeed ==0.19.7",
+            "torch_musa ==2.7.1",
+            "apex ==0.1",
+        ),
+        rationale="DeepSpeed's CUDA FusedAdamBuilder JIT requests unavailable CUDA architecture/toolchain support on MUSA, while the installed MUSA Apex amp_C exposes the same multi_tensor_adam ABI.",
+        strategy="Require the Apex provider source to declare fp32 moments; only for the current accelerator resolving to MUSA, return a local kernel binding to amp_C.multi_tensor_adam. Preserve DeepSpeed's optimizer class, steps, closures, groups, bias correction, Adam/AdamW mode and checkpoint state. Adapt low-precision moment storage through temporary fp32 buffers and copy back; fp32 states are reused. Reject unsupported layouts/devices before dispatch; backend errors propagate with no retry or fallback.",
+        upstream="DeepSpeed FusedAdam.__init__/step and FusedAdamBuilder audited 0.17.2/0.18.9/0.19.6/0.19.7; installed Apex 0.1 MUSA multi_tensor_adam uses float moments. Only the documented local binary/software stack is device-tested.",
+        remove_when="Remove once native DeepSpeed FusedAdamBuilder loads a MUSA kernel; compare Adam/AdamW moments/updates, bias correction, mixed precision, skipped steps and checkpoint continuation with the patch disabled.",
     ),
 )
