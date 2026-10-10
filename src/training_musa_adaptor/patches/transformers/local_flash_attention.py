@@ -295,7 +295,7 @@ def replace_local_fa2_imports(original: Any) -> Any:
     return load
 
 
-PATCHES = (
+PATCHES: tuple[AttrPatch, ...] = (
     AttrPatch(
         id="transformers.flash-attention.fa2-local-mate",
         target="transformers.modeling_flash_attention_utils:_lazy_imports",
@@ -305,5 +305,78 @@ PATCHES = (
         strategy="Serve ordinary explicit FA2 dense/true-packed calls with local MATE, HF padding and explicit feature validation; preserve original scale for narrow-head padding, reject nonzero dropout/sinks, serve the standard paged FA2 read/write-index wrapper for full-attention head64/128 with Python lengths and prewarmed no-grad graph capture; advertise no fused KV updater, keep FA3/custom wrappers/repositories upstream, and never retry kernel errors.",
         upstream="Transformers v5.15.1/v5.16.0/v5.16.1/v5.17.0 modeling_flash_attention_utils loader, kwargs processor and forward; installed MATE 0.2.6. Runtime gate pins the tested vendor combination; see local-kernel assessment.",
         remove_when="Remove when a compatible local FA2 package or MUSA Hub build provides the complete required contract; rerun output/gradient, padding, packed, dropout rejection, checkpoint and model tests with the bridge disabled.",
+    ),
+)
+
+
+def prefer_local_fa3(original: Any) -> Any:
+    """Admit the verified MATE-backed FA3 API for sink-attention models."""
+    import torch
+
+    from ..._compat import module_source_contains
+
+    musa = getattr(torch, "musa", None)
+    if (
+        musa is None
+        or not musa.is_available()
+        or torch.version.cuda is not None
+        or type(original) is not list
+        or not original
+        or original[0] != "kernels-community/vllm-flash-attn3"
+        or "flash_attention_3" in original
+    ):
+        return None
+    if (
+        module_source_contains(
+            "flash_attn_3.interface",
+            "from mate.mha_interface import (",
+            "learnable_sink=resolved_sink",
+        )
+        is not True
+    ):
+        return None
+    # Original model policy still decides whether a request is auto-corrected.
+    # Explicit Hub/FA4 entries remain present and are never replaced at load time.
+    return ["flash_attention_3", *original]
+
+
+_LOCAL_FA3_GATES = (
+    "transformers ==5.16.1",
+    "torch ==2.7.1",
+    "torch_musa ==2.7.1",
+    "mate ==0.2.6",
+    "flash-attn-3 ==0.2.6+musa",
+)
+
+PATCHES += (
+    AttrPatch(
+        id="transformers.granite-swa.local-fa3-compatibility",
+        target="transformers.models.granite_swa.modeling_granite_swa:GraniteSWAPreTrainedModel._compatible_flash_implementations",
+        replace=prefer_local_fa3,
+        version_gates=_LOCAL_FA3_GATES,
+        rationale="Granite SWA lists only Hub FA3 and FA4 for attention sinks, even though the verified local MATE-backed FA3 implements its BF16 sink/window calls.",
+        strategy="On the audited MUSA-only stack, prepend local flash_attention_3 to a fresh compatibility list. Preserve explicit Hub/FA4 choices and upstream validation/auto-correction; do not substitute after failures. Full training also uses the separately selectable MATE sink-gradient repair.",
+        upstream="Granite SWA compatibility list, attention.forward and PreTrainedModel._check_and_adjust_attn_implementation audited at HF v5.15.1/v5.16.0/v5.16.1/v5.17.0; local FA3 0.2.6+musa source calls MATE. See TRANSFORMERS_MUSA_LOCAL_FA3_MODELS_2026-10-10.md.",
+        remove_when="Remove when upstream lists the equivalent local FA3 provider on MUSA and original continuation plus sink/window training tests pass without the patch.",
+    ),
+    AttrPatch(
+        id="transformers.granitemoe-swa.local-fa3-compatibility",
+        target="transformers.models.granitemoe_swa.modeling_granitemoe_swa:GraniteMoeSWAPreTrainedModel._compatible_flash_implementations",
+        replace=prefer_local_fa3,
+        version_gates=_LOCAL_FA3_GATES,
+        rationale="GraniteMoE SWA excludes the verified local MATE-backed FA3 and routes nominal FA2/FA3 requests to a Hub build unavailable on MUSA.",
+        strategy="Prepend the source-verified local FA3 provider on the exact MUSA stack, preserving the original list, explicit repository/FA4 requests and all loader errors. Full training retains the independent MATE sink-gradient patch.",
+        upstream="GraniteMoE SWA compatibility list and sink/sliding-window call contract audited in HF v5.15.1/v5.16.0/v5.16.1/v5.17.0; exact device-tested runtime only.",
+        remove_when="Remove when upstream admits local FA3 on MUSA and continuation plus MoE sink-training regressions pass without this list repair.",
+    ),
+    AttrPatch(
+        id="transformers.gpt-oss.local-fa3-compatibility",
+        target="transformers.models.gpt_oss.modeling_gpt_oss:GptOssPreTrainedModel._compatible_flash_implementations",
+        replace=prefer_local_fa3,
+        version_gates=_LOCAL_FA3_GATES,
+        rationale="GPT-OSS selects Hub FA3 despite the verified local MATE-backed FA3 exposing its sink-attention API on MUSA.",
+        strategy="Add local FA3 as the first compatible implementation on the exact MUSA stack; retain the existing Hub/FA4/Metal entries and their explicit selection. Do not alter masks, sink values, trust checks or retry backend failures. Training uses the independent MATE sink-gradient patch.",
+        upstream="GPT-OSS compatibility list, attention.forward and HF auto-correction audited at v5.15.1/v5.16.0/v5.16.1/v5.17.0; local provider source and BF16 device validation recorded separately.",
+        remove_when="Remove when GPT-OSS's upstream MUSA compatibility list accepts this local FA3 provider and original generation and sink-training checks pass without the patch.",
     ),
 )

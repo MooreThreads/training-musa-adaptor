@@ -47,6 +47,9 @@ def install_methods(shard: Any) -> bool:
 def install() -> bool:
     import torch
 
+    distributed = getattr(torch, "distributed", None)
+    if distributed is None or not distributed.is_available():
+        return False
     if not hasattr(torch, "musa") or not torch.musa.is_available():
         return False
     from torch.distributed.tensor.placement_types import Shard
@@ -74,7 +77,7 @@ PATCHES: tuple[AttrPatch | HookPatch, ...] = (
             "torch_musa ==2.7.1",
         ),
         rationale="Transformers sharding consumers call two Shard methods absent from torch 2.7, causing failures before tensor slicing.",
-        strategy="Before the HF consumer executes, add only absent static methods using the captured old helper with return_offset=True. Undo deletes owned descriptors only; existing and later third-party definitions remain intact. No collective or tensor allocation is performed.",
+        strategy="Only when MUSA and torch.distributed are available, and before the HF consumer executes, add only absent static methods using the captured old helper with return_offset=True. Undo deletes owned descriptors only; existing and later third-party definitions remain intact. No collective or tensor allocation is performed.",
         upstream="transformers/distributed/sharding_utils.py (v5.14-v5.17); pytorch torch/distributed/tensor/placement_types.py (v2.6/v2.7/v2.8); source audit in round report",
         remove_when="Remove when the supported vendor Shard exposes both contracts; verify uneven and empty shards, DTensor redistribution and loading without this patch.",
     ),
@@ -96,10 +99,13 @@ class _StridedPlacementView:
 
 def replace_shard_tensor(original: Any) -> Any:
     import torch
-    from torch.distributed.tensor.placement_types import _StridedShard
 
+    distributed = getattr(torch, "distributed", None)
+    if distributed is None or not distributed.is_available():
+        return None
     if not hasattr(torch, "musa") or not torch.musa.is_available():
         return None
+    from torch.distributed.tensor.placement_types import _StridedShard
 
     @functools.wraps(original)
     def shard_tensor(self, source, tensor_idx=None, device=None, dtype=None):
@@ -130,7 +136,7 @@ PATCHES += (
             "torch_musa ==2.7.1",
         ),
         rationale="After exposing the size/offset APIs, three loader tests reveal that torch 2.7 classifies _StridedShard as plain Shard and HF consequently reads contiguous instead of interleaved slices.",
-        strategy="Delegate the HF shard-on-read algorithm using a shallow operation view whose strided placements report non-plain shard semantics. Preserve the original operation and torch placement behavior, with no tensor copy, global class rewrite or collective.",
+        strategy="Decline before importing DTensor when torch.distributed is unavailable; keep real dependency errors visible. Delegate the HF shard-on-read algorithm using a shallow operation view whose strided placements report non-plain shard semantics. Preserve the original operation and torch placement behavior, with no tensor copy, global class rewrite or collective.",
         upstream="transformers/distributed/sharding_utils.py:DtensorShardOperation.shard_tensor; torch 2.7 Placement.is_shard uses isinstance; round report includes independent strided slice tests",
         remove_when="Remove when HF distinguishes strided placements on the supported torch build; rerun 1D/2D same/different-dimension checkpoint slice tests without the patch.",
     ),

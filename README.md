@@ -364,3 +364,7 @@ Pix2Struct 缓存生成的 FP32 单 token SDPA 数值修复见 [2026-10-10 验�
 Wav2Vec2 预训练 perplexity 的 FP32 归约修复见 [2026-10-10 验收记录](docs/TRANSFORMERS_MUSA_WAV2VEC2_PERPLEXITY_2026-10-10.md)。
 
 本地 MATE 可学习 attention sink 的梯度修复使用独立 `mate` 套件，见 [2026-10-10 验收与限制](docs/MATE_SINK_GRADIENT_2026-10-10.md)。
+
+三模型本地 FA3 策略及 BF16 训练边界见[接入记录](docs/TRANSFORMERS_MUSA_LOCAL_FA3_MODELS_2026-10-10.md)；显式 Hub/FA4 请求保留。
+
+MiMo 的本地 FA3 路由与公共接口宽 V 通道修复见[2026-10-10 验收记录](docs/TRANSFORMERS_MUSA_MIMO_FA3_2026-10-10.md)；两个补丁位于独立模块，显式 FA4 请求保留。

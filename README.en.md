@@ -306,3 +306,7 @@ For the FP32 single-token SDPA repair used by Pix2Struct cached generation, see 
 For the Wav2Vec2 FP32 perplexity reduction repair, see the [2026-10-10 validation record](docs/TRANSFORMERS_MUSA_WAV2VEC2_PERPLEXITY_2026-10-10.md).
 
 The independent `mate` suite repairs trainable attention-sink gradients in the verified local MATE build; see [validation and limitations](docs/MATE_SINK_GRADIENT_2026-10-10.md).
+
+See [local FA3 model selection and BF16 training limits](docs/TRANSFORMERS_MUSA_LOCAL_FA3_MODELS_2026-10-10.md); explicit Hub/FA4 requests are preserved.
+
+For MiMo local FA3 selection and the wider-value-head interface repair, see the [2026-10-10 validation record](docs/TRANSFORMERS_MUSA_MIMO_FA3_2026-10-10.md). Explicit FA4 requests remain unchanged.

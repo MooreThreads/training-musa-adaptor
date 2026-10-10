@@ -99,3 +99,58 @@ def test_strided_loader_view_keeps_owner_unchanged(monkeypatch):
     with pytest.raises(ValueError, match="read failed"):
         patch.replace_shard_tensor(original)(owner, object())
     assert owner.placements is before
+
+
+@pytest.mark.parametrize("missing", [True, False])
+def test_distributed_unavailable_never_imports_dtensor(
+    stub_module, monkeypatch, missing
+):
+    import builtins
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    musa = Mock(return_value=True)
+    fields = {"musa": SimpleNamespace(is_available=musa)}
+    if not missing:
+        fields["distributed"] = SimpleNamespace(is_available=lambda: False)
+    stub_module("torch", **fields)
+    original_import = builtins.__import__
+
+    def guarded(name, *args, **kwargs):
+        if name.startswith("torch.distributed.tensor"):
+            raise AssertionError("DTensor must not be imported")
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", guarded)
+    before = list(patch._owned)
+    original = Mock()
+    assert patch.install() is False
+    assert patch.replace_shard_tensor(original) is None
+    assert patch._owned == before
+    original.assert_not_called()
+    musa.assert_not_called()
+
+
+@pytest.mark.parametrize("factory", ["install", "replace_shard_tensor"])
+def test_available_distributed_keeps_real_import_failure(
+    stub_module, monkeypatch, factory
+):
+    import builtins
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    stub_module(
+        "torch",
+        musa=SimpleNamespace(is_available=lambda: True),
+        distributed=SimpleNamespace(is_available=lambda: True),
+    )
+    original_import = builtins.__import__
+
+    def broken(name, *args, **kwargs):
+        if name.startswith("torch.distributed.tensor"):
+            raise ImportError("broken placement dependency")
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", broken)
+    with pytest.raises(ImportError, match="broken placement dependency"):
+        patch.install() if factory == "install" else patch.replace_shard_tensor(Mock())

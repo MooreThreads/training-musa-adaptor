@@ -19,6 +19,11 @@ from training_musa_adaptor.patches.transformers import rms_norm
 # Transformers v5.16.1, DeepSpeed 0.19.7, Torch/MUSA 2.7.1, TE vendor 2.0.
 CONTRACTS = [
     (
+        "transformers.mimo_flash_attention",
+        "replace_wide_value_head.forward",
+        "module, query, key, value, attention_mask, dropout=0.0, scaling=None, sliding_window=None, softcap=None, is_causal=None, s_aux=None, **kwargs",
+    ),
+    (
         "transformers.zero_init_shapes",
         "replace_oneformer_initializer.initialize",
         "self, module",
@@ -574,6 +579,10 @@ AUDITED_VARIADIC = {
         "transformers/local_flash_attention.py",
         "_run_mate",
     ): "internal helper forwarding verified flash provider options",
+    (
+        "transformers/mimo_flash_attention.py",
+        "replace_wide_value_head.forward",
+    ): "HF 5.16.1 flash_attention_forward declares kwargs; fixed parameters/defaults are covered by CONTRACTS",
     (
         "transformers/model_initialization.py",
         "replace_log_arange_scope.initialize",

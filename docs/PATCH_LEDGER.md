@@ -482,3 +482,18 @@ SeedableRandomSampler 的逐 epoch 重播种已测；非 seedable 多 rank 同�
 | 补丁 ID | 实现 | 范围与证据 |
 | --- | --- | --- |
 | `mate.attention.learnable-sink-gradient` | `patches/mate.py`（独立 mate 套件） | MATE 0.2.6、torch/torch_musa 2.7.1；BF16 dense/packed、可训练逐 head sink、单 rank、tensor-only 输出，保留原生 Q/K/V backward 并补齐 sink 梯度；五组 CPU double 参考及 sink-only、11 项局部回归通过。限制与证据见[记录](MATE_SINK_GRADIENT_2026-10-10.md)，不宣称 HF 指定 FA3/FA4 仓库已支持。 |
+
+## 2026-10-10 本地 FA3 模型策略
+
+| 补丁 ID | 范围与证据 |
+| --- | --- |
+| `transformers.granite-swa.local-fa3-compatibility` | 精确 MUSA/本地 FA3 栈，保留显式 Hub/FA4；原始续写与普通窗口 BF16 训练通过。GPT-OSS 短窗口原严格梯度界限失败及补充精度预算验证均保留，见[验收记录](TRANSFORMERS_MUSA_LOCAL_FA3_MODELS_2026-10-10.md)。 |
+| `transformers.granitemoe-swa.local-fa3-compatibility` | 精确 MUSA/本地 FA3 栈，保留显式 Hub/FA4；原始续写与普通窗口 BF16 训练通过。GPT-OSS 短窗口原严格梯度界限失败及补充精度预算验证均保留，见[验收记录](TRANSFORMERS_MUSA_LOCAL_FA3_MODELS_2026-10-10.md)。 |
+| `transformers.gpt-oss.local-fa3-compatibility` | 精确 MUSA/本地 FA3 栈，保留显式 Hub/FA4；原始续写与普通窗口 BF16 训练通过。GPT-OSS 短窗口原严格梯度界限失败及补充精度预算验证均保留，见[验收记录](TRANSFORMERS_MUSA_LOCAL_FA3_MODELS_2026-10-10.md)。 |
+
+## 2026-10-10 MiMo 与宽 V FlashAttention
+
+| 补丁 ID | 实现 | 范围与证据 |
+| --- | --- | --- |
+| `transformers.flash-attention.wide-value-head` | `patches/transformers/mimo_flash_attention.py` | HF 5.16.1 / torch、torch_musa 2.7.1；MUSA 宽 V 时等价补齐 Q/K 并保留原 scale；独立 Q/K/V/sink 梯度、三组模型训练及原始续写通过，见[记录](TRANSFORMERS_MUSA_MIMO_FA3_2026-10-10.md)。 |
+| `transformers.mimo-v2-flash.local-fa3-compatibility` | 同上，独立策略工厂 | 另限定 MATE 0.2.6 / FA3 0.2.6+musa；保留显式 FA4，原始续写 1 passed；BF16 小型模型 QK8/V16、QK192/V128 训练通过，不扩大到完整预训练权重或全部 FA4 功能。 |
