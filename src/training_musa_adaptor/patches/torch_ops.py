@@ -979,3 +979,93 @@ PATCHES = (
         remove_when="Remove when native additive-empty-row output/gradient, invalid-input and original speech-model tests pass without the transformation.",
     ),
 ) + PATCHES
+
+
+def replace_sdpa_fp32_decode(original: Any) -> Any:
+    """Decompose the defective single-query FP32 additive-mask math path."""
+    import math
+
+    import torch
+
+    @functools.wraps(original)
+    def sdpa(
+        query,
+        key,
+        value,
+        attn_mask=None,
+        dropout_p=0.0,
+        is_causal=False,
+        *,
+        scale=None,
+        enable_gqa=False,
+    ):
+        tensors = (query, key, value, attn_mask)
+        if not (
+            all(type(t) in (torch.Tensor, torch.nn.Parameter) for t in tensors)
+            and query.device.type == "musa"
+            and all(
+                t.device == query.device
+                and t.dtype == torch.float32
+                and t.ndim == 4
+                and t.layout == torch.strided
+                for t in tensors
+            )
+            and query.shape[:2] == key.shape[:2] == value.shape[:2]
+            and query.shape[-2] == 1
+            and query.shape[-1] == key.shape[-1]
+            and key.shape[-2] == value.shape[-2]
+            and all(t.numel() > 0 for t in (query, key, value))
+            and all(
+                old in (1, new)
+                for old, new in zip(
+                    attn_mask.shape, (*query.shape[:3], key.shape[-2]), strict=True
+                )
+            )
+            and type(dropout_p) in (int, float)
+            and dropout_p == 0.0
+            and is_causal is False
+            and enable_gqa is False
+            and (
+                scale is None or (type(scale) in (int, float) and math.isfinite(scale))
+            )
+            and torch.backends.cuda.math_sdp_enabled()
+            and not torch.is_autocast_enabled("musa")
+        ):
+            return original(
+                query,
+                key,
+                value,
+                attn_mask,
+                dropout_p,
+                is_causal,
+                scale=scale,
+                enable_gqa=enable_gqa,
+            )
+        # Match ATen math SDPA's split scaling to avoid a premature QK overflow.
+        scaling = query.shape[-1] ** -0.5 if scale is None else scale
+        factor = math.sqrt(abs(scaling))
+        scores = (
+            (query * math.copysign(factor, scaling)) @ (key * factor).transpose(-2, -1)
+        ) + attn_mask
+        # Safe softmax: all -inf rows produce zero values and gradients; NaNs
+        # in nonempty rows remain visible. Do not consume dropout RNG.
+        empty = torch.isneginf(scores).all(dim=-1, keepdim=True)
+        probabilities = scores.masked_fill(empty, 0.0).softmax(dim=-1)
+        probabilities = probabilities.masked_fill(empty, 0.0)
+        return probabilities @ value
+
+    return sdpa
+
+
+PATCHES += (
+    AttrPatch(
+        id="torch.ops.sdpa.fp32-single-query-math",
+        target="torch.nn.functional:scaled_dot_product_attention",
+        replace=replace_sdpa_fp32_decode,
+        version_gates=("torch ==2.7.1", "torch_musa ==2.7.1"),
+        rationale="MuDNN FP32 additive-mask SDPA corrupts some single-token decode outputs (captured Pix2Struct Q=[12,4,1,3], K=[12,4,12,3], max error 1.01 versus CPU); contiguous operands and feature padding do not repair it.",
+        strategy="For plain matching-head 4D FP32 MUSA operands, one query, a broadcastable 4D FP32 additive mask, zero dropout, no GQA/causal/autocast and Math permitted, use split-scale matmul, additive mask, safe softmax and matmul. Preserve mask gradients, TF32 policy, RNG and forced backend rejection; delegate all other calls without retry.",
+        upstream="ATen v2.7.1/v2.7.1-rc5 attention.cpp math SDPA and torch_musa kuae-release-v2.1.4/v2.1.5/v2.1.6-rc1 MuDNNMathSDPAFwd audited; exact tested runtime only. See TRANSFORMERS_MUSA_SDPA_DECODE_2026-10-10.md.",
+        remove_when="Remove when native single-query FP32 additive-mask SDPA matches CPU double forward/gradients and Pix2Struct cache/no-cache generation without this repair.",
+    ),
+)

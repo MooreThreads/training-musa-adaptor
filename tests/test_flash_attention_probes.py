@@ -37,6 +37,7 @@ def _fake_module(with_api: bool) -> types.ModuleType:
 
 def test_registration_and_suite():
     from training_musa_adaptor.patches.transformers import (
+        audio_quantization,
         dtensor_compat,
         flash_attention_loader,
         hub_kernels,
@@ -67,6 +68,7 @@ def test_registration_and_suite():
         dtensor_compat,
         zero_init,
         zero_init_shapes,
+        audio_quantization,
         rms_norm,
     )
     assert PATCH_SUITES[FA2_ID] == "transformers"

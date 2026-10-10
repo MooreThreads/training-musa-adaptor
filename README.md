@@ -358,3 +358,9 @@ RoPE 的可选 apex/扩展缺失可以保留上游路径；已安装扩展的 AB
 [设计入口](docs/design.md) 说明本项目的架构约束与文档分工。许可证见 [LICENSE](LICENSE)。
 
 Trainer ZeRO 的原生 CPUAdam 构建与 offload 验收见 [2026-10-10 记录](docs/TRANSFORMERS_MUSA_CPU_ADAM_2026-10-10.md)。
+
+Pix2Struct 缓存生成的 FP32 单 token SDPA 数值修复见 [2026-10-10 验收记录](docs/TRANSFORMERS_MUSA_SDPA_DECODE_2026-10-10.md)。
+
+Wav2Vec2 预训练 perplexity 的 FP32 归约修复见 [2026-10-10 验收记录](docs/TRANSFORMERS_MUSA_WAV2VEC2_PERPLEXITY_2026-10-10.md)。
+
+本地 MATE 可学习 attention sink 的梯度修复使用独立 `mate` 套件，见 [2026-10-10 验收与限制](docs/MATE_SINK_GRADIENT_2026-10-10.md)。

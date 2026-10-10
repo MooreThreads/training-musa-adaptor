@@ -72,6 +72,7 @@ def test_registration_and_suite():
         "torch.ops.sdpa.unit-stride-operands",
         "torch.ops.sdpa.odd-half-head-math",
         "torch.ops.sdpa.empty-additive-rows",
+        "torch.ops.sdpa.fp32-single-query-math",
     }
     assert SUITES["torch_ops"] == (
         torch_checkpoint,
@@ -565,6 +566,7 @@ def test_broadcast_mask_cpu_preserves_call_and_exception():
         "torch.ops.sdpa.unit-stride-operands",
         "torch.ops.sdpa.odd-half-head-math",
         "torch.ops.sdpa.empty-additive-rows",
+        "torch.ops.sdpa.fp32-single-query-math",
     ],
 )
 def test_broadcast_mask_version_gate(

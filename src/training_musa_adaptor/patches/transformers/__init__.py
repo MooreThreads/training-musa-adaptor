@@ -1,4 +1,5 @@
 from . import (
+    audio_quantization,
     dtensor_compat,
     flash_attention_loader,
     flash_attention_probes,
@@ -16,6 +17,7 @@ from . import (
 )
 
 __all__ = [
+    "audio_quantization",
     "dtensor_compat",
     "flash_attention_loader",
     "flash_attention_probes",

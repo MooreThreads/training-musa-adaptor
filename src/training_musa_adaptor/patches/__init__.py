@@ -20,6 +20,7 @@ __all__ = ["PATCHES", "MODULES", "SUITES", "PATCH_SUITES"]
 from . import (
     deepspeed,
     distributed_backend,
+    mate,
     peft,
     platform,
     python_compat,
@@ -60,6 +61,7 @@ from .megatron_bridge import qwen3_vl_step as megatron_bridge_qwen3_vl_step
 from .megatron_bridge import qwen3_vl_vision as megatron_bridge_qwen3_vl_vision
 from .megatron_bridge import training as megatron_bridge_training
 from .transformers import (
+    audio_quantization,
     dtensor_compat,
     flash_attention_loader,
     flash_attention_probes,
@@ -124,9 +126,11 @@ MODULES = (
     dtensor_compat,
     zero_init,
     zero_init_shapes,
+    audio_quantization,
     rms_norm,
     peft,
     deepspeed,
+    mate,
 )
 
 PATCHES = tuple(patch for module in MODULES for patch in module.PATCHES)
@@ -170,6 +174,7 @@ SUITES = {
         dtensor_compat,
         zero_init,
         zero_init_shapes,
+        audio_quantization,
         rms_norm,
     ),
     "torch_ops": (
@@ -182,6 +187,7 @@ SUITES = {
     ),
     "peft": (peft,),
     "deepspeed": (deepspeed,),
+    "mate": (mate,),
     "mcore_bridge": (mcore_bridge_ssm,),
     "megatron_bridge": (
         megatron_bridge_qwen3_vl_model,

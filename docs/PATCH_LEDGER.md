@@ -464,3 +464,21 @@ SeedableRandomSampler 的逐 epoch 重播种已测；非 seedable 多 rank 同�
 | 补丁 ID | 实现 | 范围 | 验证 |
 | --- | --- | --- | --- |
 | `deepspeed.cpu-adam.musa-cpu-jit` | `patches/deepspeed.py`（CPUAdamBuilder.jit_load） | 已实现；仅 DS 0.19.7 / torch_musa 2.7.1 | ✅ 原始 ZeRO-2/3 CPU offload 四配置；✅ Adam/AdamW 参数、动量和新进程恢复；详见 [2026-10-10 记录](TRANSFORMERS_MUSA_CPU_ADAM_2026-10-10.md)；✅ 双卡三种 offload 配置；不扩大到所有 CPU 低精度状态 |
+
+## 2026-10-10 单 query FP32 SDPA
+
+| 补丁 ID | 实现 | 范围与证据 |
+| --- | --- | --- |
+| `torch.ops.sdpa.fp32-single-query-math` | `patches/torch_ops.py` | torch/torch_musa 2.7.1；FP32 单 query、4D additive mask、零 dropout、Math 允许、非 autocast；Pix2Struct 原始生成节点通过，18 组 CPU double 前反向/RNG、6 组拒绝透传、70 项回归通过；保留 TF32/显式后端策略。见 [验收记录](TRANSFORMERS_MUSA_SDPA_DECODE_2026-10-10.md)。 |
+
+## 2026-10-10 Wav2Vec2 perplexity
+
+| 补丁 ID | 实现 | 范围与证据 |
+| --- | --- | --- |
+| `transformers.wav2vec2.perplexity-contiguous-reduction` | `patches/transformers/audio_quantization.py` | HF 5.16.1、torch/torch_musa 2.7.1；FP32 非空三维 MUSA 概率按连续样本轴 sum/mean，保留 mask 分母及熵公式；原始预训练节点、五组 CPU double 前向/梯度、两步完整模型训练和 11 项局部回归通过。见[记录](TRANSFORMERS_MUSA_WAV2VEC2_PERPLEXITY_2026-10-10.md)。 |
+
+## 2026-10-10 MATE sink 梯度
+
+| 补丁 ID | 实现 | 范围与证据 |
+| --- | --- | --- |
+| `mate.attention.learnable-sink-gradient` | `patches/mate.py`（独立 mate 套件） | MATE 0.2.6、torch/torch_musa 2.7.1；BF16 dense/packed、可训练逐 head sink、单 rank、tensor-only 输出，保留原生 Q/K/V backward 并补齐 sink 梯度；五组 CPU double 参考及 sink-only、11 项局部回归通过。限制与证据见[记录](MATE_SINK_GRADIENT_2026-10-10.md)，不宣称 HF 指定 FA3/FA4 仓库已支持。 |
