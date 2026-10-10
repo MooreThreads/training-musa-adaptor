@@ -18,6 +18,12 @@ from training_musa_adaptor.patches.transformers import rms_norm
 
 # Transformers v5.16.1, DeepSpeed 0.19.7, Torch/MUSA 2.7.1, TE vendor 2.0.
 CONTRACTS = [
+    (
+        "transformers.zero_init_shapes",
+        "replace_oneformer_initializer.initialize",
+        "self, module",
+    ),
+    ("transformers.zero_init_shapes", "replace_oneformer_clones.clones", "module, N"),
     ("megatron.delayed_wgrad", "_delayed_forward.forward", "self, x"),
     (
         "megatron.moe",
@@ -247,6 +253,103 @@ CONTRACTS = [
         "replace_sdpa_empty_additive_rows.sdpa",
         "query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, *, scale=None, enable_gqa=False",
     ),
+    ("torch_double", "replace_jit_builtin_lookup.lookup", "fn"),
+    ("megatron.training", "_noop_fused_kernels_load.load", "args"),
+    (
+        "megatron.attention",
+        "_native_dpa_dispatch.forward",
+        'self, query_layer, key_layer, value_layer, attention_mask=None, qkv_format=None, cu_seqlens_q=None, cu_seqlens_kv=None, cu_seqlens_q_padded=None, cu_seqlens_kv_padded=None, max_seqlen_q=None, max_seqlen_kv=None, attn_mask_type=None, window_size=None, checkpoint_core_attention=False, core_attention_bias_type="no_bias", core_attention_bias=None, alibi_slopes=None, fast_zero_fill=True, inference_params=None',
+    ),
+    (
+        "megatron_bridge.qwen3_vl_patch_embed",
+        "wrap_patch_embed_init.__init__",
+        "self, config",
+    ),
+    (
+        "megatron_bridge.qwen3_vl_model",
+        "wrap_attention_forward.forward",
+        "self, hidden_states, attention_mask, key_value_states=None, inference_context=None, rotary_pos_emb=None, rotary_pos_cos=None, rotary_pos_sin=None, attention_bias=None, packed_seq_params=None, sequence_len_offset=None, *, inference_params=None, rotary_pos_cos_sin=None",
+    ),
+    (
+        "megatron_bridge.energon",
+        "wrap_chatml_init.__init__",
+        "self, path, *, auto_decode=True, image_decode_spec=None, vision_root=None, **kwargs",
+    ),
+    (
+        "megatron_bridge.energon",
+        "video_handler_with_paths.videohandler.__init__",
+        "self, imagespec, *, vision_root=None",
+    ),
+    (
+        "megatron_bridge.qwen3_vl_vision",
+        "rot_pos_emb",
+        "self, grid_thw, *, grid_thw_shape=None",
+    ),
+    (
+        "megatron_bridge.qwen3_vl_vision",
+        "fast_pos_embed_interpolate",
+        "self, grid_thw, *, grid_thw_shape=None",
+    ),
+    (
+        "megatron_bridge.qwen3_vl_vision",
+        "build_packed_seq_params",
+        "self, grid_thw, *, grid_thw_shape=None",
+    ),
+    (
+        "transformers.resize_embeddings",
+        "replace_diffusion_tied_embeddings.resize",
+        "self, old_embeddings, new_num_tokens=None, pad_to_multiple_of=None, mean_resizing=True",
+    ),
+    (
+        "transformers.zero_init_shapes",
+        "replace_shape_child_initializer.initialize",
+        "self, module",
+    ),
+    (
+        "transformers.zero_init_shapes",
+        "replace_audio_initializer.initialize",
+        "self, module",
+    ),
+    (
+        "transformers.zero_init_shapes",
+        "replace_mamba_state_initializer.initialize",
+        "self",
+    ),
+    (
+        "transformers.zero_init_shapes",
+        "replace_mamba_parent_initializer.initialize",
+        "self, module",
+    ),
+    (
+        "transformers.zero_init_shapes",
+        "replace_omdet_initializer.initialize",
+        "self, module",
+    ),
+    (
+        "transformers.zero_init_shapes",
+        "replace_grounding_initializer.initialize",
+        "self, module",
+    ),
+    (
+        "transformers.zero_init_shapes",
+        "_maskformer_initializer.initialize",
+        "self, module",
+    ),
+    (
+        "transformers.zero_init_shapes",
+        "replace_detr_family_initializer.initialize",
+        "self, module",
+    ),
+    (
+        "transformers.zero_init_shapes",
+        "replace_chinese_clip_initializer.initialize",
+        "self, module",
+    ),
+    (
+        "transformers.zero_init_shapes",
+        "replace_table_position_initializer.initialize",
+        "self, module",
+    ),
 ]
 
 
@@ -270,7 +373,10 @@ def test_actual_parameter_declaration(module, qualname, expected):
     tree = ast.parse(root.joinpath(*module.split(".")).with_suffix(".py").read_text())
     for name in qualname.split("."):
         tree = next(
-            n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name
+            n
+            for n in tree.body
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+            and n.name == name
         )
     assert _arguments(ast.unparse(tree.args)) == _arguments(expected)
 
@@ -356,13 +462,13 @@ def test_validation_defaults_and_errors_precede_mutation(monkeypatch, factory_na
 # Every remaining variadic definition has an audited upstream/generic role.
 AUDITED_VARIADIC = {
     (
-        "megatron/attention.py",
-        "_native_dpa_dispatch.forward",
-    ): "native TE release-specific options; bind captured signature and delegate unsupported calls",
+        "transformers/zero_init_shapes.py",
+        "replace_oneformer_initializer.is_kind",
+    ): "internal isinstance helper accepts audited candidate class names; public initializer stays (self, module)",
     (
         "megatron/attention.py",
         "_native_dpa_dispatch.forward.call_original",
-    ): "internal dispatcher callback forwards the exact captured caller arguments",
+    ): "internal dispatcher callback forwards normalized upstream arguments",
     (
         "megatron/rope.py",
         "_dispatch_rope",
@@ -370,23 +476,15 @@ AUDITED_VARIADIC = {
     (
         "megatron_bridge/energon.py",
         "wrap_chatml_init.__init__",
-    ): "Bridge 0.4.2 constructor forwarding with the documented vision_root extension",
+    ): "upstream has kwargs; auto_decode/image_decode_spec and documented vision_root are keyword-only",
     (
         "megatron_bridge/qwen3_vl_data.py",
         "_warn_once",
     ): "internal logging format arguments",
     (
         "megatron_bridge/qwen3_vl_model.py",
-        "wrap_attention_forward.forward",
-    ): "Bridge 0.4.2 attention forwarding; positional extras retain the original path",
-    (
-        "megatron_bridge/qwen3_vl_model.py",
         "qwen3_vl_forward",
     ): "source-digest-gated Bridge 0.4.2 model forwards extra kwargs to the language model",
-    (
-        "megatron_bridge/qwen3_vl_patch_embed.py",
-        "wrap_patch_embed_init.__init__",
-    ): "Bridge 0.4.2 constructor runs with original arguments before projection adaptation",
     (
         "torch_sort.py",
         "_argsort_via_uint8.argsort",
@@ -520,6 +618,14 @@ AUDITED_VARIADIC = {
         "triton_compat.py",
         "replace_fla_fp32_dot_launch.run",
     ): "upstream run has variadic kernel args and required grid/warmup keywords",
+    (
+        "torch_sort.py",
+        "_sort_via_uint8.sort_method",
+    ): "native sorting overloads with a positional-only Tensor receiver",
+    (
+        "torch_sort.py",
+        "_argsort_via_uint8.argsort_method",
+    ): "native sorting overloads with a positional-only Tensor receiver",
 }
 
 
@@ -544,6 +650,8 @@ def test_no_unreviewed_variadic_patch_interfaces():
             self.generic_visit(node)
             self.stack.pop()
 
+        visit_AsyncFunctionDef = visit_FunctionDef
+
     for path in root.rglob("*.py"):
         Visitor(path).visit(ast.parse(path.read_text()))
     assert found == set(AUDITED_VARIADIC)
@@ -565,3 +673,35 @@ def test_delayed_init_rejects_before_config_policy(monkeypatch):
     with pytest.raises(TypeError):
         wrapped(None, 4, 8, config=config, unknown=True)
     assert not calls and config.delay_wgrad_compute is True
+
+
+def test_jit_lookup_keeps_fn_keyword():
+    from training_musa_adaptor.patches import torch_double
+
+    seen = []
+
+    def original(fn):
+        seen.append(fn)
+        return "aten::test"
+
+    wrapped = torch_double.replace_jit_builtin_lookup(original)
+    function = lambda: None
+    assert wrapped(fn=function) == "aten::test"
+    assert seen == [function]
+    assert inspect.signature(wrapped, follow_wrapped=False) == inspect.signature(
+        original
+    )
+
+
+@pytest.mark.parametrize(
+    "factory,name",
+    [(torch_ops.replace_scatter, "scatter"), (torch_ops.replace_scatter_, "scatter_")],
+)
+def test_scatter_keeps_native_positional_receiver(factory, name):
+    wrapped = factory(getattr(torch.Tensor, name))
+    value = torch.zeros(2)
+    indices = torch.tensor([1], dtype=torch.long)
+    with pytest.raises(TypeError):
+        wrapped(self=value, dim=0, index=indices, value=1.0)
+    result = wrapped(value, dim=0, index=indices, value=1.0)
+    torch.testing.assert_close(result, torch.tensor([0.0, 1.0]))

@@ -7,6 +7,7 @@ import types
 
 import pytest
 
+from tests.conftest import integration_env
 from training_musa_adaptor.patches.transformers import local_flash_attention as patch
 
 
@@ -384,7 +385,6 @@ def test_paged_graph_scope_and_unverified_features_rejected(bridge):
 @pytest.mark.musa
 def test_real_paged_fa2_graph_replay():
     import importlib.util
-    import os
     import subprocess
     import sys
     from pathlib import Path
@@ -395,10 +395,7 @@ def test_real_paged_fa2_graph_replay():
     ):
         pytest.skip("MUSA/MATE unavailable")
     script = Path(__file__).with_name("paged_fa2_graph_smoke.py")
-    env = dict(os.environ, TORCH_DEVICE_BACKEND_AUTOLOAD="1")
-    env["PYTHONPATH"] = (
-        str(script.parents[1] / "src") + os.pathsep + env.get("PYTHONPATH", "")
-    )
+    env = integration_env()
     result = subprocess.run(
         [sys.executable, str(script)],
         env=env,
@@ -415,7 +412,6 @@ def test_real_paged_fa2_graph_replay():
 @pytest.mark.musa
 def test_real_paged_fa2_generation_matches_ordinary():
     import importlib.util
-    import os
     import subprocess
     import sys
     from pathlib import Path
@@ -426,10 +422,7 @@ def test_real_paged_fa2_generation_matches_ordinary():
     ):
         pytest.skip("MUSA/MATE unavailable")
     script = Path(__file__).with_name("paged_fa2_generation_smoke.py")
-    env = dict(os.environ, TORCH_DEVICE_BACKEND_AUTOLOAD="1")
-    env["PYTHONPATH"] = (
-        str(script.parents[1] / "src") + os.pathsep + env.get("PYTHONPATH", "")
-    )
+    env = integration_env()
     result = subprocess.run(
         [sys.executable, str(script)],
         env=env,

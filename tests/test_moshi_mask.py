@@ -5,6 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from tests.conftest import integration_env
 from training_musa_adaptor.patches.transformers import model_shapes as patch
 
 
@@ -130,7 +131,6 @@ def test_builder_error_propagates_once(setup_mask):
 @pytest.mark.musa
 def test_real_moshi_mask_gradients_and_cache():
     import importlib.util
-    import os
     import subprocess
     import sys
     from pathlib import Path
@@ -138,10 +138,7 @@ def test_real_moshi_mask_gradients_and_cache():
     if importlib.util.find_spec("torch_musa") is None:
         pytest.skip("torch_musa unavailable")
     script = Path(__file__).with_name("moshi_mask_smoke.py")
-    env = dict(os.environ, TORCH_DEVICE_BACKEND_AUTOLOAD="1")
-    env["PYTHONPATH"] = (
-        str(script.parents[1] / "src") + os.pathsep + env.get("PYTHONPATH", "")
-    )
+    env = integration_env()
     result = subprocess.run(
         [sys.executable, str(script)],
         env=env,

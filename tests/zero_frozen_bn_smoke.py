@@ -25,7 +25,13 @@ def main():
         "fp16": {"enabled": False},
         "bf16": {"enabled": False},
     }
-    for name in ("d_fine", "deformable_detr", "pp_doclayout_v3", "rt_detr"):
+    for name in (
+        "d_fine",
+        "deformable_detr",
+        "pp_doclayout_v3",
+        "rt_detr",
+        "rt_detr_v2",
+    ):
         convert = importlib.import_module(
             f"transformers.models.{name}.modeling_{name}"
         ).replace_batch_norm
@@ -97,6 +103,7 @@ def main():
         ("deformable_detr", "DeformableDetr"),
         ("pp_doclayout_v3", "PPDocLayoutV3"),
         ("rt_detr", "RTDetr"),
+        ("rt_detr_v2", "RTDetrV2"),
     ):
         module = importlib.import_module(f"transformers.models.{name}.modeling_{name}")
         cfg = getattr(module, prefix + "Config")(
@@ -106,11 +113,17 @@ def main():
             decoder_n_points=2,
             disable_custom_kernels=True,
         )
+        if name == "rt_detr_v2":
+            cfg.decoder_n_levels = 2
         owner = getattr(module, prefix + "PreTrainedModel")(cfg)
         cls = getattr(module, prefix + "MultiscaleDeformableAttention")
         for outer in (False, True):
             with deepspeed.zero.Init(config_dict_or_path=config, dtype=torch.float32):
-                attention = cls(cfg) if name == "d_fine" else cls(cfg, 2, 2)
+                attention = (
+                    cls(cfg) if name in ("d_fine", "rt_detr_v2") else cls(cfg, 2, 2)
+                )
+            if name == "rt_detr_v2":
+                attention.n_points_scale.zero_()
             params = list(attention.parameters())
             assert all(p.numel() == 0 for p in params)
             if outer:
@@ -161,6 +174,13 @@ def main():
                     assert torch.count_nonzero(attention.value_proj.bias) == 0
                     assert torch.count_nonzero(attention.output_proj.bias) == 0
             assert all(p.numel() == 0 for p in params)
+            if name == "rt_detr_v2":
+                torch.testing.assert_close(
+                    attention.n_points_scale.cpu(),
+                    torch.full((4,), 0.5),
+                    rtol=0,
+                    atol=0,
+                )
             print(
                 f"PASS rank={rank} model={name} outer={outer}: grids, projections, repartition",
                 flush=True,

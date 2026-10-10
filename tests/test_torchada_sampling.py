@@ -7,6 +7,7 @@ from unittest.mock import Mock
 import pytest
 import torch
 
+from tests.conftest import integration_env
 from training_musa_adaptor.patches import torch_ops
 
 KEY = "TORCHADA_DISABLE_OP_OVERRIDE_multinomial"
@@ -144,11 +145,8 @@ def test_sampling_device_contract(script_name, marker):
     if importlib.util.find_spec("torch_musa") is None:
         pytest.skip("torch_musa unavailable")
     script = Path(__file__).with_name(script_name)
-    env = dict(os.environ, TORCH_DEVICE_BACKEND_AUTOLOAD="1")
+    env = integration_env()
     env.pop(KEY, None)
-    env["PYTHONPATH"] = (
-        str(script.parents[1] / "src") + os.pathsep + env.get("PYTHONPATH", "")
-    )
     result = subprocess.run(
         [sys.executable, str(script)],
         env=env,

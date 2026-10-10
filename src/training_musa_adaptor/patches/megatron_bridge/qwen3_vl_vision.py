@@ -156,7 +156,7 @@ def _rot_pos_ids(model, t: int, h: int, w: int, device) -> torch.Tensor:
 # ---------------------------------------------------------------------------
 # Qwen3VLVisionModel methods
 # ---------------------------------------------------------------------------
-def rot_pos_emb(self, grid_thw: torch.Tensor, grid_thw_shape=None) -> torch.Tensor:
+def rot_pos_emb(self, grid_thw: torch.Tensor, *, grid_thw_shape=None) -> torch.Tensor:
     """Upstream ``rot_pos_emb`` from per-shape cached position ids."""
     import torch
 
@@ -173,7 +173,7 @@ def rot_pos_emb(self, grid_thw: torch.Tensor, grid_thw_shape=None) -> torch.Tens
     return embeddings.flatten(1)
 
 
-def fast_pos_embed_interpolate(self, grid_thw, grid_thw_shape=None) -> torch.Tensor:
+def fast_pos_embed_interpolate(self, grid_thw, *, grid_thw_shape=None) -> torch.Tensor:
     """Upstream bilinear position-embedding interpolation from cached indices/weights."""
     import torch
 
@@ -218,7 +218,9 @@ def fast_pos_embed_interpolate(self, grid_thw, grid_thw_shape=None) -> torch.Ten
     return torch.cat(patch_pos_embeds_permute)
 
 
-def build_packed_seq_params(self, grid_thw: torch.Tensor | None, grid_thw_shape=None):
+def build_packed_seq_params(
+    self, grid_thw: torch.Tensor | None, *, grid_thw_shape=None
+):
     """Upstream packed-sequence metadata (one sequence per frame) from host shapes.
 
     ``max_seqlen`` becomes a Python int instead of a 0-d device tensor, which
@@ -270,12 +272,14 @@ def forward(
     hidden_states = self.patch_embed(hidden_states)
     grid_thw_shape = grid_thw_to_shape(grid_thw)
 
-    pos_embeds = self.fast_pos_embed_interpolate(grid_thw, grid_thw_shape)
+    pos_embeds = self.fast_pos_embed_interpolate(
+        grid_thw, grid_thw_shape=grid_thw_shape
+    )
     hidden_states = hidden_states + pos_embeds
 
     seq_len, _ = hidden_states.size()
 
-    rotary_pos_emb = self.rot_pos_emb(grid_thw, grid_thw_shape)
+    rotary_pos_emb = self.rot_pos_emb(grid_thw, grid_thw_shape=grid_thw_shape)
     rotary_pos_emb = rotary_pos_emb.reshape(seq_len, 1, 1, -1).repeat(1, 1, 1, 2)
     hidden_states = hidden_states[:, None]
 
@@ -284,7 +288,9 @@ def forward(
         attention_mask=None,
         inference_params=inference_params,
         rotary_pos_emb=rotary_pos_emb,
-        packed_seq_params=self.build_packed_seq_params(grid_thw, grid_thw_shape),
+        packed_seq_params=self.build_packed_seq_params(
+            grid_thw, grid_thw_shape=grid_thw_shape
+        ),
         **(extra_block_kwargs or {}),
     )
 

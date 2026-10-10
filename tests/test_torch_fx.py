@@ -7,6 +7,7 @@ from unittest.mock import Mock
 import pytest
 import torch
 
+from tests.conftest import integration_env
 from training_musa_adaptor import _compat
 from training_musa_adaptor.patches import torch_fx as patch
 
@@ -76,7 +77,6 @@ def test_fx_gate(engine, stub_module, monkeypatch, package, version, allowed):
 @pytest.mark.musa
 def test_real_fx_device_globals_and_pickle():
     import importlib.util
-    import os
     import subprocess
     import sys
     from pathlib import Path
@@ -84,10 +84,7 @@ def test_real_fx_device_globals_and_pickle():
     if importlib.util.find_spec("torch_musa") is None:
         pytest.skip("torch_musa unavailable")
     script = Path(__file__).with_name("fx_device_smoke.py")
-    env = dict(os.environ, TORCH_DEVICE_BACKEND_AUTOLOAD="1")
-    env["PYTHONPATH"] = (
-        str(script.parents[1] / "src") + os.pathsep + env.get("PYTHONPATH", "")
-    )
+    env = integration_env()
     result = subprocess.run(
         [sys.executable, str(script)],
         env=env,

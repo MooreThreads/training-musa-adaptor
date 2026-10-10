@@ -16,6 +16,11 @@ from training_musa_adaptor.patches.transformers import zero_init_shapes as patch
         "transformers.whisper.zero3.initialize-shape-children",
         "transformers.siglip2.zero3.initialize-shape-children",
         "transformers.omdet-turbo.zero3.initialize-child-parameters",
+        "transformers.oneformer.zero3.initialize-child-parameters",
+        "transformers.oneformer.zero3.clone-query-parameters",
+        "transformers.mask2former.zero3.initialize-child-parameters",
+        "transformers.lw-detr.zero3.initialize-child-parameters",
+        "transformers.table-transformer.zero3.initialize-position-children",
         "transformers.chinese-clip.zero3.initialize-child-parameters",
         "transformers.detr.zero3.initialize-child-parameters",
         "transformers.conditional-detr.zero3.initialize-child-parameters",
@@ -401,5 +406,112 @@ def test_chinese_clip_attention_excludes_biases_and_norms(stub_module, monkeypat
         del p.ds_id
     events.clear()
     with pytest.raises(ValueError, match="original clip error"):
+        wrapped(None, module)
+    assert not events
+
+
+def test_table_position_deduplicates_shared_rows(stub_module, monkeypatch):
+    from contextlib import contextmanager
+    from types import FunctionType, SimpleNamespace
+
+    import torch
+
+    monkeypatch.setattr(
+        torch, "musa", SimpleNamespace(is_available=lambda: True), raising=False
+    )
+
+    class Position(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.row_embeddings = torch.nn.Embedding(5, 4)
+            self.column_embeddings = torch.nn.Embedding(5, 4)
+            self.column_embeddings.weight = self.row_embeddings.weight
+            self.unrelated = torch.nn.Linear(4, 4)
+
+    module = Position()
+    for i, p in enumerate(module.parameters()):
+        p.ds_id = i
+    events = []
+
+    @contextmanager
+    def gather(parameters, modifier_rank):
+        assert len(parameters) == 1 and parameters[0] is module.row_embeddings.weight
+        assert modifier_rank == 0
+        events.append("gather")
+        try:
+            yield
+        finally:
+            events.append("partition")
+
+    stub_module("deepspeed", zero=SimpleNamespace(GatheredParameters=gather))
+
+    def original(self, module):
+        raise ValueError("original table error")
+
+    original = FunctionType(
+        original.__code__,
+        dict(original.__globals__, TableTransformerLearnedPositionEmbedding=Position),
+    )
+    wrapped = patch.replace_table_position_initializer(original)
+    with pytest.raises(ValueError, match="original table error"):
+        wrapped(None, module)
+    assert events == ["gather", "partition"]
+    module.row_embeddings.weight._ds_z3_gathered_param_context_depth = 1
+    events.clear()
+    with pytest.raises(ValueError, match="original table error"):
+        wrapped(None, module)
+    assert not events
+    del module.row_embeddings.weight.ds_id
+    with pytest.raises(ValueError, match="original table error"):
+        wrapped(None, module)
+    assert not events
+
+
+def test_lwdetr_heads_only_gather_original_written_parameters(stub_module, monkeypatch):
+    from contextlib import contextmanager
+    from types import FunctionType, SimpleNamespace
+
+    import torch
+
+    monkeypatch.setattr(
+        torch, "musa", SimpleNamespace(is_available=lambda: True), raising=False
+    )
+    module = torch.nn.Module()
+    module.class_embed = torch.nn.Linear(4, 3)
+    module.refpoint_embed = None
+    module.bbox_embed = None
+    for i, p in enumerate(module.parameters()):
+        p.ds_id = i
+    events = []
+
+    @contextmanager
+    def gather(parameters, modifier_rank):
+        assert len(parameters) == 1 and parameters[0] is module.class_embed.bias
+        assert modifier_rank == 0
+        events.append("gather")
+        try:
+            yield
+        finally:
+            events.append("partition")
+
+    stub_module("deepspeed", zero=SimpleNamespace(GatheredParameters=gather))
+
+    def original(self, module):
+        raise ValueError("original lw error")
+
+    original = FunctionType(
+        original.__code__,
+        dict(
+            original.__globals__,
+            LwDetrMultiscaleDeformableAttention=type("Attention", (), {}),
+        ),
+    )
+    wrapped = patch.replace_lwdetr_initializer(original)
+    with pytest.raises(ValueError, match="original lw error"):
+        wrapped(None, module)
+    assert events == ["gather", "partition"]
+    module.class_embed.bias._ds_z3_gathered_param_context_depth = 1
+    events.clear()
+    with pytest.raises(ValueError, match="original lw error"):
         wrapped(None, module)
     assert not events

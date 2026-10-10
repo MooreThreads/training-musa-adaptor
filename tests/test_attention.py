@@ -390,3 +390,21 @@ def test_native_patch_is_registered_with_checked_gates():
         "megatron-core >=0.16,<0.20",
         "transformer_engine >=2.0,<2.1",
     )
+
+
+def test_native_actual_signature_and_invalid_call_precede_dispatch(native, monkeypatch):
+    import inspect
+
+    wrapped, calls = native
+    assert inspect.signature(wrapped, follow_wrapped=False) == inspect.signature(
+        wrapped.__wrapped__
+    )
+    monkeypatch.setattr(
+        attn,
+        "_is_megatron_wrapper",
+        lambda module: pytest.fail("invalid binding entered dispatch"),
+    )
+    q = _musa_tensor()
+    with pytest.raises(TypeError):
+        wrapped(_te_module(), q, q, q, unknown=True)
+    assert not calls

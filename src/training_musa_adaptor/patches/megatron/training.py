@@ -113,7 +113,7 @@ def _noop_fused_kernels_load(original: Any) -> Any:
         return None
 
     @functools.wraps(original)
-    def load(args=None):
+    def load(args):
         return None
 
     return load

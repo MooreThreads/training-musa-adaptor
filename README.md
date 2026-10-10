@@ -65,6 +65,12 @@ SDPA 的[广播 mask/stride 修复](docs/TRANSFORMERS_MUSA_SDPA_BROADCAST_2026-1
 [端口批次与DETR-family修复](docs/TRANSFORMERS_MUSA_ZERO_LAUNCHER_DETR_2026-10-09.md)复测297个历史节点，目前286通过、11个初始化问题仍开放；三个DETR变体新增局部ZeRO修复。
 [ChineseCLIP ZeRO修复](docs/TRANSFORMERS_MUSA_ZERO_CHINESE_CLIP_2026-10-09.md)修复父初始化器访问空子embedding的问题；两个原始节点和两rank参数/buffer/RNG验证通过。
 [UniSpeech/WavLM ZeRO修复](docs/TRANSFORMERS_MUSA_ZERO_UNISPEECH_WAVLM_2026-10-09.md)使两个原始节点通过，并扩展两rank值/梯度/RNG回归至五个音频模型。
+[FalconMamba ZeRO修复](docs/TRANSFORMERS_MUSA_ZERO_FALCON_MAMBA_2026-10-09.md)使两个原始节点通过，保留其专有norm buffer与原初始化/RNG。
+[TableTransformer ZeRO修复](docs/TRANSFORMERS_MUSA_ZERO_TABLE_2026-10-09.md)覆盖BN冻结及可选learned position；原始节点和两rank值/RNG验证通过。
+[RTDetrV2 ZeRO修复](docs/TRANSFORMERS_MUSA_ZERO_RTDETRV2_2026-10-09.md)覆盖BN与父初始化，原始节点及五模型两rank采样/参数验证通过。
+[LwDetr ZeRO修复](docs/TRANSFORMERS_MUSA_ZERO_LWDETR_2026-10-09.md)恢复父初始化所需子参数，原始节点及两rank采样/head/RNG验证通过。
+[Mask2Former ZeRO修复](docs/TRANSFORMERS_MUSA_ZERO_MASK2FORMER_2026-10-09.md)恢复网格/子投影初始化与逻辑rank选择；原始节点和两rank值/RNG验证通过。
+[OneFormer ZeRO修复](docs/TRANSFORMERS_MUSA_ZERO_ONEFORMER_2026-10-09.md)覆盖父初始化及空分片deepcopy；原始节点、两rank值/RNG和克隆独立性验证通过。
 
 SynthID 的[FP64 算子适配](docs/TRANSFORMERS_MUSA_DOUBLE_OPS_2026-10-09.md)已关闭三个统计失败，整份 logits processor 文件46项通过；保持 double 精度及 MUSA 设备，主机复制成本和 API 边界有明确记录。
 
@@ -350,3 +356,5 @@ RoPE 的可选 apex/扩展缺失可以保留上游路径；已安装扩展的 AB
 [CONTRIBUTING.md](CONTRIBUTING.md) 解释生效原理、开发示例、测试与提交检查；
 [AGENTS.md](AGENTS.md) 约束 Coding agent 的工作流程；
 [设计入口](docs/design.md) 说明本项目的架构约束与文档分工。许可证见 [LICENSE](LICENSE)。
+
+Trainer ZeRO 的原生 CPUAdam 构建与 offload 验收见 [2026-10-10 记录](docs/TRANSFORMERS_MUSA_CPU_ADAM_2026-10-10.md)。

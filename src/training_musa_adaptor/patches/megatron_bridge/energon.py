@@ -85,7 +85,7 @@ def video_handler_with_paths(original):
     """``videohandler`` subclass accepting path payloads and ``vision_root``."""
 
     class videohandler(original):  # noqa: N801 - upstream class name
-        def __init__(self, imagespec, vision_root: str | None = None):
+        def __init__(self, imagespec, *, vision_root: str | None = None):
             super().__init__(imagespec)
             self.vision_root = Path(vision_root).expanduser() if vision_root else None
             self._zip_readers: dict[Path, zipfile.ZipFile] = {}
@@ -154,8 +154,22 @@ def wrap_chatml_init(original):
     """``ChatMLWebdataset(..., vision_root=...)``: hand the root to its video handler."""
 
     @functools.wraps(original)
-    def __init__(self, path, *args, vision_root: str | None = None, **kwargs):
-        original(self, path, *args, **kwargs)
+    def __init__(
+        self,
+        path,
+        *,
+        auto_decode=True,
+        image_decode_spec=None,
+        vision_root: str | None = None,
+        **kwargs,
+    ):
+        original(
+            self,
+            path,
+            auto_decode=auto_decode,
+            image_decode_spec=image_decode_spec,
+            **kwargs,
+        )
         if vision_root is None:
             return
         handler_cls = module(UTILS).videohandler

@@ -6,6 +6,7 @@ from unittest.mock import Mock
 import pytest
 import torch
 
+from tests.conftest import integration_env
 from training_musa_adaptor import _compat
 from training_musa_adaptor.patches import torch_double
 
@@ -74,7 +75,6 @@ def test_gates(
 @pytest.mark.musa
 def test_device_values_gradients_and_contracts():
     import importlib.util
-    import os
     import subprocess
     import sys
     from pathlib import Path
@@ -82,10 +82,7 @@ def test_device_values_gradients_and_contracts():
     if importlib.util.find_spec("torch_musa") is None:
         pytest.skip("torch_musa unavailable")
     script = Path(__file__).with_name("double_ops_smoke.py")
-    env = dict(os.environ, TORCH_DEVICE_BACKEND_AUTOLOAD="1")
-    env["PYTHONPATH"] = (
-        str(script.parents[1] / "src") + os.pathsep + env.get("PYTHONPATH", "")
-    )
+    env = integration_env()
     result = subprocess.run(
         [sys.executable, str(script)],
         env=env,
@@ -125,7 +122,6 @@ def test_jit_lookup_owns_only_exact_function_wrappers():
 @pytest.mark.musa
 def test_jit_real_import_and_native_graphs():
     import importlib.util
-    import os
     import subprocess
     import sys
     from pathlib import Path
@@ -133,10 +129,7 @@ def test_jit_real_import_and_native_graphs():
     if importlib.util.find_spec("torch_musa") is None:
         pytest.skip("torch_musa unavailable")
     script = Path(__file__).with_name("double_ops_jit_smoke.py")
-    env = dict(os.environ, TORCH_DEVICE_BACKEND_AUTOLOAD="1")
-    env["PYTHONPATH"] = (
-        str(script.parents[1] / "src") + os.pathsep + env.get("PYTHONPATH", "")
-    )
+    env = integration_env()
     result = subprocess.run(
         [sys.executable, str(script)],
         env=env,

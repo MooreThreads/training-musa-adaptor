@@ -67,6 +67,12 @@ The [DiffusionGemma ZeRO resize repair](docs/TRANSFORMERS_MUSA_DIFFUSION_RESIZE_
 The [launcher batch and DETR-family repair](docs/TRANSFORMERS_MUSA_ZERO_LAUNCHER_DETR_2026-10-09.md) rechecks 297 historical cases: 286 now pass, with 11 initialization failures open. Three DETR variants receive scoped ZeRO repairs.
 The [ChineseCLIP ZeRO repair](docs/TRANSFORMERS_MUSA_ZERO_CHINESE_CLIP_2026-10-09.md) fixes parent access to partitioned child embeddings; two original cases and two-rank parameter, buffer and RNG checks pass.
 The [UniSpeech/WavLM ZeRO repair](docs/TRANSFORMERS_MUSA_ZERO_UNISPEECH_WAVLM_2026-10-09.md) fixes two original cases and extends two-rank value, gradient and RNG checks to five audio models.
+The [FalconMamba ZeRO repair](docs/TRANSFORMERS_MUSA_ZERO_FALCON_MAMBA_2026-10-09.md) fixes two original cases while preserving its norm buffers and original initialization/RNG.
+The [TableTransformer ZeRO repair](docs/TRANSFORMERS_MUSA_ZERO_TABLE_2026-10-09.md) covers BN freezing and optional learned positions; the original case and two-rank value/RNG checks pass.
+The [RTDetrV2 ZeRO repair](docs/TRANSFORMERS_MUSA_ZERO_RTDETRV2_2026-10-09.md) covers BN and parent initialization; the original case and five-model two-rank sampling/parameter checks pass.
+The [LwDetr ZeRO repair](docs/TRANSFORMERS_MUSA_ZERO_LWDETR_2026-10-09.md) restores child parameters for parent initialization; the original case and two-rank grid/head/RNG checks pass.
+The [Mask2Former ZeRO repair](docs/TRANSFORMERS_MUSA_ZERO_MASK2FORMER_2026-10-09.md) restores grid/projection initialization and logical-rank selection; the original case and two-rank value/RNG checks pass.
+The [OneFormer ZeRO repair](docs/TRANSFORMERS_MUSA_ZERO_ONEFORMER_2026-10-09.md) covers parent initialization and deepcopy of partitioned layers; the original case and two-rank value/RNG/clone-independence checks pass.
 
 The [FP64 operator bridge](docs/TRANSFORMERS_MUSA_DOUBLE_OPS_2026-10-09.md) resolves all three SynthID statistical failures; all 46 logits-processor tests pass. Double precision and MUSA outputs are preserved, with documented host-copy costs and API limits.
 
@@ -292,3 +298,5 @@ support for other stacks.
 Development instructions and executable patch examples are maintained in the Chinese
 [CONTRIBUTING guide](CONTRIBUTING.md); Coding agents must also read [AGENTS.md](AGENTS.md).
 Architecture context: [docs/design.md](docs/design.md). License: [LICENSE](LICENSE).
+
+For native CPUAdam builds and Trainer ZeRO offload validation, see the [2026-10-10 record](docs/TRANSFORMERS_MUSA_CPU_ADAM_2026-10-10.md).

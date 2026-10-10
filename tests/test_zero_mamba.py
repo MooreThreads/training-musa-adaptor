@@ -11,10 +11,17 @@ import torch
 from training_musa_adaptor import _compat
 from training_musa_adaptor.patches.transformers import zero_init_shapes as patch
 
-SPECS = tuple(p for p in patch.PATCHES if p.id.startswith("transformers.mamba.zero3."))
+
+@pytest.fixture(params=["mamba", "falcon-mamba"])
+def specs(request):
+    return tuple(
+        p
+        for p in patch.PATCHES
+        if p.id.startswith(f"transformers.{request.param}.zero3.")
+    )
 
 
-def register_pair(engine, stub_module):
+def register_pair(engine, stub_module, specs):
     target = stub_module("mamba_targets", state=object(), parent=object())
     originals = [target.state, target.parent]
     replacements = [object(), object()]
@@ -23,7 +30,7 @@ def register_pair(engine, stub_module):
         [
             replace(spec, target=f"mamba_targets:{name}", replace=factory)
             for spec, name, factory in zip(
-                SPECS, ("state", "parent"), factories, strict=True
+                specs, ("state", "parent"), factories, strict=True
             )
         ]
     )
@@ -44,11 +51,13 @@ def register_pair(engine, stub_module):
         ("torch-musa", "2.7.2", False),
     ],
 )
-def test_pair_gates(engine, stub_module, monkeypatch, package, version, allowed):
+def test_pair_gates(engine, stub_module, monkeypatch, package, version, allowed, specs):
     versions = {"transformers": "5.16.1", "deepspeed": "0.19.7", "torch-musa": "2.7.1"}
     versions[package] = version
     monkeypatch.setattr(_compat, "distribution_version", lambda name: versions[name])
-    target, originals, replacements, factories = register_pair(engine, stub_module)
+    target, originals, replacements, factories = register_pair(
+        engine, stub_module, specs
+    )
     engine.install()
     for record, current, old, new, factory in zip(
         engine.report()["patches"],
@@ -69,19 +78,19 @@ def test_pair_gates(engine, stub_module, monkeypatch, package, version, allowed)
             factory.assert_not_called()
 
 
-def test_parent_only_does_not_enable_companion(engine, stub_module, monkeypatch):
+def test_parent_only_does_not_enable_companion(engine, stub_module, monkeypatch, specs):
     versions = {"transformers": "5.16.1", "deepspeed": "0.19.7", "torch-musa": "2.7.1"}
     monkeypatch.setattr(_compat, "distribution_version", lambda name: versions[name])
-    assert SPECS[1].requires == (SPECS[0].id,)
-    monkeypatch.setenv("TRAINING_MUSA_ADAPTOR_ONLY", SPECS[1].id)
-    target, originals, _, factories = register_pair(engine, stub_module)
+    assert specs[1].requires == (specs[0].id,)
+    monkeypatch.setenv("TRAINING_MUSA_ADAPTOR_ONLY", specs[1].id)
+    target, originals, _, factories = register_pair(engine, stub_module, specs)
     engine.install()
     assert target.state is originals[0] and target.parent is originals[1]
     for factory in factories:
         factory.assert_not_called()
     records = {r["id"]: r for r in engine.report()["patches"]}
-    assert records[SPECS[1].id]["status"] == "skipped"
-    assert "requires applied companion" in records[SPECS[1].id]["detail"]
+    assert records[specs[1].id]["status"] == "skipped"
+    assert "requires applied companion" in records[specs[1].id]["detail"]
 
 
 def test_state_constructor_has_no_out_projection_and_cleans_up(

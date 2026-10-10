@@ -76,8 +76,8 @@ def wrap_patch_embed_init(original):
     """Build the upstream module, then evaluate its ``proj`` as a GEMM."""
 
     @functools.wraps(original)
-    def __init__(self, *args, **kwargs):
-        original(self, *args, **kwargs)
+    def __init__(self, config):
+        original(self, config)
         proj = getattr(self, "proj", None)
         if proj is not None and is_window_projection(proj):
             proj.__class__ = window_linear_conv3d_class()

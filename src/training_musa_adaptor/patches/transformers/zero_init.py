@@ -501,13 +501,16 @@ def replace_detector_child_initializer(original: Any) -> Any:
             "DeformableDetrMultiscaleDeformableAttention",
             "PPDocLayoutV3MultiscaleDeformableAttention",
             "RTDetrMultiscaleDeformableAttention",
+            "RTDetrV2MultiscaleDeformableAttention",
         ):
             leaves.extend([module.sampling_offsets, module.attention_weights])
             if not is_kind(module, "DFineMultiscaleDeformableAttention"):
                 leaves.extend([module.value_proj, module.output_proj])
         if is_kind(module, "DeformableDetrLearnedPositionEmbedding"):
             leaves.extend([module.row_embeddings, module.column_embeddings])
-        if is_kind(module, "DFineModel", "RTDetrModel", "PPDocLayoutV3Model"):
+        if is_kind(
+            module, "DFineModel", "RTDetrModel", "RTDetrV2Model", "PPDocLayoutV3Model"
+        ):
             leaves.append(module.enc_score_head)
             if is_kind(module, "PPDocLayoutV3Model"):
                 leaves.append(module.decoder.class_embed)
@@ -516,10 +519,13 @@ def replace_detector_child_initializer(original: Any) -> Any:
             "DFineForObjectDetection",
             "DFineDecoder",
             "RTDetrForObjectDetection",
+            "RTDetrV2ForObjectDetection",
         ):
             owner = (
                 module.model.decoder
-                if is_kind(module, "RTDetrForObjectDetection")
+                if is_kind(
+                    module, "RTDetrForObjectDetection", "RTDetrV2ForObjectDetection"
+                )
                 else module
             )
             if owner.class_embed is not None:
@@ -538,7 +544,14 @@ def replace_detector_child_initializer(original: Any) -> Any:
                 leaves.append(module.reference_points)
             if hasattr(module, "level_embed"):
                 direct.append(module.level_embed)
-        if "DFinePreTrainedModel" in namespace or "RTDetrPreTrainedModel" in namespace:
+        if any(
+            name in namespace
+            for name in (
+                "DFinePreTrainedModel",
+                "RTDetrPreTrainedModel",
+                "RTDetrV2PreTrainedModel",
+            )
+        ):
             if hasattr(module, "weight_embedding") and self.config.learn_initial_query:
                 leaves.append(module.weight_embedding)
             if (
@@ -664,4 +677,42 @@ PATCHES += tuple(
         remove_when="Remove when the original detector ZeRO nodes and two-rank frozen-BN buffer/forward tests pass without the boundary, including outer gather ownership.",
     )
     for model in ("detr", "conditional_detr", "dab_detr")
+)
+
+
+PATCHES += (
+    AttrPatch(
+        id="transformers.table-transformer.zero3.frozen-batch-norm",
+        target="transformers.models.table_transformer.modeling_table_transformer:replace_batch_norm",
+        replace=replace_frozen_batch_norm_conversion,
+        version_gates=_ZERO_GATES,
+        rationale="TableTransformer freezes BatchNorm after ZeRO partitions its affine parameters, copying empty local shards into full buffers.",
+        strategy="Reuse the read-only direct-BN weight/bias gather, excluding outer-owned parameters, then execute the original recursive conversion. Preserve running buffers, original traversal, non-ZeRO paths and exception cleanup; never gather the entire backbone.",
+        upstream="TableTransformer converter, ConvEncoder caller, parent initializer and learned-position class audited unchanged in HF5.15.1/5.16.0/5.16.1/5.17.0; runtime pins HF5.16.1/DS0.19.7/MUSA2.7.1.",
+        remove_when="Remove when native TableTransformer ZeRO construction copies full BN values correctly; verify original resize and two-rank buffer/forward/ownership checks without the patch.",
+    ),
+)
+
+
+PATCHES += (
+    AttrPatch(
+        id="transformers.rt-detr-v2.zero3.frozen-batch-norm",
+        target="transformers.models.rt_detr_v2.modeling_rt_detr_v2:replace_batch_norm",
+        replace=replace_frozen_batch_norm_conversion,
+        version_gates=_ZERO_GATES,
+        rationale="RTDetrV2 freezes BatchNorm after ZeRO partitions affine parameters, so copying local empty shards into full buffers fails.",
+        strategy="Reuse the read-only direct-BN affine gather and original recursive converter, preserving buffers, outer ownership, non-ZeRO behavior and cleanup without gathering the whole backbone.",
+        upstream="RTDetrV2 converter, ConvEncoder, parent initializer and affected constructors audited across HF5.15.1/5.16.0/5.16.1/5.17.0; runtime pins HF5.16.1/DS0.19.7/MUSA2.7.1.",
+        remove_when="Remove when native RTDetrV2 ZeRO conversion copies correct full BN values; verify original node and two-rank values/forward/ownership without this patch.",
+    ),
+    AttrPatch(
+        id="transformers.rt-detr-v2.zero3.initialize-detector-children",
+        target="transformers.models.rt_detr_v2.modeling_rt_detr_v2:RTDetrV2PreTrainedModel._init_weights",
+        replace=replace_detector_child_initializer,
+        version_gates=_ZERO_GATES,
+        rationale="RTDetrV2's parent initializer reads/writes partitioned sampling, projection, classification and query child parameters beyond the generic direct-parameter boundary.",
+        strategy="Reuse the audited finite detector leaf selection with explicit V2 classes, keeping its n_points_scale buffer reset inside the untouched original initializer. Preserve deduplication, outer ownership, original formulas/RNG and rank-zero broadcasts; no recursive model gather.",
+        upstream="RTDetrV2 initializer and mixer/model/detection constructors audited unchanged across HF5.15.1/5.16.0/5.16.1/5.17.0; V2 adds an n_points_scale buffer reset compared with RTDetr.",
+        remove_when="Remove when native RTDetrV2 ZeRO initializes full child parameters and point-scale buffers; verify original node, grid/head values, RNG and two-rank outer ownership without the patch.",
+    ),
 )

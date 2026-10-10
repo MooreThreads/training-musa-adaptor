@@ -15,7 +15,7 @@ core_v0.17/0.18/0.19 分支逐目标校准（接口在边界处明显变化的�
 ## 2026-10-09 调用契约统一审计
 
 固定目标签名收紧、保留可变参数的逐项理由、逐 ID 工厂映射及本轮验证见
-[调用契约审计](PATCH_CALL_CONTRACT_AUDIT_2026-10-09.md)。本轮不扩大任何版本门控或设备支持范围。
+[调用契约审计](PATCH_CALL_CONTRACT_AUDIT_2026-10-09.md)。 Rebase 后的新增问题、逐 ID 修复和真实 Bridge 验证见[后续契约审计](PATCH_CALL_CONTRACT_REBASE_AUDIT_2026-10-09.md)。本轮不扩大任何版本门控或设备支持范围。
 
 ## 验证记录的适用范围
 
@@ -390,6 +390,16 @@ SeedableRandomSampler 的逐 epoch 重播种已测；非 seedable 多 rank 同�
 | `transformers.loading.tied-disk-index` | 已实现；GLM4V-MoE原始bin offload节点、78项相关回归通过 | HF5.16.1 / Accelerate1.12 / torch_musa2.7.1；仅真实共享Parameter且均在disk的缺失safe-file别名，保留原index/预算。[源码与单文件读取证据](TRANSFORMERS_MUSA_TIED_DISK_INDEX_2026-10-09.md)。 |
 | `transformers.loading.empty-no-split-balance` | 已实现；12 原始 offload 节点、57 相关测试及真实预算参考通过 | Transformers 5.16.1 / torch_musa 2.7.1；仅规范当前实例中全部缺席的 no-split 声明，保留原预算与实际块约束。[版本核查与证据](TRANSFORMERS_MUSA_EMPTY_NO_SPLIT_2026-10-09.md)。 |
 | `transformers.loading.offload-bfs-fallback` | 已实现；Qwen4三个原始CPU/disk offload节点通过，37项规划/加载约束测试通过 | Transformers5.16.1 / Accelerate1.12.0 / torch_musa2.7.1；仅全CPU/disk的auto/balanced计划，原预算、大小与ties一致才启用BFS；显式sequential不变。[证据与边界](TRANSFORMERS_MUSA_OFFLOAD_FALLBACK_2026-10-09.md)。 |
+| `transformers.oneformer.zero3.initialize-child-parameters` | 已实现；原始ZeRO节点、358项相关回归、普通四节点及两rank值/RNG/克隆独立性检查通过 | HF5.16.1 / DS0.19.7 / torch_musa2.7.1；局部初始化与完整层克隆后同partitioner分片分别处理。[证据与内存边界](TRANSFORMERS_MUSA_ZERO_ONEFORMER_2026-10-09.md)。 |
+| `transformers.oneformer.zero3.clone-query-parameters` | 已实现；原始ZeRO节点、358项相关回归、普通四节点及两rank值/RNG/克隆独立性检查通过 | HF5.16.1 / DS0.19.7 / torch_musa2.7.1；局部初始化与完整层克隆后同partitioner分片分别处理。[证据与内存边界](TRANSFORMERS_MUSA_ZERO_ONEFORMER_2026-10-09.md)。 |
+| `transformers.mask2former.zero3.initialize-child-parameters` | 已实现；原始节点、340项相关回归、普通四节点及两rank参数/RNG验收通过 | HF5.16.1 / DS0.19.7 / torch_musa2.7.1；限定网格/投影及逻辑rank矩阵集合，保留Sequential排除。[证据与边界](TRANSFORMERS_MUSA_ZERO_MASK2FORMER_2026-10-09.md)。 |
+| `transformers.lw-detr.zero3.initialize-child-parameters` | 已实现；原始节点、331项相关回归、普通两节点与两rank参数/RNG验收通过 | HF5.16.1 / DS0.19.7 / torch_musa2.7.1；只处理原attention与可选head属性分支，保留ViT初始化器。[证据与边界](TRANSFORMERS_MUSA_ZERO_LWDETR_2026-10-09.md)。 |
+| `transformers.rt-detr-v2.zero3.frozen-batch-norm` | 已实现；原始ZeRO节点、321项相关回归和五模型两rank初始化验收通过 | HF5.16.1 / DS0.19.7 / torch_musa2.7.1；保留V2 n_points_scale buffer、有限子参数与外层所有权。[证据与限制](TRANSFORMERS_MUSA_ZERO_RTDETRV2_2026-10-09.md)。 |
+| `transformers.rt-detr-v2.zero3.initialize-detector-children` | 已实现；原始ZeRO节点、321项相关回归和五模型两rank初始化验收通过 | HF5.16.1 / DS0.19.7 / torch_musa2.7.1；保留V2 n_points_scale buffer、有限子参数与外层所有权。[证据与限制](TRANSFORMERS_MUSA_ZERO_RTDETRV2_2026-10-09.md)。 |
+| `transformers.table-transformer.zero3.frozen-batch-norm` | 已实现；原始ZeRO节点、303项相关回归、普通两节点及两rank值/RNG验收通过 | HF5.16.1 / DS0.19.7 / torch_musa2.7.1；限定BN只读转换和位置子embedding初始化，保留外层所有权。[证据与边界](TRANSFORMERS_MUSA_ZERO_TABLE_2026-10-09.md)。 |
+| `transformers.table-transformer.zero3.initialize-position-children` | 已实现；原始ZeRO节点、303项相关回归、普通两节点及两rank值/RNG验收通过 | HF5.16.1 / DS0.19.7 / torch_musa2.7.1；限定BN只读转换和位置子embedding初始化，保留外层所有权。[证据与边界](TRANSFORMERS_MUSA_ZERO_TABLE_2026-10-09.md)。 |
+| `transformers.falcon-mamba.zero3.initialize-state-parameters` | 已实现；两个原始节点、449项相关回归及两rank参数/RNG/norm-buffer验收通过；正确自动开关下普通三节点通过 | HF5.16.1 / DS0.19.7 / torch_musa2.7.1；保留Falcon原状态方法和显式依赖，裸mixer默认构造问题另记。[证据与边界](TRANSFORMERS_MUSA_ZERO_FALCON_MAMBA_2026-10-09.md)。 |
+| `transformers.falcon-mamba.zero3.initialize-parent-projections` | 已实现；两个原始节点、449项相关回归及两rank参数/RNG/norm-buffer验收通过；正确自动开关下普通三节点通过 | HF5.16.1 / DS0.19.7 / torch_musa2.7.1；保留Falcon原状态方法和显式依赖，裸mixer默认构造问题另记。[证据与边界](TRANSFORMERS_MUSA_ZERO_FALCON_MAMBA_2026-10-09.md)。 |
 | `transformers.unispeech.zero3.initialize-audio-children` | 已实现；对应原始ZeRO节点通过，439项相关回归与五模型两rank值/梯度/RNG验收通过 | HF5.16.1 / DS0.19.7 / torch_musa2.7.1；限定原参数化/子投影分支，保留原构造器gather和外层所有权。[证据与边界](TRANSFORMERS_MUSA_ZERO_UNISPEECH_WAVLM_2026-10-09.md)。 |
 | `transformers.wavlm.zero3.initialize-audio-children` | 已实现；对应原始ZeRO节点通过，439项相关回归与五模型两rank值/梯度/RNG验收通过 | HF5.16.1 / DS0.19.7 / torch_musa2.7.1；限定原参数化/子投影分支，保留原构造器gather和外层所有权。[证据与边界](TRANSFORMERS_MUSA_ZERO_UNISPEECH_WAVLM_2026-10-09.md)。 |
 | `transformers.chinese-clip.zero3.initialize-child-parameters` | 已实现；两个原始ZeRO节点、421项相关回归及两rank参数/buffer/RNG验收通过 | HF5.16.1 / DS0.19.7 / torch_musa2.7.1；只收集原类型分支访问的权重，保留padding、buffers及外层所有权。[证据与边界](TRANSFORMERS_MUSA_ZERO_CHINESE_CLIP_2026-10-09.md)。 |
@@ -442,3 +452,15 @@ SeedableRandomSampler 的逐 epoch 重播种已测；非 seedable 多 rank 同�
 
 
 | `transformers.patchtst.batchnorm.contiguous-input` | 新增：PatchTST 非连续 BatchNorm 输入局部连续化；2 个原始反向节点、fp32 输出/梯度/statistics smoke 和 75 项回归通过 | 生产范围仅 MUSA fp32；fp16/bf16 vendor dtype/statistics 仍开放。证据见[PatchTST BN 记录](TRANSFORMERS_MUSA_PATCHTST_BN_2026-10-08.md)。 |
+
+
+## 2026-10-09 并发开发项的调用契约登记
+
+| 补丁 ID | 实现/证据 | 范围 |
+| --- | --- | --- |
+
+## 2026-10-10 CPUAdam 原生构建
+
+| 补丁 ID | 实现 | 范围 | 验证 |
+| --- | --- | --- | --- |
+| `deepspeed.cpu-adam.musa-cpu-jit` | `patches/deepspeed.py`（CPUAdamBuilder.jit_load） | 已实现；仅 DS 0.19.7 / torch_musa 2.7.1 | ✅ 原始 ZeRO-2/3 CPU offload 四配置；✅ Adam/AdamW 参数、动量和新进程恢复；详见 [2026-10-10 记录](TRANSFORMERS_MUSA_CPU_ADAM_2026-10-10.md)；✅ 双卡三种 offload 配置；不扩大到所有 CPU 低精度状态 |

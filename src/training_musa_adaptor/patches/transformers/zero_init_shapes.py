@@ -215,7 +215,10 @@ def replace_mamba_parent_initializer(original: Any) -> Any:
 
     if not hasattr(torch, "musa") or not torch.musa.is_available():
         return None
-    mixer_type = inspect.unwrap(original).__globals__["MambaMixer"]
+    namespace = inspect.unwrap(original).__globals__
+    mixer_type = namespace.get("FalconMambaMixer", namespace.get("MambaMixer"))
+    if mixer_type is None:
+        return None
 
     @functools.wraps(original)
     def initialize(self, module):
@@ -729,4 +732,400 @@ PATCHES += tuple(
         ("unispeech", "UniSpeechPreTrainedModel"),
         ("wavlm", "WavLMPreTrainedModel"),
     )
+)
+
+
+PATCHES += (
+    AttrPatch(
+        id="transformers.falcon-mamba.zero3.initialize-state-parameters",
+        target="transformers.models.falcon_mamba.modeling_falcon_mamba:FalconMambaMixer.init_falcon_mamba_weights",
+        replace=replace_mamba_state_initializer,
+        version_gates=(
+            "transformers ==5.16.1",
+            "deepspeed ==0.19.7",
+            "torch_musa ==2.7.1",
+        ),
+        rationale="FalconMamba initializes its partitioned dt projection from a parent mixer, so copying inverse-softplus values to the empty local bias fails. Its extra weightless-RMSNorm weights are buffers, not additional ZeRO parameters.",
+        strategy="Reuse the bounded A_log/D/dt projection gather and delegate FalconMamba's own state method, including its three norm-buffer resets. Preserve outer ownership, original formulas/RNG/flags and the block's deferred-initialization constructor contract; do not substitute the plain Mamba method.",
+        upstream="FalconMamba mixer/block construction, state method, parent initializer and weightless norm audited unchanged across HF5.15.1/5.16.0/5.16.1/5.17.0; runtime pins HF5.16.1/DS0.19.7/MUSA2.7.1.",
+        remove_when="Remove when native FalconMamba ZeRO model construction initializes full state projections; verify original resize nodes, norm buffers, time-step bounds, RNG and two-rank ownership without the patch.",
+    ),
+    AttrPatch(
+        id="transformers.falcon-mamba.zero3.initialize-parent-projections",
+        target="transformers.models.falcon_mamba.modeling_falcon_mamba:FalconMambaPreTrainedModel._init_weights",
+        replace=replace_mamba_parent_initializer,
+        requires=("transformers.falcon-mamba.zero3.initialize-state-parameters",),
+        version_gates=(
+            "transformers ==5.16.1",
+            "deepspeed ==0.19.7",
+            "torch_musa ==2.7.1",
+        ),
+        rationale="FalconMamba's parent also initializes partitioned convolution/output child weights and optionally rescales the output projection after its state method.",
+        strategy="Gather only convolution weight/bias and output weight, preserve outer ownership and run the original FalconMamba parent with its required state companion. Keep residual-rescaling order and RNG; do not gather unrelated projections or norm buffers.",
+        upstream="Same four-version FalconMamba source audit as its state companion. Both targets are in one upstream module and their dependency is explicit.",
+        remove_when="Remove when native FalconMamba initializes and rescales partitioned children correctly; verify both rescale settings, norm-buffer preservation and two-rank original value/RNG parity without the patch.",
+    ),
+)
+
+
+def replace_table_position_initializer(original: Any) -> Any:
+    import torch
+
+    if not hasattr(torch, "musa") or not torch.musa.is_available():
+        return None
+    position_type = inspect.unwrap(original).__globals__[
+        "TableTransformerLearnedPositionEmbedding"
+    ]
+
+    @functools.wraps(original)
+    def initialize(self, module):
+        if not isinstance(module, position_type):
+            return original(self, module)
+        parameters = [module.row_embeddings.weight, module.column_embeddings.weight]
+        partitioned = list(
+            {
+                id(p): p
+                for p in parameters
+                if hasattr(p, "ds_id")
+                and getattr(p, "_ds_z3_gathered_param_context_depth", 0) == 0
+            }.values()
+        )
+        if not partitioned:
+            return original(self, module)
+        import deepspeed
+
+        with deepspeed.zero.GatheredParameters(partitioned, modifier_rank=0):
+            return original(self, module)
+
+    return initialize
+
+
+PATCHES += (
+    AttrPatch(
+        id="transformers.table-transformer.zero3.initialize-position-children",
+        target="transformers.models.table_transformer.modeling_table_transformer:TableTransformerPreTrainedModel._init_weights",
+        replace=replace_table_position_initializer,
+        version_gates=(
+            "transformers ==5.16.1",
+            "deepspeed ==0.19.7",
+            "torch_musa ==2.7.1",
+        ),
+        rationale="TableTransformer's optional learned-position parent writes partitioned child embedding weights; empty writes can silently miss the intended uniform initialization.",
+        strategy="Gather only row/column embedding weights of the audited learned-position type, deduplicate and preserve outer ownership, then delegate original formulas/flags/RNG and broadcast rank zero. Keep the default sinusoidal path and all other modules unchanged.",
+        upstream="TableTransformer parent initializer and learned-position class audited unchanged across HF5.15.1/5.16.0/5.16.1/5.17.0; runtime pins HF5.16.1/DS0.19.7/MUSA2.7.1.",
+        remove_when="Remove when native TableTransformer ZeRO learned positions match the original full-parameter uniform initialization; verify two-rank values/RNG, outer ownership and both positional modes without the patch.",
+    ),
+)
+
+
+def replace_lwdetr_initializer(original: Any) -> Any:
+    import torch
+
+    if not hasattr(torch, "musa") or not torch.musa.is_available():
+        return None
+    attention_type = inspect.unwrap(original).__globals__[
+        "LwDetrMultiscaleDeformableAttention"
+    ]
+
+    @functools.wraps(original)
+    def initialize(self, module):
+        parameters = []
+        if isinstance(module, attention_type):
+            parameters = [
+                getattr(getattr(module, name), field)
+                for name in (
+                    "sampling_offsets",
+                    "attention_weights",
+                    "value_proj",
+                    "output_proj",
+                )
+                for field in ("weight", "bias")
+            ]
+        if hasattr(module, "level_embed"):
+            parameters.append(module.level_embed)
+        if getattr(module, "refpoint_embed", None) is not None:
+            parameters.append(module.refpoint_embed.weight)
+        if getattr(module, "class_embed", None) is not None:
+            parameters.append(module.class_embed.bias)
+        if getattr(module, "bbox_embed", None) is not None:
+            parameters.extend(
+                [module.bbox_embed.layers[-1].weight, module.bbox_embed.layers[-1].bias]
+            )
+        partitioned = list(
+            {
+                id(p): p
+                for p in parameters
+                if hasattr(p, "ds_id")
+                and getattr(p, "_ds_z3_gathered_param_context_depth", 0) == 0
+            }.values()
+        )
+        if not partitioned:
+            return original(self, module)
+        import deepspeed
+
+        with deepspeed.zero.GatheredParameters(partitioned, modifier_rank=0):
+            return original(self, module)
+
+    return initialize
+
+
+PATCHES += (
+    AttrPatch(
+        id="transformers.lw-detr.zero3.initialize-child-parameters",
+        target="transformers.models.lw_detr.modeling_lw_detr:LwDetrPreTrainedModel._init_weights",
+        replace=replace_lwdetr_initializer,
+        version_gates=(
+            "transformers ==5.16.1",
+            "deepspeed ==0.19.7",
+            "torch_musa ==2.7.1",
+        ),
+        rationale="LwDetr parent initialization copies a sampling grid into partitioned child bias and also writes optional reference/class/bbox children beyond the generic direct-parameter boundary.",
+        strategy="Gather only the exact deformable-attention projections and optional level/reference/class-bias/bbox-final parameters used by the original branches. Deduplicate and preserve outer ownership, then delegate original formulas/flags/RNG and broadcast rank zero. Keep the separate ViT initializer unchanged and never gather a whole detector.",
+        upstream="LwDetr parent initializer, deformable-attention and model/detection constructors audited across HF5.15.1/5.16.0/5.16.1/5.17.0; runtime pins HF5.16.1/DS0.19.7/MUSA2.7.1.",
+        remove_when="Remove when native LwDetr initializes partitioned children correctly; verify original node, grids/head constants, original RNG parity and two-rank ownership without the patch.",
+    ),
+)
+
+
+def replace_mask2former_initializer(original: Any) -> Any:
+    import torch
+
+    if not hasattr(torch, "musa") or not torch.musa.is_available():
+        return None
+    namespace = inspect.unwrap(original).__globals__
+
+    def is_kind(module, suffix):
+        return isinstance(module, namespace["Mask2Former" + suffix])
+
+    @functools.wraps(original)
+    def initialize(self, module):
+        parameters = []
+        leaves = []
+        if is_kind(module, "TransformerModule"):
+            if module.input_projections is not None:
+                leaves = [
+                    p
+                    for p in module.input_projections
+                    if not isinstance(p, torch.nn.Sequential)
+                ]
+        elif is_kind(module, "PixelDecoderEncoderMultiscaleDeformableAttention"):
+            leaves = [
+                module.sampling_offsets,
+                module.attention_weights,
+                module.value_proj,
+                module.output_proj,
+            ]
+        elif is_kind(module, "MaskedAttentionDecoderLayer"):
+            # Rank is a logical property: local ZeRO shards have shape [0].
+            parameters = [
+                p
+                for p in module.parameters()
+                if len(getattr(p, "ds_shape", p.shape)) > 1
+            ]
+            parameters.append(module.cross_attn.in_proj_bias)
+        elif is_kind(module, "PixelDecoder"):
+            parameters = [module.level_embed]
+        if hasattr(module, "reference_points"):
+            leaves.append(module.reference_points)
+        parameters.extend(
+            getattr(leaf, field, None)
+            for leaf in leaves
+            for field in ("weight", "bias")
+        )
+        partitioned = list(
+            {
+                id(p): p
+                for p in parameters
+                if hasattr(p, "ds_id")
+                and getattr(p, "_ds_z3_gathered_param_context_depth", 0) == 0
+            }.values()
+        )
+        if not partitioned:
+            return original(self, module)
+        import deepspeed
+
+        with deepspeed.zero.GatheredParameters(partitioned, modifier_rank=0):
+            return original(self, module)
+
+    return initialize
+
+
+PATCHES += (
+    AttrPatch(
+        id="transformers.mask2former.zero3.initialize-child-parameters",
+        target="transformers.models.mask2former.modeling_mask2former:Mask2FormerPreTrainedModel._init_weights",
+        replace=replace_mask2former_initializer,
+        version_gates=(
+            "transformers ==5.16.1",
+            "deepspeed ==0.19.7",
+            "torch_musa ==2.7.1",
+        ),
+        rationale="Mask2Former parent initialization copies a grid into empty child bias and checks local parameter rank before decoder-layer Xavier initialization, silently skipping partitioned matrix weights.",
+        strategy="Gather exact original projection/grid/reference leaves, pixel level embedding, and logical rank>1 parameters only within the audited decoder layer plus its cross-attention bias. Use ds_shape solely to select the same logical-rank set; delegate original formulas/flags/RNG and preserve outer ownership, Sequential exclusions, BatchNorm and loss buffers.",
+        upstream="Mask2Former parent and affected constructors audited unchanged across HF5.15.1/5.16.0/5.16.1/5.17.0; runtime pins HF5.16.1/DS0.19.7/MUSA2.7.1.",
+        remove_when="Remove when native Mask2Former initializes partitioned grids and decoder matrices correctly; verify original node, all branch values/RNG, logical-rank selection and two-rank ownership without the patch.",
+    ),
+)
+
+
+def replace_oneformer_initializer(original: Any) -> Any:
+    import torch
+
+    if not hasattr(torch, "musa") or not torch.musa.is_available():
+        return None
+    namespace = inspect.unwrap(original).__globals__
+
+    def is_kind(module, *suffixes):
+        return any(
+            isinstance(module, namespace["OneFormer" + suffix]) for suffix in suffixes
+        )
+
+    @functools.wraps(original)
+    def initialize(self, module):
+        parameters = []
+        leaves = []
+        if is_kind(module, "TransformerModule"):
+            if module.input_projections is not None:
+                leaves = [
+                    p
+                    for p in module.input_projections
+                    if not isinstance(p, torch.nn.Sequential)
+                ]
+        elif is_kind(module, "TransformerDecoder"):
+            leaves = [module.query_input_projection]
+        elif is_kind(module, "PixelDecoderEncoderMultiscaleDeformableAttention"):
+            leaves = [
+                module.sampling_offsets,
+                module.attention_weights,
+                module.value_proj,
+                module.output_proj,
+            ]
+        elif is_kind(module, "PixelDecoder"):
+            parameters = [module.level_embed]
+        elif is_kind(
+            module, "TransformerDecoderLayer", "TransformerDecoderQueryTransformer"
+        ):
+            parameters = [
+                p
+                for p in module.parameters()
+                if len(getattr(p, "ds_shape", p.shape)) > 1
+            ]
+        elif is_kind(module, "TextTransformer"):
+            parameters = [
+                p
+                for layer in module.layers
+                for p in (
+                    layer.self_attn.in_proj_weight,
+                    layer.self_attn.out_proj.weight,
+                    layer.mlp.fc1.weight,
+                    layer.mlp.fc2.weight,
+                )
+            ]
+        elif is_kind(module, "TextEncoder"):
+            parameters = [module.token_embedding.weight, module.positional_embedding]
+        # This is a second independent branch chain upstream.
+        if hasattr(module, "reference_points"):
+            leaves.append(module.reference_points)
+        elif is_kind(module, "MLPPredictionHead"):
+            leaves.extend(
+                child
+                for child in module.modules()
+                if isinstance(child, torch.nn.Linear)
+            )
+        if isinstance(module, torch.nn.MultiheadAttention):
+            # The base initializer invokes _reset_parameters before the model
+            # branch; copied query layers may expose partitioned MHA originals.
+            parameters.extend(p for p in module.parameters(recurse=False))
+            parameters.append(module.out_proj.bias)
+        parameters.extend(
+            getattr(leaf, field, None)
+            for leaf in leaves
+            for field in ("weight", "bias")
+        )
+        partitioned = list(
+            {
+                id(p): p
+                for p in parameters
+                if hasattr(p, "ds_id")
+                and getattr(p, "_ds_z3_gathered_param_context_depth", 0) == 0
+            }.values()
+        )
+        if not partitioned:
+            return original(self, module)
+        import deepspeed
+
+        with deepspeed.zero.GatheredParameters(partitioned, modifier_rank=0):
+            return original(self, module)
+
+    return initialize
+
+
+PATCHES += (
+    AttrPatch(
+        id="transformers.oneformer.zero3.initialize-child-parameters",
+        target="transformers.models.oneformer.modeling_oneformer:OneFormerPreTrainedModel._init_weights",
+        replace=replace_oneformer_initializer,
+        version_gates=(
+            "transformers ==5.16.1",
+            "deepspeed ==0.19.7",
+            "torch_musa ==2.7.1",
+        ),
+        rationale="OneFormer parents copy sampling grids into partitioned child bias and initialize text/query/projection children; local rank tests also silently skip partitioned decoder matrices.",
+        strategy="Gather exact original typed leaves and logical-rank>1 parameters only within audited decoder/query modules, preserving both upstream branch chains, Sequential exclusions and text weight-only selection. Deduplicate and exclude outer ownership, delegate original formulas/buffers/flags/RNG, broadcast rank zero and repartition; direct BN/MHA/loss behavior stays original.",
+        upstream="OneFormer initializer and nine affected constructors audited across HF5.15.1/5.16.0/5.16.1/5.17.0; runtime pins HF5.16.1/DS0.19.7/MUSA2.7.1.",
+        remove_when="Remove when native OneFormer ZeRO initializes full child and logical decoder matrices; verify original node, every typed branch, original value/RNG parity and two-rank ownership without the patch.",
+    ),
+)
+
+
+def replace_oneformer_clones(original: Any) -> Any:
+    import torch
+
+    if not hasattr(torch, "musa") or not torch.musa.is_available():
+        return None
+    query_type = original.__globals__[
+        "OneFormerTransformerDecoderQueryTransformerDecoderLayer"
+    ]
+
+    @functools.wraps(original)
+    def clones(module, N):
+        parameters = list(module.parameters())
+        if (
+            not isinstance(module, query_type)
+            or not parameters
+            or not all(hasattr(p, "ds_id") for p in parameters)
+        ):
+            return original(module, N)
+        import deepspeed
+
+        pending = [
+            p
+            for p in parameters
+            if getattr(p, "_ds_z3_gathered_param_context_depth", 0) == 0
+        ]
+        # Clone only full data; Parameter.__deepcopy__ intentionally drops ZeRO
+        # metadata. Repartition each new Parameter using the original owner.
+        with deepspeed.zero.GatheredParameters(pending, modifier_rank=None):
+            result = original(module, N)
+        parameters[0].convert_to_zero_parameters(list(result.parameters()))
+        return result
+
+    return clones
+
+
+PATCHES += (
+    AttrPatch(
+        id="transformers.oneformer.zero3.clone-query-parameters",
+        target="transformers.models.oneformer.modeling_oneformer:_get_clones",
+        replace=replace_oneformer_clones,
+        version_gates=(
+            "transformers ==5.16.1",
+            "deepspeed ==0.19.7",
+            "torch_musa ==2.7.1",
+        ),
+        rationale="OneFormer deep-copies an already-partitioned query decoder layer. Parameter deepcopy copies the empty local tensor and drops ds_id/ds_shape, so later gathers cannot recover either weights or logical dimensions.",
+        strategy="For the exact audited query-layer family with all ZeRO parameters, gather only that source layer read-only, call the original cloning helper, then convert the fresh cloned Parameters through the source parameter's bound DeepSpeed partitioner. Preserve clone independence, original containers, outer ownership, dtype and partition group/offload configuration; never clone an empty shard as a complete weight.",
+        upstream="OneFormer _get_clones and query-decoder constructor audited HF5.15.1-5.17.0; DeepSpeed bound convert_to_zero_parameters/_convert_to_zero_parameters/_zero_init_param audited from hash-pinned0.19.0/0.19.6/0.19.7 source distributions.",
+        remove_when="Remove when upstream cloning under zero.Init preserves full data and creates independent valid ZeRO Parameters; verify multi-layer clone identities, values, partition metadata, two-rank initialization and original node without the patch.",
+    ),
 )

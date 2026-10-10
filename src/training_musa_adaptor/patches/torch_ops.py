@@ -246,7 +246,7 @@ def _make_scatter(original: Any) -> Any:
     import torch
 
     @functools.wraps(original)
-    def scatter(self, dim, index, *args, **kwargs):
+    def scatter(self, /, dim, index, *args, **kwargs):
         if (
             isinstance(index, torch.Tensor)
             and index.dtype == torch.int32

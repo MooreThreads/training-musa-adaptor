@@ -7,6 +7,7 @@ from unittest.mock import Mock
 import pytest
 import torch
 
+from tests.conftest import integration_env
 from training_musa_adaptor import _compat
 from training_musa_adaptor.patches.transformers import model_loading as patch
 
@@ -129,7 +130,6 @@ def test_factory_declines_and_original_getter_error_survives(monkeypatch, hook_t
 @pytest.mark.musa
 def test_real_timm_dispatch_lifecycle():
     import importlib.util
-    import os
     import subprocess
     import sys
     from pathlib import Path
@@ -140,10 +140,7 @@ def test_real_timm_dispatch_lifecycle():
     ):
         pytest.skip("MUSA/timm unavailable")
     script = Path(__file__).with_name("timm_offload_smoke.py")
-    env = dict(os.environ, TORCH_DEVICE_BACKEND_AUTOLOAD="1")
-    env["PYTHONPATH"] = (
-        str(script.parents[1] / "src") + os.pathsep + env.get("PYTHONPATH", "")
-    )
+    env = integration_env()
     result = subprocess.run(
         [sys.executable, str(script)],
         env=env,

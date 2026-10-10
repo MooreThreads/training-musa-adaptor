@@ -16,12 +16,18 @@ from training_musa_adaptor.patches.transformers import zero_init as patch
     "model,suffix",
     [
         (model, suffix)
-        for model in ("d-fine", "deformable-detr", "pp-doclayout-v3", "rt-detr")
+        for model in (
+            "d-fine",
+            "deformable-detr",
+            "pp-doclayout-v3",
+            "rt-detr",
+            "rt-detr-v2",
+        )
         for suffix in ("frozen-batch-norm", "initialize-detector-children")
     ]
     + [
         (model, "frozen-batch-norm")
-        for model in ("detr", "conditional-detr", "dab-detr")
+        for model in ("detr", "conditional-detr", "dab-detr", "table-transformer")
     ],
 )
 @pytest.mark.parametrize(

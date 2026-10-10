@@ -589,13 +589,50 @@ def _native_dpa_dispatch(original: Any) -> Any:
     signature = inspect.signature(original)
 
     @functools.wraps(original)
-    def forward(self, *args, **kwargs):
+    def forward(
+        self,
+        query_layer,
+        key_layer,
+        value_layer,
+        attention_mask=None,
+        qkv_format=None,
+        cu_seqlens_q=None,
+        cu_seqlens_kv=None,
+        cu_seqlens_q_padded=None,
+        cu_seqlens_kv_padded=None,
+        max_seqlen_q=None,
+        max_seqlen_kv=None,
+        attn_mask_type=None,
+        window_size=None,
+        checkpoint_core_attention=False,
+        core_attention_bias_type="no_bias",
+        core_attention_bias=None,
+        alibi_slopes=None,
+        fast_zero_fill=True,
+        inference_params=None,
+    ):
+        args = (query_layer, key_layer, value_layer)
+        kwargs = dict(
+            attention_mask=attention_mask,
+            qkv_format=qkv_format,
+            cu_seqlens_q=cu_seqlens_q,
+            cu_seqlens_kv=cu_seqlens_kv,
+            cu_seqlens_q_padded=cu_seqlens_q_padded,
+            cu_seqlens_kv_padded=cu_seqlens_kv_padded,
+            max_seqlen_q=max_seqlen_q,
+            max_seqlen_kv=max_seqlen_kv,
+            attn_mask_type=attn_mask_type,
+            window_size=window_size,
+            checkpoint_core_attention=checkpoint_core_attention,
+            core_attention_bias_type=core_attention_bias_type,
+            core_attention_bias=core_attention_bias,
+            alibi_slopes=alibi_slopes,
+            fast_zero_fill=fast_zero_fill,
+            inference_params=inference_params,
+        )
         if _is_megatron_wrapper(self):
             return original(self, *args, **kwargs)
-        try:
-            bound = signature.bind(self, *args, **kwargs)
-        except TypeError:
-            return original(self, *args, **kwargs)
+        bound = signature.bind(self, *args, **kwargs)
         arguments = dict(bound.arguments)
         for name, parameter in signature.parameters.items():
             if (
@@ -638,7 +675,7 @@ def _native_dpa_dispatch(original: Any) -> Any:
             return original(self, *args, **kwargs)
 
         def call_original(*_unused, **_unused_kw):
-            # The native path is TE's forward with the caller's exact arguments.
+            # The native path is TE's forward with the bound upstream arguments.
             return original(self, *args, **kwargs)
 
         meta = _build_meta(
@@ -752,7 +789,7 @@ PATCHES = (
             "dispatch only dense sbhd/bshd calls without cu_seqlens, checkpointed "
             "core attention, alibi or non-default extra arguments, through the "
             "same eligibility, metadata and ops/attention.py selection as the "
-            "Megatron wrapper: MuDNN flash (TE's forward with the caller's exact "
+            "Megatron wrapper: MuDNN flash (TE's forward with the bound upstream "
             "arguments) inside its windows, mate for the backward-broken shapes, "
             "TE's own unfused backend as the reference. Instances of Megatron's "
             "TEDotProductAttention subclass pass straight through (their own "

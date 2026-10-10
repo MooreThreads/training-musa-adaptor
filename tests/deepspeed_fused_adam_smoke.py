@@ -127,6 +127,7 @@ def check_rejections_and_kernel_failure():
 
 
 def main():
+    adaptor.install()
     parser = argparse.ArgumentParser()
     parser.add_argument("phase", choices=("full", "resume", "contracts"))
     parser.add_argument("directory", type=Path)

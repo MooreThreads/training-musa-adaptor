@@ -219,3 +219,142 @@ def test_musa_bool_argsort_fails_natively_and_matches_cpu_once_adapted():
     assert torch.equal(
         indices.cpu(), keys.cpu().argsort(dim=-1, descending=True, stable=True)
     )
+
+
+@pytest.mark.parametrize("as_list", [False, True])
+def test_bool_sort_preserves_out_identity_and_return_type(on_musa, as_list):
+    keys = torch.tensor([[True, False, True, False]])
+    values = torch.empty_like(keys)
+    indices = torch.empty_like(keys, dtype=torch.long)
+    outputs = [values, indices] if as_list else (values, indices)
+    result = _sort_fn(torch.sort)(keys, stable=True, out=outputs)
+    assert type(result) is torch.return_types.sort_out
+    assert result.values is values and result.indices is indices
+    assert values.tolist() == [[False, False, True, True]]
+    assert indices.tolist() == [[1, 3, 0, 2]]
+
+
+@pytest.mark.parametrize("operation", ["sort", "argsort"])
+def test_tensor_sort_requires_positional_receiver(on_musa, operation):
+    factory = _sort._sort_via_uint8 if operation == "sort" else _sort._argsort_via_uint8
+    wrapped = factory(getattr(torch.Tensor, operation), method=True)
+    keys = torch.tensor([True, False])
+    with pytest.raises(TypeError):
+        wrapped(input=keys)
+    expected = getattr(keys, operation)(stable=True)
+    actual = wrapped(keys, stable=True)
+    torch.testing.assert_close(actual, expected)
+
+
+def test_sort_rejects_wrong_out_dtype_without_writing_it(on_musa):
+    keys = torch.tensor([True, False])
+    values = torch.full((2,), 7, dtype=torch.uint8)
+    indices = torch.full((2,), 9, dtype=torch.long)
+    with pytest.raises(RuntimeError, match="dtype"):
+        _sort_fn(torch.sort)(keys, out=(values, indices))
+    assert values.tolist() == [7, 7] and indices.tolist() == [9, 9]
+
+
+def test_tensor_sort_rejects_function_only_out_overload(on_musa):
+    keys = torch.tensor([True, False])
+    outputs = (torch.empty_like(keys), torch.empty(2, dtype=torch.long))
+    wrapped = _sort._sort_via_uint8(torch.Tensor.sort, method=True)
+    with pytest.raises(TypeError):
+        wrapped(keys, out=outputs)
+
+
+@pytest.mark.musa
+def test_sort_output_contract_on_real_musa():
+    import os
+    import subprocess
+    import sys
+    import textwrap
+    from pathlib import Path
+
+    code = textwrap.dedent("""
+        import torch
+        import torch_musa
+        from training_musa_adaptor.patches import torch_sort as patch
+
+        if not torch.musa.is_available():
+            raise SystemExit(77)
+        host = torch.tensor([[True, False, True, False], [False, True, False, True]])
+        cases = 0
+        for strided in (False, True):
+            reference = host.T if strided else host
+            keys = reference.to("musa")
+            for descending in (False, True):
+                for stable in (False, True):
+                    options = dict(dim=-1, descending=descending, stable=stable)
+                    expected = torch.sort(reference, **options)
+                    for method in (False, True):
+                        sort = patch._sort_via_uint8(torch.Tensor.sort if method else torch.sort, method=method)
+                        argsort = patch._argsort_via_uint8(torch.Tensor.argsort if method else torch.argsort, method=method)
+                        actual = sort(keys, **options)
+                        torch.testing.assert_close(actual.values.cpu(), expected.values)
+                        indices = argsort(keys, **options)
+                        torch.testing.assert_close(keys.gather(-1, indices).cpu(), expected.values)
+                        if stable:
+                            torch.testing.assert_close(actual.indices.cpu(), expected.indices)
+                            torch.testing.assert_close(indices.cpu(), expected.indices)
+                        cases += 1
+                    for as_list in (False, True):
+                        values = torch.empty(0, device="musa", dtype=torch.bool)
+                        indices = torch.empty(0, device="musa", dtype=torch.long)
+                        out = [values, indices] if as_list else (values, indices)
+                        actual = patch._sort_via_uint8(torch.sort)(keys, out=out, **options)
+                        assert type(actual) is torch.return_types.sort_out
+                        assert actual.values is values and actual.indices is indices
+                        torch.testing.assert_close(values.cpu(), expected.values)
+                        if stable:
+                            torch.testing.assert_close(indices.cpu(), expected.indices)
+                        cases += 1
+        print("MUSA_SORT_CONTRACT_PASSED", cases, torch.musa.get_device_name(0))
+    """)
+    env = dict(
+        os.environ,
+        TORCH_DEVICE_BACKEND_AUTOLOAD="0",
+        TRAINING_MUSA_ADAPTOR_AUTOLOAD="0",
+    )
+    env["PYTHONPATH"] = (
+        str(Path(__file__).parents[1] / "src") + os.pathsep + env.get("PYTHONPATH", "")
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    if result.returncode == 77:
+        pytest.skip("no visible MUSA device")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "MUSA_SORT_CONTRACT_PASSED 32" in result.stdout
+
+
+@pytest.mark.parametrize("factory", [_argsort, _sort_fn])
+def test_tensor_subclass_keeps_native_dispatch(factory, on_musa):
+    from unittest.mock import Mock
+
+    class Subclass(torch.Tensor):
+        pass
+
+    keys = torch.tensor([True, False]).as_subclass(Subclass)
+    original = Mock(return_value=object())
+    result = factory(original)(keys, stable=True)
+    assert result is original.return_value
+    original.assert_called_once_with(keys, stable=True)
+
+
+def test_argsort_output_subclass_keeps_original_input_dtype(on_musa):
+    from unittest.mock import Mock
+
+    class Indices(torch.Tensor):
+        pass
+
+    keys = torch.tensor([True, False])
+    out = torch.empty(2, dtype=torch.long).as_subclass(Indices)
+    original = Mock(return_value=out)
+    assert _argsort(original)(keys, stable=True, out=out) is out
+    original.assert_called_once_with(keys, stable=True, out=out)
+    assert original.call_args.args[0].dtype == torch.bool

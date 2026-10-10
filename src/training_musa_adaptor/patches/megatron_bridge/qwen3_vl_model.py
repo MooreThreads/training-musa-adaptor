@@ -210,18 +210,42 @@ def wrap_attention_forward(original):
     from megatron.core.transformer.enums import AttnMaskType
 
     @functools.wraps(original)
-    def forward(self, hidden_states, attention_mask, *args, **kwargs):
-        packed_seq_params = kwargs.get("packed_seq_params")
-        inference_context = kwargs.get("inference_context")
+    def forward(
+        self,
+        hidden_states,
+        attention_mask,
+        key_value_states=None,
+        inference_context=None,
+        rotary_pos_emb=None,
+        rotary_pos_cos=None,
+        rotary_pos_sin=None,
+        attention_bias=None,
+        packed_seq_params=None,
+        sequence_len_offset=None,
+        *,
+        inference_params=None,
+        rotary_pos_cos_sin=None,
+    ):
+        kwargs = dict(
+            key_value_states=key_value_states,
+            inference_context=inference_context,
+            rotary_pos_emb=rotary_pos_emb,
+            rotary_pos_cos=rotary_pos_cos,
+            rotary_pos_sin=rotary_pos_sin,
+            attention_bias=attention_bias,
+            packed_seq_params=packed_seq_params,
+            sequence_len_offset=sequence_len_offset,
+            inference_params=inference_params,
+            rotary_pos_cos_sin=rotary_pos_cos_sin,
+        )
         if (
             attention_mask is None
             or packed_seq_params is not None
             or inference_context is not None
-            or kwargs.get("inference_params") is not None
-            or args  # positional extras: leave unusual call shapes to upstream
+            or inference_params is not None
             or self.attn_mask_type != AttnMaskType.causal
         ):
-            return original(self, hidden_states, attention_mask, *args, **kwargs)
+            return original(self, hidden_states, attention_mask, **kwargs)
 
         if attention_mask.dim() == 2:
             attention_mask = ~attention_mask.bool()[:, None, None, :]
@@ -230,7 +254,7 @@ def wrap_attention_forward(original):
         previous = self.attn_mask_type
         self.attn_mask_type = AttnMaskType.padding_causal
         try:
-            return original(self, hidden_states, attention_mask, *args, **kwargs)
+            return original(self, hidden_states, attention_mask, **kwargs)
         finally:
             self.attn_mask_type = previous
 
@@ -384,10 +408,11 @@ def qwen3_vl_forward(
     video_input_mask: torch.Tensor = None,
     cp_img_num: list[int] = None,
     images_padded: list[bool] = None,
-    vision_token_positions: torch.Tensor = None,
     inference_context: object | None = None,
     runtime_gather_output: bool | None = None,
     mm_token_type_ids: torch.Tensor = None,
+    *,
+    vision_token_positions: torch.Tensor = None,
     **kwargs,
 ) -> torch.Tensor:
     """Forward function of the Qwen3VL model.

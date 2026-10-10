@@ -225,16 +225,16 @@ def replace_jit_builtin_lookup(original: Any) -> Any:
     import types
 
     @functools.wraps(original)
-    def lookup(function):
-        result = original(function)
+    def lookup(fn):
+        result = original(fn)
         if result is not None:
             return result
-        if isinstance(function, (types.FunctionType, _DoubleBuiltin)):
-            marker = function.__dict__.get("_tma_cpu_double_builtin")
+        if isinstance(fn, (types.FunctionType, _DoubleBuiltin)):
+            marker = fn.__dict__.get("_tma_cpu_double_builtin")
             if (
                 isinstance(marker, tuple)
                 and len(marker) == 2
-                and marker[0] is function
+                and marker[0] is fn
                 and marker[1] in ("aten::softmax", "aten::mean", "aten::where")
             ):
                 return marker[1]

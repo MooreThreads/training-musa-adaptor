@@ -45,13 +45,11 @@ def _bool_keys_on_musa(tensor: Any) -> bool:
     import torch
 
     return (
-        isinstance(tensor, torch.Tensor)
-        and tensor.dtype is torch.bool
-        and _on_musa(tensor)
+        type(tensor) is torch.Tensor and tensor.dtype is torch.bool and _on_musa(tensor)
     )
 
 
-def _argsort_via_uint8(original: Any) -> Any:
+def _argsort_via_uint8(original: Any, *, method: bool = False) -> Any:
     """Sort a uint8 view for boolean keys; every other input is untouched."""
 
     @functools.wraps(original)
@@ -59,13 +57,23 @@ def _argsort_via_uint8(original: Any) -> Any:
         if _bool_keys_on_musa(input):
             import torch
 
+            out = kwargs.get("out")
+            if isinstance(out, torch.Tensor) and type(out) is not torch.Tensor:
+                return original(input, *args, **kwargs)
             return original(input.to(torch.uint8), *args, **kwargs)
         return original(input, *args, **kwargs)
 
+    if method:
+
+        @functools.wraps(original)
+        def argsort_method(self, /, *args, **kwargs):
+            return argsort(self, *args, **kwargs)
+
+        return argsort_method
     return argsort
 
 
-def _sort_via_uint8(original: Any) -> Any:
+def _sort_via_uint8(original: Any, *, method: bool = False) -> Any:
     """Same adaptation for ``sort``, casting the returned values back to bool."""
 
     @functools.wraps(original)
@@ -74,9 +82,41 @@ def _sort_via_uint8(original: Any) -> Any:
             return original(input, *args, **kwargs)
         import torch
 
+        out = kwargs.get("out")
+        if out is not None:
+            # Tensor.sort has no out overload. For the function, retain the
+            # caller-owned bool values and int64 indices, using byte scratch
+            # only for the missing kernel. Invalid output contracts stay native.
+            if (
+                method
+                or not isinstance(out, (tuple, list))
+                or len(out) != 2
+                or not all(type(t) is torch.Tensor for t in out)
+                or out[0].dtype != torch.bool
+                or out[1].dtype != torch.int64
+                or out[0].device != input.device
+                or out[1].device != input.device
+            ):
+                return original(input, *args, **kwargs)
+            values_out, indices_out = out
+            byte_values = torch.empty_like(values_out, dtype=torch.uint8)
+            result = original(
+                input.to(torch.uint8),
+                *args,
+                **dict(kwargs, out=(byte_values, indices_out)),
+            )
+            values_out.resize_(result[0].shape).copy_(result[0])
+            return type(result)((values_out, result[1]))
         values, indices = original(input.to(torch.uint8), *args, **kwargs)
         return torch.return_types.sort((values.to(torch.bool), indices))
 
+    if method:
+
+        @functools.wraps(original)
+        def sort_method(self, /, *args, **kwargs):
+            return sort(self, *args, **kwargs)
+
+        return sort_method
     return sort
 
 
@@ -102,7 +142,7 @@ def _install_bool_sort() -> bool | None:
                 original = getattr(owner, name, None)
                 if original is None:
                     continue
-                setattr(owner, name, factory(original))
+                setattr(owner, name, factory(original, method=owner is torch.Tensor))
                 _owned[(owner, name)] = original
     except BaseException:
         _uninstall_bool_sort()

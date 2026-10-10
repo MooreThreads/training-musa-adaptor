@@ -107,3 +107,13 @@ def test_jit_warmup_gates_split_at_core_0_19():
                 )
             ]
             assert hits == [owner], (version, hits)
+
+
+def test_legacy_loader_requires_the_upstream_args_parameter():
+    def original(args):
+        raise AssertionError("legacy loader must remain disabled")
+
+    wrapped = _training._noop_fused_kernels_load(original)
+    with pytest.raises(TypeError):
+        wrapped()
+    assert wrapped(args=None) is None

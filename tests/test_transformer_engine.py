@@ -279,7 +279,25 @@ def _upstream_wrapper_core17(target):
     return get_cpu_offload_context
 
 
-def test_cpu_offload_context_core17_takes_the_seven_argument_call(engine, stub_module):
+@pytest.fixture
+def core17_contract_version(monkeypatch):
+    # These stubs model core17's seven-argument caller, independently of the
+    # developer machine's installed core16 distribution.
+    native_version = _compat.distribution_version
+    monkeypatch.setattr(
+        _compat,
+        "distribution_version",
+        lambda name: (
+            "0.17.0"
+            if name.replace("_", "-") == "megatron-core"
+            else native_version(name)
+        ),
+    )
+
+
+def test_cpu_offload_context_core17_takes_the_seven_argument_call(
+    engine, stub_module, core17_contract_version
+):
     fork = TeFork(arity=5)
     upstream = _upstream_wrapper_core17(fork.target)
     module = stub_module(
@@ -301,7 +319,7 @@ def test_cpu_offload_context_core17_takes_the_seven_argument_call(engine, stub_m
 
 
 def test_cpu_offload_context_core17_leaves_a_six_argument_fork_alone(
-    engine, stub_module
+    engine, stub_module, core17_contract_version
 ):
     fork = TeFork(arity=6)
     upstream = _upstream_wrapper_core17(fork.target)
@@ -313,7 +331,9 @@ def test_cpu_offload_context_core17_leaves_a_six_argument_fork_alone(
     engine.register([_cpu_offload_patch_core17()])
     engine.install()
 
-    assert engine.report()["patches"][0]["status"] == "skipped"
+    record = engine.report()["patches"][0]
+    assert record["status"] == "skipped"
+    assert record["detail"] == "patch declined to run"
     assert module.get_cpu_offload_context is upstream
 
 

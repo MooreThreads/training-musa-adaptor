@@ -292,6 +292,11 @@ BRIDGE_SCRIPT = textwrap.dedent("""
 
     ids = [pid for pid, suite in PATCH_SUITES.items() if suite == "megatron_bridge"]
     report = {r["id"]: r for r in tma.report()["patches"]}
+    from inspect import signature
+    from megatron.bridge.models.qwen_vl.modelling_qwen3_vl.utils import Qwen3VLVisionPatchEmbed
+    from megatron.bridge.models.qwen_vl.modelling_qwen3_vl.attention import Qwen3VLSelfAttention
+    for replacement in (Qwen3VLVisionPatchEmbed.__init__, Qwen3VLSelfAttention.forward):
+        assert signature(replacement, follow_wrapped=False) == signature(replacement.__wrapped__)
     fields = [f.name for f in __import__("dataclasses").fields(energon_provider.EnergonProvider)]
     print("RESULT" + json.dumps({
         "status": {i: [report[i]["status"], report[i]["detail"]] for i in ids},
@@ -950,15 +955,17 @@ def test_patch_embed_init_wrapper_keeps_module_hooks_state_and_pickling():
     WindowLinearConv3d = qwen3_vl_patch_embed.window_linear_conv3d_class()
 
     class Embed(torch.nn.Module):
-        def __init__(self, kernel=(2, 4, 4), stride=(2, 4, 4)):
+        def __init__(self, config):
             super().__init__()
-            self.proj = torch.nn.Conv3d(3, 8, kernel_size=kernel, stride=stride)
+            self.proj = torch.nn.Conv3d(
+                3, 8, kernel_size=config.kernel, stride=config.stride
+            )
 
     upstream_init = Embed.__init__
     Embed.__init__ = wrap_patch_embed_init(upstream_init)
     try:
-        embed = Embed()
-        untouched = Embed(stride=(1, 2, 2))
+        embed = Embed(types.SimpleNamespace(kernel=(2, 4, 4), stride=(2, 4, 4)))
+        untouched = Embed(types.SimpleNamespace(kernel=(2, 4, 4), stride=(1, 2, 2)))
     finally:
         Embed.__init__ = upstream_init
     assert type(embed.proj) is WindowLinearConv3d
@@ -1020,4 +1027,144 @@ def test_patch_embed_matches_conv3d_on_bridge(bridge_result):
     assert run.returncode == 0, run.stderr[-4000:]
     assert (
         len([line for line in run.stdout.splitlines() if line.startswith("PE ")]) == 2
+    )
+
+
+def test_patch_embed_declares_exact_constructor_contract():
+    import inspect
+
+    from training_musa_adaptor.patches.megatron_bridge.qwen3_vl_patch_embed import (
+        wrap_patch_embed_init,
+    )
+
+    def original(self, config):
+        return None
+
+    wrapped = wrap_patch_embed_init(original)
+    assert inspect.signature(wrapped, follow_wrapped=False) == inspect.signature(
+        original
+    )
+    wrapped(object(), config=object())
+    with pytest.raises(TypeError):
+        wrapped(object(), object(), unexpected=True)
+
+
+def test_attention_positional_options_do_not_bypass_padding(attn_mask_type):
+    from training_musa_adaptor.patches.megatron_bridge.qwen3_vl_model import (
+        wrap_attention_forward,
+    )
+
+    record = []
+    wrapped = wrap_attention_forward(_recording_forward(record))
+    layer = types.SimpleNamespace(attn_mask_type=attn_mask_type.causal)
+    mask = torch.tensor([[0, 1, 1]])
+    wrapped(layer, "hidden", mask, None)  # key_value_states=None is legal upstream
+    assert record[0][0] == attn_mask_type.padding_causal
+    assert record[0][1].shape == (1, 1, 1, 3)
+    assert layer.attn_mask_type == attn_mask_type.causal
+
+
+def test_model_extension_preserves_upstream_positional_slots():
+    import inspect
+
+    from training_musa_adaptor.patches.megatron_bridge.qwen3_vl_model import (
+        qwen3_vl_forward,
+    )
+
+    names = [
+        "self",
+        "input_ids",
+        "position_ids",
+        "attention_mask",
+        "labels",
+        "loss_mask",
+        "inference_params",
+        "packed_seq_params",
+        "extra_block_kwargs",
+        "pixel_values",
+        "pixel_values_videos",
+        "image_grid_thw",
+        "video_grid_thw",
+        "image_input_mask",
+        "video_input_mask",
+        "cp_img_num",
+        "images_padded",
+        "inference_context",
+        "runtime_gather_output",
+        "mm_token_type_ids",
+    ]
+    markers = [object() for _ in names]
+    signature = inspect.signature(qwen3_vl_forward, follow_wrapped=False)
+    bound = signature.bind(*markers)
+    assert all(
+        bound.arguments[name] is value
+        for name, value in zip(names, markers, strict=True)
+    )
+    assert (
+        signature.parameters["vision_token_positions"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+
+
+def test_attention_rejects_unknown_keywords_before_mask_access(attn_mask_type):
+    from training_musa_adaptor.patches.megatron_bridge.qwen3_vl_model import (
+        wrap_attention_forward,
+    )
+
+    record = []
+    wrapped = wrap_attention_forward(_recording_forward(record))
+    with pytest.raises(TypeError):
+        wrapped(object(), "hidden", torch.ones(1, 2), unknown=True)
+    assert not record
+
+
+def test_chatml_keeps_upstream_keyword_only_options(monkeypatch):
+    from training_musa_adaptor.patches.megatron_bridge import energon
+
+    class Handler:
+        vision_root = None
+
+    seen = []
+
+    def original(self, path, *, auto_decode=True, image_decode_spec=None, **kwargs):
+        seen.append((path, auto_decode, image_decode_spec, kwargs))
+        self._decoder = types.SimpleNamespace(handlers=[Handler()])
+
+    monkeypatch.setattr(
+        energon, "module", lambda name: types.SimpleNamespace(videohandler=Handler)
+    )
+    wrapped = energon.wrap_chatml_init(original)
+    owner = types.SimpleNamespace()
+    wrapped(
+        owner, "data", image_decode_spec="torchrgb", vision_root="/images", shuffle=True
+    )
+    assert seen == [("data", True, "torchrgb", {"shuffle": True})]
+    assert str(owner._decoder.handlers[0].vision_root) == "/images"
+    with pytest.raises(TypeError):
+        wrapped(owner, "data", False)
+    assert len(seen) == 1
+
+
+def test_bridge_cache_and_packing_extensions_are_keyword_only():
+    import inspect
+
+    from training_musa_adaptor.patches.megatron_bridge import (
+        qwen3_vl_step,
+        qwen3_vl_vision,
+    )
+
+    for name in (
+        "rot_pos_emb",
+        "fast_pos_embed_interpolate",
+        "build_packed_seq_params",
+    ):
+        signature = inspect.signature(getattr(qwen3_vl_vision, name))
+        assert (
+            signature.parameters["grid_thw_shape"].kind
+            is inspect.Parameter.KEYWORD_ONLY
+        )
+    signature = inspect.signature(qwen3_vl_step.pack_or_pad_batch_sequences)
+    assert (
+        signature.parameters["build_packed_seq_params"].kind
+        is inspect.Parameter.KEYWORD_ONLY
     )

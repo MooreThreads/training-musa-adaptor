@@ -1,5 +1,7 @@
 # Patch 调用契约统一审计（2026-10-09）
 
+Rebase 后新增包装的复核与修复见[后续审计](PATCH_CALL_CONTRACT_REBASE_AUDIT_2026-10-09.md)。以下保留原轮次结果。
+
 ## 范围与结论
 
 按 AGENTS.md 第 3.2 节审计 `src/training_musa_adaptor/patches` 的所有可变位置/关键字参数定义，包含嵌套包装、类替换、Hook 安装的函数与内部辅助函数。扫描使用 AST，覆盖参数名不是 args/kwargs 的情况。

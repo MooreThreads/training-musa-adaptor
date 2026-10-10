@@ -107,6 +107,7 @@ def pack_or_pad_batch_sequences(
     use_fp8_padding: bool = False,
     force_to_pad_to_seq_len: bool = False,
     seq_length: int = None,
+    *,
     build_packed_seq_params: bool = True,
 ):
     """Upstream padding; packed params only on request, ``max_seqlen`` from the host length.
