@@ -178,3 +178,41 @@ def test_real_chunk_gradients_and_precision_cache():
         pytest.skip("no visible MUSA device")
     assert result.returncode == 0, result.stdout + result.stderr
     assert '"status": "passed"' in result.stdout
+
+
+@pytest.mark.parametrize(
+    "module,name",
+    [
+        ("fla.ops.kda.wy_fast", "recompute_w_u_fwd_kda_kernel"),
+        ("fla.ops.kda.chunk_bwd", "chunk_kda_bwd_kernel_dAv"),
+        ("fla.ops.kda.chunk_bwd", "chunk_kda_bwd_kernel_wy_dqkg_fused"),
+        ("fla.ops.gla.chunk", "chunk_gla_fwd_kernel_o"),
+        ("fla.ops.kda.chunk_intra", "chunk_kda_fwd_kernel_inter_solve_fused"),
+        ("fla.ops.kda.chunk_intra", "chunk_kda_bwd_kernel_intra"),
+    ],
+)
+def test_kda_precision_launches_follow_tf32_policy(launch_runtime, module, name):
+    runtime, owner = launch_runtime
+    owner.fn = SimpleNamespace(__module__=module, __name__=name)
+    tensor = runtime.Tensor()
+    original = Mock()
+    wrapped = patch.replace_fla_fp32_dot_launch(original)
+    wrapped(owner, tensor, grid=(1,), warmup=False, BT=64)
+    assert original.call_args.kwargs["default_dot_input_precision"] == "ieee"
+    runtime.backends.mudnn.allow_tf32 = True
+    original.reset_mock()
+    wrapped(owner, tensor, grid=(1,), warmup=False, BT=64)
+    original.assert_called_once_with(owner, tensor, grid=(1,), warmup=False, BT=64)
+
+
+def test_kda_missing_query_uses_key_precision(launch_runtime):
+    runtime, owner = launch_runtime
+    owner.fn = SimpleNamespace(
+        __module__="fla.ops.kda.wy_fast",
+        __name__="recompute_w_u_fwd_kda_kernel",
+    )
+    original = Mock()
+    patch.replace_fla_fp32_dot_launch(original)(
+        owner, q=None, k=runtime.Tensor(), grid=(1,), warmup=False, BT=64
+    )
+    assert original.call_args.kwargs["default_dot_input_precision"] == "ieee"

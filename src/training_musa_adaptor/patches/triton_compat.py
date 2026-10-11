@@ -57,6 +57,22 @@ _FLA_FP32_DOT_KERNELS = frozenset(
             ),
         ),
         (
+            "fla.ops.kda.wy_fast",
+            ("recompute_w_u_fwd_kda_kernel",),
+        ),
+        (
+            "fla.ops.kda.chunk_bwd",
+            (
+                "chunk_kda_bwd_kernel_dAv",
+                "chunk_kda_bwd_kernel_wy_dqkg_fused",
+            ),
+        ),
+        ("fla.ops.gla.chunk", ("chunk_gla_fwd_kernel_o",)),
+        (
+            "fla.ops.kda.chunk_intra",
+            ("chunk_kda_fwd_kernel_inter_solve_fused", "chunk_kda_bwd_kernel_intra"),
+        ),
+        (
             "fla.ops.common.chunk_delta_h",
             (
                 "chunk_gated_delta_rule_fwd_kernel_h_blockdim64",
@@ -116,7 +132,10 @@ def replace_fla_fp32_dot_launch(original: Any) -> Any:
         values.update(kwargs)
         if values.get("BT") != 64:
             return original(self, *args, **kwargs)
-        operand = values.get("q", values.get("k"))
+        operand = values.get("q")
+        # KDA W/U recomputation omits q when it need not store gated queries.
+        if operand is None:
+            operand = values.get("k")
         if (
             type(operand) is not torch.Tensor
             or operand.device.type != "musa"
@@ -143,9 +162,9 @@ PATCHES += (
         target="triton.runtime.jit:JITFunction.run",
         replace=replace_fla_fp32_dot_launch,
         version_gates=("triton ==3.2.0", "fla-core ==0.5.2", "torch_musa ==2.7.1"),
-        rationale="With MUSA TF32 disabled, the Triton 3.2 frontend still selects TF32 for default tl.dot in FLA's fp32 chunk W/state/output kernels. Qwen4 cached/full differs from independent recurrent reference despite identical GDN inputs.",
-        strategy="For an explicit list of eight FLA forward/backward kernels only, with BT=64, when the q/k operand is plain MUSA float32 and mudnn.allow_tf32 is false, add IEEE-only allowed precision and IEEE default launch options. Preserve explicit launch/global Triton precision choices, other kernels/devices/dtypes and all tensor arguments; options distinguish the JIT cache, without global environment or compiler mutation.",
-        upstream="Installed fla-core 0.5.2 kernel/caller sources match official release; compared to 0.5.1. Triton 3.2.0 MUSA dot frontend and JIT option/cache contract audited in 2026-10-08 GDN stage evidence.",
+        rationale="With MUSA TF32 disabled, the Triton 3.2 frontend still selects TF32 for default tl.dot in FLA's fp32 chunk W/state/output kernels. Qwen4 and GLM5 Next cached/full differ from independent recurrent reference despite identical GDN inputs.",
+        strategy="For an explicit list of fourteen FLA forward/backward kernels only, with BT=64, when the q/k operand is plain MUSA float32 and mudnn.allow_tf32 is false, add IEEE-only allowed precision and IEEE default launch options. Preserve explicit launch/global Triton precision choices, other kernels/devices/dtypes and all tensor arguments; options distinguish the JIT cache, without global environment or compiler mutation.",
+        upstream="Installed fla-core 0.5.2 kernel/caller sources match official release; compared to 0.5.1. Triton 3.2.0 MUSA dot frontend and JIT option/cache contract audited in 2026-10-08 GDN stage evidence; KDA W/U, output and backward call chains audited against official 0.5.1/0.5.2 archives in the 2026-10-10 KDA precision record.",
         remove_when="Remove when native FLA/MUSA fp32 dots honor IEEE precision with TF32 disabled; verify chunk/recurrent outputs and states, gradients, precision toggling/cache and original cached-forward nodes without this patch.",
     ),
 )

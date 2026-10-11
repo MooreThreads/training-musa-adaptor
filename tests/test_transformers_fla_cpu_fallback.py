@@ -84,7 +84,7 @@ def test_other_packages_decline_and_exceptions(monkeypatch):
     decorate = object()
     factory = patch.replace_fla_cpu_fallback(lambda *args, **kwargs: decorate)
     assert factory("causal_conv1d_fn", "causal_conv1d") is decorate
-    assert factory("chunk_kda", "fla") is decorate
+    assert factory("unknown_kda", "fla") is decorate
     error = RuntimeError("original import failure")
 
     def fail(*args, **kwargs):
@@ -132,3 +132,53 @@ def test_fallback_gate_rejects_before_factory(
     assert record["status"] == "skipped" and "does not match" in record["detail"]
     assert target.decorator is original
     factory.assert_not_called()
+
+
+@pytest.mark.parametrize("name", ["chunk_kda", "fused_recurrent_kda"])
+def test_kda_cpu_shared_contract_only(monkeypatch, name):
+    monkeypatch.setattr(
+        torch, "musa", SimpleNamespace(is_available=lambda: True), raising=False
+    )
+    calls = []
+    marker = object()
+
+    def factory(*args, **kwargs):
+        def decorate(reference):
+            def accelerated(*args, **kwargs):
+                calls.append((args, kwargs))
+                return marker
+
+            return accelerated
+
+        return decorate
+
+    def reference(query, key, value, g, beta, **kwargs):
+        return query * key + value
+
+    wrapped = patch.replace_fla_cpu_fallback(factory)(name, "fla")(reference)
+    query = torch.tensor([2.0], requires_grad=True)
+    args = (query, torch.tensor([3.0]), torch.tensor([4.0]), None, None)
+    result = wrapped(
+        *args,
+        output_final_state=True,
+        input_ids=torch.tensor([7]),
+        output_router_logits=False,
+    )
+    result.sum().backward()
+    assert result.item() == 10 and query.grad.item() == 3
+    assert not calls
+    for options in (
+        {"scale": 0.5},
+        {"cu_seqlens": torch.tensor([0, 1])},
+        {"use_gate_in_kernel": True},
+        {"state_v_first": True},
+        {"return_intermediate_states": True},
+        {"cp_context": object()},
+        {"unknown_option": True},
+    ):
+        assert wrapped(*args, **options) is marker
+        assert calls[-1][1] is not options
+        assert calls[-1][1].keys() == options.keys()
+    assert wrapped(*args, 0.5) is marker
+    meta_args = (torch.empty(1, device="meta"), *args[1:])
+    assert wrapped(*meta_args) is marker

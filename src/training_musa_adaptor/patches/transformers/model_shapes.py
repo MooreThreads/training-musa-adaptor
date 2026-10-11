@@ -155,7 +155,7 @@ def replace_topk_mask_indices(original: Any) -> Any:
     def build_mask(self, topk_indices, query_states, kv_length):
         if (
             type(topk_indices) is torch.Tensor
-            and topk_indices.device.type == "musa"
+            and topk_indices.device.type in ("musa", "cpu")
             and topk_indices.dtype == torch.int32
         ):
             topk_indices = topk_indices.to(dtype=torch.int64)
@@ -170,8 +170,8 @@ PATCHES += (
         target="transformers.models.glm5_next.modeling_glm5_next:Glm5NextTextAttention.build_attention_mask_from_topk",
         replace=replace_topk_mask_indices,
         version_gates=_GATES,
-        rationale="After eager KDA JIT succeeds, GLM5 Next's int32 indexer output reaches a scatter_add_ implementation that requires int64 indices on this MUSA build.",
-        strategy="Promote only the plain MUSA int32 top-k index tensor before delegating the original mask builder; preserve invalid sentinel filtering, duplicate counts, eager versus SDPA masks and query dtype/device. No global scatter_add_ replacement.",
+        rationale="After eager KDA JIT succeeds, GLM5 Next's int32 indexer output reaches a scatter_add_ implementation that requires int64 indices on both CPU and MUSA in this vendor stack.",
+        strategy="Promote only the plain CPU/MUSA int32 top-k index tensor before delegating the original mask builder; preserve invalid sentinel filtering, duplicate counts, eager versus SDPA masks and query dtype/device. No global scatter_add_ replacement.",
         upstream="GLM5 Next absent in v5.15.1/v5.16.0; build_attention_mask_from_topk and its forward caller identical in v5.16.1/v5.17.0, source audit recorded in local-kernel assessment.",
         remove_when="Remove when the original mask builder accepts its indexer output on MUSA; verify invalid/duplicate indices, eager/additive and SDPA/bool masks, and original GLM5 Next nodes without this patch.",
     ),

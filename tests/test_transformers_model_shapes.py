@@ -134,7 +134,9 @@ def test_topk_index_promotion_is_local(stub_module):
         query,
         9,
     )
-    for untouched in [Tensor("int64"), Tensor(device="cpu")]:
+    cpu = Tensor(device="cpu")
+    assert wrapped(owner, cpu, query, 9)[1] == ("promoted", cpu, "int64")
+    for untouched in [Tensor("int64"), Tensor(device="cuda")]:
         assert wrapped(owner, untouched, query, 9) == (owner, untouched, query, 9)
 
 

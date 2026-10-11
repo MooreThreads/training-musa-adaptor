@@ -48,7 +48,7 @@ PATCHES: tuple[AttrPatch, ...] = (
 
 
 def replace_fla_cpu_fallback(original: Any) -> Any:
-    """Keep CPU GDN calls on the captured Torch fallback, preserving Hub layers."""
+    """Keep CPU GDN/KDA calls on the captured Torch fallback, preserving Hub layers."""
     import inspect
 
     import torch
@@ -63,18 +63,39 @@ def replace_fla_cpu_fallback(original: Any) -> Any:
         if package != "fla" or func_name not in (
             "chunk_gated_delta_rule",
             "fused_recurrent_gated_delta_rule",
+            "chunk_kda",
+            "fused_recurrent_kda",
         ):
             return decorate
 
         @functools.wraps(decorate)
         def decorate_cpu(torch_function):
             wrapped = decorate(torch_function)
-            # This is the decorator's generic dispatch layer for two distinct
-            # GDN callables (and Func.forward), not a fixed model forward.
+            # This is the decorator's generic dispatch layer for four distinct
+            # GDN/KDA callables (and Func.forward), not a fixed model forward.
             # The selected captured callable still validates its own arguments.
             first_name = next(iter(inspect.signature(torch_function).parameters))
 
             def use_torch(args, kwargs):
+                if func_name in ("chunk_kda", "fused_recurrent_kda"):
+                    # FLA and the Torch fallback differ after the five core
+                    # positional inputs. Only their shared keyword contract is
+                    # safe; advanced gate/layout/CP options stay with FLA.
+                    if len(args) > 5 or kwargs.keys() - {
+                        "query",
+                        "key",
+                        "value",
+                        "g",
+                        "beta",
+                        "initial_state",
+                        "output_final_state",
+                        "use_qk_l2norm_in_kernel",
+                        # GLM5 Next forwards this model metadata; both paths
+                        # ignore it (the Hub wrapper filters it before FLA).
+                        "input_ids",
+                        "output_router_logits",
+                    }:
+                        return False
                 query = args[0] if args else kwargs.get(first_name)
                 return (
                     type(query) is torch.Tensor
@@ -124,10 +145,10 @@ PATCHES += (
             "kernels ==0.16.2",
             "torch_musa ==2.7.1",
         ),
-        rationale="In the MUSA/FLA stack the HF decorator chooses FLA once at import time, so CPU checkpoint loading and CPU training invoke Triton with CPU pointers instead of the existing Torch GDN fallback.",
-        strategy="For the two GDN FLA decorator names, route plain CPU queries with dense default-layout/scale arguments to the captured Torch function before dispatch. Preserve arguments, gradients, dtype, the generated Hub module class/instance/signature and explicit Hub kernel replacements. MUSA/CUDA/subclass and explicit packed/custom-scale requests keep the captured dispatch; no retry after kernel failure.",
+        rationale="In the MUSA/FLA stack the HF decorator chooses FLA once at import time, so CPU checkpoint loading and CPU training invoke Triton with CPU pointers instead of the existing Torch GDN/KDA fallback.",
+        strategy="For the two GDN and two KDA FLA decorator names, route plain CPU queries with dense default-layout/scale arguments to the captured Torch function before dispatch. Preserve arguments, gradients, dtype, the generated Hub module class/instance/signature and explicit Hub kernel replacements. KDA permits only five core positional inputs, shared semantic keywords and the two audited GLM5 metadata keys; advanced or unknown options delegate. MUSA/CUDA/subclass and explicit packed/custom-scale requests keep the captured dispatch; no retry after kernel failure.",
         upstream="HF use_kernel_func_from_hub_with_fallback audited v5.15.1-v5.17.0: export guard appears in 5.16.0 and nested import/warning changes in 5.17.0; CPU dispatch is absent. Current kernel wrapper contract is pinned to kernels 0.16.2.",
-        remove_when="Remove when upstream dispatches CPU GDN to its Torch reference while retaining Hub kernelize ownership; verify CPU gradients/checkpoint nodes and MUSA delegation without this patch.",
+        remove_when="Remove when upstream dispatches CPU GDN/KDA to its Torch reference while retaining Hub kernelize ownership; verify CPU gradients/checkpoint nodes and MUSA delegation without this patch.",
     ),
 )
 
