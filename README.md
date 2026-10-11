@@ -368,3 +368,27 @@ Wav2Vec2 预训练 perplexity 的 FP32 归约修复见 [2026-10-10 验收记录]
 三模型本地 FA3 策略及 BF16 训练边界见[接入记录](docs/TRANSFORMERS_MUSA_LOCAL_FA3_MODELS_2026-10-10.md)；显式 Hub/FA4 请求保留。
 
 MiMo 的本地 FA3 路由与公共接口宽 V 通道修复见[2026-10-10 验收记录](docs/TRANSFORMERS_MUSA_MIMO_FA3_2026-10-10.md)；两个补丁位于独立模块，显式 FA4 请求保留。
+
+GLM5 Next 的 CPU KDA 与局部索引路径已补齐，见 [KDA 验证记录](docs/TRANSFORMERS_MUSA_KDA_CPU_2026-10-10.md)。
+
+[KDA FP32 精度修复](docs/TRANSFORMERS_MUSA_KDA_PRECISION_2026-10-10.md)补齐局部 IEEE 内核规则，GLM5 Next 原 MUSA 续算节点与独立状态/梯度对照通过；保留用户显式 TF32 策略。
+
+FSDP1/2 的双 rank 启动环境一致性用例通过上游正式 MUSA 设备规范接口完成验收，范围与复现见 [设备规范验收](docs/TRANSFORMERS_MUSA_FSDP_DEVICE_SPEC_2026-10-10.md)。
+
+视频音频自动后端可在 TorchCodec 缺失时使用现有 PyAV；两个 Omni 原失败节点及无损信号对照通过。激活顺序与边界见 [PyAV 音频验收](docs/TRANSFORMERS_MUSA_PYAV_AUDIO_2026-10-10.md)。
+
+UE8M0 尺度编码、解码及 FP32 复制已补齐，四项原始量化准备测试通过；这不包含 DeepGEMM 计算核支持。详见 [UE8M0 验收记录](docs/TRANSFORMERS_MUSA_UE8M0_2026-10-10.md)。
+
+剩余原始测试的[环境复验记录](docs/TRANSFORMERS_MUSA_REMAINING_ENV_2026-10-10.md)包含隔离的 sacrebleu/Quanto 测试依赖、真实权限阻碍和测试预期表缺口；可选依赖清单位于 scripts/ci/transformers-test-extras.txt。
+
+GGUF 的真实发行版本恢复已修复 N/A 收集错误，原文件可收集 65 项；小文件加载与版本下界检查通过，范围见 [GGUF 验收记录](docs/TRANSFORMERS_MUSA_GGUF_METADATA_2026-10-10.md)。
+
+动态 block FP8 的 MUSA 组合实现已通过两个原始线性层用例；保留激活量化、bias-only 梯度与 provider 错误，范围和成本见 [FP8 block 验收](docs/TRANSFORMERS_MUSA_FP8_BLOCK_2026-10-10.md)。
+
+静态校准尺度的 block FP8 已通过饱和、数值、bias 梯度和图回放检查，详见 [静态 FP8 验收](docs/TRANSFORMERS_MUSA_FP8_STATIC_2026-10-10.md)。
+
+per-tensor 权重尺度的 FP8 路径已补齐，原始线性层节点与独立数值/图回放验证通过，见 [tensor-scale FP8 validation](docs/TRANSFORMERS_MUSA_FP8_TENSOR_2026-10-10.md).
+
+FP8 专家 grouped/batched 候选补丁因 provider 错误处理与梯度边界不满足要求，已撤回；这两条路径继续调用上游实现，尚未完成 MUSA 适配。见 [专家补丁复审](docs/TRANSFORMERS_MUSA_FP8_EXPERT_2026-10-10.md)。
+
+MUSA BF16 非原地 SiLU 已增加 FP32 中间计算补丁，保留原生梯度并验证普通图回放；精度边界、原地调用范围和性能成本见 [SiLU 验收](docs/TORCH_MUSA_SILU_2026-10-11.md)。

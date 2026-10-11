@@ -367,7 +367,7 @@ SeedableRandomSampler 的逐 epoch 重播种已测；非 seedable 多 rank 同�
 
 | 补丁 ID | 验收 | 边界 |
 | --- | --- | --- |
-| `transformers.hub-kernels.fla-cpu-fallback` | 新增：捕获的 Torch GDN 函数服务 plain CPU query；五个模型共八个原始 CPU/Triton 节点通过 | 保留 Hub wrapper 身份和显式 kernel 替换；MUSA/CUDA、子类及非默认 packed/scale 布局委托原路径；不重试失败 kernel。 |
+| `transformers.hub-kernels.fla-cpu-fallback` | 新增：捕获的 Torch GDN/KDA 函数服务受限 plain CPU query；GDN 历史八节点通过，KDA 本轮六组数值/梯度与 CPU 模型续算通过 | 保留 Hub wrapper 身份和显式 kernel 替换；MUSA/CUDA、子类及非默认 packed/scale 布局委托原路径；不重试失败 kernel。 |
 | `transformers.qwen4-exp.qsa.cpu-scatter-indices` | 新增：Qwen4 indexer 内 CPU int32 scatter index 局部转 int64；四个 CPU 节点及完整组中对应节点通过 | 普通 CPU scatter 行为保留；MUSA 调用不进入模式。Qwen4 全组 155 passed/11 failed，剩余数值/offload 项仍开放。 |
 
 
@@ -448,7 +448,7 @@ SeedableRandomSampler 的逐 epoch 重播种已测；非 seedable 多 rank 同�
 
 | 补丁 ID | 实现/证据 | 范围 |
 | --- | --- | --- |
-| `triton.fla.fp32-chunk-ieee` | 显式八个 FLA kernel 的 BT=64/fp32/MUSA launch 在 mudnn TF32 关闭时使用 IEEE-only 编译选项；原 cached 节点、8 项 Qwen 回归、27 项局部测试含短/跨 chunk 六类梯度和缓存切换通过；完整 Qwen4 166 项为 163 passed/3 offload failed | Triton3.2.0/fla-core0.5.2/musa2.7.1，保留显式 Triton 精度策略与半精度原路径。小输入前向约 0.88ms→2.89ms；完整节点进度和限制见[记录](TRANSFORMERS_MUSA_GDN_PRECISION_2026-10-08.md)。 |
+| `triton.fla.fp32-chunk-ieee` | 显式十四个 FLA kernel 的 BT=64/fp32/MUSA launch 在 mudnn TF32 关闭时使用 IEEE-only 编译选项；原 cached 节点、8 项 Qwen 回归、27 项局部测试含短/跨 chunk 六类梯度和缓存切换通过；完整 Qwen4 166 项为 163 passed/3 offload failed | Triton3.2.0/fla-core0.5.2/musa2.7.1，保留显式 Triton 精度策略与半精度原路径。小输入前向约 0.88ms→2.89ms；完整节点进度和限制见[记录](TRANSFORMERS_MUSA_GDN_PRECISION_2026-10-08.md)。 |
 
 
 | `transformers.patchtst.batchnorm.contiguous-input` | 新增：PatchTST 非连续 BatchNorm 输入局部连续化；2 个原始反向节点、fp32 输出/梯度/statistics smoke 和 75 项回归通过 | 生产范围仅 MUSA fp32；fp16/bf16 vendor dtype/statistics 仍开放。证据见[PatchTST BN 记录](TRANSFORMERS_MUSA_PATCHTST_BN_2026-10-08.md)。 |
@@ -497,3 +497,41 @@ SeedableRandomSampler 的逐 epoch 重播种已测；非 seedable 多 rank 同�
 | --- | --- | --- |
 | `transformers.flash-attention.wide-value-head` | `patches/transformers/mimo_flash_attention.py` | HF 5.16.1 / torch、torch_musa 2.7.1；MUSA 宽 V 时等价补齐 Q/K 并保留原 scale；独立 Q/K/V/sink 梯度、三组模型训练及原始续写通过，见[记录](TRANSFORMERS_MUSA_MIMO_FA3_2026-10-10.md)。 |
 | `transformers.mimo-v2-flash.local-fa3-compatibility` | 同上，独立策略工厂 | 另限定 MATE 0.2.6 / FA3 0.2.6+musa；保留显式 FA4，原始续写 1 passed；BF16 小型模型 QK8/V16、QK192/V128 训练通过，不扩大到完整预训练权重或全部 FA4 功能。 |
+
+2026-10-10：`transformers.hub-kernels.fla-cpu-fallback` 扩展受限 KDA CPU 回退；`transformers.glm5-next.topk-mask.int64-indices` 扩展模型 CPU 索引提升。该 CPU 修复轮次未关闭 MUSA 数值失败，后续 IEEE 修复见下方记录；历史证据详见 [KDA 验证记录](TRANSFORMERS_MUSA_KDA_CPU_2026-10-10.md)。
+
+2026-10-10：`triton.fla.fp32-chunk-ieee` 补齐六个 KDA/GLA 计算核，并修复 q=None 时遗漏 k 精度检查的问题；原 GLM5 Next MUSA 续算节点通过，三组固定模型输入与短/跨 chunk 梯度对照通过。版本门控与显式精度优先级不变，详见 [KDA 精度修复](TRANSFORMERS_MUSA_KDA_PRECISION_2026-10-10.md)。
+
+2026-10-10 测试启动配置补充：FSDP1/2 原始环境一致性节点各自双 rank 通过；采用上游外部设备规范读取真实 MUSA 能力，不新增生产 patch ID。见 [设备规范验收](TRANSFORMERS_MUSA_FSDP_DEVICE_SPEC_2026-10-10.md)；不代表训练/恢复验收。
+
+| ID | 实现与验收 | 边界 |
+|---|---|---|
+| `transformers.audio.video-pyav-auto` | TorchCodec 缺失时为有视频格式提示的 auto 音频输入使用 PyAV 最佳音频流与 mono float32 重采样；两个原始 Omni 节点通过 | HF5.16.1 / av17.1.0 / torch_musa2.7.1；显式后端与已安装 TorchCodec 委托原路径，异常不重试。验收记录见 [视频音频修复](TRANSFORMERS_MUSA_PYAV_AUDIO_2026-10-10.md)。 |
+
+
+| ID | 实现与验收 | 边界 |
+|---|---|---|
+| `torch.ops.ue8m0.to-cpu-conversion` | CPU 精确编码后按 uint8 传回 MUSA，恢复真实 UE8M0 dtype | 同步 dtype-only、plain dense、无梯度；详见 [UE8M0 记录](TRANSFORMERS_MUSA_UE8M0_2026-10-10.md) |
+| `torch.ops.ue8m0.float-cpu-conversion` | UE8M0 字节在 CPU 解码后返回 MUSA FP32 | 保留 memory_format；不提供量化计算核 |
+| `torch.ops.ue8m0.copy-fp32-conversion` | UE8M0 到 FP32 原地复制，通过捕获的 copy_ 保留目标语义 | 不同存储、同步、无梯度；不按字节直接写入 FP32 |
+| `transformers.gguf.distribution-version` | GGUF 导入路径与发行记录匹配时恢复真实版本，修复 N/A 比较错误 | HF5.16.1 / gguf0.19.0 / torch_musa2.7.1；不改变其它包和无法确认来源的情况。见 [GGUF 元数据验收](TRANSFORMERS_MUSA_GGUF_METADATA_2026-10-10.md)。 |
+
+
+| ID | 实现与验收 | 边界 |
+|---|---|---|
+| `transformers.fp8.dynamic-block-musa` | 动态 E4M3/FP32 block scales 的 MUSA 组合计算，保留激活量化和 bias 顺序 | 核心反向拒绝、bias-only 梯度；静态/MX/grouped 等仍委托。见 [FP8 block 修复](TRANSFORMERS_MUSA_FP8_BLOCK_2026-10-10.md)。 |
+
+
+| ID | 实现与验收 | 边界 |
+|---|---|---|
+| `transformers.fp8.static-block-musa` | 静态激活尺度的 E4M3 block 组合实现，保留饱和与最后乘回尺度的顺序 | 独立于动态 ID；核心反向拒绝、bias-only 梯度；[静态验收](TRANSFORMERS_MUSA_FP8_STATIC_2026-10-10.md) |
+
+
+| ID | 实现与验收 | 边界 |
+|---|---|---|
+| `transformers.fp8.tensor-scale-musa` | 单权重尺度与逐 token 整行激活量化的 MUSA 组合 | 显式 activation_scale、其它格式与 provider 委托；[验收](TRANSFORMERS_MUSA_FP8_TENSOR_2026-10-10.md) |
+
+| `transformers.fp8.expert-forward-musa` | 候选补丁已撤回，未注册；原专家入口保持上游行为 | provider ImportError 被吞并、CPU 透传失效及梯度边界缺口；不计为适配通过。见 [复审](TRANSFORMERS_MUSA_FP8_EXPERT_2026-10-10.md)。 |
+| `transformers.fp8.expert-grouped-musa` | 候选补丁已撤回，未注册；原专家入口保持上游行为 | provider ImportError 被吞并、CPU 透传失效及梯度边界缺口；不计为适配通过。见 [复审](TRANSFORMERS_MUSA_FP8_EXPERT_2026-10-10.md)。 |
+
+| `torch.ops.silu.bf16-fp32-intermediates` | MUSA BF16 非原地 SiLU 使用原生 FP32 中间量后转回 BF16，保留原生 autograd | 仅 torch/torch_musa 2.7.1；inplace、其它 dtype/device、子类与非 strided 委托；CPU 非逐位一致。见 [SiLU 验收](TORCH_MUSA_SILU_2026-10-11.md)。 |

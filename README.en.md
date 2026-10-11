@@ -310,3 +310,27 @@ The independent `mate` suite repairs trainable attention-sink gradients in the v
 See [local FA3 model selection and BF16 training limits](docs/TRANSFORMERS_MUSA_LOCAL_FA3_MODELS_2026-10-10.md); explicit Hub/FA4 requests are preserved.
 
 For MiMo local FA3 selection and the wider-value-head interface repair, see the [2026-10-10 validation record](docs/TRANSFORMERS_MUSA_MIMO_FA3_2026-10-10.md). Explicit FA4 requests remain unchanged.
+
+GLM5 Next CPU KDA dispatch and local index conversion are repaired. See [KDA validation](docs/TRANSFORMERS_MUSA_KDA_CPU_2026-10-10.md).
+
+The [KDA FP32 precision repair](docs/TRANSFORMERS_MUSA_KDA_PRECISION_2026-10-10.md) extends scoped IEEE kernel rules. The original GLM5 Next MUSA continuation case and independent state/gradient comparisons pass, while explicit TF32 choices remain respected.
+
+Both two-rank FSDP1/2 launcher environment parity tests pass using the upstream external device-spec interface. This validates initialization, not training. See [device-spec validation](docs/TRANSFORMERS_MUSA_FSDP_DEVICE_SPEC_2026-10-10.md).
+
+The video-audio auto backend can use installed PyAV when TorchCodec is absent. Both original Omni cases and lossless-signal comparisons pass. Activation-order limits are documented in [PyAV audio validation](docs/TRANSFORMERS_MUSA_PYAV_AUDIO_2026-10-10.md).
+
+Scoped UE8M0 encoding, decoding and FP32 copy repairs pass four original quantization-preparation cases. This does not provide DeepGEMM compute kernels. See [UE8M0 validation](docs/TRANSFORMERS_MUSA_UE8M0_2026-10-10.md).
+
+The [remaining-environment validation record](docs/TRANSFORMERS_MUSA_REMAINING_ENV_2026-10-10.md) documents isolated sacrebleu/Quanto test dependencies, access restrictions and missing device expectations. Optional packages are pinned in scripts/ci/transformers-test-extras.txt.
+
+GGUF distribution-version recovery fixes the N/A discovery error. The original file collects 65 tests, and local tensor loading/version-bound checks pass; this is not full-model coverage. See [GGUF validation](docs/TRANSFORMERS_MUSA_GGUF_METADATA_2026-10-10.md).
+
+The MUSA dynamic-block FP8 composition passes both original linear cases and preserves activation quantization, bias-only gradients and provider errors. Scope and cost are documented in [FP8 block validation](docs/TRANSFORMERS_MUSA_FP8_BLOCK_2026-10-10.md).
+
+Static calibrated block FP8 now passes saturation, numerical, bias-gradient and graph-replay checks. See [static FP8 validation](docs/TRANSFORMERS_MUSA_FP8_STATIC_2026-10-10.md).
+
+The FP8 per-tensor weight-scale path now passes original linear nodes and independent numerical/graph checks. See [tensor-scale FP8 validation](docs/TRANSFORMERS_MUSA_FP8_TENSOR_2026-10-10.md).
+
+The candidate FP8 grouped/batched expert patches were withdrawn after provider error handling and gradient boundary review. These paths retain upstream behavior; MUSA adaptation remains unvalidated. See [expert patch review](docs/TRANSFORMERS_MUSA_FP8_EXPERT_2026-10-10.md).
+
+MUSA BF16 out-of-place SiLU uses native FP32 intermediates with native autograd and eager graph validation. See [SiLU validation](docs/TORCH_MUSA_SILU_2026-10-11.md) for numerical limits, inplace delegation and performance costs.

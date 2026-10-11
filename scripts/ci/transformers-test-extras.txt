@@ -1,0 +1,6 @@
+# Optional original Transformers 5.16.1 test dependencies.
+# Install only in an isolated --system-site-packages validation environment.
+# sacrebleu is constrained to <2 by the checked upstream setup.py.
+sacrebleu==1.5.1
+portalocker==2.0.0
+optimum-quanto==0.2.7

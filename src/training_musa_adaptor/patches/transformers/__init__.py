@@ -1,8 +1,11 @@
 from . import (
+    audio_decode,
     audio_quantization,
     dtensor_compat,
     flash_attention_loader,
     flash_attention_probes,
+    fp8_block,
+    gguf_metadata,
     hub_kernels,
     local_flash_attention,
     mimo_flash_attention,
@@ -18,10 +21,13 @@ from . import (
 )
 
 __all__ = [
+    "audio_decode",
     "audio_quantization",
     "dtensor_compat",
     "flash_attention_loader",
     "flash_attention_probes",
+    "fp8_block",
+    "gguf_metadata",
     "hub_kernels",
     "local_flash_attention",
     "mimo_flash_attention",

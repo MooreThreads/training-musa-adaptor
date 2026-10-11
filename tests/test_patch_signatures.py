@@ -18,6 +18,23 @@ from training_musa_adaptor.patches.transformers import rms_norm
 
 # Transformers v5.16.1, DeepSpeed 0.19.7, Torch/MUSA 2.7.1, TE vendor 2.0.
 CONTRACTS = [
+    ("torch_silu", "replace_silu.silu", "input, inplace=False"),
+    (
+        "transformers.fp8_block",
+        "_replace_linear.linear",
+        "input, weight, weight_scale_inv, block_size=None, bias=None, activation_scale=None, output_dtype=None",
+    ),
+    (
+        "transformers.gguf_metadata",
+        "replace_package_probe.available",
+        "pkg_name, return_version=False",
+    ),
+    (
+        "torch_ue8m0",
+        "replace_float.float",
+        "self, *, memory_format=torch.preserve_format",
+    ),
+    ("torch_ue8m0", "replace_copy.copy_", "self, src, non_blocking=False"),
     (
         "transformers.mimo_flash_attention",
         "replace_wide_value_head.forward",
@@ -543,6 +560,10 @@ AUDITED_VARIADIC = {
         "_preserve_offload_markers.prepare",
     ): "upstream prepare_for_saving is variadic",
     ("megatron/rope.py", "_warn_once"): "internal logging format arguments",
+    (
+        "torch_ue8m0.py",
+        "replace_to.to",
+    ): "native Tensor.to dtype/device/other-Tensor overloads; only synchronous dtype-only UE8M0 adapts, all other calls retain native parsing",
     (
         "torch_double.py",
         "_DoubleBuiltin.__call__",

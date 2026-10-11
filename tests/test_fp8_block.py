@@ -1,0 +1,159 @@
+"""Provider and format selection stays ahead of execution; no error retry."""
+
+from unittest.mock import Mock
+
+import pytest
+import torch
+
+from training_musa_adaptor.patches.transformers import fp8_block as patch
+
+
+@pytest.fixture
+def routing(monkeypatch):
+    marker = object()
+    calls = []
+
+    def original(
+        input,
+        weight,
+        weight_scale_inv,
+        block_size=None,
+        bias=None,
+        activation_scale=None,
+        output_dtype=None,
+    ):
+        calls.append(
+            (
+                input,
+                weight,
+                weight_scale_inv,
+                block_size,
+                bias,
+                activation_scale,
+                output_dtype,
+            )
+        )
+        return marker
+
+    monkeypatch.setitem(
+        original.__globals__, "load_finegrained_fp8_kernel", lambda: None
+    )
+    monkeypatch.setitem(original.__globals__, "_FINEGRAINED_FP8", None)
+    return patch.replace_linear(original), original.__globals__, marker, calls
+
+
+def test_cpu_and_unknown_factory_preserve_original(routing):
+    wrapped, _, marker, calls = routing
+    x = torch.ones(2, 256)
+    w = torch.zeros(256, 256).to(torch.float8_e4m3fn)
+    s = torch.ones(2, 2)
+    assert wrapped(x, w, s, [128, 128]) is marker
+    assert calls[0][:3] == (x, w, s)
+    assert patch.replace_linear(Mock()) is None
+
+
+@pytest.mark.parametrize(
+    "package,value",
+    [
+        ("transformers", "5.17.0"),
+        ("torch", "2.8.0"),
+        ("torch-musa", "2.8.0"),
+        ("kernels", "0.16.3"),
+    ],
+)
+def test_version_rejection(engine, stub_module, monkeypatch, package, value):
+    from dataclasses import replace
+
+    from training_musa_adaptor import _compat
+
+    versions = {
+        "transformers": "5.16.1",
+        "torch": "2.7.1",
+        "torch-musa": "2.7.1",
+        "kernels": "0.16.2",
+    }
+    versions[package] = value
+    monkeypatch.setattr(_compat, "distribution_version", lambda name: versions[name])
+    original = object()
+    target = stub_module("fp8_gate_target", linear=original)
+    factory = Mock()
+    engine.register(
+        [replace(patch.PATCHES[0], target="fp8_gate_target:linear", replace=factory)]
+    )
+    engine.install()
+    r = engine.report()["patches"][0]
+    assert r["status"] == "skipped" and "does not match" in r["detail"]
+    assert target.linear is original
+    factory.assert_not_called()
+
+
+@pytest.mark.musa
+def test_real_fp8_block_contracts():
+    import importlib.util
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    from tests.conftest import integration_env
+
+    if importlib.util.find_spec("torch_musa") is None:
+        pytest.skip("torch_musa unavailable")
+    result = subprocess.run(
+        [sys.executable, str(Path(__file__).with_name("fp8_block_smoke.py"))],
+        env=integration_env(),
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
+    if result.returncode == 77:
+        pytest.skip("no MUSA device")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert '"graph_replay_exact": true' in result.stdout
+
+
+@pytest.mark.musa
+def test_real_static_fp8_contracts():
+    import importlib.util
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    from tests.conftest import integration_env
+
+    if importlib.util.find_spec("torch_musa") is None:
+        pytest.skip("torch_musa unavailable")
+    result = subprocess.run(
+        [sys.executable, str(Path(__file__).with_name("fp8_static_smoke.py"))],
+        env=integration_env(),
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
+    if result.returncode == 77:
+        pytest.skip("no MUSA device")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert '"guard_cases": 7' in result.stdout
+
+
+@pytest.mark.musa
+def test_real_tensor_scale_fp8_contracts():
+    import importlib.util
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    from tests.conftest import integration_env
+
+    if importlib.util.find_spec("torch_musa") is None:
+        pytest.skip("torch_musa unavailable")
+    result = subprocess.run(
+        [sys.executable, str(Path(__file__).with_name("fp8_tensor_smoke.py"))],
+        env=integration_env(),
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
+    if result.returncode == 77:
+        pytest.skip("no MUSA device")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert '"guard_cases": 7' in result.stdout
