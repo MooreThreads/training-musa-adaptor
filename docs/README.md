@@ -4,6 +4,7 @@
 
 | 你要完成的事情 | 阅读入口 |
 |---|---|
+| 向团队介绍项目设计、使用与开发方式 | [团队分享讲稿](team-introduction.md) |
 | 判断项目是否适用于自己的框架和负载 | [能力与兼容性](compatibility.md) |
 | 开启、排除补丁或选择 attention 实现 | [配置参考](configuration.md)、[TOML 样例](../examples/configs/training-musa-adaptor.toml) |
 | 在 Transformers / Trainer 中使用 | [Transformers 指南](guides/transformers.md) |
