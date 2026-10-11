@@ -368,7 +368,7 @@ class TestMateBackwardCapability:
     def test_backward_requires_a_tilelang_backward_release(
         self, monkeypatch, installed, capable
     ):
-        from training_musa_adaptor import _compat
+        from training_musa_adaptor._engine import compat as _compat
 
         monkeypatch.setattr(_compat, "distribution_version", lambda name: installed)
         ok, reason = supports(
@@ -379,7 +379,7 @@ class TestMateBackwardCapability:
             assert ("unknown" if installed is None else installed) in reason
 
     def test_forward_only_calls_do_not_need_the_backward(self, monkeypatch):
-        from training_musa_adaptor import _compat
+        from training_musa_adaptor._engine import compat as _compat
 
         monkeypatch.setattr(_compat, "distribution_version", lambda name: "0.2.3")
         ok, reason = supports(

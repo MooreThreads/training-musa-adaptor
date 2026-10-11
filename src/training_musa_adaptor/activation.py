@@ -1,7 +1,7 @@
 """Activation channels.
 
 Exactly two ways this package comes alive, both ending in the same
-idempotent :meth:`~training_musa_adaptor._engine.Engine.install`:
+idempotent :meth:`~training_musa_adaptor._engine.registry.Engine.install`:
 
 1. **Automatic** -- the ``torch.backends`` entry point declared in
    ``pyproject.toml``.  PyTorch imports every entry point in that group at
@@ -67,7 +67,7 @@ def install(config_path: str | None = None) -> None:
 
 
 def apply(patch_ids=()) -> None:
-    """Import and apply only the named patches (diagnostic entry)."""
+    """Import the named targets; apply enabled patches at their normal boundaries."""
     if not ENGINE.config.enabled():
         return
     _register()

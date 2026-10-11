@@ -6,7 +6,7 @@ from unittest.mock import Mock
 import pytest
 import torch
 
-from training_musa_adaptor.patches import torch_silu as patch
+from training_musa_adaptor.patches.torch import silu as patch
 
 
 def test_cpu_inplace_subclass_and_invalid_calls_delegate():
@@ -52,7 +52,7 @@ def test_original_exception_identity_no_retry():
 def test_gates_refuse_without_calling_factory(
     engine, stub_module, monkeypatch, package, version
 ):
-    from training_musa_adaptor import _compat
+    from training_musa_adaptor._engine import compat as _compat
 
     versions = {"torch": "2.7.1", "torch-musa": "2.7.1"}
     versions[package] = version
@@ -96,7 +96,7 @@ def test_real_silu_contracts():
 
 @pytest.mark.parametrize("version", ["2.7.1", "2.7.1+vendor"])
 def test_supported_gate_applies(engine, stub_module, monkeypatch, version):
-    from training_musa_adaptor import _compat
+    from training_musa_adaptor._engine import compat as _compat
 
     monkeypatch.setattr(_compat, "distribution_version", lambda name: version)
     original, replacement = object(), object()

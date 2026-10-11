@@ -8,7 +8,7 @@ import pytest
 import torch
 
 from tests.conftest import integration_env
-from training_musa_adaptor.patches import torch_ops
+from training_musa_adaptor.patches.torch import ops as torch_ops
 
 KEY = "TORCHADA_DISABLE_OP_OVERRIDE_multinomial"
 
@@ -87,7 +87,7 @@ def test_loaded_extension_and_unavailable_device_decline(loader, monkeypatch):
 def test_loader_version_gate(engine, stub_module, monkeypatch, version, allowed):
     from dataclasses import replace
 
-    from training_musa_adaptor import _compat
+    from training_musa_adaptor._engine import compat as _compat
 
     versions = {"torch": "2.7.1", "torch-musa": "2.7.1", "torchada": version}
     monkeypatch.setattr(_compat, "distribution_version", lambda name: versions[name])

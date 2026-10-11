@@ -19,8 +19,8 @@ import functools
 import logging
 from typing import Any
 
-from ... import _compat
 from ..._engine import AttrPatch
+from ..._engine import compat as _compat
 from ...backends import musa_available as _musa_live
 
 __all__ = ["PATCHES"]

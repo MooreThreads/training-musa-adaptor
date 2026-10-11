@@ -23,8 +23,8 @@ from contextlib import contextmanager
 from threading import RLock
 from typing import Any
 
-from .. import _compat
 from .._engine import AttrPatch, HookPatch
+from .._engine import compat as _compat
 
 __all__ = ["PATCHES"]
 

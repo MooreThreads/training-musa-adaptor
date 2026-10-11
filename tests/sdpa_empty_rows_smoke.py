@@ -7,7 +7,7 @@ import torch.nn.functional as F
 import torch_musa  # noqa: F401
 from torch.nn.attention import SDPBackend, sdpa_kernel
 
-from training_musa_adaptor.patches.torch_ops import replace_sdpa_empty_additive_rows
+from training_musa_adaptor.patches.torch.ops import replace_sdpa_empty_additive_rows
 
 if not torch.musa.is_available():
     raise SystemExit(77)

@@ -7,7 +7,7 @@ import torch
 import torch.nn.functional as F
 
 import training_musa_adaptor as tma
-from training_musa_adaptor.patches.torch_ops import replace_sdpa_fp32_decode
+from training_musa_adaptor.patches.torch.ops import replace_sdpa_fp32_decode
 
 
 def main():

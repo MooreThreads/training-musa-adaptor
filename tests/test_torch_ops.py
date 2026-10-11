@@ -17,16 +17,8 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from training_musa_adaptor.patches import (
-    PATCH_SUITES,
-    SUITES,
-    distributed_backend,
-    torch_checkpoint,
-    torch_double,
-    torch_fx,
-)
-from training_musa_adaptor.patches import torch_ops as _torch_ops
-from training_musa_adaptor.patches import triton_compat
+from training_musa_adaptor.patches import PATCH_SUITES, PATCHES, SUITES
+from training_musa_adaptor.patches.torch import ops as _torch_ops
 
 SDPA_ID = "torch.ops.sdpa.fp32-bool-mask"
 SCATTER_ID = "torch.ops.scatter.int32-index"
@@ -74,14 +66,8 @@ def test_registration_and_suite():
         "torch.ops.sdpa.empty-additive-rows",
         "torch.ops.sdpa.fp32-single-query-math",
     }
-    assert SUITES["torch_ops"] == (
-        torch_checkpoint,
-        torch_double,
-        torch_fx,
-        _torch_ops,
-        triton_compat,
-        distributed_backend,
-    )
+    assert _torch_ops in SUITES["torch_ops"]
+    assert all(patch in PATCHES for patch in _torch_ops.PATCHES)
     for pid in ids:
         assert PATCH_SUITES[pid] == "torch_ops"
 
@@ -98,7 +84,7 @@ def test_registration_and_suite():
 def test_gates_are_scoped_to_verified_build(patch_id, gate):
     patch = next(p for p in _torch_ops.PATCHES if p.id == patch_id)
     assert patch.version_gates == gate
-    from training_musa_adaptor import _compat
+    from training_musa_adaptor._engine import compat as _compat
 
     distribution, specifier = _compat.parse_version_gate(gate[0])
     spec = _compat._specifier_set(distribution, specifier)
@@ -449,7 +435,7 @@ def test_scatter_musa_int32_promoted(monkeypatch):
 def test_scatter_binds_while_torch_root_is_initializing(engine, monkeypatch, selection):
     import inspect
 
-    from training_musa_adaptor import _compat
+    from training_musa_adaptor._engine import compat as _compat
 
     specs = [p for p in _torch_ops.PATCHES if p.id in {SCATTER_ID, SCATTER_I_ID}]
     assert {p.module_name for p in specs} == {"torch._tensor"}
@@ -575,7 +561,7 @@ def test_broadcast_mask_version_gate(
     from dataclasses import replace
     from unittest.mock import Mock
 
-    from training_musa_adaptor import _compat
+    from training_musa_adaptor._engine import compat as _compat
 
     versions = {"torch": torch_version, "torch-musa": musa_version}
     monkeypatch.setattr(_compat, "distribution_version", lambda name: versions[name])

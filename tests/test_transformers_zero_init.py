@@ -257,7 +257,7 @@ def test_nested_config_preserves_descriptor_config_and_flag(
 ):
     from dataclasses import replace
 
-    from training_musa_adaptor import _compat
+    from training_musa_adaptor._engine import compat as _compat
 
     versions = {"transformers": "5.16.1", "deepspeed": "0.19.7", "torch-musa": "2.7.1"}
     monkeypatch.setattr(_compat, "distribution_version", lambda name: versions[name])

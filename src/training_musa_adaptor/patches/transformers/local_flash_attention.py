@@ -313,7 +313,7 @@ def prefer_local_fa3(original: Any) -> Any:
     """Admit the verified MATE-backed FA3 API for sink-attention models."""
     import torch
 
-    from ..._compat import module_source_contains
+    from ..._engine.compat import module_source_contains
 
     musa = getattr(torch, "musa", None)
     if (

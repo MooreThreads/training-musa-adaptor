@@ -53,7 +53,7 @@
   的具体问题，以及减少维护成本的证据；不以假想扩展为理由。
 - 单调用点逻辑留在补丁内。提取到 `ops/` 或 `backends/` 的函数要有真实共享语义与测试；
   不为消除几行相似代码把不同框架契约强行统一。
-- `_engine.py` / `_imports.py` 不导入 torch、框架或 kernel，不增加模型、设备或框架名称
+- `_engine/registry.py` / `_engine/imports.py` 不导入 torch、框架或 kernel，不增加模型、设备或框架名称
   特判；已知外部引擎冲突检测属于生命周期兼容边界，不扩展为业务路由。
 - 不复制整份上游模块，独立维护本包的适配实现，避免引入会激活其他补丁引擎的依赖或别名。
   发行名 `training-musa-adaptor`、包名 `training_musa_adaptor`、变量前缀
@@ -171,6 +171,7 @@ bash scripts/ci/pre-push.sh
 [scripts/ci](scripts/ci) 为准。可选执行 `bash scripts/setup-dev-hooks.sh` 安装本地 hooks；
 这是工作区配置操作，不是验证结果，也不能代替 CI。
 
+`quick-check.sh` / `lint.sh` 同时执行 `check_docs.py`，检查本地链接、锚点和现行示例语法。
 `pre-push.sh` 跑 lint + pytest；其中 `unit-tests.sh` **实际收集整个 tests**，无 marker 过滤。
 有设备时部分测试会用硬件，部分子进程还会主动开启自动加载。先读所选测试的环境条件，
 不要仅凭文件名或 musa/integration marker 推断成本与覆盖。
@@ -258,7 +259,7 @@ mcore-bridge 与 Megatron-Bridge 是不同项目，不混用名称、模块路�
 | 机制、作者接口与开发步骤 | CONTRIBUTING.md；必要时设计入口/架构基线 |
 | Agent 流程、质量门禁和维护约束 | AGENTS.md，与实际 scripts/ci 一致 |
 | patch 新增、变体、退役与验证 | docs/PATCH_LEDGER.md 的明确 ID 条目 |
-| 一次性 review/实验 | 带日期与环境的记录；链接台账，不复制另一张“最新支持表” |
+| 一次性 review/实验 | `docs/archive/` 下带日期与环境的记录；链接台账，不复制另一张“最新支持表” |
 
 文档默认中文。英文入口不可宣称更宽支持范围；原始软件标识保持准确拼写。
 用户与开发文档按独立项目介绍当前目标、接口与流程，不要求读者了解其他适配项目或演进历史。

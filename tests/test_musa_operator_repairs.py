@@ -6,7 +6,7 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from training_musa_adaptor.patches import torch_ops as patch
+from training_musa_adaptor.patches.torch import ops as patch
 
 
 @pytest.mark.parametrize(

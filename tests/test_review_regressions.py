@@ -10,9 +10,9 @@ from types import SimpleNamespace
 import pytest
 
 from training_musa_adaptor import activation
-from training_musa_adaptor._config import ConfigManager, Selection
 from training_musa_adaptor._engine import AttrPatch
-from training_musa_adaptor._errors import (
+from training_musa_adaptor._engine.config import ConfigManager, Selection
+from training_musa_adaptor._engine.errors import (
     ConfigError,
     PatchConflict,
     TrainingMusaAdaptorError,
@@ -157,7 +157,7 @@ def test_factory_cannot_overwrite_a_concurrent_writer(engine, stub_module):
 
 
 def test_rollback_failure_retains_cleanup_for_retry(engine, stub_module, monkeypatch):
-    from training_musa_adaptor import _engine
+    from training_musa_adaptor._engine import registry as _engine
 
     original, replacement = object(), object()
     module = stub_module("rollback_target", value=original)

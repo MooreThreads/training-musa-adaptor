@@ -1,7 +1,7 @@
 """Actual wrapper declarations against audited upstream call contracts.
 
 The expected signatures are snapshots of upstream sources, not of the patch.
-See docs/PATCH_CALL_CONTRACT_AUDIT_2026-10-09.md for versions and exceptions.
+See docs/archive/PATCH_CALL_CONTRACT_AUDIT_2026-10-09.md for versions and exceptions.
 Annotations are copied by wraps; parameter binding/defaults must exist in code.
 """
 
@@ -13,12 +13,12 @@ from unittest.mock import Mock
 import pytest
 import torch
 
-from training_musa_adaptor.patches import torch_ops
+from training_musa_adaptor.patches.torch import ops as torch_ops
 from training_musa_adaptor.patches.transformers import rms_norm
 
 # Transformers v5.16.1, DeepSpeed 0.19.7, Torch/MUSA 2.7.1, TE vendor 2.0.
 CONTRACTS = [
-    ("torch_silu", "replace_silu.silu", "input, inplace=False"),
+    ("torch.silu", "replace_silu.silu", "input, inplace=False"),
     (
         "transformers.fp8_block",
         "_replace_linear.linear",
@@ -30,11 +30,11 @@ CONTRACTS = [
         "pkg_name, return_version=False",
     ),
     (
-        "torch_ue8m0",
+        "torch.ue8m0",
         "replace_float.float",
         "self, *, memory_format=torch.preserve_format",
     ),
-    ("torch_ue8m0", "replace_copy.copy_", "self, src, non_blocking=False"),
+    ("torch.ue8m0", "replace_copy.copy_", "self, src, non_blocking=False"),
     (
         "transformers.mimo_flash_attention",
         "replace_wide_value_head.forward",
@@ -67,7 +67,7 @@ CONTRACTS = [
         "_ignore_overlap_flags_validate_args.validate_args",
         "args, defaults=defaults",
     ),
-    ("torch_ops", "replace_torchada_cpp_multinomial_loader.load", "force_reload=False"),
+    ("torch.ops", "replace_torchada_cpp_multinomial_loader.load", "force_reload=False"),
     (
         "transformers.flash_attention_loader",
         "replace_lazy_loader.load",
@@ -236,46 +236,46 @@ CONTRACTS = [
         "enabled=True, recipe=None, preserve_high_precision_init_val=False",
     ),
     (
-        "triton_compat",
+        "torch.triton",
         "replace_fla_fp32_dot_launch.run",
         "self, *args, grid, warmup, **kwargs",
     ),
     (
-        "torch_ops",
+        "torch.ops",
         "_make_sdpa.scaled_dot_product_attention",
         "query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, *, scale=None, enable_gqa=False",
     ),
     (
-        "torch_ops",
+        "torch.ops",
         "replace_sdpa_value_padding.sdpa",
         "query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, *, scale=None, enable_gqa=False",
     ),
     (
-        "torch_ops",
+        "torch.ops",
         "replace_flash_small_head.sdpa",
         "query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, *, scale=None, enable_gqa=False",
     ),
     (
-        "torch_ops",
+        "torch.ops",
         "replace_sdpa_broadcast_mask.sdpa",
         "query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, *, scale=None, enable_gqa=False",
     ),
     (
-        "torch_ops",
+        "torch.ops",
         "replace_sdpa_last_dim_layout.sdpa",
         "query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, *, scale=None, enable_gqa=False",
     ),
     (
-        "torch_ops",
+        "torch.ops",
         "replace_sdpa_odd_half_head.sdpa",
         "query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, *, scale=None, enable_gqa=False",
     ),
     (
-        "torch_ops",
+        "torch.ops",
         "replace_sdpa_empty_additive_rows.sdpa",
         "query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, *, scale=None, enable_gqa=False",
     ),
-    ("torch_double", "replace_jit_builtin_lookup.lookup", "fn"),
+    ("torch.double", "replace_jit_builtin_lookup.lookup", "fn"),
     ("megatron.training", "_noop_fused_kernels_load.load", "args"),
     (
         "megatron.attention",
@@ -508,15 +508,15 @@ AUDITED_VARIADIC = {
         "qwen3_vl_forward",
     ): "source-digest-gated Bridge 0.4.2 model forwards extra kwargs to the language model",
     (
-        "torch_sort.py",
+        "torch/sort.py",
         "_argsort_via_uint8.argsort",
     ): "native Torch sorting overloads retain positional and keyword argument parsing",
     (
-        "torch_sort.py",
+        "torch/sort.py",
         "_sort_via_uint8.sort",
     ): "native Torch sorting overloads retain positional and keyword argument parsing",
     (
-        "distributed_backend.py",
+        "torch/distributed.py",
         "replace_group_creation.create",
     ): "different init_process_group/new_group signatures; bind before mapping",
     (
@@ -561,27 +561,27 @@ AUDITED_VARIADIC = {
     ): "upstream prepare_for_saving is variadic",
     ("megatron/rope.py", "_warn_once"): "internal logging format arguments",
     (
-        "torch_ue8m0.py",
+        "torch/ue8m0.py",
         "replace_to.to",
     ): "native Tensor.to dtype/device/other-Tensor overloads; only synchronous dtype-only UE8M0 adapts, all other calls retain native parsing",
     (
-        "torch_double.py",
+        "torch/double.py",
         "_DoubleBuiltin.__call__",
     ): "generic builtin adapter shared by overloaded torch operations",
     (
-        "torch_double.py",
+        "torch/double.py",
         "_make_reduction.call",
     ): "native torch function/method reduction overload resolution",
     (
-        "torch_double.py",
+        "torch/double.py",
         "_make_where.call",
     ): "native scalar/tensor/unary where overload resolution",
     (
-        "torch_ops.py",
+        "torch/ops.py",
         "_make_scatter.scatter",
     ): "native scalar value/tensor src/reduce overload resolution",
     (
-        "torch_ops.py",
+        "torch/ops.py",
         "_make_double_multinomial.multinomial",
     ): "shared native function/method adapter with different out/input contracts",
     (
@@ -645,15 +645,15 @@ AUDITED_VARIADIC = {
         "replace_detector_child_initializer.is_kind",
     ): "internal isinstance helper accepts class-name alternatives",
     (
-        "triton_compat.py",
+        "torch/triton.py",
         "replace_fla_fp32_dot_launch.run",
     ): "upstream run has variadic kernel args and required grid/warmup keywords",
     (
-        "torch_sort.py",
+        "torch/sort.py",
         "_sort_via_uint8.sort_method",
     ): "native sorting overloads with a positional-only Tensor receiver",
     (
-        "torch_sort.py",
+        "torch/sort.py",
         "_argsort_via_uint8.argsort_method",
     ): "native sorting overloads with a positional-only Tensor receiver",
 }
@@ -706,7 +706,7 @@ def test_delayed_init_rejects_before_config_policy(monkeypatch):
 
 
 def test_jit_lookup_keeps_fn_keyword():
-    from training_musa_adaptor.patches import torch_double
+    from training_musa_adaptor.patches.torch import double as torch_double
 
     seen = []
 

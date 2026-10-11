@@ -304,7 +304,7 @@ def replace_fused_adam_load(original: Any) -> Any:
 
     import torch
 
-    from .._compat import distribution_version, module_source_contains
+    from .._engine.compat import distribution_version, module_source_contains
 
     if any(
         distribution_version(name) is None

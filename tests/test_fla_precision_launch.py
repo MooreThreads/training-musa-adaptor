@@ -6,8 +6,8 @@ from unittest.mock import Mock
 import pytest
 
 from tests.conftest import integration_env
-from training_musa_adaptor import _compat
-from training_musa_adaptor.patches import triton_compat as patch
+from training_musa_adaptor._engine import compat as _compat
+from training_musa_adaptor.patches.torch import triton as patch
 
 
 @pytest.fixture

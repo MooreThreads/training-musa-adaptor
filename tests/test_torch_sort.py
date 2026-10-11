@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from training_musa_adaptor.patches import torch_sort as _sort
+from training_musa_adaptor.patches.torch import sort as _sort
 
 torch = pytest.importorskip("torch")
 
@@ -274,7 +274,7 @@ def test_sort_output_contract_on_real_musa():
     code = textwrap.dedent("""
         import torch
         import torch_musa
-        from training_musa_adaptor.patches import torch_sort as patch
+        from training_musa_adaptor.patches.torch import sort as patch
 
         if not torch.musa.is_available():
             raise SystemExit(77)

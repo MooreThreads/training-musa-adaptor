@@ -76,7 +76,7 @@ def main():
     inplace_input = torch.tensor([-1.0, 2.0], device="musa", dtype=torch.bfloat16)
     assert F.silu(inplace_input, inplace=True) is inplace_input
 
-    from training_musa_adaptor.patches.torch_silu import replace_silu
+    from training_musa_adaptor.patches.torch.silu import replace_silu
 
     failure = RuntimeError("provider execution failure")
     calls = []

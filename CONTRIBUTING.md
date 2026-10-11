@@ -6,91 +6,28 @@
 退出依据在一个文件内可以读懂，并用验证证据限制它的适用范围。Coding agent 还需遵守
 [AGENTS.md](AGENTS.md) 中的工作流程。
 
-## 1. 从调用链理解架构
+## 1. 阅读代码
 
-一个普通适配沿着这条路径工作：**框架模块加载 → 引擎定位属性 → 工厂构造 replacement
-→ 引擎写入属性 → 框架调用 replacement**。多实现 attention 才进一步调用共享的选择函数。
+先读[架构与生命周期](docs/design.md)，了解自动入口、真实导入边界和每目标事务。
+`_engine/` 集中管理公共机制，`patches/` 按适配领域组织普通工厂，
+`ops/` 与 `backends/` 只存放确有共享语义的逻辑。
 
-| 代码位置 | 负责什么 |
-|---|---|
-| [`activation.py`](src/training_musa_adaptor/activation.py) | 自动/显式入口、轻量注册与公开 API |
-| [`_config.py`](src/training_musa_adaptor/_config.py) | 配置来源、校验、优先级与冻结 |
-| [`_imports.py`](src/training_musa_adaptor/_imports.py) | 包装目标模块的 loader，在真实执行边界调用引擎 |
-| [`_engine.py`](src/training_musa_adaptor/_engine.py) | 两种补丁记录、依赖顺序、目标绑定、回滚、撤销和状态 |
-| [`_compat.py`](src/training_musa_adaptor/_compat.py) | 目标解析、版本门控和源码探针 |
-| [`patches/`](src/training_musa_adaptor/patches) | 按框架和领域组织具体工厂、Hook 与 PATCHES |
-| [`backends/`](src/training_musa_adaptor/backends) | 共用设备检查和 torchada 接入后的接口补偿 |
-| [`ops/`](src/training_musa_adaptor/ops) | 确有共享调用方的 attention/GDN 普通函数 |
+作者接口从 `training_musa_adaptor` 导入；补丁注册在
+[`patches/__init__.py`](src/training_musa_adaptor/patches/__init__.py)。
+新增普通适配通常只需修改对应补丁模块、注册、测试和台账。
 
-`_engine.py` 和 `_imports.py` 不知道某个 tensor、模型或 kernel 的语义。普通补丁不需要
-新增 planner、provider、action 或通用算子协议。单一调用点的转换留在自己的补丁文件；
-出现第二个真实调用方后，再提取语义相同的部分。
+## 2. 准备开发环境
 
-## 2. 补丁什么时候生效
+使用已有且匹配的厂商环境，从仓库根目录执行：
 
-```mermaid
-flowchart TD
-    A[安装后的 torch.backends 自动入口] --> B[检查开关并注册轻量 PATCHES]
-    B --> C[安装 import watcher，延后完整配置解析]
-    D[显式 tma.install] --> E[注册并立即冻结配置，处理已加载目标]
-    E --> F[等待后续相关模块导入]
-    C --> F
-    F --> G[find_spec 只定位和包装 loader]
-    G --> H[真实 exec_module 边界：冻结配置、运行 HookPatch]
-    H --> I[执行上游模块原来的模块体]
-    I --> J[定位目标并组合 AttrPatch 工厂]
-    J --> K[确认目标未被改写，提交绑定并记录状态]
-    K --> L[框架调用 replacement]
+```bash
+python3 -m pip install --no-deps -e .
+python3 -m training_musa_adaptor list --suites
+bash scripts/ci/quick-check.sh
 ```
 
-### 自动与显式入口
-
-安装后的 `torch.backends` entry point 在 `import torch` 的末尾调用
-`torch_backend_autoload()`。该回调只读取启动开关；自动通道**默认关闭**，未设置
-`TRAINING_MUSA_ADAPTOR_AUTOLOAD=1` 时直接返回，不注册、不安装 watcher。开启后才注册
-轻量定义、安装 watcher，完整 TOML 与版本解析在安全边界进行。仅导入本包不安装任何补丁。
-测试自动入口的子进程须显式设置 `TRAINING_MUSA_ADAPTOR_AUTOLOAD=1`，否则断言会在
-入口提前返回后空转通过。
-
-显式 `tma.install(config_path=...)` 立即解析并冻结配置，处理已经完整导入的属性目标。
-它不能补跑已经错过导入前边界的 Hook；此类 Hook 记录 `skipped` 和 `phase_missed`。
-`apply(patch_ids=(... ,))` 用于按指定 ID 主动导入目标，不能省略 ID 请求全量导入；
-它不是独立的补丁白名单，相关模块导入时仍按正常配置调度其他补丁。
-
-框架先导入、在模块体内才导入 torch 时，watcher 可能错过正在执行模块的 loader。
-平台层已有部分经过审查的较晚触发点；它们不能自动覆盖所有属性补丁。
-新增框架接入必须测试真实导入顺序，不能仅在测试开始调用 install 后就声称自动入口通过。
-
-### 导入边界
-
-- Hook 在真实 `exec_module` 之前执行，AttrPatch 在模块体成功执行之后应用。
-- 本库不能在 finder 查询时执行 Hook。Python 查询子模块 spec 本身可能导入父包，
-  需要区分 Python 的行为与本库额外添加的副作用。
-- namespace 根包没有可执行模块体，不能拿来当导入前 Hook 边界。
-- 被监听的 LazyLoader 目标会转为实际执行后再交付；无关模块不受影响。
-- 未使用框架保持 pending/skipped。不要为了让报告“全绿”主动导入所有目标。
-
-### 所有权、失败与撤销
-
-同一目标上先登记 A、后登记 B，组合得到 `B(A(original))`。工厂均成功后才提交这个目标链。
-事务范围是**一个目标及其相关别名写入**，不是整个框架导入；此前已经成功的独立目标不会
-因为另一个目标失败而被描述成全部回滚。
-
-引擎保存原对象、replacement、属性是否自有及有限别名。提交前检查目标身份，避免覆盖
-工厂执行期间的第三方改写。晚注册重建后若所有工厂都拒绝，先恢复仍由本包拥有的
-原绑定和别名，再移除清理记录；继承属性通过删除覆盖恢复。工厂不能自己给目标 setattr；
-Hook 自己管理的变更则必须有所有权保护，失败时自行清理部分结果。
-
-`uninstall()` 逆序恢复当前仍等于本包 replacement 的对象，保留第三方后写对象。
-继承属性恢复时删除本包新增的覆盖，保留 descriptor 绑定语义。清理失败保留重试信息，
-禁止直接重装；无 undo 的 Hook 保留不可逆效果，不会在卸载后假装恢复或重复执行。
-
-安装、注册和撤销应发生在训练前或隔离测试边界。没有训练运行中并发热切换保证；已有实例、
-闭包、类基类、编译缓存和扩展注册也不能靠 setattr 完整恢复。不同配置实验使用新进程。
-
-自动入口自身失败会记录错误以保护普通 `import torch`；watcher 可用时，后续相关边界
-会抛出保存的错误。工厂或目标应用失败不能套用这一例外吞掉。报告的具体字段以
-[`AppliedPatch.as_dict()` 和 `Engine.report()`](src/training_musa_adaptor/_engine.py) 为准。
+轻量依赖、pytest 和质量工具需预先可用；`--no-deps` 不安装它们。
+[测试指南](docs/testing.md)说明各脚本实际执行范围，以及 CPU / 桩测试和设备验证的区别。
 
 ## 3. 开发一个 AttrPatch
 
@@ -105,25 +42,26 @@ Hook 自己管理的变更则必须有所有权保护，失败时自行清理部
 
 ```python
 # 位于 patches/transformers/ 内的补丁模块。
+from __future__ import annotations
+
 from functools import wraps
 
-from ..._engine import AttrPatch
+from training_musa_adaptor import AttrPatch
 
 
 def replace_rms_norm(original):
     import torch  # 目标加载完成后才导入运行时依赖。
 
     @wraps(original)
-    def forward(self, hidden_states, *args, **kwargs):
+    def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
         if (
-            args or kwargs
-            or type(hidden_states) is not torch.Tensor
+            type(hidden_states) is not torch.Tensor
             or hidden_states.device.type != "musa"
             or self.weight.device != hidden_states.device
             or hidden_states.dtype != self.weight.dtype
             or hidden_states.dtype not in (torch.float16, torch.bfloat16)
         ):
-            return original(self, hidden_states, *args, **kwargs)
+            return original(self, hidden_states)
         return torch.rms_norm(
             hidden_states, (hidden_states.shape[-1],),
             self.weight, self.variance_epsilon,
@@ -146,6 +84,7 @@ PATCHES = (
 )
 ```
 
+示例沿用现有补丁的 gate；其开放上界不是已完成全部未来版本核查的证明。
 本例 dtype 和设备条件是正确性边界：去掉 dtype 匹配会改变参数与激活类型不同时的
 输出提升规则。`wraps` 保留可读元信息，但不自动保证签名、返回结构、autograd 或 RNG 等价。
 
@@ -163,7 +102,7 @@ PATCHES = (
 | `version_gates` | 必须对照上游不同版本源码确定范围，记录上下界依据；同时保留设备/输入能力检查 |
 
 在 [`patches/__init__.py`](src/training_musa_adaptor/patches/__init__.py) 显式导入新模块并加入
-`MODULES`；若只是已有模块新增记录，只更新该模块的 `PATCHES`。注册顺序属于行为，不为
+`MODULES`，并在 `SUITES` 为模块指定唯一归属；若只是已有模块新增记录，只更新该模块的 `PATCHES`。注册顺序属于行为，不为
 排序整齐随意改动。普通补丁应无需修改引擎。
 
 不要在补丁模块顶层导入 torch、框架、加速库或读取动态环境。顶层只用标准库和本包轻量
@@ -195,7 +134,7 @@ PATCHES = (
 
 ## 4. 版本、配置和多实现的边界
 
-版本门控通过 `_compat.py` 在安全边界延迟使用 packaging，按标准版本解析并显式考虑
+版本门控通过 `_engine/compat.py` 在安全边界延迟使用 packaging，按标准版本解析并显式考虑
 预发布版本。发行名与 import 名可能不同，例如 `megatron-core` 与 `megatron.core`。
 ABI、厂商 fork、实际符号和能力仍需核实；缺失元数据不构成兼容证明，已知越界也不能用
 探针绕过。没有生产用全局 ignore gate 开关。
@@ -204,52 +143,13 @@ ABI、厂商 fork、实际符号和能力仍需核实；缺失元数据不构成
 源码核对到某版本只证明对应接口仍存在，不代表整个版本硬件验证通过。接口发生变化时，
 优先用独立、范围不重叠的变体补丁保持函数清晰；必须验证边界、厂商版本后缀和旧版本行为。
 
-### 用上游多版本源码确定 version_gates
-
-**新建补丁、修改其目标/调用契约或调整门控范围时，必须检查所适配开源仓库不同版本的
-实际源码，再确定 `version_gates`。** 本机安装版本、release notes、语义化版本号或邻近
-补丁的 gate 都不能单独作为依据。本节要求同样适用于 AttrPatch 和 HookPatch。
-上面的 RMSNorm 示例展示现有记录的写法，不是其开放上界已完成多版本核查的证明；
-不要把示例中的版本值直接用作新补丁模板。
-
-按以下步骤完成核查：
-
-1. **确定源码与发行版本的对应关系。** 记录上游仓库、发行包名、tag/release branch 及
-   commit SHA；分支会移动，证据必须能定位到实际检查的提交。厂商 fork 另外记录 build、
-   基于的上游版本和影响该调用点的差异，不能只按同名上游 tag 推断厂商行为。
-2. **列出补丁依赖的完整契约。** 核对目标模块/符号、函数签名与默认值、调用方传参、
-   返回值/辅助状态、配置字段、执行时机，以及补丁所依赖的内部行为与原问题是否仍存在。
-   符号同名或签名未变不等于语义兼容；Hook 还需核对触发模块及被准备行为的先后关系。
-3. **比较拟支持范围内的不同版本。** 至少核对拟定下界、可获得的相邻更早版本、范围内
-   各发布线和最新拟支持版本；通过目标与调用方的版本 diff/历史定位中间变化，再阅读
-   变化前后的源码。不能只检查区间两端就推断所有中间版本兼容，也不能忽略 patch release
-   或 backport 对契约的影响。无法取得源码的版本记录为未核实，不扩入声称已核实的范围。
-4. **逐补丁推导边界。** 下界来自补丁所需契约开始成立的版本，而非当前测试机版本。
-   上界优先取目标移除/改名、调用契约不兼容或补丁已不应应用的第一个版本，并核对边界
-   两侧。若还没观察到不兼容版本，只能设置有说明的保守核查边界，标明源码核对截止处，
-   不把未知后续版本写成已兼容，也不将保守边界声称为已证实的不兼容点。中间有例外时
-   明确排除该版本或拆分变体；相关 TE 等依赖各自核对，不能用一个框架 gate 代替所有依赖。
-5. **验证声明与记录证据。** 用本项目真实版本解析验证范围内、范围外、上下界和适用的
-   rc/dev/post/local 版本；变体要检查范围无意外重叠或空洞。版本比较测试只证明门控表达式，
-   还需目标契约回归及相应运行验证。源码证据和实际执行结果分开登记。
-
-例如，仅作说明：若 v1.5 尚无所需目标，v1.6/v1.7 的目标和调用契约均适用，v1.8 开始
-调用方传入新的语义参数，旧 wrapper 可声明 `>=1.6,<1.8`，并为新契约另建变体。
-这个结论必须来自这些版本及区间内相关变更的源码，不能套用到其他补丁。
-
-在补丁邻近注释或维护说明中保留简明边界理由，在补丁台账对应 ID 条目或其链接的证据
-记录中填写下面的对照；多个补丁只有契约和证据确实相同时才共用记录：
-
-| 上游版本 / tag / commit | 目标及调用方源码位置 | 契约差异与补丁必要性 | 门控结论 | 实际验证 |
-|---|---|---|---|---|
-| 每个核查版本填写一行 | 固定提交链接或仓库相对路径 + SHA | 目标/调用/语义是否改变，问题是否仍在 | 纳入、排除、变体或未核实 | 源码核对、单元、硬件、训练分别注明 |
-
-新补丁或范围变更缺少上述依据时，不能标记版本适配完成。源码核实不等于硬件验证，
-单版本运行通过也不能代替跨版本源码核查；发布说明和 PR 应分别说明这两种范围。
+新建补丁、改变目标 / 调用契约或调整 gate 前，按[版本契约核查](docs/versioning.md)
+比较上游实际源码，记录边界依据与固定 revision，测试范围内外和变体选择。
+源码核查、硬件验证和完整训练分别记录，不把开放版本上界当作兼容承诺。
 
 ### 配置与实现选择
 
-配置来源和所有公开变量以 [README](README.md) 与 `_config.py` 为准。新增字段必须带
+配置来源和所有公开变量以[配置参考](docs/configuration.md)与 `_engine/config.py` 为准。新增字段必须带
 schema 校验、优先级/冻结测试、诊断和文档；普通单实现补丁使用 ONLY/DISABLE 即可，
 不要新增 per-patch 环境旋钮或建立第二套配置读取路径。
 
@@ -265,149 +165,20 @@ schema 校验、优先级/冻结测试、诊断和文档；普通单实现补丁
 5. 外层已选择实现后，调用确定的底层入口，避免再次进入公开 dispatcher 递归或二次选择。
    参考实现也要确认真实路径；记录有界诊断，不缓存 tensor 或逐调用刷日志。
 
-## 5. 开发环境与检查
+## 5. 验证改动
 
-在已有厂商开发环境内安装 editable 包。`--no-deps` 不安装 dev extra 的依赖；
-pytest、质量工具及运行时轻量依赖需预先准备。
-
-```bash
-python3 -m pip install --no-deps -e .
-python3 -m training_musa_adaptor list
-bash scripts/ci/quick-check.sh
-```
-
-工具与配置以 [`pyproject.toml`](pyproject.toml)、[CI workflow](.github/workflows/quality.yml)
-和 [`scripts/ci/`](scripts/ci) 为准；本地 hooks 使用环境已有工具，版本不会自动与 CI 对齐。
-在隔离开发环境准备缺少的 ruff、black、isort、mypy、pytest、pre-commit，不升级厂商栈。
-
-| 入口 | 实际行为 |
-|---|---|
-| `bash scripts/ci/quick-check.sh` | ruff + black 检查 + isort 检查 |
-| `bash scripts/ci/lint.sh` | 上述检查 + mypy |
-| `bash scripts/ci/unit-tests.sh` | 当前实际执行 `python3 -m pytest tests -q` |
-| `bash scripts/ci/pre-push.sh` | lint + unit-tests，CI 复用 |
-| `bash scripts/setup-dev-hooks.sh` | 可选：安装当前仓库的 pre-commit/pre-push hooks |
-
-**unit-tests 脚本没有 `-m` 或目录过滤。** 有 MUSA 栈时部分硬件与子进程测试会执行；
-`TMA_RUN_INTEGRATION` 仅控制显式检查它的用例，不能把这个脚本理解成始终只跑 CPU。
-`*_smoke.py` 是 worker，通常由测试启动，不直接按 pytest 默认文件名收集。
-不要用修改 skip、断言或脚本过滤来隐藏本次失败。
+优先运行与改动相关的现有测试；引擎、导入和配置变更覆盖公共机制与真实入口。
+完整检查入口是 `bash scripts/ci/pre-push.sh`（lint + pytest）。
+它会收集整个 `tests`，没有 marker 过滤；有硬件时可能启动设备子进程。
 
 ### 单元测试实现原则：精简且覆盖关键契约
 
-测试以可观察的行为和已知风险为单位，不以函数数量、用例数量或行覆盖率作为完成标准。
-新增用例应能回答“哪一种错误会被它捕获”；优先扩展已有相关测试，避免另起一套重复桩。
-以下是维护要求，不表示现有测试已全部满足；修改相关测试时按这些原则收敛。
+按真实契约与失效方式组织测试，最小桩不依赖本机上游版本，不用 skip 掩盖契约错误。
+参数化等价边界，避免复述实现和无意义组合；保留异常、非 MUSA、前反向和恢复的独有覆盖。
+详细规则、命令和验收层级见[测试与验证](docs/testing.md)。
 
-#### 按真实依赖划分测试
-
-| 类型 | 验证内容 | 是否按本机上游版本跳过 |
-|---|---|---|
-| 公共机制单元测试 | 引擎、配置、导入、所有权与生命周期 | 否；使用最小合成目标 |
-| 补丁逻辑单元测试 | 工厂、包装函数、参数透传、拒绝与异常；本包算法的参考计算 | 否；固定桩契约，可使用真实 CPU torch |
-| 门控与变体单元测试 | 版本比较、边界、应用/拒绝及变体选择 | 否；模拟版本，每次执行正反路径 |
-| 真实上游契约/集成测试 | 真实模块绑定、签名、调用方和导入顺序 | 按该场景的版本、依赖与能力判断 |
-| 设备与训练验收 | 真实 kernel 的数值/梯度、通信、RNG 和恢复 | 按实际依赖判断；直接测算子不附加无关框架 gate |
-
-分类取决于实际导入、调用与子进程行为，不能仅凭文件名、目录或 marker 判断。
-桩测试不证明真实上游兼容，CPU 数值不证明 MUSA kernel 正确；真实框架测试也不必都用设备。
-
-#### 版本是单元测试输入，不是执行开关
-
-- 直接测工厂/包装函数时，传入最小上游桩即可；需要测版本选择、绑定或依赖顺序时，才经过
-  真实 Engine。不要为每个计算样例重复启动完整引擎。
-- 合成目标经过真实 Engine 时，在用例或局部 fixture 中模拟
-  `_compat.distribution_version`，按发行包名给出与桩契约一致的版本。多依赖场景分别指定，
-  未指定的查询应暴露遗漏，不能意外读取本机安装值。不要通过全局“所有 gate 放行”、
-  清空 `version_gates` 或一律返回缺失元数据来替代正确建模。
-- 范围内明确断言应用和实际行为；范围外明确断言 `skipped`、门控原因、原对象未变，且
-  工厂/Hook 未执行。对已移除目标，公共引擎测试还应证明拒绝发生在目标解析之前。
-  `status != "applied"` 不足以区分正确拒绝与失败。
-- 通用版本解析语义集中在 `test_version_gates.py`；各补丁只补其特有上下界、排除点和变体
-  选择。使用真实比较实现与显式预期值，不用 `startswith`、字符串大小比较或从当前 gate
-  自动生成预期结果。按风险选择 rc/dev/post/local 案例，不在每个补丁重复完整解析矩阵。
-- 旧/新契约分别使用对应版本与桩；多变体需验证预期选择、重叠或空洞，不能依靠本机缺失
-  元数据让本应互斥的变体同时进入执行路径。
-
-真实上游正向测试可以复用 patch 的 `version_gates` 判断已知版本是否越界，避免复制
-另一份范围字符串；测试自身的额外依赖单独声明。在导入版本专属目标之前检查前提。
-门控声明仍须有独立、显式的边界预期，否则错误缩窄 gate 可能仅使集成用例跳过。
-
-范围外可以跳过“应成功应用”的正向场景；验证范围外拒绝的场景仍应执行。
-范围内目标缺失、签名不兼容、ABI/导入损坏或运行异常应失败，不能宽泛捕获后 skip。
-确实缺少可选依赖或设备时可给出明确跳过原因；专用验收任务要求的依赖缺失则是环境未就绪。
-当前生产策略是元数据缺失时交给补丁探针判断，因此 `check_version_gate` 未阻止不等于
-集成前提已满足：源码 checkout 要核对实际 import 路径、revision/build 与能力；无法确认时
-明确记录未验证，不能伪造版本或把未知当作成功。子进程的检查与报告应针对它实际使用的环境。
-
-#### 用最少的用例覆盖不同失效方式
-
-1. **先列契约，再选案例。** 一个普通补丁通常需要覆盖成功路径、适用性拒绝、原路径委托、
-   参数/返回值保留、异常传播及独有边界；只选择该补丁实际存在的行为，不机械套固定用例数。
-   对修复保留能暴露原错误的回归，不能只断言“不抛异常”。
-2. **公共机制集中测，补丁只测差异。** 版本解析、通用幂等/回滚、配置优先级等由公共套件
-   覆盖。每个补丁保留必要的注册/目标绑定与特有行为验证；自定义 Hook 副作用、依赖链、
-   别名或撤销逻辑仍要专门测，不能因公共引擎已测就省略。
-3. **按等价类、边界和风险参数化。** 相同 setup 与断言可用参数表并提供可读 case ID；
-   每行应对应不同边界、行为或已知回归。避免无差别组合 version × dtype × shape × backend，
-   只对有交互风险的维度测试组合。不要把数个无关契约塞进一个长测试来减少数量。
-4. **使用独立预期。** 数值用简单参考公式或可信原实现比较，按改动验证前向、梯度及必要的
-   dtype/shape/RNG 语义；只检查 shape、有限值或复制被测算法不足以证明正确。
-   mock 的次数/顺序只在“不得执行”“不得重试”“必须透传”等本身就是契约时断言。
-5. **桩保持最小且隔离。** 只模拟补丁真正依赖的属性与调用，不复制整个上游类层次或实现。
-   复用 `conftest.py` 的环境、模块和引擎清理；固定随机源，不依赖执行顺序、本机版本或
-   隐式全局状态。真实自动入口和必要的进程边界使用子进程，其余优先普通函数/局部 fixture。
-6. **合并重复时保留独有断言。** 搬迁、合并或删除前，对照触发条件、行为和失败方式确认
-   已由保留用例覆盖；正常与异常、前向与反向、CPU 与设备验收不能视为重复。
-   不测试私有函数的每一行，也不靠生产说明文案的关键词代替行为回归；公共 ID/schema 等
-   明确维护契约可以集中断言。
-
-评审时用一个简短的“契约/风险 → 测试位置 → 验证层级”清单查漏即可，不要求维护第二份
-逐补丁台账，也不设任意覆盖率门槛。新增测试应提供独有的失败信号，删除测试应说明覆盖去向。
-
-#### CI 与结果解释
-
-常规单元轮次应在具备基础测试依赖的环境中稳定执行，不要求安装所有上游框架；真实兼容性
-轮次选择有契约差异的代表版本及变体边界，设备轮次覆盖必要的软件栈与训练风险。
-不要对所有版本和数值输入作全组合，也不能用单版本通过宣称整个 gate 区间兼容。
-
-当前 `quality.yml` 使用 CPU 环境，`unit-tests.sh` 收集整个 `tests`，尚不能据此宣称已有
-完整上游版本矩阵或专用验收的必跑检查。专用版本/设备验收应明确关键用例、要求实际执行，
-并检查补丁确实生效；关键场景全 skip、未收集或未执行都不算完成。报告分别列出通过、失败、
-跳过及未验证范围，不能把减少执行数当作测试精简成果。
-
-现有代码的整改入口：`test_peft.py::test_engine_applies_patch_at_peft_boundary` 使用桩目标
-却读取真实 PEFT 版本；`test_rope.py` 的部分引擎桩测试未固定版本元数据；
-`tests/integration/test_rms_norm_musa.py` 的正向场景主要检查设备前提，尚需完整的框架适用性
-判断。这些是待整改示例，不是本规范已实施的证明；按涉及的契约逐步修正，不批量添加 skip。
-
-### 选择与改动相称的验证
-
-| 改动类型 | 至少验证 |
-|---|---|
-| 纯文档 | 本地链接、命令/API/ID、Python/TOML 示例、陈述与代码/台账一致；无需启动训练 |
-| 新局部补丁 | 目标工厂、适用/拒绝、非 MUSA、原参数/返回值、异常；对应真实调用点 |
-| 配置或策略 | 来源优先级、冻结、未知值、ONLY/DISABLE、prefer/force/upstream、失败不重试 |
-| 引擎/导入/撤销 | 幂等、目标链、有限依赖、descriptor/继承、别名、reload、回滚失败、第三方改写、不可逆项、真实导入顺序 |
-| 数值或性能 | 前向和反向参考、dtype/shape 边界、RNG/重算；相同输入基准与转换/预热成本 |
-| 通信/checkpoint | 多 rank 正常和异常退出、超时；新进程加载后的参数、optimizer 与 RNG 继续训练等价性 |
-| 打包/入口 | wheel 内容、安装后新进程自动激活、其他适配器的 entry point 冲突、关闭总开关 |
-
-先运行相关测试；涉及公共机制时补全影响范围。示例：
-
-```bash
-python3 -m pytest tests/test_engine.py tests/test_engine_lifecycle.py \
-  tests/test_activation.py tests/test_version_gates.py -q
-python3 -m pytest tests/test_patch_independence.py tests/test_ledger.py -q
-
-# 在真实 MUSA 环境，MEGATRON_LM_PATH 指向所验收的上游源码 checkout。
-TMA_RUN_INTEGRATION=1 MEGATRON_LM_PATH=/path/to/Megatron-LM \
-  python3 -m pytest tests -q
-```
-
-复用 [conftest fixtures](tests/conftest.py) 隔离环境、合成模块和全局引擎状态。
-真实自动入口用新子进程测试；桩测试证明局部契约，不能证明硬件、ABI 或数值正确。
-原始上游测试保持原断言；版本/依赖/设备限制、未执行、跳过和实际失败分别报告。
+文档变更检查本地链接、命令、ID、示例语法和源码一致性；归档只存带日期的证据，
+用户使用方式进入对应指南，逐 ID 状态只维护在[台账](docs/PATCH_LEDGER.md)。
 
 ## 6. 提交、升级与退役
 

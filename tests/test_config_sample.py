@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from training_musa_adaptor._config import ConfigManager
-from training_musa_adaptor._errors import ConfigError
+from training_musa_adaptor._engine.config import ConfigManager
+from training_musa_adaptor._engine.errors import ConfigError
 
 SAMPLE = (
     Path(__file__).resolve().parents[1]

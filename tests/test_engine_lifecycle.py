@@ -13,7 +13,7 @@ import sys
 import pytest
 
 from training_musa_adaptor._engine import AttrPatch, Engine, HookPatch
-from training_musa_adaptor._errors import (
+from training_musa_adaptor._engine.errors import (
     PatchConflict,
     PatchTargetMissing,
     TrainingMusaAdaptorError,
@@ -404,7 +404,7 @@ def test_malformed_targets_fail_early(target):
 def test_alias_commit_failure_restores_target_and_existing_aliases(
     engine, stub_module, monkeypatch, rebuild
 ):
-    from training_musa_adaptor import _engine
+    from training_musa_adaptor._engine import registry as _engine
 
     original = lambda: "base"
     module = stub_module("atomic_alias", fn=original)

@@ -257,7 +257,7 @@ def test_registered_version_gate(
     from dataclasses import replace
     from unittest.mock import Mock
 
-    from training_musa_adaptor import _compat
+    from training_musa_adaptor._engine import compat as _compat
 
     versions = {"transformers": "5.16.1", "torch-musa": "2.7.1", "mate": "0.2.6"}
     if changed:

@@ -6,7 +6,7 @@ from unittest.mock import Mock
 import pytest
 import torch
 
-from training_musa_adaptor import _compat
+from training_musa_adaptor._engine import compat as _compat
 from training_musa_adaptor.patches import PATCH_SUITES
 from training_musa_adaptor.patches.transformers.audio_quantization import (
     PATCHES,

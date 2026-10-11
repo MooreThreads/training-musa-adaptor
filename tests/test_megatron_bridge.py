@@ -20,7 +20,7 @@ from tests.conftest import integration_env
 
 torch = pytest.importorskip("torch")
 
-from training_musa_adaptor import _compat  # noqa: E402
+from training_musa_adaptor._engine import compat as _compat  # noqa: E402
 from training_musa_adaptor.patches.megatron_bridge import (  # noqa: E402
     qwen3_vl_model,
     qwen3_vl_patch_embed,

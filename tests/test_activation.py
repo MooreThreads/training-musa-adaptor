@@ -78,6 +78,20 @@ def test_autoload_entrypoint_is_off_by_default():
     """)
 
 
+def test_suite_discovery_does_not_load_runtime_dependencies():
+    _run("""
+        import sys
+        from training_musa_adaptor.__main__ import main
+        from training_musa_adaptor import activation
+        assert main(['list', '--suites']) == 0
+        assert main(['list', '--suite', 'torch_ops']) == 0
+        for name in ('torch', 'packaging', 'transformers', 'megatron', 'triton'):
+            assert name not in sys.modules, name
+        assert not activation.ENGINE._installed
+        assert not activation.ENGINE.config.frozen
+    """)
+
+
 def test_autoload_entrypoint_installs_only_the_watcher():
     _run(
         """

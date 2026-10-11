@@ -132,7 +132,7 @@ def test_versions_outside_validated_stack_decline(
 ):
     from dataclasses import replace
 
-    from training_musa_adaptor import _compat
+    from training_musa_adaptor._engine import compat as _compat
 
     versions = {"transformers": "5.16.1", "av": "17.1.0", "torch-musa": "2.7.1"}
     versions[package] = version

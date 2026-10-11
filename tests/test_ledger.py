@@ -61,7 +61,17 @@ def test_each_module_exports_patch_tuple(module):
 def test_every_patch_belongs_to_exactly_one_declared_suite():
     """Suite names in ONLY/DISABLE expand through this registry: coverage
     must be total and unambiguous."""
+    from collections import Counter
+
     from training_musa_adaptor.patches import PATCH_SUITES, SUITES
+
+    memberships = Counter(
+        patch.id
+        for modules in SUITES.values()
+        for module in modules
+        for patch in module.PATCHES
+    )
+    assert memberships == Counter(patch.id for patch in PATCHES)
 
     assert {patch.id for patch in PATCHES} == set(PATCH_SUITES)
     assert set(PATCH_SUITES.values()) == set(SUITES)
@@ -138,7 +148,7 @@ def test_find_spec_probe_does_not_wake_the_import_watcher(engine, fake_package):
     watched module neither fires hooks nor wraps the returned loader
     (replaces the old megatron_importable probe test, which does not exist
     in the framework-agnostic engine)."""
-    from training_musa_adaptor._imports import find_spec_without_watchers
+    from training_musa_adaptor._engine.imports import find_spec_without_watchers
 
     name = fake_package("probe_target", "value = 1\n")
     calls = []

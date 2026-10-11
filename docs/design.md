@@ -1,26 +1,134 @@
-# 架构与文档入口
+# 架构与生命周期
 
-更新日期：2026-09-22。
+[文档导航](README.md) · [补丁开发](../CONTRIBUTING.md) · [配置参考](configuration.md)
 
-本项目使用 `training-musa-adaptor` 发行名、`training_musa_adaptor` Python 包名和
-`TRAINING_MUSA_ADAPTOR_` 环境变量前缀。当前架构采用 `AttrPatch / HookPatch`、普通工厂和
-显式 `PATCHES`；不引入 planner、binding/provider 或 MutationPlan 一类的注册框架。
+本库由四个协作层组成：激活入口决定何时启动；引擎管理导入、配置和目标绑定；
+patches 描述具体框架的适配；ops / backends 承载有真实共享调用方的计算或设备逻辑。
 
-## 当前维护入口
+## 代码地图
 
-| 需要了解的内容 | 文档 |
-|---|---|
-| 目标、功能、安装、配置和排障 | [README](../README.md) / [English](../README.en.md) |
-| 导入边界、所有权、撤销与新补丁开发 | [CONTRIBUTING](../CONTRIBUTING.md) |
-| Coding agent 开发约束、验证与交付流程 | [AGENTS](../AGENTS.md) |
-| 每项补丁的验证状态和已知缺口 | [PATCH_LEDGER](PATCH_LEDGER.md) |
+```text
+src/training_musa_adaptor/
+├── __init__.py          公开 API 与补丁作者类型
+├── activation.py        自动 / 显式入口和进程级引擎
+├── __main__.py          只读诊断 CLI
+├── _engine/
+│   ├── patch.py         AttrPatch、HookPatch、AppliedPatch 数据定义
+│   ├── registry.py      注册、调度、目标事务、所有权与撤销
+│   ├── imports.py       MetaPathFinder 与 loader 包装
+│   ├── config.py        配置优先级、校验和冻结
+│   ├── compat.py        目标解析、版本与源码契约探针
+│   └── errors.py        可诊断的错误类型
+├── patches/
+│   ├── __init__.py      显式 MODULES / PATCHES / SUITES 注册
+│   ├── platform.py      导入前的设备兼容准备
+│   ├── torch/           Torch 算子及运行时适配
+│   ├── transformers/    模型、加载与集成调用点
+│   ├── megatron/        Megatron-Core 调用点
+│   ├── megatron_bridge/ Megatron-Bridge 调用点
+│   └── mcore_bridge/    mcore-bridge 调用点
+├── backends/            设备契约与 torchada 接入
+└── ops/                 共享 attention / GDN 计算与选择
+```
 
-## 架构依据与验证边界
+其他独立领域（TE、DeepSpeed、PEFT、MATE、Python typing）保留在各自补丁模块中。
+目录只组织实现，suite 决定配置选择，`MODULES` 决定注册顺序；三者不能互相替代。
+Torch 文件集中在 `patches/torch/`，原有 `torch_ops` 配置名和成员保持稳定，早期排序 Hook
+仍归 `platform`。按职责划分避免把所有目标为 torch 的 Megatron 补丁误归到全局算子集合。
 
-CONTRIBUTING 说明机制和开发契约，AGENTS 规定开发流程，源码决定当前行为，
-补丁台账记录实际验收范围；这些内容不一致时，
-先记录差异并核实，不把设计目标写成已实现功能。历史验证证据不覆盖新版本测试，
-也不自动成为新增功能。
+## 两种补丁
 
-后续机制变更在 CONTRIBUTING 和相关代码中说明必要性、兼容影响及验证，涉及开发流程时
-同步更新 AGENTS。不要在这里维护另一套配置 schema、补丁目录清单或重复的逐 ID 状态表。
+`AttrPatch` 指定一个 `module:attribute` 和 replacement 工厂。模块执行完成后，
+引擎把当前对象交给工厂，工厂只返回新对象；绑定、幂等、状态和撤销由引擎负责。
+`None` 表示主动拒绝，异常表示失败。
+
+`HookPatch` 用于必须在目标模块执行前完成的准备。Hook 自己管理副作用和 undo；
+只有返回 `False` 才表示拒绝。普通适配使用函数和显式 PATCHES，不需要插件发现或通用计划器。
+
+补丁模块顶层只依赖标准库和本包轻量定义。引擎不导入 torch、框架或 kernel，
+也不处理模型和 tensor 的业务语义；运行依赖在工厂或已审查的安全边界加载。
+
+## 激活到执行
+
+
+```mermaid
+flowchart TD
+    A[安装后的 torch.backends 自动入口] --> B[检查开关并注册轻量 PATCHES]
+    B --> C[安装 import watcher，延后完整配置解析]
+    D[显式 tma.install] --> E[注册并立即冻结配置，处理已加载目标]
+    E --> F[等待后续相关模块导入]
+    C --> F
+    F --> G[find_spec 只定位和包装 loader]
+    G --> H[真实 exec_module 边界：冻结配置、运行 HookPatch]
+    H --> I[执行上游模块原来的模块体]
+    I --> J[定位目标并组合 AttrPatch 工厂]
+    J --> K[确认目标未被改写，提交绑定并记录状态]
+    K --> L[框架调用 replacement]
+```
+
+### 自动与显式入口
+
+安装后的 `torch.backends` entry point 在 `import torch` 的末尾调用
+`torch_backend_autoload()`。该回调只读取启动开关；自动通道**默认关闭**，未设置
+`TRAINING_MUSA_ADAPTOR_AUTOLOAD=1` 时直接返回，不注册、不安装 watcher。开启后才注册
+轻量定义、安装 watcher，完整 TOML 与版本解析在安全边界进行。仅导入本包不安装任何补丁。
+测试自动入口的子进程须显式设置 `TRAINING_MUSA_ADAPTOR_AUTOLOAD=1`，否则断言会在
+入口提前返回后空转通过。
+
+显式 `tma.install(config_path=...)` 立即解析并冻结配置，处理已经完整导入的属性目标。
+它不能补跑已经错过导入前边界的 Hook；此类 Hook 记录 `skipped` 和 `phase_missed`。
+`apply(patch_ids=(... ,))` 用于按指定 ID 主动导入目标，不能省略 ID 请求全量导入；
+它不是独立的补丁白名单，相关模块导入时仍按正常配置调度其他补丁。
+
+框架先导入、在模块体内才导入 torch 时，watcher 可能错过正在执行模块的 loader。
+平台层已有部分经过审查的较晚触发点；它们不能自动覆盖所有属性补丁。
+新增框架接入必须测试真实导入顺序，不能仅在测试开始调用 install 后就声称自动入口通过。
+
+### 导入边界
+
+- Hook 在真实 `exec_module` 之前执行，AttrPatch 在模块体成功执行之后应用。
+- 本库不能在 finder 查询时执行 Hook。Python 查询子模块 spec 本身可能导入父包，
+  需要区分 Python 的行为与本库额外添加的副作用。
+- namespace 根包没有可执行模块体，不能拿来当导入前 Hook 边界。
+- 被监听的 LazyLoader 目标会转为实际执行后再交付；无关模块不受影响。
+- 未使用框架保持 pending/skipped。不要为了让报告“全绿”主动导入所有目标。
+
+### 所有权、失败与撤销
+
+同一目标上先登记 A、后登记 B，组合得到 `B(A(original))`。工厂均成功后才提交这个目标链。
+事务范围是**一个目标及其相关别名写入**，不是整个框架导入；此前已经成功的独立目标不会
+因为另一个目标失败而被描述成全部回滚。
+
+引擎保存原对象、replacement、属性是否自有及有限别名。提交前检查目标身份，避免覆盖
+工厂执行期间的第三方改写。晚注册重建后若所有工厂都拒绝，先恢复仍由本包拥有的
+原绑定和别名，再移除清理记录；继承属性通过删除覆盖恢复。工厂不能自己给目标 setattr；
+Hook 自己管理的变更则必须有所有权保护，失败时自行清理部分结果。
+
+`uninstall()` 逆序恢复当前仍等于本包 replacement 的对象，保留第三方后写对象。
+继承属性恢复时删除本包新增的覆盖，保留 descriptor 绑定语义。清理失败保留重试信息，
+禁止直接重装；无 undo 的 Hook 保留不可逆效果，不会在卸载后假装恢复或重复执行。
+
+安装、注册和撤销应发生在训练前或隔离测试边界。没有训练运行中并发热切换保证；已有实例、
+闭包、类基类、编译缓存和扩展注册也不能靠 setattr 完整恢复。不同配置实验使用新进程。
+
+自动入口自身失败会记录错误以保护普通 `import torch`；watcher 可用时，后续相关边界
+会抛出保存的错误。工厂或目标应用失败不能套用这一例外吞掉。报告的具体字段以
+[`AppliedPatch.as_dict()`](../src/training_musa_adaptor/_engine/patch.py) 和
+[`Engine.report()`](../src/training_musa_adaptor/_engine/registry.py) 为准。
+
+## 共享计算与策略
+
+框架签名、布局和返回结构的转换留在各自 patch；只有语义相同且有多个真实调用方的逻辑
+才进入 `ops/` 或 `backends/`。多实现选择先检查能力，再执行唯一实现；执行错误不重试其他
+kernel。普通单实现补丁通过 ONLY / DISABLE 控制，不另建配置协议。
+
+## 稳定接口与内部布局
+
+用户使用包根的 `install / apply / report / is_applied / uninstall` 和错误类型；
+补丁作者使用包根的 `AttrPatch / HookPatch / AppliedPatch`。补丁 ID、suite 名、配置含义
+和应用顺序属于需要保持的契约。`_engine/` 与具体 patch 模块路径属于内部实现。
+
+本次目录收敛将原顶层 `_config / _compat / _imports / _errors` 放入 `_engine/`，
+`_engine.py` 的声明和生命周期实现分别放入 `patch.py / registry.py`。
+仓库内引用已同步；外部维护脚本若直接引用这些私有路径，应改用新路径或包根公开接口。
+没有保留第二套引擎或运行时配置状态。

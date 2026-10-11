@@ -1,7 +1,8 @@
 # training-musa-adaptor 配置样例（覆盖全部 TOML 字段；按需取消注释并修改）。
 #
-# 启用方式（二选一）：
+# 选择配置文件并启用适配器（二选一）：
 #   export TRAINING_MUSA_ADAPTOR_CONFIG=/absolute/path/to/this-file.toml
+#   export TRAINING_MUSA_ADAPTOR_AUTOLOAD=1
 #   （或）在训练入口显式安装：
 #       import training_musa_adaptor as tma
 #       tma.install(config_path="/absolute/path/to/this-file.toml")
@@ -24,8 +25,9 @@
 #   - patches.only 非空时为白名单模式，patches.disable 被完全忽略；
 #   - patches.only 为空时，默认集合减去 patches.disable；
 #   - 两个列表中的条目也可以是套件名，展开为该套件下全部补丁 ID；
-#     套件：megatron（patches/megatron/ 全部适配，含其中 TE/torch 目标补丁）、
-#     transformer_engine、transformers、mcore_bridge、platform。
+#     用 `training-musa-adaptor list --suites` 查看全部 suite，
+#     用 `training-musa-adaptor list --suite torch_ops` 查看 Torch 运行时适配。
+#     suite 表示适配职责，不从 ID 前缀推导；megatron 包含其 TE/torch 目标补丁。
 #   - 两个列表中的 ID 都会校验（`training-musa-adaptor list` 查看全部 ID），
 #     ONLY 不会自动补齐依赖补丁；只排除个别补丁时优先用 disable。
 # ---------------------------------------------------------------------------
@@ -44,7 +46,8 @@
 # ]
 
 # ---------------------------------------------------------------------------
-# Attention 实现选择（作用域：所有已接入的 attention 调用点）
+# Attention 实现选择（当前作用域：megatron.te.attention.capability-dispatch）
+# 这不是 Transformers attention / PyTorch SDPA 的全局选择开关。
 # ---------------------------------------------------------------------------
 # 可用实现：mudnn / mate / te_unfused / flash_attn / torch_sdpa_math
 # 策略与约束：

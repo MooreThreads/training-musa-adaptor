@@ -335,7 +335,7 @@ def test_broken_torch_kernels_stack_reports_original_error(engine, stub_module):
     stub_module("torch_kernels.attention", flash_attention=object())
     import pytest
 
-    from training_musa_adaptor._errors import TrainingMusaAdaptorError
+    from training_musa_adaptor._engine.errors import TrainingMusaAdaptorError
 
     engine.register(_ssm.PATCHES + _bridge.PATCHES)
     with pytest.raises(TrainingMusaAdaptorError, match="gated_delta_net") as failure:

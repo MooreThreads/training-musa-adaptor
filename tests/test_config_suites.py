@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import pytest
 
-from training_musa_adaptor._config import ConfigManager
-from training_musa_adaptor._errors import ConfigError
-from training_musa_adaptor.patches import PATCH_SUITES, PATCHES
+from training_musa_adaptor._engine.config import ConfigManager
+from training_musa_adaptor._engine.errors import ConfigError
+from training_musa_adaptor.patches import PATCH_SUITES, PATCHES, SUITES
 
 
 def _suite_ids(suite: str) -> set[str]:
@@ -54,12 +54,21 @@ def test_env_disable_suite_replaces_file_list(monkeypatch, tmp_path):
     assert set(config.disable) == _suite_ids("megatron")
 
 
-def test_only_suite_whitelists_the_whole_suite(monkeypatch):
-    config = _freeze(monkeypatch, ONLY="transformers")
-    assert set(config.only) == _suite_ids("transformers")
+@pytest.mark.parametrize("suite", SUITES)
+def test_only_suite_whitelists_the_whole_suite(monkeypatch, suite):
+    config = _freeze(monkeypatch, ONLY=suite)
+    assert set(config.only) == _suite_ids(suite)
     for patch in PATCHES:
         assert config.patch_enabled(patch.id, set()) == (patch.id in config.only)
     assert config.notes  # ONLY whitelist mode is reported
+
+
+def test_torch_suite_preserves_device_hook_boundary(monkeypatch):
+    config = _freeze(monkeypatch, ONLY="torch_ops")
+    assert "torch.checkpoint.musa-live-initialization" in config.only
+    assert "torch.sort.bool-keys" not in config.only
+    assert "torch.cuda.compat-layer" not in config.only
+    assert "torch.distributed.clean-teardown" not in config.only
 
 
 def test_only_whitelist_ignores_disable_suite(monkeypatch):

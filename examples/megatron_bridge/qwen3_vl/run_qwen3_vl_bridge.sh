@@ -8,15 +8,25 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "${HERE}/../../.." && pwd)"
 
+# Required local inputs; fail before creating output or launching workers.
+: "${MBRIDGE_PATH:?Set MBRIDGE_PATH to the Megatron-Bridge checkout}"
+: "${MEGATRON_LM_PATH:?Set MEGATRON_LM_PATH to the Megatron-LM checkout}"
+: "${MODEL_PATH:?Set MODEL_PATH to the local Qwen3-VL-32B model directory}"
+: "${DATASET_ROOT:?Set DATASET_ROOT to the prepared LLaVA-Pretrain directory}"
+PYTHON_BIN="${PYTHON_BIN:-python3}"
 
-# ===================================== FILL YOUR PATH ========================================
-MBRIDGE_PATH="${MBRIDGE_PATH:-PATH_TO_MEGATRONCORE_BRIDGE_SOURCE_CODE}"
-MEGATRON_LM_PATH="${MEGATRON_LM_PATH:-PATH_TO_MEGATRONCORE_SOURCE_CODE}"
-MODEL_PATH="${MODEL_PATH:-PATH_TO_QWEN3_VL_32B}"
-DATASET_ROOT="${DATASET_ROOT:-PATH_TO_LLAVA_PRETRAIN}"
-# =============================================================================================
-
-
+command -v "${PYTHON_BIN}" >/dev/null || { echo "[ERROR] interpreter not found: ${PYTHON_BIN}" >&2; exit 1; }
+for path_var in MBRIDGE_PATH MEGATRON_LM_PATH MODEL_PATH DATASET_ROOT; do
+    input_path="${!path_var}"
+    [[ -d "${input_path}" ]] || { echo "[ERROR] ${path_var} is not a directory: ${input_path}" >&2; exit 1; }
+    # A source shim symlink must not depend on the output directory's location.
+    printf -v "${path_var}" '%s' "$(cd "${input_path}" && pwd)"
+done
+PKG_INFO="${MEGATRON_LM_PATH}/megatron/core/package_info.py"
+for required_file in "${PKG_INFO}" "${MODEL_PATH}/config.json" "${DATASET_ROOT}/blip_laion_cc_sbu_558k.json"; do
+    [[ -f "${required_file}" ]] || { echo "[ERROR] required file not found: ${required_file}" >&2; exit 1; }
+done
+[[ -d "${MBRIDGE_PATH}/src/megatron/bridge" ]] || { echo "[ERROR] not a Megatron-Bridge checkout: ${MBRIDGE_PATH}" >&2; exit 1; }
 
 TRAIN_ITERS="${TRAIN_ITERS:-20}"
 GLOBAL_BATCH_SIZE="${GLOBAL_BATCH_SIZE:-64}"
@@ -28,8 +38,6 @@ mkdir -p "${OUT}"
 # holding (1) a `megatron` link to the checkout's package -- putting the whole checkout on the
 # path would expose its examples/ and tools/ and shadow Bridge's own -- and (2) a dist-info
 # carrying the version, which the adaptor's version gates read.
-PKG_INFO="${MEGATRON_LM_PATH}/megatron/core/package_info.py"
-[[ -f "${PKG_INFO}" ]] || { echo "[ERROR] not a Megatron-LM checkout: ${MEGATRON_LM_PATH}"; exit 1; }
 pkg_field() { sed -nE "s/^$1[[:space:]]*=[[:space:]]*[\"']?([^\"']*)[\"']?.*/\1/p" "${PKG_INFO}" | head -n1; }
 MCORE_VERSION="$(pkg_field MAJOR).$(pkg_field MINOR).$(pkg_field PATCH)$(pkg_field PRE_RELEASE)"
 MCORE_SHIM="${OUT}/mcore_shim"
@@ -42,7 +50,6 @@ echo "Megatron-Core ${MCORE_VERSION} from ${MEGATRON_LM_PATH}"
 # Bridge src + the Megatron-Core shim + this repo.
 export PYTHONPATH="${MBRIDGE_PATH}/src:${MCORE_SHIM}:${REPO}/src${PYTHONPATH:+:$PYTHONPATH}"
 export PYTHONDONTWRITEBYTECODE=1
-export HF_ENDPOINT="${HF_ENDPOINT:-https://hf-mirror.com}"
 
 # The image also carries the legacy megatron-musa-patch, which would auto-load; keep it inert.
 export MEGATRON_MUSA_PATCH=0 MEGATRON_MUSA_PATCH_AUTOLOAD=0
@@ -57,7 +64,7 @@ export CUDA_DEVICE_MAX_CONNECTIONS=1 PYTORCH_MUSA_ALLOC_CONF=expandable_segments
 export NVTE_FLASH_ATTN=1 NVTE_FUSED_ATTN=0 NVTE_UNFUSED_ATTN=0
 ulimit -l unlimited 2>/dev/null || true
 
-/usr/bin/python3 -m torch.distributed.run --standalone --nproc_per_node 8 \
+"${PYTHON_BIN}" -m torch.distributed.run --standalone --nproc_per_node 8 \
     "${HERE}/pretrain_qwen3_vl.py" \
     --model-path "${MODEL_PATH}" \
     --train-data-path "${DATASET_ROOT}/blip_laion_cc_sbu_558k.json" \

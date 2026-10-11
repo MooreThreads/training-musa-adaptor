@@ -19,9 +19,9 @@ from __future__ import annotations
 import functools
 from typing import Any
 
-from ..._compat import module_source_contains
-from ..._config import ATTENTION_PATCH_ID
 from ..._engine import AttrPatch
+from ..._engine.compat import module_source_contains
+from ..._engine.config import ATTENTION_PATCH_ID
 from ...backends import musa_available as _musa_live
 from ...ops import attention as _ops
 

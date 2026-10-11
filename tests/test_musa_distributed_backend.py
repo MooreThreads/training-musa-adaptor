@@ -8,7 +8,7 @@ from unittest.mock import Mock
 import pytest
 import torch
 
-from training_musa_adaptor.patches import distributed_backend as patch
+from training_musa_adaptor.patches.torch import distributed as patch
 
 
 @pytest.fixture

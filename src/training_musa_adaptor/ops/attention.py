@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any
 
-from .._config import ATTENTION_IMPLEMENTATIONS
+from .._engine.config import ATTENTION_IMPLEMENTATIONS
 
 __all__ = [
     "DECLARED_IMPLEMENTATIONS",
@@ -253,7 +253,7 @@ def _mate_tilelang_backward() -> tuple[bool, str]:
     Reads distribution metadata once per process; mate is not imported.
     Missing metadata leaves the capability unknown, which is not accepted.
     """
-    from .._compat import check_version_gate, distribution_version
+    from .._engine.compat import check_version_gate, distribution_version
 
     version = distribution_version("mate")
     if version is None:

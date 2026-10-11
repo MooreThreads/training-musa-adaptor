@@ -16,7 +16,7 @@ import sys
 from collections.abc import Sequence
 
 from . import __version__
-from ._errors import TrainingMusaAdaptorError
+from ._engine.errors import ConfigError, TrainingMusaAdaptorError
 
 __all__ = ["main"]
 
@@ -30,8 +30,21 @@ def _load_patches():
     return PATCHES
 
 
-def _cmd_list(_args) -> int:
+def _cmd_list(args) -> int:
+    from .patches import PATCH_SUITES, SUITES
+
+    if args.suites:
+        for name, modules in SUITES.items():
+            count = sum(len(module.PATCHES) for module in modules)
+            print(f"{name}\t{count}")
+        return _EXIT_OK
+    if args.suite is not None and args.suite not in SUITES:
+        raise ConfigError(
+            f"unknown suite {args.suite!r}; run `training-musa-adaptor list --suites`"
+        )
     for patch in _load_patches():
+        if args.suite is not None and PATCH_SUITES[patch.id] != args.suite:
+            continue
         kind = "attr" if hasattr(patch, "target") else "hook"
         target = getattr(patch, "target", None) or f"{patch.trigger} (hook)"
         print(f"{patch.id}\t{kind}\t{target}")
@@ -39,7 +52,7 @@ def _cmd_list(_args) -> int:
 
 
 def _cmd_config(_args) -> int:
-    from ._config import ConfigManager
+    from ._engine.config import ConfigManager
     from .patches import PATCH_SUITES
 
     manager = ConfigManager()
@@ -77,6 +90,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("list", help="list registered patches")
+    group = p.add_mutually_exclusive_group()
+    group.add_argument(
+        "--suites", action="store_true", help="list suite names and patch counts"
+    )
+    group.add_argument("--suite", metavar="NAME", help="list patches in one suite")
     p.set_defaults(func=_cmd_list)
     p = sub.add_parser("config", help="show the frozen configuration of this process")
     p.set_defaults(func=_cmd_config)

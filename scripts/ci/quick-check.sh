@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-ruff check src tests
-black --check --quiet src tests
-isort --check-only src tests
+ruff check src tests scripts/ci/check_docs.py
+black --check --quiet src tests scripts/ci/check_docs.py
+isort --check-only src tests scripts/ci/check_docs.py
+python3 scripts/ci/check_docs.py

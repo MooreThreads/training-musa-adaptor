@@ -19,8 +19,8 @@ from __future__ import annotations
 import math
 import sys
 
-from ..._compat import source_digest_matches
 from ..._engine import AttrPatch
+from ..._engine.compat import source_digest_matches
 
 STEP = "megatron.bridge.models.qwen_vl.qwen3_vl_step"
 MODEL = "megatron.bridge.models.qwen_vl.modelling_qwen3_vl.model"

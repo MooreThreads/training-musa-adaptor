@@ -13,7 +13,7 @@ import sys
 import pytest
 
 from training_musa_adaptor._engine import AttrPatch, Engine, HookPatch
-from training_musa_adaptor._errors import (
+from training_musa_adaptor._engine.errors import (
     ConfigError,
     EngineOverlapError,
     PatchTargetMissing,
@@ -500,7 +500,7 @@ def test_install_refuses_legacy_module(engine, stub_module, module_name):
 
 @pytest.fixture
 def gate_metadata(monkeypatch):
-    from training_musa_adaptor import _compat
+    from training_musa_adaptor._engine import compat as _compat
 
     monkeypatch.setattr(_compat, "distribution_version", lambda name: "5.16.1")
 

@@ -70,7 +70,7 @@ def replace_wide_value_head(original: Any) -> Any:
 def prefer_mimo_local_fa3(original: Any) -> Any:
     import torch
 
-    from ..._compat import module_source_contains
+    from ..._engine.compat import module_source_contains
 
     musa = getattr(torch, "musa", None)
     if (

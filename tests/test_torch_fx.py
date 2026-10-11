@@ -8,8 +8,8 @@ import pytest
 import torch
 
 from tests.conftest import integration_env
-from training_musa_adaptor import _compat
-from training_musa_adaptor.patches import torch_fx as patch
+from training_musa_adaptor._engine import compat as _compat
+from training_musa_adaptor.patches.torch import fx as patch
 
 
 def test_only_owned_stale_native_device_is_reclassified(monkeypatch):

@@ -81,7 +81,7 @@ def test_outside_stack_declines_before_factory(
 ):
     from dataclasses import replace
 
-    from training_musa_adaptor import _compat
+    from training_musa_adaptor._engine import compat as _compat
 
     versions = {"transformers": "5.16.1", "gguf": "0.19.0", "torch-musa": "2.7.1"}
     versions[package] = value

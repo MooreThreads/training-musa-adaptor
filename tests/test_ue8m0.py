@@ -5,7 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from training_musa_adaptor.patches import torch_ue8m0 as patch
+from training_musa_adaptor.patches.torch import ue8m0 as patch
 
 
 @pytest.fixture

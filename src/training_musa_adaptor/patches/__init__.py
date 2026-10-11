@@ -17,23 +17,7 @@ from __future__ import annotations
 
 __all__ = ["PATCHES", "MODULES", "SUITES", "PATCH_SUITES"]
 
-from . import (
-    deepspeed,
-    distributed_backend,
-    mate,
-    peft,
-    platform,
-    python_compat,
-    torch_checkpoint,
-    torch_double,
-    torch_fx,
-    torch_ops,
-    torch_silu,
-    torch_sort,
-    torch_ue8m0,
-    transformer_engine,
-    triton_compat,
-)
+from . import deepspeed, mate, peft, platform, python_compat, transformer_engine
 from .mcore_bridge import ssm as mcore_bridge_ssm
 from .megatron import (
     attention,
@@ -62,6 +46,15 @@ from .megatron_bridge import qwen3_vl_rope as megatron_bridge_qwen3_vl_rope
 from .megatron_bridge import qwen3_vl_step as megatron_bridge_qwen3_vl_step
 from .megatron_bridge import qwen3_vl_vision as megatron_bridge_qwen3_vl_vision
 from .megatron_bridge import training as megatron_bridge_training
+from .torch import checkpoint as torch_checkpoint
+from .torch import distributed as distributed_backend
+from .torch import double as torch_double
+from .torch import fx as torch_fx
+from .torch import ops as torch_ops
+from .torch import silu as torch_silu
+from .torch import sort as torch_sort
+from .torch import triton as triton_compat
+from .torch import ue8m0 as torch_ue8m0
 from .transformers import (
     audio_decode,
     audio_quantization,

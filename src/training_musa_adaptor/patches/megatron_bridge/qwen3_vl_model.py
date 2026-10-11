@@ -11,8 +11,8 @@ import sys
 from contextlib import nullcontext
 from typing import TYPE_CHECKING
 
-from ..._compat import source_digest_matches
 from ..._engine import AttrPatch
+from ..._engine.compat import source_digest_matches
 
 if TYPE_CHECKING:  # annotations only; runtime imports stay inside functions
     import torch

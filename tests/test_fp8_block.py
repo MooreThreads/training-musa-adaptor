@@ -64,7 +64,7 @@ def test_cpu_and_unknown_factory_preserve_original(routing):
 def test_version_rejection(engine, stub_module, monkeypatch, package, value):
     from dataclasses import replace
 
-    from training_musa_adaptor import _compat
+    from training_musa_adaptor._engine import compat as _compat
 
     versions = {
         "transformers": "5.16.1",

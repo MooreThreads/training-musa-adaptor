@@ -6,7 +6,7 @@ from unittest.mock import Mock
 import pytest
 import torch
 
-from training_musa_adaptor.patches.torch_ops import replace_sdpa_fp32_decode
+from training_musa_adaptor.patches.torch.ops import replace_sdpa_fp32_decode
 
 
 def test_cpu_delegate_contract():

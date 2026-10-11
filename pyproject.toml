@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 # training-musa-adaptor versions independently of any upstream framework
-#; upstream version ranges live in each patch's
+# Upstream version ranges live in each patch's
 # version_gates and in the validation matrix.
 name = "training-musa-adaptor"
 version = "0.1.0.dev0"
-description = "Minimal, reversible runtime patches that let upstream training frameworks (Megatron-Core, transformers, ms-swift, ...) run on Moore Threads MUSA GPUs"
+description = "Scoped runtime adaptations for training frameworks on Moore Threads MUSA GPUs"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { file = "LICENSE" }

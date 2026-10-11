@@ -10,7 +10,7 @@ transfers, the allocator OOM-observer binding, and the fp32 matmul TF32
 contract. No torch or accelerator package is imported at module load.
 Computational op repairs (SDPA bool masks, scatter index dtype, sampler
 generators) live as independently disableable AttrPatches in
-``patches/torch_ops.py``, not here.
+``patches/torch/ops.py``, not here.
 
 Idempotent shared helper
 ------------------------
@@ -44,7 +44,7 @@ import sys
 from threading import RLock
 from typing import Any
 
-from .. import _compat
+from .._engine import compat as _compat
 
 __all__ = ["apply", "unapply", "is_applied", "ensure_cuda_compat", "torchada_version"]
 
@@ -530,7 +530,7 @@ def apply() -> None:
         # Finish that cleanup before taking a new post-adapter baseline.
         _restore_overrides()
 
-        from .._errors import MusaUnavailable
+        from .._engine.errors import MusaUnavailable
 
         try:
             import torch

@@ -37,7 +37,7 @@ os.environ["TRAINING_MUSA_ADAPTOR_ENABLED"] = "0"
 os.environ["TORCH_DEVICE_BACKEND_AUTOLOAD"] = "0"
 
 from training_musa_adaptor._engine import Engine  # noqa: E402
-from training_musa_adaptor._errors import MusaUnavailable  # noqa: E402
+from training_musa_adaptor._engine.errors import MusaUnavailable  # noqa: E402
 from training_musa_adaptor.backends import torch_cuda  # noqa: E402
 
 

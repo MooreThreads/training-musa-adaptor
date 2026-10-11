@@ -1,9 +1,9 @@
 """training-musa-adaptor -- adapt upstream training frameworks to MUSA GPUs.
 
-Quick start: install the package and do nothing else::
+Quick start: install the package and enable automatic activation::
 
     pip install --no-deps .
-    torchrun --nproc_per_node=8 pretrain_gpt.py ...
+    TRAINING_MUSA_ADAPTOR_AUTOLOAD=1 torchrun --nproc_per_node=8 pretrain_gpt.py ...
 
 The ``torch.backends`` entry point makes PyTorch call
 :func:`training_musa_adaptor.activation.torch_backend_autoload` at the end
@@ -20,7 +20,7 @@ API is for diagnostics, custom integration and tests::
 Switches::
 
     TRAINING_MUSA_ADAPTOR_ENABLED=0       disable everything (hard exit)
-    TRAINING_MUSA_ADAPTOR_AUTOLOAD=0      disable only the automatic channel
+    TRAINING_MUSA_ADAPTOR_AUTOLOAD=1      enable the automatic channel (default: off)
     TRAINING_MUSA_ADAPTOR_ONLY=a,b        patch ID whitelist (wins over DISABLE)
     TRAINING_MUSA_ADAPTOR_DISABLE=a,b     patch ID denylist
     TRAINING_MUSA_ADAPTOR_DEBUG=1         log every applied patch at INFO
@@ -28,9 +28,8 @@ Switches::
 
 from __future__ import annotations
 
-from . import _config as _config  # noqa: F401  (env-var documentation home)
 from ._engine import AppliedPatch, AttrPatch, HookPatch
-from ._errors import (
+from ._engine.errors import (
     ConfigError,
     EngineOverlapError,
     MusaUnavailable,

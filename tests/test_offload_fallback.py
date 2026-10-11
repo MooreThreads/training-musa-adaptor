@@ -8,7 +8,7 @@ import pytest
 import torch
 
 from tests.conftest import integration_env
-from training_musa_adaptor import _compat
+from training_musa_adaptor._engine import compat as _compat
 from training_musa_adaptor.patches.transformers import model_loading
 
 

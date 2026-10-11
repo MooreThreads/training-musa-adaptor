@@ -12,8 +12,8 @@ from types import SimpleNamespace
 import pytest
 from packaging.version import InvalidVersion
 
-from training_musa_adaptor import _compat
 from training_musa_adaptor._engine import AttrPatch, Engine, HookPatch
+from training_musa_adaptor._engine import compat as _compat
 
 
 @pytest.mark.parametrize(
@@ -138,7 +138,7 @@ def test_source_probe_handles_top_level_module(tmp_path, monkeypatch):
         return SimpleNamespace(origin=str(source), submodule_search_locations=None)
 
     # the probe resolves via find_spec_without_watchers (never executes code)
-    import training_musa_adaptor._imports as _imports
+    import training_musa_adaptor._engine.imports as _imports
 
     monkeypatch.setattr(_imports, "find_spec_without_watchers", fake_find_spec)
     monkeypatch.setattr(_compat, "find_spec_without_watchers", fake_find_spec)

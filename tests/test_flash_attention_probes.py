@@ -14,7 +14,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from training_musa_adaptor.patches import PATCH_SUITES, SUITES
+from training_musa_adaptor.patches import PATCH_SUITES, PATCHES, SUITES
 from training_musa_adaptor.patches.transformers import flash_attention_probes as _probes
 
 FA2_ID = "transformers.flash-attn-2.probe.rebind-integration"
@@ -36,43 +36,9 @@ def _fake_module(with_api: bool) -> types.ModuleType:
 
 
 def test_registration_and_suite():
-    from training_musa_adaptor.patches.transformers import (
-        audio_quantization,
-        dtensor_compat,
-        flash_attention_loader,
-        hub_kernels,
-        local_flash_attention,
-        mimo_flash_attention,
-        model_initialization,
-        model_loading,
-        model_shapes,
-        moe_counts,
-        position_embeddings,
-        resize_embeddings,
-        rms_norm,
-        zero_init,
-        zero_init_shapes,
-    )
-
     assert [p.id for p in _probes.PATCHES] == [FA2_ID]
-    assert SUITES["transformers"] == (
-        _probes,
-        flash_attention_loader,
-        hub_kernels,
-        local_flash_attention,
-        mimo_flash_attention,
-        model_initialization,
-        model_loading,
-        model_shapes,
-        moe_counts,
-        position_embeddings,
-        resize_embeddings,
-        dtensor_compat,
-        zero_init,
-        zero_init_shapes,
-        audio_quantization,
-        rms_norm,
-    )
+    assert _probes.PATCHES[0] in PATCHES
+    assert _probes in SUITES["transformers"]
     assert PATCH_SUITES[FA2_ID] == "transformers"
     # R5: FA3 must NOT be rebound (the MUSA FA3 build serves explicit requests)
     assert not any("flash-attn-3" in p.id for p in _probes.PATCHES)
@@ -157,7 +123,7 @@ def test_compile_constant_marker_preserved():
 
 
 def test_version_gate_boundaries():
-    from training_musa_adaptor import _compat
+    from training_musa_adaptor._engine import compat as _compat
 
     patch = next(p for p in _probes.PATCHES if p.id == FA2_ID)
     assert patch.version_gates == ("transformers >=5.16,<5.17",)

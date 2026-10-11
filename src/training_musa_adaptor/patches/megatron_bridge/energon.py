@@ -20,8 +20,8 @@ import sys
 import zipfile
 from pathlib import Path
 
-from ..._compat import source_digest_matches
 from ..._engine import AttrPatch
+from ..._engine.compat import source_digest_matches
 
 PROVIDER = "megatron.bridge.data.energon.energon_provider"
 

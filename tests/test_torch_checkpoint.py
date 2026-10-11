@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from training_musa_adaptor.patches import torch_checkpoint as patch
+from training_musa_adaptor.patches.torch import checkpoint as patch
 
 
 def test_live_state_and_other_attributes_are_delegated(stub_module):
