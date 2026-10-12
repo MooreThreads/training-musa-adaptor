@@ -113,8 +113,22 @@ inductor limitations; eager JIT and graph capture require separate validation. S
 fallbacks involve host copies or synchronization. Full training, recovery and parallel
 configuration coverage must be checked independently.
 
+FP8 expert `batched_mm` / `grouped_mm` dispatch has a scoped MUSA dynamic-block composition. See the [validation record](docs/archive/TRANSFORMERS_MUSA_FP8_EXPERT_BLOCK_2026-10-11.md) for supported inputs, gradient limits and performance costs.
+
 The maintained guides are in Chinese: [architecture](docs/design.md),
 [Transformers usage](docs/guides/transformers.md), [troubleshooting](docs/troubleshooting.md),
 [testing](docs/testing.md) and [contributing](CONTRIBUTING.md).
 Dated development evidence is kept in the [archive](docs/archive/README.md).
 License: [LICENSE](LICENSE). Attribution: [NOTICE](NOTICE).
+
+FP8 linear adaptation preserves custom public loaders set before installation; see the [ownership validation](docs/archive/TRANSFORMERS_MUSA_FP8_LOADER_OWNERSHIP_2026-10-11.md).
+
+FP16 SiLU has an independent precision patch, with HF SiLUActivation supported in expert dispatch. See the [validation record](docs/archive/TORCH_MUSA_SILU_FP16_2026-10-11.md) for numerical limits and costs.
+
+Local FP8 on-load quantization with an explicit MUSA device map and fresh-process recovery is validated on a small model. See [checkpoint validation](docs/archive/TRANSFORMERS_MUSA_FP8_CHECKPOINT_2026-10-11.md) for scope.
+
+FP8 automatic mapping and the actual MUSA CUDA alias also pass small-model quantization and fresh-process recovery; device-selection conditions are documented in the [checkpoint record](docs/archive/TRANSFORMERS_MUSA_FP8_CHECKPOINT_2026-10-11.md).
+
+Accelerate FP8 `.dat` offload has paired byte writer/reader patches. See [validation](docs/archive/TRANSFORMERS_MUSA_FP8_DAT_2026-10-11.md) for supported formats and boundaries.
+
+Synchronous dtype-only UE8M0 `Tensor.to(torch.float32)` has an independent decoding patch; see [validation](docs/archive/TRANSFORMERS_MUSA_UE8M0_TO_FP32_2026-10-11.md) for overload and synchronization limits.

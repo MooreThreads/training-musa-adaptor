@@ -151,6 +151,9 @@ def main():
 
     namespace = original.__globals__
     loader = lambda: None
+    # Match the audited native-loader identity for this dispatch-only stub.
+    loader.__module__ = "transformers.integrations.finegrained_fp8"
+    loader.__name__ = "load_finegrained_fp8_kernel"
     namespace["load_finegrained_fp8_kernel"] = loader
     namespace["_FINEGRAINED_FP8"] = None
     routed = replace_static_linear(original)

@@ -9,9 +9,10 @@ import torch
 from training_musa_adaptor.patches.torch import silu as patch
 
 
-def test_cpu_inplace_subclass_and_invalid_calls_delegate():
+@pytest.mark.parametrize("factory", [patch.replace_silu, patch.replace_fp16_silu])
+def test_cpu_inplace_subclass_and_invalid_calls_delegate(factory):
     original = Mock(return_value=object())
-    wrapped = patch.replace_silu(original)
+    wrapped = factory(original)
 
     class Subclass(torch.Tensor):
         pass
@@ -31,11 +32,12 @@ def test_cpu_inplace_subclass_and_invalid_calls_delegate():
         wrapped(torch.ones(2), bad=True)
 
 
-def test_original_exception_identity_no_retry():
+@pytest.mark.parametrize("factory", [patch.replace_silu, patch.replace_fp16_silu])
+def test_original_exception_identity_no_retry(factory):
     error = RuntimeError("original failure")
     original = Mock(side_effect=error)
     with pytest.raises(RuntimeError) as caught:
-        patch.replace_silu(original)(torch.ones(1))
+        factory(original)(torch.ones(1))
     assert caught.value is error
     original.assert_called_once()
 
@@ -49,8 +51,9 @@ def test_original_exception_identity_no_retry():
         ("torch-musa", "2.8.0"),
     ],
 )
+@pytest.mark.parametrize("spec", patch.PATCHES)
 def test_gates_refuse_without_calling_factory(
-    engine, stub_module, monkeypatch, package, version
+    engine, stub_module, monkeypatch, package, version, spec
 ):
     from training_musa_adaptor._engine import compat as _compat
 
@@ -60,9 +63,7 @@ def test_gates_refuse_without_calling_factory(
     original = object()
     target = stub_module("silu_target", silu=original)
     factory = Mock()
-    engine.register(
-        [replace(patch.PATCHES[0], target="silu_target:silu", replace=factory)]
-    )
+    engine.register([replace(spec, target="silu_target:silu", replace=factory)])
     engine.install()
     record = engine.report()["patches"][0]
     assert record["status"] == "skipped" and "does not match" in record["detail"]
@@ -71,7 +72,8 @@ def test_gates_refuse_without_calling_factory(
 
 
 @pytest.mark.musa
-def test_real_silu_contracts():
+@pytest.mark.parametrize("dtype,index", [("bf16", 0), ("fp16", 1)])
+def test_real_silu_contracts(dtype, index):
     import importlib.util
     import subprocess
     import sys
@@ -82,8 +84,13 @@ def test_real_silu_contracts():
     if importlib.util.find_spec("torch_musa") is None:
         pytest.skip("torch_musa unavailable")
     result = subprocess.run(
-        [sys.executable, str(Path(__file__).with_name("silu_smoke.py"))],
-        env=integration_env({"TRAINING_MUSA_ADAPTOR_ONLY": patch.PATCHES[0].id}),
+        [
+            sys.executable,
+            str(Path(__file__).with_name("silu_smoke.py")),
+            "--dtype",
+            dtype,
+        ],
+        env=integration_env({"TRAINING_MUSA_ADAPTOR_ONLY": patch.PATCHES[index].id}),
         capture_output=True,
         text=True,
         timeout=180,
@@ -95,16 +102,15 @@ def test_real_silu_contracts():
 
 
 @pytest.mark.parametrize("version", ["2.7.1", "2.7.1+vendor"])
-def test_supported_gate_applies(engine, stub_module, monkeypatch, version):
+@pytest.mark.parametrize("spec", patch.PATCHES)
+def test_supported_gate_applies(engine, stub_module, monkeypatch, version, spec):
     from training_musa_adaptor._engine import compat as _compat
 
     monkeypatch.setattr(_compat, "distribution_version", lambda name: version)
     original, replacement = object(), object()
     target = stub_module("silu_supported", silu=original)
     factory = Mock(return_value=replacement)
-    engine.register(
-        [replace(patch.PATCHES[0], target="silu_supported:silu", replace=factory)]
-    )
+    engine.register([replace(spec, target="silu_supported:silu", replace=factory)])
     engine.install()
     assert engine.report()["patches"][0]["status"] == "applied"
     assert target.silu is replacement

@@ -67,3 +67,7 @@
 | 单位上游梯度的反向 | -0.005859375 | 0.49609375 | 0.498046875 |
 
 前向 double 数学参考在这个输入也舍入为 5.90625。下一步应比较显式 opmath SiLU 公式及其反向和 vendor FP32 实现，确定误差来源与可接受界限；不能对两个输入写特例。对全部格式、布局、inplace/别名、非有限值和二阶梯度的检查通过后，才考虑注册普通 AttrPatch。专家 grouped/batched provider 仍然未修复；本轮局部 eager 实验不能关闭原报告中的整文件或完整模型失败。
+
+后续对当前 TE 与 torch-kernels 的真实编码、尺度和 GEMM 比较见 [FP8 provider 验证](TRANSFORMERS_MUSA_FP8_PROVIDER_2026-10-11.md)。其中四个加强后的 GEMM 对照均未通过，未据此重新注册专家补丁。
+
+后续新 ID `transformers.fp8.experts-block-musa` 经原生注册表接入；不同于本页已撤回候选，其边界、独立验证和性能成本见 [专家 block 实现](TRANSFORMERS_MUSA_FP8_EXPERT_BLOCK_2026-10-11.md)。

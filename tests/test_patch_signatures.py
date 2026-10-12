@@ -18,7 +18,25 @@ from training_musa_adaptor.patches.transformers import rms_norm
 
 # Transformers v5.16.1, DeepSpeed 0.19.7, Torch/MUSA 2.7.1, TE vendor 2.0.
 CONTRACTS = [
-    ("torch.silu", "replace_silu.silu", "input, inplace=False"),
+    ("transformers.fp8_offload", "replace_reader.load", "weight_file, weight_info"),
+    (
+        "transformers.fp8_offload",
+        "replace_writer.offload",
+        "weight, weight_name, offload_folder, index=None",
+    ),
+    (
+        "transformers.fp8_loading",
+        "replace_validate_environment.validate",
+        "self, *args, **kwargs",
+    ),
+    ("transformers.fp8_loading", "replace_update_tp_plan.update", "self, config"),
+    ("transformers.fp8_block", "replace_expert_lookup.lookup", "self, key"),
+    (
+        "transformers.fp8_block",
+        "_expert_forward.forward",
+        "self, hidden_states, top_k_index, top_k_weights",
+    ),
+    ("torch.silu", "_replace_silu.silu", "input, inplace=False"),
     (
         "transformers.fp8_block",
         "_replace_linear.linear",
@@ -484,6 +502,10 @@ def test_validation_defaults_and_errors_precede_mutation(monkeypatch, factory_na
 # Every remaining variadic definition has an audited upstream/generic role.
 AUDITED_VARIADIC = {
     (
+        "transformers/fp8_loading.py",
+        "replace_validate_environment.validate",
+    ): "HF 5.15.1/5.16.1/5.17.0 validate_environment declares self, *args, **kwargs; wrapper preserves it and reads the existing device_map keyword",
+    (
         "transformers/zero_init_shapes.py",
         "replace_oneformer_initializer.is_kind",
     ): "internal isinstance helper accepts audited candidate class names; public initializer stays (self, module)",
@@ -562,7 +584,7 @@ AUDITED_VARIADIC = {
     ("megatron/rope.py", "_warn_once"): "internal logging format arguments",
     (
         "torch/ue8m0.py",
-        "replace_to.to",
+        "_replace_to.to",
     ): "native Tensor.to dtype/device/other-Tensor overloads; only synchronous dtype-only UE8M0 adapts, all other calls retain native parsing",
     (
         "torch/double.py",

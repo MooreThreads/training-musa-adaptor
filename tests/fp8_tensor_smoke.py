@@ -140,6 +140,9 @@ def main():
 
     state = original.__globals__
     loader = lambda: None
+    # Match the audited native-loader identity for this dispatch-only stub.
+    loader.__module__ = "transformers.integrations.finegrained_fp8"
+    loader.__name__ = "load_finegrained_fp8_kernel"
     state["load_finegrained_fp8_kernel"] = loader
     state["_FINEGRAINED_FP8"] = None
     wrapped = replace_tensor_linear(original)

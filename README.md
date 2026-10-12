@@ -86,6 +86,8 @@ tma.install()  # 自动加载关闭时也可用
 框架接入和训练边界见[Transformers 指南](docs/guides/transformers.md)及
 [Megatron-Bridge Qwen3-VL 示例](examples/megatron_bridge/qwen3_vl/README.md)。
 
+FP8 专家 `batched_mm` / `grouped_mm` 提供限定的 MUSA 动态 block 组合路径；适用条件、梯度边界与性能成本见[验收记录](docs/archive/TRANSFORMERS_MUSA_FP8_EXPERT_BLOCK_2026-10-11.md)。
+
 ## 配置
 
 配置优先级为 **默认值 < 显式 TOML < 环境变量**；首次相关执行边界冻结配置，显式
@@ -141,3 +143,15 @@ print(json.dumps(tma.report(), indent=2, default=str))
 数值、梯度、RNG、通信、恢复、offload 和 graph 需要各自验证；本库未承诺运行中热切换。
 部分回退包含主机复制或同步开销。当前维护栈的 compile/inductor 范围和其他缺口见
 [兼容性说明](docs/compatibility.md)。许可证见 [LICENSE](LICENSE)，源码归属见 [NOTICE](NOTICE)。
+
+FP8 线性适配保留安装前已设置的自定义公共 loader，验证范围见[所有权记录](docs/archive/TRANSFORMERS_MUSA_FP8_LOADER_OWNERSHIP_2026-10-11.md)。
+
+FP16 SiLU 另有独立精度 ID，并补齐 HF SiLUActivation 的专家接入；精度边界与成本见[验证记录](docs/archive/TORCH_MUSA_SILU_FP16_2026-10-11.md)。
+
+显式 `device_map={"": "musa:0"}` 的本地 FP8 在线量化及新进程恢复已完成小模型验证，适用范围见 [checkpoint 记录](docs/archive/TRANSFORMERS_MUSA_FP8_CHECKPOINT_2026-10-11.md)。
+
+FP8 自动映射及实际 MUSA CUDA 别名也已通过小模型量化和新进程恢复；设备识别条件见 [checkpoint 记录](docs/archive/TRANSFORMERS_MUSA_FP8_CHECKPOINT_2026-10-11.md)。
+
+Accelerate 的 FP8 `.dat` 卸载增加了成对字节写入/读取补丁，适用范围见[验证记录](docs/archive/TRANSFORMERS_MUSA_FP8_DAT_2026-10-11.md)。
+
+UE8M0 的同步 dtype-only `Tensor.to(torch.float32)` 已有独立解码补丁，具体重载与同步成本见[验证记录](docs/archive/TRANSFORMERS_MUSA_UE8M0_TO_FP32_2026-10-11.md)。

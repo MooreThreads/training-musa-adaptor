@@ -28,12 +28,27 @@
 
 ## Torch、优化器与 kernel
 
+- [UE8M0 Tensor.to(FP32) 解码补齐](TRANSFORMERS_MUSA_UE8M0_TO_FP32_2026-10-11.md)
+
+- [MUSA FP16 SiLU 精度与 HF 激活接入修复](TORCH_MUSA_SILU_FP16_2026-10-11.md)
+
 - [DeepSpeed MUSA fused Adam 桥接与验收（2026-10-08）](DEEPSPEED_MUSA_FUSED_ADAM_2026-10-08.md)
 - [DeepSpeed zero-warmup 与恢复契约修复（2026-10-08）](DEEPSPEED_ZERO_WARMUP_FIX_2026-10-08.md)
 - [MATE 可学习 attention sink 梯度修复（2026-10-10）](MATE_SINK_GRADIENT_2026-10-10.md)
 - [MUSA BF16 SiLU 精度修复](TORCH_MUSA_SILU_2026-10-11.md)
 
 ## Transformers
+
+- [FP8 .dat 字节卸载与恢复](TRANSFORMERS_MUSA_FP8_DAT_2026-10-11.md)
+
+- [显式 MUSA FP8 量化与 checkpoint 新进程恢复](TRANSFORMERS_MUSA_FP8_CHECKPOINT_2026-10-11.md)
+
+- [FP8 安装前 loader 所有权修复（2026-10-11）](TRANSFORMERS_MUSA_FP8_LOADER_OWNERSHIP_2026-10-11.md)
+
+- [FP8 专家动态 block 组合实现与验收（2026-10-11）](TRANSFORMERS_MUSA_FP8_EXPERT_BLOCK_2026-10-11.md)
+
+- [剩余 kernel 测试契约与模型位置对照（2026-10-11）](TRANSFORMERS_MUSA_REMAINING_TEST_CONTRACTS_2026-10-11.md)
+- [FP8 专家路径的现有算子库替换验证（2026-10-11）](TRANSFORMERS_MUSA_FP8_PROVIDER_2026-10-11.md)
 
 - [Transformers MUSA 适配开发记录（2026-09-28）](TRANSFORMERS_ADAPTATION_ROUND_2026-09-28.md)
 - [Transformers MUSA：本地 attention 替换与剩余工作项评估](TRANSFORMERS_LOCAL_KERNEL_ASSESSMENT_2026-09-28.md)

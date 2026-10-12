@@ -540,3 +540,21 @@ SeedableRandomSampler 的逐 epoch 重播种已测；非 seedable 多 rank 同�
 | `transformers.fp8.expert-grouped-musa` | 候选补丁已撤回，未注册；原专家入口保持上游行为 | provider ImportError 被吞并、CPU 透传失效及梯度边界缺口；不计为适配通过。见 [复审](archive/TRANSFORMERS_MUSA_FP8_EXPERT_2026-10-10.md)。 |
 
 | `torch.ops.silu.bf16-fp32-intermediates` | MUSA BF16 非原地 SiLU 使用原生 FP32 中间量后转回 BF16，保留原生 autograd | 仅 torch/torch_musa 2.7.1；inplace、其它 dtype/device、子类与非 strided 委托；CPU 非逐位一致。见 [SiLU 验收](archive/TORCH_MUSA_SILU_2026-10-11.md)。 |
+
+| `transformers.fp8.experts-block-musa` | 原生 FP8 专家注册表的动态 E4M3 block 组合路径；保留 grouped 排序、门控、sentinel 和输出归约 | 精确 HF5.16.1 / torch、torch_musa2.7.1 / kernels0.16.2；仅对齐 block；核心 backward 拒绝，路由权重梯度及其它格式委托；固定形状计算有 E×S 成本。见 [验收](archive/TRANSFORMERS_MUSA_FP8_EXPERT_BLOCK_2026-10-11.md)。 |
+
+FP8 动态 block、静态 block、tensor-scale 三个既有 ID 与专家 ID 共用原生 loader 来源判定，拒绝安装前已替换的公共 loader；126 项回归含真实 MUSA 输出/参数/梯度所有权验证通过。见 [所有权修复](archive/TRANSFORMERS_MUSA_FP8_LOADER_OWNERSHIP_2026-10-11.md)。
+
+| `torch.ops.silu.fp16-fp32-intermediates` | MUSA FP16 非原地 SiLU 采用原生 FP32 中间计算，独立于 BF16 ID | 有限 FP16、前后向、布局、ONLY 与图回放通过；仍有少量舍入差异和额外开销。见 [FP16 验收](archive/TORCH_MUSA_SILU_FP16_2026-10-11.md)。 |
+
+| `transformers.fp8.explicit-musa-environment` | 显式 MUSA device_map 保留 FP8 量化请求，不将架构3.1当作NVIDIA SM门槛 | 保留 accelerate 与混合 offload 检查；原生MUSA自动/索引映射及真实CUDA别名已补齐；真实CUDA、CPU、未知映射及显式dequantize委托；[checkpoint验收](archive/TRANSFORMERS_MUSA_FP8_CHECKPOINT_2026-10-11.md) |
+| `transformers.fp8.parallel-plan-defaults` | 缺失expert override按恒等处理；Qwen3 MoE保留专家计划；避免重复scale后缀 | 保留已有映射及原字典，计划单测不代表多rank训练验收；[记录](archive/TRANSFORMERS_MUSA_FP8_CHECKPOINT_2026-10-11.md) |
+
+`transformers.fp8.parallel-plan-defaults` 后续补齐已注册普通字典override的重复scale后缀保护；真实量化器两次更新结果一致，覆盖空override与样式映射，仍不代表DeepGEMM或多rank计算验收。见 [checkpoint记录](archive/TRANSFORMERS_MUSA_FP8_CHECKPOINT_2026-10-11.md)。
+
+FP8加载与专家路径后续补齐小模型预量化checkpoint的CPU/disk offload验收：两个专家实现的卸载权重字节、logits和生成token一致，执行后各17个meta参数；未新增运行时ID。格式和存储边界见[checkpoint记录](archive/TRANSFORMERS_MUSA_FP8_CHECKPOINT_2026-10-11.md)。
+
+| `transformers.fp8.offload-read-bytes` | Accelerate .dat FP8元数据按uint8读取后恢复真实dtype，保留全部payload位 | 五种当前FP8 dtype；标量/非连续来源、原错误与晚导入别名验证；[记录](archive/TRANSFORMERS_MUSA_FP8_DAT_2026-10-11.md) |
+| `transformers.fp8.offload-write-bytes` | 非空dense无梯度FP8按字节交给原生writer，成功后发布真实dtype索引 | 显式依赖同模块reader；不提供文件级事务，未改变其它dtype；[记录](archive/TRANSFORMERS_MUSA_FP8_DAT_2026-10-11.md) |
+
+| `torch.ops.ue8m0.to-fp32-conversion` | 同步dtype-only Tensor.to(FP32)的UE8M0解码；CPU原生解码后返回原MUSA设备 | 独立于编码/float ID；全部256编码、13组布局/重载及HF量化流程通过，捕获/异步/梯度等仍有边界；[记录](archive/TRANSFORMERS_MUSA_UE8M0_TO_FP32_2026-10-11.md) |

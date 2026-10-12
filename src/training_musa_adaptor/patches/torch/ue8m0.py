@@ -23,12 +23,14 @@ def _require_eager(torch):
         raise RuntimeError("MUSA UE8M0 CPU conversion requires eager execution")
 
 
-def replace_to(original: Any) -> Any:
+def _replace_to(original: Any, *, decode: bool = False) -> Any:
     import torch
 
     dtype = getattr(torch, "float8_e8m0fnu", None)
     if dtype is None:
         return None
+
+    target_dtype = torch.float32 if decode else dtype
 
     # Tensor.to has three native overload families. Only the dtype-only
     # overload below is adapted; device/other-Tensor forms and invalid calls
@@ -36,7 +38,7 @@ def replace_to(original: Any) -> Any:
     @functools.wraps(original)
     def to(self, *args, **kwargs):
         target = args[0] if args else kwargs.get("dtype")
-        if target is not dtype:
+        if target is not target_dtype:
             return original(self, *args, **kwargs)
         names = ("dtype", "non_blocking", "copy")
         if (
@@ -51,20 +53,32 @@ def replace_to(original: Any) -> Any:
         if memory_format is not None and type(memory_format) is not torch.memory_format:
             return original(self, *args, **kwargs)
         if (
-            values.get("dtype") is not dtype
+            values.get("dtype") is not target_dtype
             or values.get("non_blocking", False) is not False
             or type(values.get("copy", False)) is not bool
             or not _eligible(torch, self)
-            or self.dtype == dtype
+            or (self.dtype != dtype if decode else self.dtype == dtype)
         ):
             return original(self, *args, **kwargs)
         _require_eager(torch)
+        if decode:
+            host = original(self.view(torch.uint8), device="cpu").view(dtype)
+            decoded = original(host, *args, **kwargs)
+            return original(decoded, device=self.device)
         host = original(self, device="cpu")
         encoded = original(host, *args, **kwargs)
         payload = original(encoded.view(torch.uint8), device=self.device)
         return payload.view(dtype)
 
     return to
+
+
+def replace_to(original: Any) -> Any:
+    return _replace_to(original)
+
+
+def replace_to_fp32(original: Any) -> Any:
+    return _replace_to(original, decode=True)
 
 
 def replace_float(original: Any) -> Any:
@@ -154,5 +168,19 @@ PATCHES += (
         strategy="For synchronous non-grad plain dense MUSA UE8M0 source to FP32 destination with distinct storage, decode raw bytes on CPU, move FP32 to the destination device and delegate the captured copy_. Preserve destination identity/storage/version and native broadcasting/errors. Aliased, grad, asynchronous and all other paths delegate; reject capture.",
         upstream="Tensor.copy_ src/non_blocking overload and CPU UE8M0 decoding; vendor Utils.cpp lacks UE8M0. This is numerical conversion, never raw-byte copy into FP32 storage.",
         remove_when="Remove when native UE8M0 to FP32 copy_ passes bitwise values, broadcasting, strided destination and ownership checks; no DeepGEMM compute capability is implied.",
+    ),
+)
+
+
+PATCHES += (
+    AttrPatch(
+        id="torch.ops.ue8m0.to-fp32-conversion",
+        target="torch._tensor:Tensor.to",
+        replace=replace_to_fp32,
+        version_gates=("torch ==2.7.1", "torch_musa ==2.7.1"),
+        rationale="Quantization paths decode UE8M0 via Tensor.to(float32), which bypasses Tensor.float and still reaches the unsupported MuDNN dtype map.",
+        strategy="For plain dense no-grad MUSA UE8M0 with the synchronous dtype-only FP32 overload, transport uint8 bytes to CPU, use captured native decoding with the original dtype/copy/memory_format arguments, and return FP32 on the source device. Device/other-Tensor/async/grad/subclass and invalid overloads delegate; capture retains the explicit eager-only boundary. No arithmetic approximation or retry.",
+        upstream="Same Tensor.to overload and MUSA dtype support audit as UE8M0 encoding; HF Fp8Quantize._quantize_one calls inv_scales.to(float32). Separate ID with independent device validation.",
+        remove_when="Remove when native MUSA UE8M0 to(FP32) passes all 256 byte patterns, layout/overload ownership and scale-conversion tests without CPU transport.",
     ),
 )

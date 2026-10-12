@@ -139,6 +139,9 @@ def main():
 
     state = original.__globals__
     test_loader = lambda: None
+    # Match the audited native-loader identity for this dispatch-only stub.
+    test_loader.__module__ = "transformers.integrations.finegrained_fp8"
+    test_loader.__name__ = "load_finegrained_fp8_kernel"
     state["load_finegrained_fp8_kernel"] = test_loader
     state["_FINEGRAINED_FP8"] = None
     routed = replace_linear(original)

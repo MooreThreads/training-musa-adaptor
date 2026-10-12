@@ -1,5 +1,6 @@
 """Provider and format selection stays ahead of execution; no error retry."""
 
+import functools
 from unittest.mock import Mock
 
 import pytest
@@ -35,8 +36,13 @@ def routing(monkeypatch):
         )
         return marker
 
+    def load_finegrained_fp8_kernel():
+        return None
+
+    # A synthetic native-loader contract; custom-loader rejection is separate.
+    load_finegrained_fp8_kernel.__module__ = "transformers.integrations.finegrained_fp8"
     monkeypatch.setitem(
-        original.__globals__, "load_finegrained_fp8_kernel", lambda: None
+        original.__globals__, "load_finegrained_fp8_kernel", load_finegrained_fp8_kernel
     )
     monkeypatch.setitem(original.__globals__, "_FINEGRAINED_FP8", None)
     return patch.replace_linear(original), original.__globals__, marker, calls
@@ -157,3 +163,74 @@ def test_real_tensor_scale_fp8_contracts():
         pytest.skip("no MUSA device")
     assert result.returncode == 0, result.stdout + result.stderr
     assert '"guard_cases": 7' in result.stdout
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [patch.replace_linear, patch.replace_static_linear, patch.replace_tensor_linear],
+)
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_preexisting_custom_loader_refuses_factory(monkeypatch, factory, wrapped):
+    def original(
+        input,
+        weight,
+        weight_scale_inv,
+        block_size=None,
+        bias=None,
+        activation_scale=None,
+        output_dtype=None,
+    ):
+        return None
+
+    def custom_provider():
+        raise AssertionError("factory must not probe a provider")
+
+    if wrapped:
+
+        def native_loader():
+            return None
+
+        native_loader.__module__ = "transformers.integrations.finegrained_fp8"
+        native_loader.__name__ = "load_finegrained_fp8_kernel"
+        custom_provider = functools.wraps(native_loader)(custom_provider)
+
+    monkeypatch.setitem(
+        original.__globals__, "load_finegrained_fp8_kernel", custom_provider
+    )
+    monkeypatch.setitem(original.__globals__, "_FINEGRAINED_FP8", None)
+    assert factory(original) is None
+
+
+@pytest.mark.musa
+def test_real_preinstalled_provider_ownership():
+    import importlib.util
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    from tests.conftest import integration_env
+
+    if importlib.util.find_spec("torch_musa") is None:
+        pytest.skip("torch_musa unavailable")
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(Path(__file__).with_name("fp8_loader_ownership_smoke.py")),
+        ],
+        env=integration_env(
+            {
+                "TRAINING_MUSA_ADAPTOR_AUTOLOAD": "0",
+                "TRAINING_MUSA_ADAPTOR_ONLY": ",".join(
+                    f"transformers.fp8.{name}-musa"
+                    for name in ("dynamic-block", "static-block", "tensor-scale")
+                ),
+            }
+        ),
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    if result.returncode == 77:
+        pytest.skip("no MUSA device")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert '"provider_gradient_preserved": true' in result.stdout
