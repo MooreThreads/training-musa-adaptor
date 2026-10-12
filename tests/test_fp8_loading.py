@@ -224,10 +224,18 @@ def test_invalid_plan_style_preserves_type_error(planner):
 
 @pytest.mark.musa
 @pytest.mark.parametrize(
-    "device_map,offload",
-    [("musa", None), ("auto", None), ("cuda", None), ("musa", "cpu"), ("musa", "disk")],
+    "device_map,offload,architecture,scale_fmt",
+    [
+        ("musa", None, "qwen3", "float"),
+        ("auto", None, "qwen3", "float"),
+        ("cuda", None, "qwen3", "float"),
+        ("musa", "cpu", "qwen3", "float"),
+        ("musa", "disk", "qwen3", "float"),
+        ("musa", None, "minimax", "ue8m0"),
+        ("split", None, "minimax", "ue8m0"),
+    ],
 )
-def test_real_local_checkpoint_recovery(device_map, offload):
+def test_real_local_checkpoint_recovery(device_map, offload, architecture, scale_fmt):
     import importlib.util
     import subprocess
     import sys
@@ -243,6 +251,10 @@ def test_real_local_checkpoint_recovery(device_map, offload):
             str(Path(__file__).with_name("fp8_checkpoint_smoke.py")),
             "--device-map",
             device_map,
+            "--architecture",
+            architecture,
+            "--scale-fmt",
+            scale_fmt,
             *(["--offload", offload] if offload else []),
         ],
         env=integration_env(),

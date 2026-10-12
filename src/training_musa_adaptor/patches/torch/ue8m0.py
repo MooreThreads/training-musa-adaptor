@@ -1,4 +1,4 @@
-"""Exact CPU conversion and byte transport for missing MUSA UE8M0 casts."""
+"""Exact conversions and byte transport for missing MUSA UE8M0 operations."""
 
 from __future__ import annotations
 
@@ -183,4 +183,89 @@ PATCHES += (
         upstream="Same Tensor.to overload and MUSA dtype support audit as UE8M0 encoding; HF Fp8Quantize._quantize_one calls inv_scales.to(float32). Separate ID with independent device validation.",
         remove_when="Remove when native MUSA UE8M0 to(FP32) passes all 256 byte patterns, layout/overload ownership and scale-conversion tests without CPU transport.",
     ),
+)
+
+
+def replace_contiguous(original: Any) -> Any:
+    import torch
+
+    dtype = getattr(torch, "float8_e8m0fnu", None)
+    if dtype is None:
+        return None
+
+    @functools.wraps(original)
+    def contiguous(self, *, memory_format=torch.contiguous_format):
+        if (
+            not _eligible(torch, self)
+            or self.dtype != dtype
+            or type(memory_format) is not torch.memory_format
+            or (
+                memory_format != torch.contiguous_format
+                and not (
+                    (memory_format == torch.channels_last and self.ndim == 4)
+                    or (memory_format == torch.channels_last_3d and self.ndim == 5)
+                )
+            )
+        ):
+            return original(self, memory_format=memory_format)
+        payload = self.view(torch.uint8)
+        result = original(payload, memory_format=memory_format)
+        return self if result is payload else result.view(dtype)
+
+    return contiguous
+
+
+PATCHES += (
+    AttrPatch(
+        id="torch.ops.ue8m0.contiguous-bytes",
+        target="torch._tensor:Tensor.contiguous",
+        replace=replace_contiguous,
+        version_gates=("torch ==2.7.1", "torch_musa ==2.7.1"),
+        rationale="Saving FP8 checkpoints splits UE8M0 scale grids into noncontiguous views; native MUSA contiguous cannot clone this dtype.",
+        strategy="For plain dense no-grad MUSA UE8M0 tensors, call captured contiguous on a uint8 view and restore the dtype. Return the original tensor when no copy is needed; preserve memory-format validation, payload bits and native errors without CPU transfer or retry. Other inputs delegate.",
+        upstream="PyTorch v2.6.0/v2.7.1/v2.8.0 TensorProperties.cpp contiguous and native schema retain the same keyword-only memory_format, identity fast path and clone/error behavior; exact MUSA2.7.1 dtype gap and HF Chunk.convert checkpoint caller verified.",
+        remove_when="Remove after native MUSA UE8M0 contiguous passes bitwise layout/alias, invalid-format, graph and quantized checkpoint save/reload checks.",
+    ),
+)
+
+
+def replace_join(original: Any) -> Any:
+    import torch
+
+    dtype = getattr(torch, "float8_e8m0fnu", None)
+    if dtype is None:
+        return None
+
+    @functools.wraps(original)
+    def join(tensors, dim=0, *, out=None):
+        if (
+            type(tensors) not in (list, tuple)
+            or not tensors
+            or type(dim) is not int
+            or out is not None
+            or not all(_eligible(torch, tensor) for tensor in tensors)
+            or not all(
+                tensor.dtype == dtype and tensor.device == tensors[0].device
+                for tensor in tensors
+            )
+        ):
+            return original(tensors, dim=dim, out=out)
+        payloads = [tensor.view(torch.uint8) for tensor in tensors]
+        return original(payloads, dim=dim, out=None).view(dtype)
+
+    return join
+
+
+PATCHES += tuple(
+    AttrPatch(
+        id=f"torch.ops.ue8m0.{operation}-bytes",
+        target=f"torch._torch_docs:torch.{operation}",
+        replace=replace_join,
+        version_gates=("torch ==2.7.1", "torch_musa ==2.7.1"),
+        rationale=f"Reloading FP8 expert checkpoints uses {operation} on UE8M0 scale tensors, which the native MUSA dtype map rejects.",
+        strategy="For nonempty plain list/tuple inputs of dense no-grad UE8M0 tensors on one MUSA device, call captured operation on uint8 views and restore UE8M0. Preserve dimension/shape errors and payload bits without host transfers or retry. Bind through the completed torch._torch_docs torch alias so backend autoload does not miss the still-initializing root module. Mixed dtypes/devices, subclasses, named dimensions, out buffers and other requests delegate.",
+        upstream="PyTorch v2.6.0/v2.7.1/v2.8.0 stack/cat schemas and TensorShape.cpp audited; HF5.16.1 MergeModulelist/Concatenate checkpoint consumers and actual MUSA2.7.1 failure verified.",
+        remove_when="Remove when native MUSA UE8M0 joining preserves bytes, layouts and error/ownership contracts and expert checkpoint restoration passes without this bridge.",
+    )
+    for operation in ("stack", "cat")
 )

@@ -30,8 +30,12 @@ def reference(model, x, ids, routing, native_gate=False):
         (model.gate_up_proj_scale_inv if model.has_gate else model.up_proj_scale_inv)
         .detach()
         .cpu()
+        .float()
     )
-    down, ds = model.down_proj.detach().cpu(), model.down_proj_scale_inv.detach().cpu()
+    down, ds = (
+        model.down_proj.detach().cpu(),
+        model.down_proj_scale_inv.detach().cpu().float(),
+    )
     slots = torch.zeros(*ids.shape, x.shape[-1], dtype=x.dtype)
     for token in range(x.shape[0]):
         for slot in range(ids.shape[1]):

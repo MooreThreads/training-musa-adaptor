@@ -68,6 +68,55 @@ PATCHES += (
 )
 
 
+PATCHES += (
+    AttrPatch(
+        id="transformers.loading.single-device-map-layers-boundary",
+        target="transformers.modeling_layers:PreTrainedModel._finalize_model_loading",
+        replace=replace_finalize_device_map,
+        version_gates=("transformers ==5.16.1", "torch_musa ==2.7.1"),
+        rationale="Framework-first activation can miss modeling_utils while it is initializing, leaving single-device placement metadata unpublished outside Qwen4.",
+        strategy="Use modeling_layers' real PreTrainedModel alias at its completed import boundary to apply the same independently guarded finalizer. Preserve descriptor and existing wrapper ownership, avoid double wrapping, and publish only the actual resolved non-disk single-device map. No eager import, global scanning or budget changes.",
+        upstream="modeling_layers imports the actual PreTrainedModel from modeling_utils in HF v5.15.1/v5.16.0/v5.16.1/v5.17.0; source audit and original Higgs framework-first entry recorded.",
+        remove_when="Remove when framework-first imports consistently observe modeling_utils completion and the recorded single-device metadata appears without an alternate alias boundary.",
+    ),
+)
+
+
+def _fits_planning_budget(sizes, candidate, budget):
+    """Necessary coverage/byte check; not a promise about activation peaks."""
+    if not isinstance(candidate, dict) or not isinstance(budget, dict):
+        return False
+    if any(
+        type(name) is not str or type(size) is not int or size < 0
+        for name, size in sizes.items()
+    ):
+        return False
+    parents: set[str] = set()
+    for name in sizes:
+        parts = name.split(".")
+        parents.update(".".join(parts[:i]) for i in range(len(parts)))
+    leaves = [(name, size) for name, size in sizes.items() if name not in parents]
+    if sum(size for _, size in leaves) != sizes.get("", 0):
+        return False
+    used: dict[int | str, int] = {}
+    for name, size in leaves:
+        parts = name.split(".")
+        for length in range(len(parts), -1, -1):
+            prefix = ".".join(parts[:length])
+            if prefix in candidate:
+                device = candidate[prefix]
+                break
+        else:
+            return False
+        if type(device) not in (int, str):
+            return False
+        if device != "disk":
+            if device not in budget or type(budget[device]) is not int:
+                return False
+            used[device] = used.get(device, 0) + size
+    return all(size <= budget[device] for device, size in used.items())
+
+
 def replace_offload_fallback(original: Any) -> Any:
     """Use Accelerate's budget-preserving BFS only after an all-offload plan."""
     import inspect
@@ -164,6 +213,8 @@ def replace_offload_fallback(original: Any) -> Any:
             offload_buffers=False,
             fallback_allocation=True,
         )
+        if not _fits_planning_budget(sizes, candidate, budget):
+            return result
         # A zero-sized placeholder is not evidence of a useful GPU placement.
         if not any(
             type(device) is int and sizes.get(name, 0) > 0
@@ -187,7 +238,7 @@ PATCHES += (
             "torch_musa ==2.7.1",
         ),
         rationale="HF's sequential planner spills Qwen4 entirely to CPU/disk when its first projection plus reserve cannot fit, despite a later smaller module fitting within the same budget.",
-        strategy="After a successful all-CPU/disk auto/balanced plan in the MUSA stack (never explicit sequential or dictionary maps), use Accelerate's existing BFS fallback only with explicit accelerator budgets, no quantizer/active no-placement special case, identical size accounting and equivalent tied groups. Preserve budgets, no-split classes and buffer policy; retain the original plan unless a positive-sized accelerator placement is found. Do not change model modules or fabricate device metadata.",
+        strategy="After a successful all-CPU/disk auto/balanced plan in the MUSA stack (never explicit sequential or dictionary maps), use Accelerate's existing BFS fallback only with explicit accelerator budgets, no quantizer/active no-placement special case, identical size accounting and equivalent tied groups. Preserve budgets, no-split classes and buffer policy; retain the original plan unless a complete size-tree candidate stays within normalized budgets and has a positive-sized accelerator placement. Do not change model modules or fabricate device metadata.",
         upstream="HF integrations/accelerate.py infer_auto_device_map and Accelerate 1.12.0 fallback_allocation; source audit and actual Qwen CPU/disk hooks in the 2026-10-09 offload report.",
         remove_when="Remove when HF's own planner finds the same feasible placement under the original budgets; verify CPU/disk output parity, tied weights, buffers and the original offload nodes without the fallback.",
     ),

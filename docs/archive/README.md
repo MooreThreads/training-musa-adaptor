@@ -11,6 +11,12 @@
 
 ## 引擎与审查
 
+- [嵌套 buffer 分配队列与真实存储计数](TRANSFORMERS_MUSA_BUFFER_PLANNING_2026-10-12.md)
+
+- [单设备加载 metadata 的公共导入边界](TRANSFORMERS_MUSA_LOADING_BOUNDARY_2026-10-12.md)
+
+- [2026-10-12 原始失败清单进度核对](TRANSFORMERS_MUSA_PROGRESS_2026-10-12.md)
+
 - [发布结构与文档审查](RELEASE_REVIEW_2026-10-11.md)
 - [Patch 调用契约统一审计（2026-10-09）](PATCH_CALL_CONTRACT_AUDIT_2026-10-09.md)
 - [Rebase 后 Patch 调用契约复核（2026-10-09）](PATCH_CALL_CONTRACT_REBASE_AUDIT_2026-10-09.md)
@@ -27,6 +33,16 @@
 - [上游单测 sweep：在 MUSA 上跑 Megatron-Core 和 Megatron-Bridge 的单元测试](UPSTREAM_SWEEP_2026-09-30.md)
 
 ## Torch、优化器与 kernel
+
+- [图像归一化整数参数兼容](TRANSFORMERS_MUSA_IMAGE_NUMERIC_2026-10-12.md)
+
+- [SDPA GQA fused 后端候选核查](TRANSFORMERS_MUSA_SDPA_FUSED_ASSESSMENT_2026-10-12.md)
+
+- [ASR 输入字典复用修复](TRANSFORMERS_MUSA_ASR_INPUT_2026-10-12.md)
+
+- [UE8M0 布局操作与 MiniMax checkpoint 恢复](TRANSFORMERS_MUSA_UE8M0_LAYOUT_2026-10-12.md)
+
+- [动态 block FP8 的 UE8M0 scale 计算修复](TRANSFORMERS_MUSA_FP8_UE8M0_COMPUTE_2026-10-12.md)
 
 - [UE8M0 Tensor.to(FP32) 解码补齐](TRANSFORMERS_MUSA_UE8M0_TO_FP32_2026-10-11.md)
 

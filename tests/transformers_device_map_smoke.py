@@ -1,5 +1,6 @@
 """Single-device save/reload plus real mixed-device dispatch without map fabrication."""
 
+import argparse
 import json
 import tempfile
 from pathlib import Path
@@ -11,6 +12,11 @@ import training_musa_adaptor as adaptor
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--expected-patch", default="transformers.loading.single-device-map-metadata"
+    )
+    args = parser.parse_args()
     from transformers import BertConfig, BertModel
 
     if not torch.musa.is_available():
@@ -77,7 +83,7 @@ def main():
         assert all(p.device.type == "meta" for p in mixed.encoder.layer[0].parameters())
         checks.append("actual CPU/MUSA dispatch")
     states = {row["id"]: row["status"] for row in adaptor.report()["patches"]}
-    assert states["transformers.loading.single-device-map-metadata"] == "applied"
+    assert states[args.expected_patch] == "applied"
     print(
         json.dumps(
             {

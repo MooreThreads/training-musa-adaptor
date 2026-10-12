@@ -132,3 +132,11 @@ FP8 automatic mapping and the actual MUSA CUDA alias also pass small-model quant
 Accelerate FP8 `.dat` offload has paired byte writer/reader patches. See [validation](docs/archive/TRANSFORMERS_MUSA_FP8_DAT_2026-10-11.md) for supported formats and boundaries.
 
 Synchronous dtype-only UE8M0 `Tensor.to(torch.float32)` has an independent decoding patch; see [validation](docs/archive/TRANSFORMERS_MUSA_UE8M0_TO_FP32_2026-10-11.md) for overload and synchronization limits.
+
+Dynamic block FP8 linear and expert paths decode UE8M0 scales on device. Local MiniMax UE8M0 checkpoint saving and fresh-process restoration are validated with byte-layout patches; see [validation and limits](docs/archive/TRANSFORMERS_MUSA_UE8M0_LAYOUT_2026-10-12.md).
+
+ASR preprocessing preserves plain audio input dictionaries for reuse without copying audio data or changing native generation policy. See [validation and limits](docs/archive/TRANSFORMERS_MUSA_ASR_INPUT_2026-10-12.md).
+
+Explicit Flash-only MUSA SDPA with head_dim=256 can use local FA3 for scoped GQA/AMP forward and backward and prewarmed graph replay. Masks, dropout and nonpositive scales delegate; see [validation limits](docs/archive/TRANSFORMERS_MUSA_SDPA_FUSED_ASSESSMENT_2026-10-12.md).
+
+Native image processors accept exactly representable integer image_mean/image_std values while preserving strict validation and caller containers; see [validation scope](docs/archive/TRANSFORMERS_MUSA_IMAGE_NUMERIC_2026-10-12.md).

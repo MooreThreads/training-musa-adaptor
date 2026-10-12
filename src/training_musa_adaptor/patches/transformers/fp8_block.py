@@ -19,6 +19,19 @@ def _native_loader(loader: Any) -> bool:
     )
 
 
+def _decode_block_scale(torch: Any, scales: Any) -> Any:
+    """Decode E8M0 bytes on device without invoking an unsupported float cast."""
+    if scales.dtype == torch.float32:
+        return scales
+    code = scales.view(torch.uint8).to(torch.int32)
+    # E8M0 b encodes 2**(b-127); zero is the FP32 subnormal 2**-127,
+    # while 255 is NaN. Other codes are exactly the FP32 exponent field.
+    bits = code << 23
+    bits = torch.where(code == 0, 1 << 22, bits)
+    bits = torch.where(code == 255, 0x7F800001, bits)
+    return bits.view(torch.float32)
+
+
 def _make_block_matmul(torch: Any, *, static: bool, tensor_wide: bool = False) -> Any:
     class BlockMatmul(torch.autograd.Function):
         @staticmethod
@@ -26,6 +39,7 @@ def _make_block_matmul(torch: Any, *, static: bool, tensor_wide: bool = False) -
             # The upstream opaque triton_op has no core backward formula.
             # Keep bias outside this boundary so bias-only gradients still work.
             with torch.autocast("musa", enabled=False):
+                scales = _decode_block_scale(torch, scales)
                 rows = input.reshape(-1, input.shape[-1]).float()
                 static_scale = activation_scale.reshape(()).float() if static else None
                 output = torch.zeros(
@@ -118,7 +132,14 @@ def _replace_linear(original: Any, *, static: bool, tensor_wide: bool = False) -
             and weight.device == input.device == weight_scale_inv.device
             and input.dtype in (torch.float16, torch.bfloat16, torch.float32)
             and weight.dtype == torch.float8_e4m3fn
-            and weight_scale_inv.dtype == torch.float32
+            and (
+                weight_scale_inv.dtype == torch.float32
+                or (
+                    not static
+                    and not tensor_wide
+                    and weight_scale_inv.dtype == getattr(torch, "float8_e8m0fnu", None)
+                )
+            )
             and input.ndim >= 2
             and weight.ndim == 2
             and input.shape[-1] == weight.shape[-1]
@@ -212,7 +233,7 @@ PATCHES: tuple[AttrPatch, ...] = (
             "kernels ==0.16.2",
         ),
         rationale="The current Hub v4 has no MUSA build for block FP8 linear, although MUSA supports the constituent E4M3 casts and FP32 matrix operations.",
-        strategy="Select before execution for plain contiguous MUSA activations/E4M3 weights with FP32 dynamic block scales, supported power-of-two blocks and no loaded/overridden provider. Quantize activations per row/K block, accumulate scaled FP32 products, cast before bias addition. Keep core backward rejection and bias-only autograd; delegate other formats, providers, layouts and tensor-wide/static routes. No retry after execution failure.",
+        strategy="Select before execution for plain contiguous MUSA activations/E4M3 weights with FP32 or exactly decoded UE8M0 dynamic block scales, supported power-of-two blocks and no loaded/overridden provider. Quantize activations per row/K block, accumulate scaled FP32 products, cast before bias addition. Keep core backward rejection and bias-only autograd; delegate other formats, providers, layouts and tensor-wide/static routes. No retry after execution failure.",
         upstream="HF finegrained_fp8_linear/loader audited 5.15.1/5.16.1/5.17.0; kernel v4 3c8fcc86c0e42b7abe5bcf666d3a3afdce93a0e8 dynamic block quantization; source audit and independent reference in FP8 kernel assessment.",
         remove_when="Remove when the supported stack provides a validated MUSA kernel; verify activation quantization, output/bias ordering, provider ownership, core backward rejection, bias gradients, AMP and original linear cases without this decomposition.",
     ),
@@ -368,7 +389,8 @@ def _expert_forward(original: Any, owner: Any, matmul: Any, *, grouped: bool) ->
         for weight, scale in ((up, up_scale), (down, down_scale)):
             if (
                 weight.dtype != torch.float8_e4m3fn
-                or scale.dtype != torch.float32
+                or scale.dtype
+                not in (torch.float32, getattr(torch, "float8_e8m0fnu", None))
                 or weight.ndim != 3
                 or weight.shape[0] != self.num_experts
                 or not weight.is_contiguous()
@@ -510,7 +532,7 @@ PATCHES += (
             "kernels ==0.16.2",
         ),
         rationale="Native FP8 grouped/batched model dispatch has no matching MUSA Hub provider. Module functions are retained by the expert registry, so patching their names alone misses model execution.",
-        strategy="Wrap only native registry selections; preserve local/global overrides and shared mapping ownership. Preflight plain MUSA dynamic E4M3 block-aligned tensors and delegate unsupported requests or loaded/replaced providers without probing or catching errors. Compose fixed-shape per-expert FP32 block projections and native gating, ordering and reduction; preserve core backward rejection. Routing-weight gradients, tensor-wide/MX/FP4/static formats delegate. Direct helper calls remain native.",
+        strategy="Wrap only native registry selections; preserve local/global overrides and shared mapping ownership. Preflight plain MUSA dynamic E4M3 block-aligned tensors and delegate unsupported requests or loaded/replaced providers without probing or catching errors. Decode UE8M0 scale bytes to FP32 on device when needed, then compose fixed-shape per-expert FP32 block projections and native gating, ordering and reduction; preserve core backward rejection. Routing-weight gradients, tensor-wide/MX/FP4/static formats delegate. Direct helper calls remain native.",
         upstream="HF 5.15.1/5.16.1/5.17.0 expert/registry audit; 5.16 removes to_local, while registry retains function objects. Official finegrained-fp8 v4 3c8fcc86c0e42b7abe5bcf666d3a3afdce93a0e8 aligned block, quantization, sentinel and opaque autograd contracts.",
         remove_when="Remove when a MUSA provider preserves the recorded expert quantization, provider/registry ownership, gradient boundaries and graph replay without the E*S projection cost.",
     ),

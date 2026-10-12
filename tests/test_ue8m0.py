@@ -141,7 +141,18 @@ def test_real_dtype_decode_only():
         ("torch-musa", "2.8.0"),
     ],
 )
-def test_decode_version_rejection(engine, stub_module, monkeypatch, package, version):
+@pytest.mark.parametrize(
+    "patch_id",
+    [
+        "torch.ops.ue8m0.to-fp32-conversion",
+        "torch.ops.ue8m0.contiguous-bytes",
+        "torch.ops.ue8m0.stack-bytes",
+        "torch.ops.ue8m0.cat-bytes",
+    ],
+)
+def test_decode_version_rejection(
+    engine, stub_module, monkeypatch, package, version, patch_id
+):
     from dataclasses import replace
 
     from training_musa_adaptor._engine import compat
@@ -151,9 +162,7 @@ def test_decode_version_rejection(engine, stub_module, monkeypatch, package, ver
     monkeypatch.setattr(compat, "distribution_version", lambda name: versions[name])
     target = stub_module("ue8_decode_gate", to=object())
     before, factory = target.to, Mock()
-    spec = next(
-        p for p in patch.PATCHES if p.id == "torch.ops.ue8m0.to-fp32-conversion"
-    )
+    spec = next(p for p in patch.PATCHES if p.id == patch_id)
     engine.register([replace(spec, target="ue8_decode_gate:to", replace=factory)])
     engine.install()
     record = engine.report()["patches"][0]
@@ -175,3 +184,136 @@ def test_decode_transfer_error_is_not_retried(runtime, monkeypatch):
         patch.replace_to_fp32(original)(source, runtime.float32)
     assert caught.value is failure
     original.assert_called_once_with(payload, device="cpu")
+
+
+@pytest.mark.parametrize(
+    "case", ["cpu", "dtype", "grad", "subclass", "nested", "layout", "format"]
+)
+def test_contiguous_delegates(runtime, case):
+    runtime.contiguous_format = object()
+    x = runtime.Tensor()
+    x.dtype = runtime.float8_e8m0fnu
+    fmt = runtime.contiguous_format
+    if case == "cpu":
+        x.device = SimpleNamespace(type="cpu")
+    elif case == "dtype":
+        x.dtype = runtime.float32
+    elif case == "grad":
+        x.requires_grad = True
+    elif case == "subclass":
+        x = type("Subclass", (runtime.Tensor,), {})()
+    elif case == "nested":
+        x.is_nested = True
+    elif case == "layout":
+        x.layout = "sparse"
+    elif case == "format":
+        fmt = "invalid"
+    original = Mock(return_value=object())
+    assert (
+        patch.replace_contiguous(original)(x, memory_format=fmt)
+        is original.return_value
+    )
+    original.assert_called_once_with(x, memory_format=fmt)
+
+
+def test_contiguous_identity_and_error(runtime):
+    runtime.contiguous_format = object()
+    runtime.uint8 = object()
+    x = runtime.Tensor()
+    x.dtype = runtime.float8_e8m0fnu
+    payload = object()
+    x.view = Mock(return_value=payload)
+    original = Mock(return_value=payload)
+    assert patch.replace_contiguous(original)(x) is x
+    error = RuntimeError("copy failed")
+    original.side_effect = error
+    with pytest.raises(RuntimeError) as caught:
+        patch.replace_contiguous(original)(x)
+    assert caught.value is error
+    assert original.call_count == 2
+
+
+@pytest.mark.musa
+def test_real_ue8m0_contiguous():
+    import importlib.util
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    from tests.conftest import integration_env
+
+    if importlib.util.find_spec("torch_musa") is None:
+        pytest.skip("torch_musa unavailable")
+    result = subprocess.run(
+        [sys.executable, str(Path(__file__).with_name("ue8m0_contiguous_smoke.py"))],
+        env=integration_env(
+            {"TRAINING_MUSA_ADAPTOR_ONLY": "torch.ops.ue8m0.contiguous-bytes"}
+        ),
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    if result.returncode == 77:
+        pytest.skip("no MUSA device")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert '"graph_replay": true' in result.stdout
+
+
+@pytest.mark.parametrize(
+    "case", ["empty", "generator", "cpu", "dtype", "grad", "subclass", "out", "dim"]
+)
+def test_join_delegates(runtime, case):
+    x = runtime.Tensor()
+    x.dtype = runtime.float8_e8m0fnu
+    inputs, dim, out = [x, x], 0, None
+    if case == "empty":
+        inputs = []
+    elif case == "generator":
+        inputs = iter(inputs)
+    elif case == "cpu":
+        x.device = SimpleNamespace(type="cpu")
+    elif case == "dtype":
+        x.dtype = runtime.float32
+    elif case == "grad":
+        x.requires_grad = True
+    elif case == "subclass":
+        inputs = [type("Subclass", (runtime.Tensor,), {})()]
+    elif case == "out":
+        out = x
+    elif case == "dim":
+        dim = "names"
+    original = Mock(return_value=object())
+    assert (
+        patch.replace_join(original)(inputs, dim=dim, out=out) is original.return_value
+    )
+    original.assert_called_once_with(inputs, dim=dim, out=out)
+
+
+@pytest.mark.musa
+@pytest.mark.parametrize("autoload", ["0", "1"])
+def test_real_ue8m0_join(autoload):
+    import importlib.util
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    from tests.conftest import integration_env
+
+    if importlib.util.find_spec("torch_musa") is None:
+        pytest.skip("torch_musa unavailable")
+    result = subprocess.run(
+        [sys.executable, str(Path(__file__).with_name("ue8m0_join_smoke.py"))],
+        env=integration_env(
+            {
+                "TRAINING_MUSA_ADAPTOR_ONLY": "torch.ops.ue8m0.stack-bytes,torch.ops.ue8m0.cat-bytes",
+                "TRAINING_MUSA_ADAPTOR_AUTOLOAD": autoload,
+            }
+        ),
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    if result.returncode == 77:
+        pytest.skip("no MUSA device")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert '"graph_replay": true' in result.stdout

@@ -53,6 +53,38 @@ CONTRACTS = [
         "self, *, memory_format=torch.preserve_format",
     ),
     ("torch.ue8m0", "replace_copy.copy_", "self, src, non_blocking=False"),
+    ("transformers.buffer_planning", "replace_bool_size.size", "dtype"),
+    (
+        "transformers.buffer_planning",
+        "replace_hf_init.initialize",
+        "model, max_memory=None, no_split_module_classes=None, tied_parameters=None, hf_quantizer=None",
+    ),
+    (
+        "transformers.buffer_planning",
+        "replace_accelerate_init.initialize",
+        "model, max_memory=None, no_split_module_classes=None, dtype=None, special_dtypes=None",
+    ),
+    (
+        "transformers.image_numeric",
+        "replace_preprocess.preprocess",
+        "self, images, *args, **kwargs",
+    ),
+    (
+        "torch.sdpa_flash",
+        "replace_sdpa.sdpa",
+        "query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, *, scale=None, enable_gqa=False",
+    ),
+    (
+        "transformers.asr_inputs",
+        "replace_preprocess.preprocess",
+        "self, inputs, chunk_length_s=0, stride_length_s=None",
+    ),
+    ("torch.ue8m0", "replace_join.join", "tensors, dim=0, *, out=None"),
+    (
+        "torch.ue8m0",
+        "replace_contiguous.contiguous",
+        "self, *, memory_format=torch.contiguous_format",
+    ),
     (
         "transformers.mimo_flash_attention",
         "replace_wide_value_head.forward",
@@ -582,6 +614,10 @@ AUDITED_VARIADIC = {
         "_preserve_offload_markers.prepare",
     ): "upstream prepare_for_saving is variadic",
     ("megatron/rope.py", "_warn_once"): "internal logging format arguments",
+    (
+        "transformers/image_numeric.py",
+        "replace_preprocess.preprocess",
+    ): "native BaseImageProcessor.preprocess takes images, *args and ImagesKwargs **kwargs",
     (
         "torch/ue8m0.py",
         "_replace_to.to",

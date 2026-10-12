@@ -72,8 +72,15 @@ def test_finalizer_keeps_failure_and_declines_without_device(monkeypatch):
     "package,version",
     [("transformers", "5.16.0"), ("transformers", "5.17.0"), ("torch-musa", "2.7.2")],
 )
+@pytest.mark.parametrize(
+    "patch_id",
+    [
+        "transformers.loading.single-device-map-metadata",
+        "transformers.loading.single-device-map-layers-boundary",
+    ],
+)
 def test_loading_gate_rejects_before_mutation(
-    engine, stub_module, monkeypatch, package, version
+    engine, stub_module, monkeypatch, package, version, patch_id
 ):
     versions = {"transformers": "5.16.1", "torch-musa": "2.7.1"}
     versions[package] = version
@@ -84,11 +91,7 @@ def test_loading_gate_rejects_before_mutation(
     engine.register(
         [
             replace(
-                next(
-                    p
-                    for p in patch.PATCHES
-                    if p.id == "transformers.loading.single-device-map-metadata"
-                ),
+                next(p for p in patch.PATCHES if p.id == patch_id),
                 target="loading_gate_target:finalize",
                 replace=factory,
             )
@@ -102,7 +105,8 @@ def test_loading_gate_rejects_before_mutation(
 
 
 @pytest.mark.musa
-def test_real_single_device_metadata_and_dispatch():
+@pytest.mark.parametrize("only_layers", [False, True])
+def test_real_single_device_metadata_and_dispatch(only_layers):
     import importlib.util
     import subprocess
     import sys
@@ -111,9 +115,18 @@ def test_real_single_device_metadata_and_dispatch():
     if importlib.util.find_spec("torch_musa") is None:
         pytest.skip("torch_musa unavailable")
     script = Path(__file__).with_name("transformers_device_map_smoke.py")
-    env = integration_env()
+    expected = (
+        "transformers.loading.single-device-map-layers-boundary"
+        if only_layers
+        else "transformers.loading.single-device-map-metadata"
+    )
+    env = integration_env(
+        {"TRAINING_MUSA_ADAPTOR_ONLY": expected + ",torch.cuda.compat-layer"}
+        if only_layers
+        else {}
+    )
     result = subprocess.run(
-        [sys.executable, str(script)],
+        [sys.executable, str(script), "--expected-patch", expected],
         env=env,
         capture_output=True,
         text=True,
@@ -143,6 +156,7 @@ def test_finalizer_alias_is_idempotent_and_restores_descriptor(
 
     stub_module("loading_alias_a", Owner=Owner)
     stub_module("loading_alias_b", Owner=Owner)
+    stub_module("loading_alias_c", Owner=Owner)
     engine.register(
         [
             replace(item, target=f"loading_alias_{suffix}:Owner.finalize")
@@ -154,9 +168,10 @@ def test_finalizer_alias_is_idempotent_and_restores_descriptor(
                     in {
                         "transformers.loading.single-device-map-metadata",
                         "transformers.loading.single-device-map-qwen4-boundary",
+                        "transformers.loading.single-device-map-layers-boundary",
                     }
                 ],
-                ("a", "b"),
+                ("a", "b", "c"),
                 strict=True,
             )
         ]

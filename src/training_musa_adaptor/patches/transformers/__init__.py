@@ -1,6 +1,8 @@
 from . import (
+    asr_inputs,
     audio_decode,
     audio_quantization,
+    buffer_planning,
     dtensor_compat,
     flash_attention_loader,
     flash_attention_probes,
@@ -9,6 +11,7 @@ from . import (
     fp8_offload,
     gguf_metadata,
     hub_kernels,
+    image_numeric,
     local_flash_attention,
     mimo_flash_attention,
     model_initialization,
@@ -23,8 +26,10 @@ from . import (
 )
 
 __all__ = [
+    "asr_inputs",
     "audio_decode",
     "audio_quantization",
+    "buffer_planning",
     "dtensor_compat",
     "flash_attention_loader",
     "flash_attention_probes",
@@ -32,6 +37,7 @@ __all__ = [
     "fp8_loading",
     "fp8_offload",
     "gguf_metadata",
+    "image_numeric",
     "hub_kernels",
     "local_flash_attention",
     "mimo_flash_attention",

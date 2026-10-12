@@ -155,3 +155,11 @@ FP8 自动映射及实际 MUSA CUDA 别名也已通过小模型量化和新进�
 Accelerate 的 FP8 `.dat` 卸载增加了成对字节写入/读取补丁，适用范围见[验证记录](docs/archive/TRANSFORMERS_MUSA_FP8_DAT_2026-10-11.md)。
 
 UE8M0 的同步 dtype-only `Tensor.to(torch.float32)` 已有独立解码补丁，具体重载与同步成本见[验证记录](docs/archive/TRANSFORMERS_MUSA_UE8M0_TO_FP32_2026-10-11.md)。
+
+动态 block FP8 线性层与专家计算支持 UE8M0 scale 的设备端解码；MiniMax 的本地 UE8M0 checkpoint 保存与新进程恢复已通过布局补丁验证，见[验证与边界](docs/archive/TRANSFORMERS_MUSA_UE8M0_LAYOUT_2026-10-12.md)。
+
+ASR 预处理会保留普通音频输入字典，支持重复调用；不复制音频数据、不改变原生生成策略。见[验证与边界](docs/archive/TRANSFORMERS_MUSA_ASR_INPUT_2026-10-12.md)。
+
+显式 Flash-only、head_dim=256 的 MUSA SDPA 已有本地 FA3 路径，覆盖限定 GQA/AMP 前反向及预热后图重放；无 mask/dropout、仅默认或正 scale，见[验收边界](docs/archive/TRANSFORMERS_MUSA_SDPA_FUSED_ASSESSMENT_2026-10-12.md)。
+
+原生图像处理器支持常见的整数 image_mean/image_std 参数，保留严格校验及调用方容器；见[验证范围](docs/archive/TRANSFORMERS_MUSA_IMAGE_NUMERIC_2026-10-12.md)。

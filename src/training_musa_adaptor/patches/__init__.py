@@ -51,13 +51,16 @@ from .torch import distributed as distributed_backend
 from .torch import double as torch_double
 from .torch import fx as torch_fx
 from .torch import ops as torch_ops
+from .torch import sdpa_flash as torch_sdpa_flash
 from .torch import silu as torch_silu
 from .torch import sort as torch_sort
 from .torch import triton as triton_compat
 from .torch import ue8m0 as torch_ue8m0
 from .transformers import (
+    asr_inputs,
     audio_decode,
     audio_quantization,
+    buffer_planning,
     dtensor_compat,
     flash_attention_loader,
     flash_attention_probes,
@@ -66,6 +69,7 @@ from .transformers import (
     fp8_offload,
     gguf_metadata,
     hub_kernels,
+    image_numeric,
     local_flash_attention,
     mimo_flash_attention,
     model_initialization,
@@ -114,6 +118,7 @@ MODULES = (
     torch_silu,
     torch_fx,
     torch_ops,
+    torch_sdpa_flash,
     triton_compat,
     distributed_backend,
     flash_attention_probes,
@@ -122,6 +127,7 @@ MODULES = (
     fp8_loading,
     fp8_offload,
     gguf_metadata,
+    image_numeric,
     hub_kernels,
     local_flash_attention,
     mimo_flash_attention,
@@ -134,8 +140,10 @@ MODULES = (
     dtensor_compat,
     zero_init,
     zero_init_shapes,
+    asr_inputs,
     audio_decode,
     audio_quantization,
+    buffer_planning,
     rms_norm,
     peft,
     deepspeed,
@@ -176,6 +184,7 @@ SUITES = {
         fp8_loading,
         fp8_offload,
         gguf_metadata,
+        image_numeric,
         hub_kernels,
         local_flash_attention,
         mimo_flash_attention,
@@ -188,8 +197,10 @@ SUITES = {
         dtensor_compat,
         zero_init,
         zero_init_shapes,
+        asr_inputs,
         audio_decode,
         audio_quantization,
+        buffer_planning,
         rms_norm,
     ),
     "torch_ops": (
@@ -199,6 +210,7 @@ SUITES = {
         torch_silu,
         torch_fx,
         torch_ops,
+        torch_sdpa_flash,
         triton_compat,
         distributed_backend,
     ),

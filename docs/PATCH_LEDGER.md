@@ -524,7 +524,7 @@ SeedableRandomSampler 的逐 epoch 重播种已测；非 seedable 多 rank 同�
 
 | ID | 实现与验收 | 边界 |
 |---|---|---|
-| `transformers.fp8.dynamic-block-musa` | 动态 E4M3/FP32 block scales 的 MUSA 组合计算，保留激活量化和 bias 顺序 | 核心反向拒绝、bias-only 梯度；静态/MX/grouped 等仍委托。见 [FP8 block 修复](archive/TRANSFORMERS_MUSA_FP8_BLOCK_2026-10-10.md)。 |
+| `transformers.fp8.dynamic-block-musa` | 动态 E4M3 配合 FP32/UE8M0 block scales 的 MUSA 组合计算，保留激活量化和 bias 顺序 | 核心反向拒绝、bias-only 梯度；静态/MX/grouped 等仍委托。见 [FP8 block 修复](archive/TRANSFORMERS_MUSA_FP8_BLOCK_2026-10-10.md)。 |
 
 
 | ID | 实现与验收 | 边界 |
@@ -558,3 +558,36 @@ FP8加载与专家路径后续补齐小模型预量化checkpoint的CPU/disk offl
 | `transformers.fp8.offload-write-bytes` | 非空dense无梯度FP8按字节交给原生writer，成功后发布真实dtype索引 | 显式依赖同模块reader；不提供文件级事务，未改变其它dtype；[记录](archive/TRANSFORMERS_MUSA_FP8_DAT_2026-10-11.md) |
 
 | `torch.ops.ue8m0.to-fp32-conversion` | 同步dtype-only Tensor.to(FP32)的UE8M0解码；CPU原生解码后返回原MUSA设备 | 独立于编码/float ID；全部256编码、13组布局/重载及HF量化流程通过，捕获/异步/梯度等仍有边界；[记录](archive/TRANSFORMERS_MUSA_UE8M0_TO_FP32_2026-10-11.md) |
+
+动态 block 线性层与专家路径已增加设备端 UE8M0 scale 精确解码；限定计算与图重放验证通过，MiniMax UE8M0 checkpoint 保存与新进程恢复已由后续布局补丁验证，见[本轮记录](archive/TRANSFORMERS_MUSA_FP8_UE8M0_COMPUTE_2026-10-12.md)。
+
+
+| 新增 ID | 功能 | 验证边界 |
+|---|---|---|
+| `torch.ops.ue8m0.contiguous-bytes` | UE8M0 非连续 tensor 经设备端 uint8 复制恢复布局，无复制时保留原对象 | plain dense、无梯度；不适用格式保留原 MUSA 行为；[验收](archive/TRANSFORMERS_MUSA_UE8M0_LAYOUT_2026-10-12.md) |
+| `torch.ops.ue8m0.stack-bytes` | 同设备 UE8M0 scale 的原始字节堆叠 | list/tuple、无梯度、out=None；经已完成的 torch 别名边界安装 |
+| `torch.ops.ue8m0.cat-bytes` | 同设备 UE8M0 scale 的原始字节拼接 | 混合 dtype/device、out、子类、命名维度等委托；MiniMax 新进程恢复通过 |
+
+
+| 新增 ID | 功能 | 验证边界 |
+|---|---|---|
+| `transformers.asr.preserve-input-dict` | ASR 原生 preprocess 迭代开始时浅复制普通输入 dict，避免 pop 消耗调用方音频字段 | 保留数组/元数据引用、生成器协议和原生异常；dict 子类/自定义实现委托或不包装；[验收](archive/TRANSFORMERS_MUSA_ASR_INPUT_2026-10-12.md) |
+
+| 新增 ID | 功能 | 验证边界 |
+|---|---|---|
+| `torch.ops.sdpa.flash-head256-local-fa3` | 显式 Flash-only 的 MUSA head256 SDPA 调用本地 FA3，保留 GQA、scale 和 AMP | 无 mask/dropout，非 causal 或方阵 causal，正 scale；其它后端和确定性模式委托；[验收](archive/TRANSFORMERS_MUSA_SDPA_FUSED_ASSESSMENT_2026-10-12.md) |
+
+
+| 新增 ID | 功能 | 验证边界 |
+|---|---|---|
+| `transformers.loading.single-device-map-layers-boundary` | 在 modeling_layers 完成导入时通过真实 PreTrainedModel 别名应用原单设备 metadata finalizer | 补齐 framework-first 遗漏，不改变预算、no-split、实际放置；[验收](archive/TRANSFORMERS_MUSA_LOADING_BOUNDARY_2026-10-12.md) |
+
+| 新增 ID | 功能 | 验证边界 |
+|---|---|---|
+| `transformers.images.integer-normalization-values` | 原生 ImagesKwargs 的整数 mean/std 无损转 float，兼容普通归一化参数 | 仅普通整数及数值 list/tuple，范围±2^53；bool、非法值、自定义 schema 和其它字段保留原验证；[验收](archive/TRANSFORMERS_MUSA_IMAGE_NUMERIC_2026-10-12.md) |
+
+| 新增 ID | 功能 | 验证边界 |
+|---|---|---|
+| `transformers.loading.nested-buffer-work-queue` | HF 原生规划初始化队列保留嵌套直接 buffer，拒绝任何执行设备都放不下的非持久 buffer | 不改模型/预算/no-split；量化、共享、自定义遍历及既有dispatch等委托；[验收](archive/TRANSFORMERS_MUSA_BUFFER_PLANNING_2026-10-12.md) |
+| `transformers.loading.accelerate-buffer-work-queue` | Accelerate 自身初始化队列采用相同 buffer 补齐 | 保留原 dtype/special_dtypes 与 ties、BFS策略，不调用另一补丁私有状态 |
+| `transformers.loading.accelerate-bool-storage-size` | torch.bool 按实际1字节而非1/8字节计数 | 其它dtype和packed INT2/INT4委托；公共utils别名/卸载/第三方后写验证 |

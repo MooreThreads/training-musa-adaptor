@@ -234,3 +234,48 @@ def test_real_preinstalled_provider_ownership():
         pytest.skip("no MUSA device")
     assert result.returncode == 0, result.stdout + result.stderr
     assert '"provider_gradient_preserved": true' in result.stdout
+
+
+@pytest.mark.parametrize("layout", ["all", "transpose", "slice", "scalar", "empty"])
+def test_ue8m0_block_scale_decode_bits(layout):
+    raw = torch.arange(256, dtype=torch.int16).to(torch.uint8)
+    payload = {
+        "all": raw,
+        "transpose": raw.reshape(16, 16).t(),
+        "slice": raw[::2],
+        "scalar": raw[0],
+        "empty": raw[:0],
+    }[layout]
+    source = payload.view(torch.float8_e8m0fnu)
+    actual = patch._decode_block_scale(torch, source)
+    assert torch.equal(actual.view(torch.int32), source.float().view(torch.int32))
+    plain = torch.ones(2, 2)
+    assert patch._decode_block_scale(torch, plain) is plain
+
+
+@pytest.mark.musa
+def test_real_ue8m0_block_scales():
+    import importlib.util
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    from tests.conftest import integration_env
+
+    if importlib.util.find_spec("torch_musa") is None:
+        pytest.skip("torch_musa unavailable")
+    result = subprocess.run(
+        [sys.executable, str(Path(__file__).with_name("fp8_ue8m0_smoke.py"))],
+        env=integration_env(
+            {
+                "TRAINING_MUSA_ADAPTOR_ONLY": "transformers.fp8.dynamic-block-musa,transformers.fp8.experts-block-musa"
+            }
+        ),
+        capture_output=True,
+        text=True,
+        timeout=240,
+    )
+    if result.returncode == 77:
+        pytest.skip("no MUSA device")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert '"expert_modes": 2' in result.stdout

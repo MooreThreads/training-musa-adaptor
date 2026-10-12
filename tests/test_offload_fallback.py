@@ -207,3 +207,10 @@ def test_real_budgets_ties_and_no_mutation():
         pytest.skip("no visible MUSA device")
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout.count('"status": "passed"') == 4
+
+
+@pytest.mark.parametrize("candidate", [{"": 0}, {"small": 0}])
+def test_incomplete_or_over_budget_candidate_is_rejected(setup_planner, candidate):
+    s = setup_planner
+    s.provider.infer_auto_device_map.return_value = candidate
+    assert s.call(s.model, "auto", {0: 600, "cpu": 2000}, None) is s.baseline
