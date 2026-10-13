@@ -267,6 +267,7 @@ SeedableRandomSampler 的逐 epoch 重播种已测；非 seedable 多 rank 同�
 | `torch.distributed.new_group.musa-backend` | `torch.distributed.distributed_c10d:new_group` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录 |
 | `torch.distributed.device-mesh.cpu-gloo` | `torch.distributed.device_mesh:DeviceMesh._init_process_groups` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录 |
 | `transformers.flash-attention.loader.failure-atomic` | `transformers.modeling_flash_attention_utils:lazy_import_flash_attention` | 已实现；契约/真实入口已验，FA2 仍因无 MUSA build 失败 |
+| `transformers.hub-kernels.causal-conv1d-mapping` | `transformers.integrations.hub_kernels:_HUB_KERNEL_MAPPING` | MUSA 2.7.1 / Transformers 5.16.1 / kernels 0.16.2 下补齐 causal-conv1d Hub mapping；保留原 loader、版本校验和缺少变体时的错误 |
 | `transformers.hub-kernels.empty-user-agent` | `kernels.utils:_get_hf_api` | 已实现；契约/真实入口已验，FA2 仍因无 MUSA build 失败 |
 | `transformers.inkling.scale-plan.cpu-context` | `transformers.models.inkling.modeling_inkling:plan_out_scales` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录 |
 | `transformers.granite_speech.projector.window-batch` | `transformers.models.granite_speech.modeling_granite_speech:GraniteSpeechEncoderProjector.forward` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录 |
@@ -305,6 +306,7 @@ SeedableRandomSampler 的逐 epoch 重播种已测；非 seedable 多 rank 同�
 
 | 补丁 ID | 状态与范围 | 验证及边界 |
 | --- | --- | --- |
+| `transformers.mamba2.musa-kernel-method-fallback` | `transformers.models.mamba2.modeling_mamba2:Mamba2Mixer.__init__` | MUSA 2.7.1 无 hub kernel 方法时，为原生 `forward` 暴露 parity fallback；不替换已注册 provider、不宣称融合 kernel；真实 slow/fast 与 grouped 节点回归中 |
 | `transformers.flash-attention.fa2-local-mate` | 已实现；本轮加入12/48维，42项算子前后向通过；8/12/48维三步Adam/checkpoint通过；本轮模型2通过/2失败 | Transformers 5.16.1 / torch_musa 2.7.1 / MATE 0.2.6；拒绝非零 dropout 和 sink；自定义 Hub/FA3 保留原路径。[评估与边界](archive/TRANSFORMERS_LOCAL_KERNEL_ASSESSMENT_2026-09-28.md)；历史全组156/177通过、11失败、10上游skip未全量重跑。[本轮证据与剩余问题](archive/TRANSFORMERS_MUSA_FA2_WIDTHS_2026-10-08.md)。  续轮reduction梯度布局修复：4组设备+42组原数值回归及checkpoint通过，强制GQA/SDPA四节点仍失败。[证据](archive/TRANSFORMERS_MUSA_MATE_REDUCTION_2026-10-09.md)。  续轮标准paged read/write-index接入：原始CB2节点、12组graph重放、实际prefix-sharing对照通过；无融合KV更新。[边界及compile分类](archive/TRANSFORMERS_MUSA_PAGED_FA2_2026-10-09.md)。 |
 | `transformers.deepseek-v3.router.valid-topk-indices` | 已实现；18组独立路由权重/梯度及84项相关测试通过；两模型30个历史eager失败回归29通过/1失败，FA2续写3种子复验通过 | Transformers 5.16.1 / torch_musa 2.7.1；局部FP32 router最终topk，专家数≤256，设备sort避免-inf返回255索引。[根因、边界与成本](archive/TRANSFORMERS_MUSA_ROUTER_TOPK_2026-10-08.md)。 |
 | `transformers.kimi-k25.position.weighted-bags` | 已实现；FP16/BF16独立bag与真实位置模块前后向通过；Kimi static-cache原失败及3个训练/checkpoint节点通过 | Transformers 5.16.1 / torch_musa 2.7.1；仅4/16邻点加权sum，FP32累加并还原dtype；最终专属测试9通过。[数值、边界与显存成本](archive/TRANSFORMERS_MUSA_KIMI_POSITION_2026-10-08.md)。 |
@@ -312,6 +314,7 @@ SeedableRandomSampler 的逐 epoch 重播种已测；非 seedable 多 rank 同�
 | `torch.ops.sdpa.materialize-broadcast-mask` | 已实现；50个相关原始失败47通过/3缓存一致性失败；独立Q/K/V/mask梯度及最终专属10项通过 | torch / torch_musa 2.7.1；规范广播与singleton stride，允许Math时半精度中间计算/归约用FP32；保留Flash-only。[证据与边界](archive/TRANSFORMERS_MUSA_SDPA_BROADCAST_2026-10-08.md)。 |
 | `torch.ops.sdpa.empty-additive-rows` | 已实现；Parakeet/Nemotron ASR 36 原始节点、181 相关回归通过；性能验收待完成 | torch / torch_musa 2.7.1；只修复有限且保守无溢出的全 -inf 行，保留 RNG、后端及异常值。[边界、成本与剩余清单](archive/TRANSFORMERS_MUSA_EMPTY_MASK_ROWS_2026-10-09.md)。 |
 | `torch.ops.sdpa.unit-stride-operands` | 已实现；Inkling20/20通过；17组独立attention梯度/autocast及最终115节点回归通过 | torch / torch_musa 2.7.1；Math允许时规范feature stride，零dropout半精度用FP32中间计算，恢复输出dtype。[边界与证据](archive/TRANSFORMERS_MUSA_SDPA_LAYOUT_2026-10-09.md)。 |
+| `torch.export.dynamic-dim-hint` | `torch.export.dynamic_shapes:Dim.DYNAMIC` | torch 2.7.1 public API compatibility: bounded `Dim.DYNAMIC(max=...)` factory delegates to native `Dim`; internal sentinel and other devices/versions unchanged; DynamicCache export 3 个节点通过；hybrid export 因 Dynamo/UE8M0 tracing 边界仍开放 |
 | `torch.ops.softmax.double-cpu` | 已实现；严格FP64数值/梯度、102项相关回归及SynthID三个原始统计节点通过 | torch / torch_musa 2.7.1；函数API，CPU double计算并返回MUSA，保留广播/参数/梯度；eager限定。[边界与成本](archive/TRANSFORMERS_MUSA_DOUBLE_OPS_2026-10-09.md)。 |
 | `torch.ops.softmax.double-tensor-cpu` | 已实现；严格FP64数值/梯度、102项相关回归及SynthID三个原始统计节点通过 | torch / torch_musa 2.7.1；Tensor API，CPU double计算并返回MUSA，保留广播/参数/梯度；eager限定。[边界与成本](archive/TRANSFORMERS_MUSA_DOUBLE_OPS_2026-10-09.md)。 |
 | `torch.ops.mean.double-cpu` | 已实现；严格FP64数值/梯度、102项相关回归及SynthID三个原始统计节点通过 | torch / torch_musa 2.7.1；函数API，CPU double计算并返回MUSA，保留广播/参数/梯度；eager限定。[边界与成本](archive/TRANSFORMERS_MUSA_DOUBLE_OPS_2026-10-09.md)。 |

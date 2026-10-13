@@ -534,6 +534,10 @@ def test_validation_defaults_and_errors_precede_mutation(monkeypatch, factory_na
 # Every remaining variadic definition has an audited upstream/generic role.
 AUDITED_VARIADIC = {
     (
+        "transformers/mamba2.py",
+        "replace_mamba2_init.initialize",
+    ): "Mamba2Mixer.__init__ is a kernel decorator with version-dependent variadic constructor arguments",
+    (
         "transformers/fp8_loading.py",
         "replace_validate_environment.validate",
     ): "HF 5.15.1/5.16.1/5.17.0 validate_environment declares self, *args, **kwargs; wrapper preserves it and reads the existing device_map keyword",

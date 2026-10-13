@@ -49,6 +49,7 @@ from .megatron_bridge import training as megatron_bridge_training
 from .torch import checkpoint as torch_checkpoint
 from .torch import distributed as distributed_backend
 from .torch import double as torch_double
+from .torch import export as torch_export
 from .torch import fx as torch_fx
 from .torch import ops as torch_ops
 from .torch import sdpa_flash as torch_sdpa_flash
@@ -71,6 +72,7 @@ from .transformers import (
     hub_kernels,
     image_numeric,
     local_flash_attention,
+    mamba2,
     mimo_flash_attention,
     model_initialization,
     model_loading,
@@ -114,6 +116,7 @@ MODULES = (
     megatron_bridge_training,
     torch_checkpoint,
     torch_double,
+    torch_export,
     torch_ue8m0,
     torch_silu,
     torch_fx,
@@ -130,6 +133,7 @@ MODULES = (
     image_numeric,
     hub_kernels,
     local_flash_attention,
+    mamba2,
     mimo_flash_attention,
     model_initialization,
     model_loading,
@@ -187,6 +191,7 @@ SUITES = {
         image_numeric,
         hub_kernels,
         local_flash_attention,
+        mamba2,
         mimo_flash_attention,
         model_initialization,
         model_loading,
@@ -206,6 +211,7 @@ SUITES = {
     "torch_ops": (
         torch_checkpoint,
         torch_double,
+        torch_export,
         torch_ue8m0,
         torch_silu,
         torch_fx,

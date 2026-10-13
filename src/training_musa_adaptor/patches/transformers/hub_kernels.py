@@ -47,6 +47,56 @@ PATCHES: tuple[AttrPatch, ...] = (
 )
 
 
+def replace_causal_conv_mapping(original: Any) -> Any:
+    """Restore the Mamba causal-conv Hub mapping expected by 5.16 kernel callers."""
+    import torch
+
+    musa = getattr(torch, "musa", None)
+    if musa is None or not musa.is_available() or not isinstance(original, dict):
+        return None
+    if "causal-conv1d" in original:
+        return None
+    mapping = dict(original)
+    mapping["causal-conv1d"] = {
+        "repo_id": "kernels-community/causal-conv1d",
+        "version": 1,
+    }
+    return mapping
+
+
+PATCHES += (
+    AttrPatch(
+        id="transformers.hub-kernels.causal-conv1d-mapping",
+        target="transformers.integrations.hub_kernels:_HUB_KERNEL_MAPPING",
+        replace=replace_causal_conv_mapping,
+        version_gates=(
+            "transformers ==5.16.1",
+            "kernels ==0.16.2",
+            "torch_musa ==2.7.1",
+        ),
+        rationale=(
+            "Transformers 5.16.1's lazy loader and Mamba2 kernel callers still "
+            "request causal-conv1d, but this source snapshot omits its Hub mapping, "
+            "so the loader returns None before consulting get_kernel."
+        ),
+        strategy=(
+            "On MUSA, copy the captured mapping and add only the causal-conv1d "
+            "repository/version entry. Preserve existing entries, caller mapping "
+            "overrides, non-MUSA processes and all loader errors."
+        ),
+        upstream=(
+            "Transformers 5.16.1 integrations.hub_kernels lazy_load_kernel and "
+            "models.mamba2 kernelized function names; kernels-community/causal-conv1d"
+        ),
+        remove_when=(
+            "Remove when the supported Transformers/kernels pair includes the "
+            "causal-conv1d mapping upstream and its lazy loader test passes without "
+            "this compatibility entry."
+        ),
+    ),
+)
+
+
 def replace_fla_cpu_fallback(original: Any) -> Any:
     """Keep CPU GDN/KDA calls on the captured Torch fallback, preserving Hub layers."""
     import inspect

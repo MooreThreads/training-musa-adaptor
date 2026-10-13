@@ -38,6 +38,14 @@
 
 - [SDPA GQA fused 后端候选核查](TRANSFORMERS_MUSA_SDPA_FUSED_ASSESSMENT_2026-10-12.md)
 
+- [Efficient SDPA 候选撤回与 FA2 复核](TRANSFORMERS_MUSA_EFFICIENT_SDPA_2026-10-13.md)
+
+- [DynamicCache bounded dynamic dimension 兼容](TRANSFORMERS_MUSA_DYNAMIC_DIM_2026-10-13.md)
+
+- [Mamba2 MUSA kernel method fallback](TRANSFORMERS_MUSA_MAMBA2_KERNEL_FALLBACK_2026-10-13.md)
+
+- [causal-conv1d Hub mapping compatibility](TRANSFORMERS_MUSA_KERNEL_MAPPING_2026-10-13.md)
+
 - [ASR 输入字典复用修复](TRANSFORMERS_MUSA_ASR_INPUT_2026-10-12.md)
 
 - [UE8M0 布局操作与 MiniMax checkpoint 恢复](TRANSFORMERS_MUSA_UE8M0_LAYOUT_2026-10-12.md)

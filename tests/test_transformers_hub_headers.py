@@ -51,3 +51,39 @@ def test_real_http_header_accepts_absent_agent():
         method="GET", target="/", headers=[("host", "example.test"), *headers.items()]
     )
     assert not headers["user-agent"].endswith(" ")
+
+
+def test_causal_conv_mapping_is_copy_on_write(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        torch, "musa", SimpleNamespace(is_available=lambda: True), raising=False
+    )
+    original = {"deep-gemm": {"repo_id": "kernels-community/deep-gemm"}}
+    updated = patch.replace_causal_conv_mapping(original)
+    assert updated is not original
+    assert "causal-conv1d" not in original
+    assert updated["causal-conv1d"] == {
+        "repo_id": "kernels-community/causal-conv1d",
+        "version": 1,
+    }
+    assert updated["deep-gemm"] is original["deep-gemm"]
+
+
+def test_causal_conv_mapping_declines_when_already_present(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        torch, "musa", SimpleNamespace(is_available=lambda: True), raising=False
+    )
+    mapping = {"causal-conv1d": {"repo_id": "local"}}
+    assert patch.replace_causal_conv_mapping(mapping) is None
+
+
+def test_causal_conv_mapping_declines_without_musa(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        torch, "musa", SimpleNamespace(is_available=lambda: False), raising=False
+    )
+    assert patch.replace_causal_conv_mapping({}) is None
