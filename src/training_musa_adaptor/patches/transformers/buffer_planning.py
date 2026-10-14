@@ -162,7 +162,7 @@ PATCHES: tuple[AttrPatch, ...] = (
         target="transformers.integrations.accelerate:_init_infer_auto_device_map",
         replace=replace_hf_init,
         version_gates=(
-            "transformers ==5.16.1",
+            "transformers >=5.16.1,<5.20",
             "accelerate ==1.12.0",
             "torch >=2.7.1,<2.10",
             "torch_musa >=2.7.1,<2.10",

@@ -1,5 +1,6 @@
 """Per-row activation quantization with a single FP32 weight scale."""
 
+import inspect
 import json
 
 import torch
@@ -75,9 +76,13 @@ def main():
         block = [n, k] if case == "full_block" else None
         rng = torch.musa.get_rng_state().clone()
         with torch.autocast("musa", dtype=torch.bfloat16, enabled=case == "amp"):
-            actual = fg.finegrained_fp8_linear(
-                x, b, s, block, bi, output_dtype=torch.float64
+            probe = (
+                {"output_dtype": torch.float64}
+                if "output_dtype"
+                in inspect.signature(fg.finegrained_fp8_linear).parameters
+                else {}
             )
+            actual = fg.finegrained_fp8_linear(x, b, s, block, bi, **probe)
         assert actual.dtype == dtype
         torch.testing.assert_close(
             actual.cpu(), expected, atol=2e-6, rtol=2e-5, equal_nan=True

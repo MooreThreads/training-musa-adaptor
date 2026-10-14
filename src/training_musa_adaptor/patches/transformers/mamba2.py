@@ -8,7 +8,7 @@ from typing import Any
 
 from ..._engine import AttrPatch
 
-_GATES = ("transformers ==5.16.1", "torch_musa ==2.7.1")
+_GATES = ("transformers >=5.16.1,<5.20", "torch_musa >=2.7.1,<2.7.2")
 
 
 def replace_mamba2_init(original: Any) -> Any:

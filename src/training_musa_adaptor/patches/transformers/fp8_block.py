@@ -19,6 +19,20 @@ def _native_loader(loader: Any) -> bool:
     )
 
 
+def _declares_output_dtype(original: Any) -> bool:
+    """Whether the captured linear still exposes the removed ``output_dtype``.
+
+    Transformers 5.16.1 declared ``output_dtype`` behind ``@deprecate_kwarg`` and
+    already ignored it; 5.17.0 removed the parameter with the decorator, so the
+    only contract difference is the declaration.  ``inspect.signature`` follows
+    the decorator's ``__wrapped__`` to the audited parameter list.
+    """
+    try:
+        return "output_dtype" in inspect.signature(original).parameters
+    except (TypeError, ValueError):
+        return False
+
+
 def _decode_block_scale(torch: Any, scales: Any) -> Any:
     """Decode E8M0 bytes on device without invoking an unsupported float cast."""
     if scales.dtype == torch.float32:
@@ -108,15 +122,15 @@ def _replace_linear(original: Any, *, static: bool, tensor_wide: bool = False) -
 
     BlockMatmul = _make_block_matmul(torch, static=static, tensor_wide=tensor_wide)
 
-    @functools.wraps(original)
-    def linear(
+    def run(
         input,
         weight,
         weight_scale_inv,
-        block_size=None,
-        bias=None,
-        activation_scale=None,
-        output_dtype=None,
+        block_size,
+        bias,
+        activation_scale,
+        output_dtype,
+        delegate,
     ):
         supported = (
             namespace.get("load_finegrained_fp8_kernel") is loader
@@ -192,7 +206,7 @@ def _replace_linear(original: Any, *, static: bool, tensor_wide: bool = False) -
                     )
                 )
         if not supported:
-            return original(
+            return delegate(
                 input,
                 weight,
                 weight_scale_inv,
@@ -207,8 +221,88 @@ def _replace_linear(original: Any, *, static: bool, tensor_wide: bool = False) -
         )
         if bias is not None:
             output.add_(bias)
-        # HF 5.16.1 deliberately ignores the deprecated output_dtype argument.
         return output
+
+    if _declares_output_dtype(original):
+
+        def delegate(
+            input,
+            weight,
+            weight_scale_inv,
+            block_size,
+            bias,
+            activation_scale,
+            output_dtype,
+        ):
+            # The 5.16 line already ignored the deprecated argument; forwarding it
+            # keeps the captured decorator's own warning and binding behavior.
+            return original(
+                input,
+                weight,
+                weight_scale_inv,
+                block_size,
+                bias,
+                activation_scale,
+                output_dtype,
+            )
+
+        @functools.wraps(original)
+        def linear(
+            input,
+            weight,
+            weight_scale_inv,
+            block_size=None,
+            bias=None,
+            activation_scale=None,
+            output_dtype=None,
+        ):
+            return run(
+                input,
+                weight,
+                weight_scale_inv,
+                block_size,
+                bias,
+                activation_scale,
+                output_dtype,
+                delegate,
+            )
+
+    else:
+
+        def delegate(
+            input,
+            weight,
+            weight_scale_inv,
+            block_size,
+            bias,
+            activation_scale,
+            output_dtype,
+        ):
+            # 5.17.0 removed the deprecated declaration, so the forwarded call must
+            # not carry it; passing it would break the audited rejection behavior.
+            return original(
+                input, weight, weight_scale_inv, block_size, bias, activation_scale
+            )
+
+        @functools.wraps(original)
+        def linear(
+            input,
+            weight,
+            weight_scale_inv,
+            block_size=None,
+            bias=None,
+            activation_scale=None,
+        ):
+            return run(
+                input,
+                weight,
+                weight_scale_inv,
+                block_size,
+                bias,
+                activation_scale,
+                None,
+                delegate,
+            )
 
     return linear
 
@@ -227,14 +321,14 @@ PATCHES: tuple[AttrPatch, ...] = (
         target="transformers.integrations.finegrained_fp8:finegrained_fp8_linear",
         replace=replace_linear,
         version_gates=(
-            "transformers ==5.16.1",
-            "torch ==2.7.1",
-            "torch_musa ==2.7.1",
+            "transformers >=5.16.1,<5.20",
+            "torch >=2.7.1,<2.7.2",
+            "torch_musa >=2.7.1,<2.7.2",
             "kernels ==0.16.2",
         ),
         rationale="The current Hub v4 has no MUSA build for block FP8 linear, although MUSA supports the constituent E4M3 casts and FP32 matrix operations.",
         strategy="Select before execution for plain contiguous MUSA activations/E4M3 weights with FP32 or exactly decoded UE8M0 dynamic block scales, supported power-of-two blocks and no loaded/overridden provider. Quantize activations per row/K block, accumulate scaled FP32 products, cast before bias addition. Keep core backward rejection and bias-only autograd; delegate other formats, providers, layouts and tensor-wide/static routes. No retry after execution failure.",
-        upstream="HF finegrained_fp8_linear/loader audited 5.15.1/5.16.1/5.17.0; kernel v4 3c8fcc86c0e42b7abe5bcf666d3a3afdce93a0e8 dynamic block quantization; source audit and independent reference in FP8 kernel assessment.",
+        upstream="HF finegrained_fp8_linear/loader audited 5.15.1/5.16.1/5.17.0/5.18.0/5.19.0 (5.17.0 removes the deprecated output_dtype declaration, bound per captured signature); kernel v4 3c8fcc86c0e42b7abe5bcf666d3a3afdce93a0e8 dynamic block quantization; source audit and independent reference in FP8 kernel assessment.",
         remove_when="Remove when the supported stack provides a validated MUSA kernel; verify activation quantization, output/bias ordering, provider ownership, core backward rejection, bias gradients, AMP and original linear cases without this decomposition.",
     ),
 )
@@ -246,14 +340,14 @@ PATCHES += (
         target="transformers.integrations.finegrained_fp8:finegrained_fp8_linear",
         replace=replace_static_linear,
         version_gates=(
-            "transformers ==5.16.1",
-            "torch ==2.7.1",
-            "torch_musa ==2.7.1",
+            "transformers >=5.16.1,<5.20",
+            "torch >=2.7.1,<2.7.2",
+            "torch_musa >=2.7.1,<2.7.2",
             "kernels ==0.16.2",
         ),
         rationale="The missing MUSA Hub build also blocks calibrated static-activation FP8 linears; static quantization differs from the dynamic block formula.",
         strategy="Select plain MUSA E4M3/block-FP32 inputs and a single FP16/BF16/FP32 activation scale before execution, respecting loaded/replaced providers. Saturate normalized activations to finite E4M3 range, accumulate per-block weight-scaled FP32 products, then multiply the static scale once before output casting and external bias. Preserve core backward rejection, bias gradients and unsupported-route delegation; no retry.",
-        upstream="HF 5.15.1/5.16.1/5.17.0 linear/loader audit; finegrained-fp8 v3/v4 static block implementation and Triton 3.2 NVIDIA satfinite E4M3 lowering; source evidence in FP8 static record.",
+        upstream="HF 5.15.1/5.16.1/5.17.0/5.18.0/5.19.0 linear/loader audit (5.17.0 drops the deprecated output_dtype declaration); finegrained-fp8 v3/v4 static block implementation and Triton 3.2 NVIDIA satfinite E4M3 lowering; source evidence in FP8 static record.",
         remove_when="Remove when a native MUSA static block kernel passes saturation, zero/nonfinite scales, output/bias ordering, ownership and gradient-boundary tests without this composition.",
     ),
 )
@@ -269,14 +363,14 @@ PATCHES += (
         target="transformers.integrations.finegrained_fp8:finegrained_fp8_linear",
         replace=replace_tensor_linear,
         version_gates=(
-            "transformers ==5.16.1",
-            "torch ==2.7.1",
-            "torch_musa ==2.7.1",
+            "transformers >=5.16.1,<5.20",
+            "torch >=2.7.1,<2.7.2",
+            "torch_musa >=2.7.1,<2.7.2",
             "kernels ==0.16.2",
         ),
         rationale="The unavailable MUSA Hub build also blocks E4M3 linear layers with a single weight scale and per-token activation quantization.",
         strategy="For the audited plain MUSA inputs, one FP32 weight scale and None/full-weight block size without explicit activation_scale, quantize each full activation row once semantically, accumulate raw FP32 products in bounded weight tiles, then apply row and weight scales once. Preserve loaded/replaced providers, output/bias ordering and backward boundaries. Explicit activation scales and other formats delegate without retry.",
-        upstream="HF 5.15.1/5.16.1/5.17.0 target audit; official kernel v4 3c8fcc86c0e42b7abe5bcf666d3a3afdce93a0e8 matmul_2d, tensor-dynamic matmul and fp8_act_quant(A,K), compared with v3.",
+        upstream="HF 5.15.1/5.16.1/5.17.0/5.18.0/5.19.0 target audit (5.17.0 drops the deprecated output_dtype declaration); official kernel v4 3c8fcc86c0e42b7abe5bcf666d3a3afdce93a0e8 matmul_2d, tensor-dynamic matmul and fp8_act_quant(A,K), compared with v3.",
         remove_when="Remove when native MUSA tensor-scale FP8 preserves full-row quantization, scalar-scale/output ordering and gradient/provider contracts; static per-tensor and other formats are outside this patch.",
     ),
 )
@@ -526,14 +620,14 @@ PATCHES += (
         target="transformers.integrations.finegrained_fp8:FP8ExpertsInterface.__getitem__",
         replace=replace_expert_lookup,
         version_gates=(
-            "transformers ==5.16.1",
-            "torch ==2.7.1",
-            "torch_musa ==2.7.1",
+            "transformers >=5.16.1,<5.20",
+            "torch >=2.7.1,<2.7.2",
+            "torch_musa >=2.7.1,<2.7.2",
             "kernels ==0.16.2",
         ),
         rationale="Native FP8 grouped/batched model dispatch has no matching MUSA Hub provider. Module functions are retained by the expert registry, so patching their names alone misses model execution.",
         strategy="Wrap only native registry selections; preserve local/global overrides and shared mapping ownership. Preflight plain MUSA dynamic E4M3 block-aligned tensors and delegate unsupported requests or loaded/replaced providers without probing or catching errors. Decode UE8M0 scale bytes to FP32 on device when needed, then compose fixed-shape per-expert FP32 block projections and native gating, ordering and reduction; preserve core backward rejection. Routing-weight gradients, tensor-wide/MX/FP4/static formats delegate. Direct helper calls remain native.",
-        upstream="HF 5.15.1/5.16.1/5.17.0 expert/registry audit; 5.16 removes to_local, while registry retains function objects. Official finegrained-fp8 v4 3c8fcc86c0e42b7abe5bcf666d3a3afdce93a0e8 aligned block, quantization, sentinel and opaque autograd contracts.",
+        upstream="HF 5.15.1/5.16.1/5.17.0/5.18.0/5.19.0 expert/registry audit; 5.16 removes to_local, while registry retains function objects; 5.17.0-5.18.0 make the sentinel mask expert-parallel-only inside the delegated native forwards. Official finegrained-fp8 v4 3c8fcc86c0e42b7abe5bcf666d3a3afdce93a0e8 aligned block, quantization, sentinel and opaque autograd contracts.",
         remove_when="Remove when a MUSA provider preserves the recorded expert quantization, provider/registry ownership, gradient boundaries and graph replay without the E*S projection cost.",
     ),
 )

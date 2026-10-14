@@ -122,7 +122,7 @@ def test_actual_signature_and_invalid_rate_delegate(factory):
     "package,version",
     [
         ("transformers", "5.15.1"),
-        ("transformers", "5.17.0"),
+        ("transformers", "5.20.0"),
         ("av", "17.0.0"),
         ("torch-musa", "2.8.0"),
     ],

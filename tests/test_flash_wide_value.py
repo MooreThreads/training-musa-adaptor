@@ -24,6 +24,7 @@ def test_cpu_call_and_error_contract():
         wrapped(module, q, q, v, None, 0.1, None, 3, 0.5, True, sink, marker="kept")
         is original.return_value
     )
+    # The 5.17-and-earlier target declares no ``cache``; nothing is forwarded.
     original.assert_called_once_with(
         module,
         q,
@@ -72,7 +73,9 @@ def test_cpu_call_and_error_contract():
         ("transformers", "5.16.1", True),
         ("transformers", "5.16.1+vendor", True),
         ("transformers", "5.16.0", False),
-        ("transformers", "5.16.2", False),
+        ("transformers", "5.17.0", True),
+        ("transformers", "5.19.0", True),
+        ("transformers", "5.20.0", False),
         ("transformers", "5.16.1rc1", False),
         ("torch", "2.7.0", False),
         ("torch", "2.7.2", False),
@@ -132,11 +135,13 @@ def test_mimo_policy_source_and_device_guard(stub_module, monkeypatch):
 @pytest.mark.parametrize(
     "mate,fa3,accepted",
     [
+        ("0.2.3", "0.2.3", True),
         ("0.2.6", "0.2.6+musa", True),
-        ("0.2.5", "0.2.6+musa", False),
-        ("0.2.7", "0.2.6+musa", False),
-        ("0.2.6", "0.2.6", False),
-        ("0.2.6", "0.2.6+cuda", False),
+        ("0.2.7", "0.2.7+musa", True),
+        ("0.2.2", "0.2.6+musa", False),
+        ("0.3.0", "0.2.6+musa", False),
+        ("0.2.6", "0.2.2", False),
+        ("0.2.6", "0.3.0", False),
     ],
 )
 def test_mimo_provider_gate(engine, stub_module, monkeypatch, mate, fa3, accepted):
@@ -171,3 +176,53 @@ def test_mimo_provider_gate(engine, stub_module, monkeypatch, mate, fa3, accepte
         factory.assert_not_called()
         assert target.policy is original and record["status"] == "skipped"
         assert "does not match" in record["detail"]
+
+
+def test_paged_cache_argument_is_forwarded_only_when_declared():
+    """5.19.0 declares ``cache``; earlier lines must not receive it."""
+
+    def current(
+        module,
+        query,
+        key,
+        value,
+        attention_mask,
+        dropout=0.0,
+        scaling=None,
+        sliding_window=None,
+        softcap=None,
+        is_causal=None,
+        s_aux=None,
+        cache=None,
+        **kwargs,
+    ):
+        return ("current", cache, kwargs)
+
+    def legacy(
+        module,
+        query,
+        key,
+        value,
+        attention_mask,
+        dropout=0.0,
+        scaling=None,
+        sliding_window=None,
+        softcap=None,
+        is_causal=None,
+        s_aux=None,
+        **kwargs,
+    ):
+        return ("legacy", kwargs)
+
+    module = object()
+    cache = object()
+    q = torch.randn(1, 2, 3, 4)
+    v = torch.randn(1, 2, 3, 8)
+    kind, forwarded, kwargs = patches.replace_wide_value_head(current)(
+        module, q, q, v, None, cache=cache, marker="kept"
+    )
+    assert kind == "current" and forwarded is cache and kwargs == {"marker": "kept"}
+    kind, kwargs = patches.replace_wide_value_head(legacy)(
+        module, q, q, v, None, marker="kept"
+    )
+    assert kind == "legacy" and kwargs == {"marker": "kept"}

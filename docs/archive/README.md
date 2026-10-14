@@ -11,6 +11,8 @@
 
 ## 引擎与审查
 
+- [Transformers 5.19.0 版本门控扩展与契约核查（2026-10-14）](TRANSFORMERS_MUSA_VERSION_GATE_EXTENSION_2026-10-14.md)
+
 - [嵌套 buffer 分配队列与真实存储计数](TRANSFORMERS_MUSA_BUFFER_PLANNING_2026-10-12.md)
 
 - [单设备加载 metadata 的公共导入边界](TRANSFORMERS_MUSA_LOADING_BOUNDARY_2026-10-12.md)

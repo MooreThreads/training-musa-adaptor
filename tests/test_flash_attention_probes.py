@@ -126,9 +126,10 @@ def test_version_gate_boundaries():
     from training_musa_adaptor._engine import compat as _compat
 
     patch = next(p for p in _probes.PATCHES if p.id == FA2_ID)
-    assert patch.version_gates == ("transformers >=5.16,<5.17",)
+    assert patch.version_gates == ("transformers >=5.16,<5.20",)
     distribution, specifier = _compat.parse_version_gate(patch.version_gates[0])
     spec = _compat._specifier_set(distribution, specifier)
     assert spec.contains("5.16.1")
-    assert not spec.contains("5.17.0")  # future line: unverified
+    assert spec.contains("5.17.0") and spec.contains("5.19.0")
+    assert not spec.contains("5.20.0")  # future line: unverified
     assert not spec.contains("4.56.0")

@@ -44,11 +44,13 @@ def test_cpu_signature_and_delegation():
 @pytest.mark.parametrize(
     "package,version,accepted",
     [
+        ("mate", "0.2.3", True),
         ("mate", "0.2.6", True),
         ("mate", "0.2.6+vendor", True),
-        ("mate", "0.2.5", False),
-        ("mate", "0.2.7", False),
-        ("mate", "0.2.6rc1", False),
+        ("mate", "0.2.7", True),
+        ("mate", "0.2.2", False),
+        ("mate", "0.3.0", False),
+        ("mate", "0.2.2rc1", False),
         ("torch", "2.7.0", False),
         ("torch", "2.7.2", False),
         ("torch-musa", "2.7.0", False),

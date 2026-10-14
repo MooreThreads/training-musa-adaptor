@@ -132,7 +132,7 @@ def test_custom_preprocessor_is_not_wrapped(processor):
     "package,version",
     [
         ("transformers", "5.15.1"),
-        ("transformers", "5.17.0"),
+        ("transformers", "5.20.0"),
         ("torch-musa", "2.7.0"),
         ("torch-musa", "2.10.0"),
     ],

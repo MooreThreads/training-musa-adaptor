@@ -1,6 +1,7 @@
 """Moshi eager masks versus independent explicit CPU masks and causal isolation."""
 
 import copy
+import inspect
 import json
 
 import torch
@@ -23,6 +24,10 @@ config = MoshiConfig(
     rms_norm_eps=0.001,
     attention_dropout=0.0,
     attn_implementation="eager",
+)
+# The wrapper is excluded from 5.18.0 on, where upstream builds the mask itself.
+upstream_builds_the_mask_always = (
+    "if attention_mask is not None:" not in inspect.getsource(MoshiModel.forward)
 )
 model = MoshiModel(config).eval().to("musa")
 reference = copy.deepcopy(model).cpu().double()
@@ -57,9 +62,13 @@ with torch.no_grad():
         inputs_embeds=host.detach(), position_ids=pos.cpu(), use_cache=False
     ).last_hidden_state
     missing_mask_delta = (unmasked - expected.detach()).abs().max().item()
-    assert (
-        missing_mask_delta > 0.001
-    )  # CPU counterexample to the upstream missing mask.
+    # Upstream skipped mask creation when attention_mask was None through
+    # 5.17.0 -- the CPU counterexample this repair targets. 5.18.0 calls
+    # create_causal_mask unconditionally, so the same call must already match.
+    if upstream_builds_the_mask_always:
+        assert missing_mask_delta < 1e-6, missing_mask_delta
+    else:
+        assert missing_mask_delta > 0.001, missing_mask_delta
     changed = x.detach().clone()
     changed[:, 3:] += 4
     isolated = model(

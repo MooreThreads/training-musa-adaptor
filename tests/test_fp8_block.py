@@ -61,7 +61,7 @@ def test_cpu_and_unknown_factory_preserve_original(routing):
 @pytest.mark.parametrize(
     "package,value",
     [
-        ("transformers", "5.17.0"),
+        ("transformers", "5.20.0"),
         ("torch", "2.8.0"),
         ("torch-musa", "2.8.0"),
         ("kernels", "0.16.3"),
@@ -208,6 +208,68 @@ def test_preexisting_custom_loader_refuses_factory(monkeypatch, factory, wrapped
     )
     monkeypatch.setitem(original.__globals__, "_FINEGRAINED_FP8", None)
     assert factory(original) is None
+
+
+def test_current_line_declaration_and_delegation(monkeypatch):
+    """5.17.0 dropped ``output_dtype``; the wrapper must match that declaration.
+
+    The delegate call must not carry the removed argument, and the captured
+    rejection behavior (no seventh positional argument) has to survive.
+    """
+    calls = []
+
+    def original(
+        input,
+        weight,
+        weight_scale_inv,
+        block_size=None,
+        bias=None,
+        activation_scale=None,
+    ):
+        calls.append(
+            (input, weight, weight_scale_inv, block_size, bias, activation_scale)
+        )
+        return "delegated"
+
+    def load_finegrained_fp8_kernel():
+        return None
+
+    load_finegrained_fp8_kernel.__module__ = "transformers.integrations.finegrained_fp8"
+    monkeypatch.setitem(
+        original.__globals__, "load_finegrained_fp8_kernel", load_finegrained_fp8_kernel
+    )
+    monkeypatch.setitem(original.__globals__, "_FINEGRAINED_FP8", None)
+    wrapped = patch.replace_linear(original)
+    import inspect
+
+    assert list(inspect.signature(wrapped, follow_wrapped=False).parameters) == [
+        "input",
+        "weight",
+        "weight_scale_inv",
+        "block_size",
+        "bias",
+        "activation_scale",
+    ]
+    x = torch.ones(2, 256)
+    w = torch.zeros(256, 256).to(torch.float8_e4m3fn)
+    s = torch.ones(2, 2)
+    assert wrapped(x, w, s, [128, 128]) == "delegated"
+    assert calls[0][3:] == ([128, 128], None, None)
+    with pytest.raises(TypeError):
+        wrapped(x, w, s, [128, 128], None, None, torch.float32)
+
+
+def test_legacy_line_keeps_declared_output_dtype(monkeypatch, routing):
+    """5.16.x declared ``output_dtype``; the delegate call still forwards it."""
+    wrapped, _, marker, calls = routing
+    import inspect
+
+    assert "output_dtype" in inspect.signature(wrapped, follow_wrapped=False).parameters
+    x = torch.ones(2, 256)
+    w = torch.zeros(256, 256).to(torch.float8_e4m3fn)
+    s = torch.ones(2, 2)
+    assert wrapped(x, w, s, [128, 128], None, None, torch.float32) is marker
+    assert calls[0][6] is torch.float32
 
 
 @pytest.mark.skip(

@@ -29,6 +29,13 @@ RC5（Torch / torch_musa 2.9.0.post1、TE 2.13.0+213a232e）的指定 Qwen 训�
 所需 attention 修复、实测结果与限制见 [RC5 SOP](archive/MEGATRON_BRIDGE_RC5_QWEN_EXAMPLE_2026-10-19.md)。
 该记录只覆盖 eager 路径，不扩展为 TE 2.13 全量接口、原生 FA2 的全部形状或 compile 的验收。
 
+2026-10-14 的历史核查中， transformers 补丁门控为 `>=5.16.1,<5.20`，torch / torch_musa 为
+`>=2.7.1,<2.7.2`（该轮镜像为 transformers 5.19.0、torch / torch_musa 2.7.1.post1）；
+该轮完成了 5.16.0–5.19.0 逐目标源码与调用点核对、契约差异处理和单元 + 真实栈回归，
+上游已修复或契约变化的目标按记录收窄。证据、镜像差异（torchada 未安装、
+`kernels` 缺失、mate / flash-attn-3 为 0.2.3）和未完成验收见
+[版本门控扩展记录](archive/TRANSFORMERS_MUSA_VERSION_GATE_EXTENSION_2026-10-14.md)。
+
 | 证据层级 | 能证明什么 |
 |---|---|
 | 源码契约核查 | 指定上游版本中的目标、签名和调用关系符合补丁要求 |

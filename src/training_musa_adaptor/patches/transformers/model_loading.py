@@ -45,7 +45,7 @@ PATCHES: tuple[AttrPatch, ...] = (
         id="transformers.loading.single-device-map-metadata",
         target="transformers.modeling_utils:PreTrainedModel._finalize_model_loading",
         replace=replace_finalize_device_map,
-        version_gates=("transformers ==5.16.1", "torch_musa >=2.7.1,<2.10"),
+        version_gates=("transformers >=5.16.1,<5.20", "torch_musa >=2.7.1,<2.10"),
         rationale="HF from_pretrained bypasses accelerate_dispatch for a single non-disk device, which also omits hf_device_map even when a device_map was explicitly requested or auto-resolved. Consumers cannot inspect the actual placement.",
         strategy="After the captured loading finalizer succeeds in the MUSA stack, publish a copy of the resolved nonempty single-device map only if the model has no existing hf_device_map. Preserve original return/descriptor/errors, actual placement, budgets, existing metadata and multi-device/disk dispatch. Do not invent split placements or attach unnecessary hooks.",
         upstream="PreTrainedModel._finalize_model_loading is identical in v5.15.1/v5.16.0/v5.16.1/v5.17.0; all audited from_pretrained callers skip dispatch for a single non-disk target. Gate remains the verified 5.16.1/MUSA2.7.1 stack.",
@@ -59,7 +59,7 @@ PATCHES += (
         id="transformers.loading.single-device-map-qwen4-boundary",
         target="transformers.models.qwen4_exp.modeling_qwen4_exp:PreTrainedModel._finalize_model_loading",
         replace=replace_finalize_device_map,
-        version_gates=("transformers ==5.16.1", "torch_musa >=2.7.1,<2.10"),
+        version_gates=("transformers >=5.16.1,<5.20", "torch_musa >=2.7.1,<2.10"),
         rationale="Framework-first imports may already be executing modeling_utils when torch installs the watcher. Qwen4's completed model module exposes the exact PreTrainedModel class after that missed boundary.",
         strategy="Apply the same independently guarded finalizer through Qwen4's actual PreTrainedModel alias at its real import boundary. Preserve the staticmethod, reject double wrapping, and let normal AttrPatch ownership handle undo and third-party replacement. No eager scan or framework import.",
         upstream="modeling_qwen4_exp imports PreTrainedModel from modeling_utils in v5.16.0/v5.16.1/v5.17.0; the original offload pytest order leaves the regular modeling_utils target pending. Qwen4 is absent in v5.15.1.",
@@ -73,7 +73,7 @@ PATCHES += (
         id="transformers.loading.single-device-map-layers-boundary",
         target="transformers.modeling_layers:PreTrainedModel._finalize_model_loading",
         replace=replace_finalize_device_map,
-        version_gates=("transformers ==5.16.1", "torch_musa >=2.7.1,<2.10"),
+        version_gates=("transformers >=5.16.1,<5.20", "torch_musa >=2.7.1,<2.10"),
         rationale="Framework-first activation can miss modeling_utils while it is initializing, leaving single-device placement metadata unpublished outside Qwen4.",
         strategy="Use modeling_layers' real PreTrainedModel alias at its completed import boundary to apply the same independently guarded finalizer. Preserve descriptor and existing wrapper ownership, avoid double wrapping, and publish only the actual resolved non-disk single-device map. No eager import, global scanning or budget changes.",
         upstream="modeling_layers imports the actual PreTrainedModel from modeling_utils in HF v5.15.1/v5.16.0/v5.16.1/v5.17.0; source audit and original Higgs framework-first entry recorded.",
@@ -233,7 +233,7 @@ PATCHES += (
         replace=replace_offload_fallback,
         rebind_prefixes=("transformers.modeling_utils",),
         version_gates=(
-            "transformers ==5.16.1",
+            "transformers >=5.16.1,<5.20",
             "accelerate ==1.12.0",
             "torch_musa >=2.7.1,<2.10",
         ),
@@ -273,8 +273,9 @@ def replace_empty_no_split_balance(original: Any) -> Any:
             return original(
                 model, max_memory, no_split_module_classes, hf_quantizer, low_zero
             )
-        # An absent class constrains no block. Keep the original mean-leaf
-        # reserve, quantizer accounting and user budgets; never edit the model.
+        # An absent class constrains no block. Keep the original reserve
+        # heuristic (mean leaf <5.18, biggest leaf 5.18+), quantizer accounting
+        # and user budgets; never edit the model.
         no_split_module_classes = []
         return original(
             model, max_memory, no_split_module_classes, hf_quantizer, low_zero
@@ -289,10 +290,10 @@ PATCHES = (
         id="transformers.loading.empty-no-split-balance",
         target="transformers.integrations.accelerate:get_balanced_memory",
         replace=replace_empty_no_split_balance,
-        version_gates=("transformers ==5.16.1", "torch_musa >=2.7.1,<2.10"),
+        version_gates=("transformers >=5.16.1,<5.20", "torch_musa >=2.7.1,<2.10"),
         rationale="DepthPro and SAM variants declare no-split classes absent from the instantiated model; HF balancing takes max over an empty set and aborts CPU/disk offload.",
-        strategy="On the MUSA stack, pass an empty no-split list only when none of the declared classes occurs in the actual model. Delegate budgeting, mean-leaf reserve, quantizer handling and low-zero policy to the captured original once; preserve present classes, caller arguments and model metadata without exception retries.",
-        upstream="HF get_balanced_memory is identical in v5.15.0/v5.15.1/v5.16.0/v5.16.1/v5.17.0; all call max over matching named_modules without a default. Runtime gate stays on the tested 5.16.1/MUSA2.7.1 stack.",
+        strategy="On the MUSA stack, pass an empty no-split list only when none of the declared classes occurs in the actual model. Delegate budgeting, quantizer handling, low-zero policy and the original reserve heuristic (mean leaf before 5.18, biggest leaf from 5.18) to the captured original once; preserve present classes, caller arguments and model metadata without exception retries.",
+        upstream="HF get_balanced_memory still calls max over matching named_modules without a default in v5.15.0-v5.19.0; 5.18.0 replaces the mean-leaf reserve with the biggest leaf or no-split block, which the delegated call inherits unchanged.",
         remove_when="Remove when upstream balancing accepts absent no-split classes while retaining present block constraints, original budgets and reserve, and the recorded DepthPro/SAM offload nodes pass without this patch.",
     ),
 ) + PATCHES
@@ -339,7 +340,7 @@ PATCHES += (
         target="transformers.models.timm_wrapper.modeling_timm_wrapper:TimmWrapperPreTrainedModel.device",
         replace=replace_timm_offload_device,
         version_gates=(
-            "transformers ==5.16.1",
+            "transformers >=5.16.1,<5.20",
             "accelerate ==1.12.0",
             "torch_musa >=2.7.1,<2.10",
         ),
@@ -454,7 +455,7 @@ PATCHES += (
         replace=replace_tied_disk_index,
         rebind_prefixes=("transformers.modeling_utils",),
         version_gates=(
-            "transformers ==5.16.1",
+            "transformers >=5.16.1,<5.20",
             "accelerate ==1.12.0",
             "torch_musa >=2.7.1,<2.10",
         ),

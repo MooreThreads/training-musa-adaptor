@@ -27,20 +27,23 @@ NEW_ZERO_IDS = {
 
 def test_declared_pins_match_audited_deployment():
     for item in model_initialization.PATCHES + moe_counts.PATCHES:
-        assert item.version_gates == ("transformers ==5.16.1", "torch_musa ==2.7.1")
+        assert item.version_gates == (
+            "transformers >=5.16.1,<5.20",
+            "torch_musa >=2.7.1,<2.7.2",
+        )
     selected = [item for item in zero_init.PATCHES if item.id in NEW_ZERO_IDS]
     assert len(selected) == 8
     for item in selected:
         assert item.version_gates == (
-            "transformers ==5.16.1",
-            "deepspeed ==0.19.7",
-            "torch_musa ==2.7.1",
+            "transformers >=5.16.1,<5.20",
+            "deepspeed >=0.19.3,<0.20",
+            "torch_musa >=2.7.1,<2.7.2",
         )
 
 
 @pytest.mark.parametrize(
     "package,value",
-    [("transformers", "5.17.0"), ("torch-musa", "2.7.2"), ("deepspeed", "0.19.6")],
+    [("transformers", "5.16.0"), ("torch-musa", "2.7.2"), ("deepspeed", "0.19.2")],
 )
 def test_new_zero_gate_rejects_without_factory_or_mutation(
     engine, stub_module, monkeypatch, package, value
@@ -100,7 +103,8 @@ def test_moe_registry_dependency_is_explicit_and_not_implicitly_enabled(
     "patch_id",
     [
         "transformers.gemma4.ple.scalar-opmath",
-        "transformers.moshi.eager.missing-causal-mask",
+        # 5.18.0 builds the Moshi mask itself; its own boundary test lives in
+        # tests/test_moshi_mask.py.
         "transformers.bark.flash.cache-head-layout",
         "transformers.gemma3n.initialize.half-constant-buffers",
         "transformers.reformer.initialize.half-constant-buffers",
@@ -124,7 +128,9 @@ def test_moe_registry_dependency_is_explicit_and_not_implicitly_enabled(
         ("5.16.1rc1", "2.7.1", False, False),
         ("5.16.1", "2.7.1", True, True),
         ("5.16.1+vendor", "2.7.1+vendor", True, True),
-        ("5.17.0", "2.7.1", False, False),
+        ("5.17.0", "2.7.1", True, True),
+        ("5.19.0", "2.7.1", True, True),
+        ("5.20.0", "2.7.1", False, False),
         ("5.16.1", "2.7.0", False, False),
         ("5.16.1", "2.7.2", False, True),
         ("5.16.1", "2.8.0", False, True),

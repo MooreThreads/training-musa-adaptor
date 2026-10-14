@@ -164,7 +164,7 @@ PATCHES: tuple[HookPatch, ...] = (
         trigger="transformers.configuration_utils",
         run=torch_cuda.ensure_cuda_compat,
         undo=torch_cuda.unapply,
-        version_gates=("transformers >=5.16,<5.17",),
+        version_gates=("transformers >=5.16,<5.20",),
         strategy=_STRATEGY
         + " Boundary: first universally-loaded transformers module still "
         "reachable in torch-late flows -- 'import transformers.testing_utils' "
@@ -172,14 +172,14 @@ PATCHES: tuple[HookPatch, ...] = (
         "modeling module, so neither the root boundary nor modeling_utils "
         "ever fires there; the first post-torch transformers module in that "
         "flow is transformers.configuration_utils (verified against the "
-        "5.16.1 import graph). In torch-first orders this hook fires after "
+        "5.16.1 and 5.19.0 import graphs). In torch-first orders this hook fires after "
         "the root hook and declines.",
         rationale=_RATIONALE
         + " Without this boundary, torch-late transformers processes keep "
         "the unadapted torch.cuda namespace: torch.Generator(device='cuda') "
         "raises 'Cannot get CUDA generator without ATen_cuda library' and "
         "every CUDA-spelled probe reports unavailable.",
-        upstream="torchada; transformers/configuration_utils.py import chain",
+        upstream="torchada; transformers/configuration_utils.py import chain; boundary audited on the 5.16.1 and 5.19.0 lazy roots",
         remove_when=_REMOVE_WHEN,
     ),
 )
@@ -194,7 +194,7 @@ PATCHES += tuple(
         trigger=trigger,
         run=torch_cuda.ensure_cuda_compat,
         undo=torch_cuda.unapply,
-        version_gates=("deepspeed ==0.19.7", "torch_musa ==2.7.1"),
+        version_gates=("deepspeed >=0.19.3,<0.20", "torch_musa >=2.7.1,<2.7.2"),
         rationale="DeepSpeed-first imports otherwise capture CPU tensor constructors before the MUSA device layer is installed, so later ZeRO broadcasts receive CPU tensors on an MCCL-only group.",
         strategy=_STRATEGY
         + " Boundary: before the DeepSpeed root or its real_accelerator module snapshots device and tensor-factory behavior.",

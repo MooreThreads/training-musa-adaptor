@@ -9,29 +9,47 @@ from tests.conftest import integration_env
 from training_musa_adaptor._engine import compat as _compat
 from training_musa_adaptor.patches.transformers import position_embeddings as patch
 
+#: The two patches stop at different lines: the fp32 outer-product repair is
+#: obsolete once 5.19.0 computes the frequencies without a matmul, while the
+#: linear-constant repair still targets the 5.19.0 constructor.
+COMMON_VERSIONS = [
+    ("transformers", "5.16.0", False),
+    ("transformers", "5.16.1rc1", False),
+    ("transformers", "5.16.1", True),
+    ("transformers", "5.16.1+vendor", True),
+    ("transformers", "5.18.0", True),
+    ("torch-musa", "2.7.0", False),
+    ("torch-musa", "2.7.1.post1", True),
+    ("torch-musa", "2.7.2", False),
+]
+PATCH_VERSIONS = {
+    "transformers.diffusion-gemma.rope.linear-constants": [
+        ("transformers", "5.19.0", True),
+        ("transformers", "5.20.0", False),
+    ],
+    "transformers.diffusion-gemma.rope.fp32-outer-product": [
+        ("transformers", "5.19.0", False),
+    ],
+}
 
-@pytest.mark.parametrize(
-    "patch_id",
-    [
-        "transformers.diffusion-gemma.rope.linear-constants",
-        "transformers.diffusion-gemma.rope.fp32-outer-product",
-    ],
-)
-@pytest.mark.parametrize(
-    "package,version,allowed",
-    [
-        ("transformers", "5.16.0", False),
-        ("transformers", "5.16.1rc1", False),
-        ("transformers", "5.16.1", True),
-        ("transformers", "5.16.1+vendor", True),
-        ("transformers", "5.17.0", False),
-        ("torch-musa", "2.7.0", False),
-        ("torch-musa", "2.7.2", True),
-        ("torch-musa", "2.8.0", True),
-        ("torch-musa", "2.9.0.post1", True),
-        ("torch-musa", "2.10.0", False),
-    ],
-)
+
+def _version_rows():
+    rows = []
+    for patch_id, extra in PATCH_VERSIONS.items():
+        for package, version, allowed in COMMON_VERSIONS + extra:
+            rows.append(
+                pytest.param(
+                    package,
+                    version,
+                    allowed,
+                    patch_id,
+                    id=f"{patch_id.rsplit('.', 2)[-2]}-{package}-{version}",
+                )
+            )
+    return rows
+
+
+@pytest.mark.parametrize("package,version,allowed,patch_id", _version_rows())
 def test_gate(engine, stub_module, monkeypatch, package, version, allowed, patch_id):
     versions = {"transformers": "5.16.1", "torch-musa": "2.7.1"}
     versions[package] = version

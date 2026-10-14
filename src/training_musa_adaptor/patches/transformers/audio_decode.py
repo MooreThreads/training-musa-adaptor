@@ -71,7 +71,11 @@ PATCHES = (
         id="transformers.audio.video-pyav-auto",
         target="transformers.audio_utils:load_audio",
         replace=replace_load_audio,
-        version_gates=("transformers ==5.16.1", "av ==17.1.0", "torch_musa ==2.7.1"),
+        version_gates=(
+            "transformers >=5.16.1,<5.20",
+            "av ==17.1.0",
+            "torch_musa >=2.7.1,<2.7.2",
+        ),
         rationale="With TorchCodec absent, HF auto selects librosa and rejects video audio before decoding despite an installed PyAV/FFmpeg stack.",
         strategy="Only for auto and a recognized video-container hint, resolve the source once using upstream timeout/URI handling, select FFmpeg's best audio stream, decode and resample to mono float32 including the resampler tail. Preserve explicit backend requests and installed TorchCodec ownership. Other inputs delegate; decoder errors propagate without retry.",
         upstream="HF audio_utils load_audio/format/resolve audited at 5.15.1, 5.16.1 and 5.17.0; runtime pinned to 5.16.1 with PyAV 17.1.0 best-stream/AudioResampler contract, source and analytic PCM evidence in 2026-10-10 audio record.",

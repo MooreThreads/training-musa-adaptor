@@ -147,10 +147,14 @@ PATCHES = (
         id="mate.attention.learnable-sink-gradient",
         target="mate.mha_interface:flash_attn_varlen_func",
         replace=replace_sink_gradient,
-        version_gates=("mate ==0.2.6", "torch ==2.7.1", "torch_musa ==2.7.1"),
-        rationale="MATE 0.2.6 accepts a learnable sink in forward but its autograd backward returns None for that argument; sink-only training also lacks saved Q/K/V context.",
+        version_gates=(
+            "mate >=0.2.3,<0.3",
+            "torch >=2.7.1,<2.7.2",
+            "torch_musa >=2.7.1,<2.7.2",
+        ),
+        rationale="MATE accepts a learnable sink in forward but its autograd backward returns None for that argument; sink-only training also lacks saved Q/K/V context. The installed 0.2.3 build reproduces both: FlashAttnVarlenFunc.backward returns only dq/dk/dv and saves tensors only when Q/K/V require grad.",
         strategy="For single-rank BF16 MUSA dense/packed attention with a trainable per-head sink and the default tensor-only return, request native LSE and attach ds=-sum(dO*O)*exp(s-LSE), using FP32 last-axis reductions. Keep the native forward and Q/K/V backward, avoid its empty-context path for sink-only training, and preserve other calls and errors without retry.",
-        upstream="MATE v0.2.5/v0.2.6 public flash_attn_varlen_func and FlashAttnVarlenFunc forward/backward audited; only wheel 0.2.6 (74025081d24b240515ed3fa2d3dc06bcd6055afb) on torch/torch_musa 2.7.1 is enabled. See MATE_SINK_GRADIENT_2026-10-10.md.",
+        upstream="MATE v0.2.3/v0.2.5/v0.2.6 public flash_attn_varlen_func and FlashAttnVarlenFunc forward/backward audited; the 0.2.3 install keeps learnable_sink/return_softmax_lse in the signature and the dq/dk/dv-only backward, so the same repair applies from 0.2.3 on (wheel 0.2.6 = 74025081d24b240515ed3fa2d3dc06bcd6055afb was the device-verified build). See MATE_SINK_GRADIENT_2026-10-10.md.",
         remove_when="Remove when native MATE returns correct sink gradients for dense/packed and sink-only training; verify independent CPU double values and all Q/K/V/sink gradients with this patch disabled.",
     ),
 )

@@ -79,7 +79,7 @@ def replace_mesh_init(original: Any) -> Any:
     return init
 
 
-_GATES = ("torch ==2.7.1", "torch_musa ==2.7.1")
+_GATES = ("torch >=2.7.1,<2.7.2", "torch_musa >=2.7.1,<2.7.2")
 PATCHES = tuple(
     AttrPatch(
         id=f"torch.distributed.{name}.musa-backend",

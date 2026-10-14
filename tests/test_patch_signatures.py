@@ -40,7 +40,12 @@ CONTRACTS = [
     (
         "transformers.fp8_block",
         "_replace_linear.linear",
-        "input, weight, weight_scale_inv, block_size=None, bias=None, activation_scale=None, output_dtype=None",
+        (
+            # v5.16.x declares the deprecated argument...
+            "input, weight, weight_scale_inv, block_size=None, bias=None, activation_scale=None, output_dtype=None",
+            # ...and v5.17.0 removed it together with its decorator.
+            "input, weight, weight_scale_inv, block_size=None, bias=None, activation_scale=None",
+        ),
     ),
     (
         "transformers.gguf_metadata",
@@ -88,7 +93,10 @@ CONTRACTS = [
     (
         "transformers.mimo_flash_attention",
         "replace_wide_value_head.forward",
-        "module, query, key, value, attention_mask, dropout=0.0, scaling=None, sliding_window=None, softcap=None, is_causal=None, s_aux=None, **kwargs",
+        (
+            "module, query, key, value, attention_mask, dropout=0.0, scaling=None, sliding_window=None, softcap=None, is_causal=None, s_aux=None, **kwargs",
+            "module, query, key, value, attention_mask, dropout=0.0, scaling=None, sliding_window=None, softcap=None, is_causal=None, s_aux=None, cache=None, **kwargs",
+        ),
     ),
     (
         "transformers.zero_init_shapes",
@@ -274,7 +282,16 @@ CONTRACTS = [
         "replace_fa2_probe.is_flash_attn_2_available",
         "kernels_fallback_ok=False",
     ),
-    ("deepspeed", "replace_fused_adam_load.load", "self, verbose=False"),
+    (
+        "deepspeed",
+        "replace_fused_adam_load.load",
+        (
+            # OpBuilder.load declares verbose=False...
+            "self, verbose=False",
+            # ...while the MUSA fork's builder subclass declares verbose=True.
+            "self, verbose=True",
+        ),
+    ),
     (
         "transformers.zero_init",
         "_non_overlapping_gather_factory.gather",
@@ -439,18 +456,37 @@ def _arguments(signature):
     return ast.dump(arguments)
 
 
+def _declarations(tree, name):
+    """Every function/class named ``name`` in this scope.
+
+    Every non-definition node is traversed, so a factory that declares one
+    wrapper per audited upstream signature inside sibling ``if`` branches is
+    covered. Nested definitions are recorded but never descended into: their
+    names belong to a deeper qualname.
+    """
+    found, pending = [], [tree]
+    while pending:
+        for child in ast.iter_child_nodes(pending.pop()):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                if child.name == name:
+                    found.append(child)
+            else:
+                pending.append(child)
+    return found
+
+
 @pytest.mark.parametrize("module, qualname, expected", CONTRACTS)
 def test_actual_parameter_declaration(module, qualname, expected):
     root = Path(__file__).parents[1] / "src/training_musa_adaptor/patches"
     tree = ast.parse(root.joinpath(*module.split(".")).with_suffix(".py").read_text())
-    for name in qualname.split("."):
-        tree = next(
-            n
-            for n in tree.body
-            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
-            and n.name == name
-        )
-    assert _arguments(ast.unparse(tree.args)) == _arguments(expected)
+    parts = qualname.split(".")
+    for name in parts[:-1]:
+        tree = _declarations(tree, name)[0]
+    expected_variants = (expected,) if isinstance(expected, str) else tuple(expected)
+    actual = {
+        _arguments(ast.unparse(node.args)) for node in _declarations(tree, parts[-1])
+    }
+    assert actual == {_arguments(item) for item in expected_variants}
 
 
 @pytest.mark.parametrize(

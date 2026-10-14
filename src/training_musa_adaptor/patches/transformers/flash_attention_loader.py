@@ -22,6 +22,9 @@ STATE_NAMES = (
     "_unpad_fn",
     "_process_flash_kwargs_fn",
 )
+#: v5.19.0 publishes a second kwargs builder (paged cache) in the same block; it
+#: is restored whenever the audited field set is present on the running module.
+OPTIONAL_STATE_NAMES = ("_process_with_kvcache_kwargs_fn",)
 
 
 def replace_lazy_loader(original: Any) -> Any:
@@ -32,12 +35,15 @@ def replace_lazy_loader(original: Any) -> Any:
     namespace = original.__globals__
     if any(name not in namespace for name in STATE_NAMES):
         raise RuntimeError("Unsupported Transformers flash loader state contract")
+    state_names = STATE_NAMES + tuple(
+        name for name in OPTIONAL_STATE_NAMES if name in namespace
+    )
     lock = threading.RLock()
 
     @functools.wraps(original)
     def load(implementation, attention_wrapper=None, allow_all_kernels=False):
         with lock:
-            before = {name: namespace[name] for name in STATE_NAMES}
+            before = {name: namespace[name] for name in state_names}
             try:
                 return original(
                     implementation,
@@ -56,10 +62,10 @@ PATCHES = (
         id="transformers.flash-attention.loader.failure-atomic",
         target="transformers.modeling_flash_attention_utils:lazy_import_flash_attention",
         replace=replace_lazy_loader,
-        version_gates=("transformers >=5.4,<5.18", "torch_musa ==2.7.1"),
+        version_gates=("transformers >=5.4,<5.20", "torch_musa >=2.7.1,<2.7.2"),
         rationale="Upstream publishes the implementation name before imports and kwargs processing succeed, poisoning later calls after a hub or ABI exception.",
-        strategy="Serialize loader calls on MUSA and restore all seven Python cache fields on failure, then rethrow the original exception. Successful sparse/varlen/FA2/FA3 behavior and all arguments delegate. External kernel registrations remain irreversible.",
-        upstream="transformers/modeling_flash_attention_utils.py:lazy_import_flash_attention and _lazy_imports; v5.4.0 through v5.17.0; v5.3 lacks the kvcache cache field source audit in round report",
+        strategy="Serialize loader calls on MUSA and restore the audited Python cache fields -- plus the v5.19.0 paged-cache kwargs builder when the running module defines it -- on failure, then rethrow the original exception. Successful sparse/varlen/FA2/FA3 behavior and all arguments delegate. External kernel registrations remain irreversible.",
+        upstream="transformers/modeling_flash_attention_utils.py:lazy_import_flash_attention and _lazy_imports; v5.4.0 through v5.19.0 (5.19.0 publishes _process_with_kvcache_kwargs_fn alongside the seven audited fields and returns the two kwargs builders as a second tuple element); v5.3 lacks the kvcache cache field source audit in round report",
         remove_when="Remove when upstream commits the full loader state only on success; verify failed import, failed kwargs introspection, retry and implementation switching without this patch.",
     ),
 )

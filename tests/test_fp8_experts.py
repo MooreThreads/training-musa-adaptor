@@ -102,7 +102,7 @@ def test_inherited_binding_undo_preserves_later_registration(
     "package,version",
     [
         ("transformers", "5.15.1"),
-        ("transformers", "5.17.0"),
+        ("transformers", "5.20.0"),
         ("torch", "2.8.0"),
         ("torch-musa", "2.8.0"),
         ("kernels", "0.16.1"),

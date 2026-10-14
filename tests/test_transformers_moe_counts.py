@@ -159,3 +159,46 @@ def test_interface_respects_local_registration_and_cpu(monkeypatch):
     instance.mapping["grouped_mm"] = custom
     assert wrapped(instance, "grouped_mm", None) is custom
     assert wrapped(instance, "eager", sentinel) is sentinel
+
+
+def test_expert_parallel_flag_gates_sentinel_handling():
+    """5.18 made the sentinel mask/clamp expert-parallel-only.
+
+    The synthetic model has no ``_is_expert_parallel`` (the 5.16/5.17 line), so
+    the audited default keeps masking; declaring it False must reproduce the
+    upstream 5.18+ path: no mask, no clamp, and no NaN tail when every id is a
+    real expert.
+    """
+    model, hidden, indices, routing, params = make_case(False, False, False)
+    valid = torch.tensor([[0, 2], [2, 0], [1, 0], [2, 1], [0, 2]])
+    expected = per_token_reference(model, hidden, valid, routing)
+    for flag in (True, False):
+        model._is_expert_parallel = flag
+        actual = patch.grouped_with_integer_counts(
+            grouped_linear, model, hidden, valid.clone(), routing
+        )
+        torch.testing.assert_close(actual, expected)
+        grads = torch.autograd.grad(actual, params, torch.randn_like(actual))
+        assert all(torch.isfinite(g).all() for g in grads)
+
+
+def test_non_expert_parallel_skips_sentinel_masking():
+    """Outside EP the audited 5.18+ path applies no sentinel mask or clamp.
+
+    The synthetic grouped kernel models upstream's uninitialized inactive tail,
+    so the difference is observable: under EP the sentinel tail is zeroed,
+    while the non-EP path leaves exactly what the kernel returned.
+    """
+    model, hidden, indices, routing, params = make_case(False, False, False)
+    sentinel_ids = torch.tensor([[0, 3], [3, 3], [1, 0], [2, 1], [0, 2]])
+    model._is_expert_parallel = True
+    masked = patch.grouped_with_integer_counts(
+        grouped_linear, model, hidden, sentinel_ids.clone(), routing
+    )
+    assert torch.isfinite(masked).all()
+    assert torch.count_nonzero(masked[1]) == 0
+    model._is_expert_parallel = False
+    unmasked = patch.grouped_with_integer_counts(
+        grouped_linear, model, hidden, sentinel_ids.clone(), routing
+    )
+    assert not torch.isfinite(unmasked).all()

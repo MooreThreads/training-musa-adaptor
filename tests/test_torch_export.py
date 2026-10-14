@@ -23,7 +23,10 @@ def test_dynamic_hint_factory_is_bounded_and_preserves_native_dim():
 
 def test_dynamic_hint_patch_signature_and_gate():
     spec = patch.PATCHES[0]
-    assert spec.version_gates == ("torch ==2.7.1", "torch_musa ==2.7.1")
+    assert spec.version_gates == (
+        "torch >=2.7.1,<2.7.2",
+        "torch_musa >=2.7.1,<2.7.2",
+    )
     assert spec.target.endswith(":Dim.DYNAMIC")
     assert list(inspect.signature(patch.replace_dynamic_dim_hint).parameters) == [
         "original"

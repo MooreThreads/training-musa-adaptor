@@ -77,6 +77,58 @@ def test_gates(
 
 
 @pytest.mark.musa
+def test_functional_ops_bind_after_torch_documentation():
+    """The functional wrappers must land after torch's ``add_docstr`` calls.
+
+    ``torch.mean``/``where``/``multinomial`` are documented while
+    ``torch._torch_docs`` executes, and ``add_docstr`` rejects callable-object
+    wrappers. Patching at an earlier import boundary (eg. ``torch._tensor``)
+    aborts ``import torch`` itself; patching later than the documentation is
+    the audited contract.
+    """
+    import importlib.util
+    import json
+    import subprocess
+    import sys
+
+    if importlib.util.find_spec("torch_musa") is None:
+        pytest.skip("torch_musa unavailable")
+    script = """
+import json
+
+import torch
+import torch.nn.functional  # imports torch._torch_docs
+import training_musa_adaptor as tma
+
+statuses = {p["id"]: p["status"] for p in tma.report()["patches"]}
+print("RESULT", json.dumps({
+    "softmax": type(torch.softmax).__name__,
+    "where": type(torch.where).__name__,
+    "mean": type(torch.mean).__name__,
+    "multinomial": type(torch.multinomial).__name__,
+    "applied": sorted(k for k, v in statuses.items()
+                      if k.startswith("torch.ops.") and v == "applied"),
+}))
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        env=integration_env(),
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    if result.returncode == 77:
+        pytest.skip("no visible MUSA device")
+    assert result.returncode == 0, result.stdout + result.stderr
+    payload = json.loads(result.stdout.split("RESULT", 1)[1].strip())
+    assert payload["softmax"] == "_DoubleBuiltin"
+    assert payload["where"] == "_DoubleBuiltin"
+    assert {
+        "torch.ops.mean.double-cpu",
+        "torch.ops.multinomial.double-selection",
+    } <= set(payload["applied"])
+
+
 def test_device_values_gradients_and_contracts():
     import importlib.util
     import subprocess

@@ -116,7 +116,7 @@ def test_bool_size_and_other_dtype_errors_are_owned_by_native():
 @pytest.mark.parametrize(
     "index,package,version",
     [
-        (0, "transformers", "5.17.0"),
+        (0, "transformers", "5.20.0"),
         (0, "transformers", "5.16.0"),
         (0, "torch-musa", "2.10.0"),
         (1, "accelerate", "1.11.0"),

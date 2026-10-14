@@ -184,6 +184,13 @@ def _patch(patch_id, target, factory, rationale):
     )
 
 
+# Boundary: the ATen functions bind into the ``torch`` namespace while
+# torch/__init__.py walks ``_C._VariableFunctions``, but ``torch._torch_docs``
+# later calls ``add_docstr(torch.mean/where/multinomial, ...)``, which rejects
+# callable-object wrappers (it needs a function or builtin). Importing
+# ``torch.functional`` pulls in ``torch.nn.functional`` and therefore
+# ``_torch_docs`` first, so patching at that boundary is after every
+# ``add_docstr`` call; ``torch.functional.torch`` is the torch module to patch.
 PATCHES: tuple[AttrPatch, ...] = (
     _patch(
         "torch.ops.softmax.double-cpu",

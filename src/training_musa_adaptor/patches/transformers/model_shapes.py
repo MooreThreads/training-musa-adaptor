@@ -79,7 +79,7 @@ def replace_projector(original: Any) -> Any:
     return forward
 
 
-_GATES = ("transformers ==5.16.1", "torch_musa ==2.7.1")
+_GATES = ("transformers >=5.16.1,<5.20", "torch_musa >=2.7.1,<2.7.2")
 PATCHES = (
     AttrPatch(
         id="transformers.inkling.scale-plan.cpu-context",
@@ -826,10 +826,10 @@ PATCHES += (
         id="transformers.moshi.eager.missing-causal-mask",
         target="transformers.models.moshi.modeling_moshi:MoshiModel.forward",
         replace=replace_moshi_eager_missing_mask,
-        version_gates=("transformers ==5.16.1", "torch_musa >=2.7.1,<2.10"),
+        version_gates=("transformers >=5.16.1,<5.18", "torch_musa >=2.7.1,<2.10"),
         rationale="Moshi skips mask creation when attention_mask is None; eager attention then attends across future tokens and packed sequence boundaries despite position_ids resets.",
         strategy="For plain MUSA inputs on Moshi's eager path with no supplied mask, compute embeddings once and call the original causal mask builder with the original optional position IDs/cache and a None mask. Pass the resulting 4D mask and embeddings into the captured forward before its cache creation. Preserve explicit masks, other backends/devices, gradients and model outputs; never substitute an all-ones mask or another attention backend.",
-        upstream="MoshiModel.forward and causal-mask preprocessing audited in HF v5.15.1/v5.16.0/v5.16.1/v5.17.0; packed detection requires attention_mask=None before building the 4D mask. Runtime remains HF5.16.1/MUSA2.7.1.",
+        upstream="MoshiModel.forward and causal-mask preprocessing audited in HF v5.15.1/v5.16.0/v5.16.1/v5.17.0/v5.18.0/v5.19.0; 5.18.0 removes the attention_mask-is-not-None guard and calls create_causal_mask unconditionally (which accepts a None mask), so the patch is excluded from >=5.18.",
         remove_when="Remove when Moshi's eager forward builds a causal/packed mask without an explicit attention mask; verify original packed parity, future-token isolation, cached decoding and independent gradients without this wrapper.",
     ),
 )
@@ -942,7 +942,11 @@ PATCHES += tuple(
         id=f"transformers.{model}.matching.max-layout",
         target=target,
         replace=replace_keypoint_matching_max_layout,
-        version_gates=("transformers ==5.16.1", "torch ==2.7.1", "torch_musa ==2.7.1"),
+        version_gates=(
+            "transformers >=5.16.1,<5.20",
+            "torch >=2.7.1,<2.7.2",
+            "torch_musa >=2.7.1,<2.7.2",
+        ),
         rationale="MUSA max(dim) reads incorrect values and indices from dustbin-trimmed singleton-batch assignment matrices, breaking single versus batched keypoint matching.",
         strategy="Scope a TorchFunctionMode to the original matching function. Materialize plain MUSA fp32/fp16/bf16 rank-three singleton-batch row-gapped inputs only for Tensor.max on the matching dimensions; delegate all other operations and keep native autograd and return types.",
         upstream="HF LightGlue get_matches_from_scores and SuperGlue _match_image_pair are source-identical across 5.15.1-5.17.0; vendor MaxDim/ReduceIndicesCall receives the strided slice. See the 2026-10-09 keypoint audit.",

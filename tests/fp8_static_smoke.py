@@ -1,5 +1,6 @@
 """Static v4 FP8 saturation, scaling order and autograd boundary acceptance."""
 
+import inspect
 import json
 
 import torch
@@ -75,8 +76,14 @@ def main():
         x, b, s, scale, bi = [t.to("musa") for t in (a, w, scales, activation, bias)]
         rng = torch.musa.get_rng_state().clone()
         with torch.autocast("musa", dtype=torch.bfloat16, enabled=case == "amp"):
+            probe = (
+                {"output_dtype": torch.float64}
+                if "output_dtype"
+                in inspect.signature(fg.finegrained_fp8_linear).parameters
+                else {}
+            )
             actual = fg.finegrained_fp8_linear(
-                x, b, s, [block, block], bi, scale, torch.float64
+                x, b, s, [block, block], bi, scale, **probe
             )
         assert actual.dtype == dtype
         torch.testing.assert_close(

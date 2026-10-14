@@ -150,3 +150,36 @@ def test_real_moshi_mask_gradients_and_cache():
         pytest.skip("no visible MUSA device")
     assert result.returncode == 0, result.stdout + result.stderr
     assert '"status": "passed"' in result.stdout
+
+
+@pytest.mark.parametrize(
+    "version,accepted",
+    [
+        ("5.16.0", False),
+        ("5.16.1", True),
+        ("5.17.0", True),
+        ("5.18.0", False),
+    ],
+)
+def test_mask_patch_stops_where_upstream_builds_the_mask(
+    version, accepted, monkeypatch
+):
+    """5.18.0 calls ``create_causal_mask`` unconditionally.
+
+    The wrapper exists for the 5.16/5.17 guard that skipped mask creation when
+    ``attention_mask`` was None; from 5.18.0 on it must not be applied at all.
+    """
+    from training_musa_adaptor._engine import compat as _compat
+
+    spec = next(
+        item
+        for item in patch.PATCHES
+        if item.id == "transformers.moshi.eager.missing-causal-mask"
+    )
+    assert spec.version_gates == (
+        "transformers >=5.16.1,<5.18",
+        "torch_musa >=2.7.1,<2.7.2",
+    )
+    monkeypatch.setattr(_compat, "distribution_version", lambda _: version)
+    blocked, detail = _compat.check_version_gate(spec.version_gates[0])
+    assert blocked is (not accepted), detail

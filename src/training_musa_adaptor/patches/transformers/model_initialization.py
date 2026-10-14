@@ -261,7 +261,7 @@ def replace_silog_target(original: Any) -> Any:
     return forward
 
 
-_GATES = ("transformers ==5.16.1", "torch_musa ==2.7.1")
+_GATES = ("transformers >=5.16.1,<5.20", "torch_musa >=2.7.1,<2.7.2")
 
 PATCHES = (
     (
@@ -314,7 +314,7 @@ PATCHES = (
             version_gates=_GATES,
             rationale="These SSM initializers feed an implicit integer arange to log, which the MUSA compatibility layer rejects rather than applying PyTorch's integer-to-default-float promotion.",
             strategy="Inside the captured eager initializer only, promote the actual plain MUSA integer arange starting at one before log. Keep original random draws, parameter guards, no-grad scope and all other operations. CPU/meta/explicit dtype ranges remain unchanged; torch.log stays untouched for TorchScript.",
-            upstream=f"{owner}._init_weights and mixer constructor audited unchanged v5.15.1-v5.16.0/v5.16.1/v5.17.0; current device-tested release only, see model-zero source audit.",
+            upstream=f"{owner}._init_weights audited unchanged v5.15.1-v5.19.0; the Jamba mixer constructor gained a 5.18.0 deprecation warning that the delegated call keeps; current device-tested release only, see model-zero source audit.",
             remove_when="Remove once integer log promotion works in native MUSA initialization; compare parameters, default dtype, RNG, checkpoint-loaded parameter guards and scripted model imports with the patch disabled.",
         )
         for model, owner in (
@@ -333,7 +333,7 @@ PATCHES = (
             version_gates=_GATES,
             rationale="Jamba constructs A_log from an integer arange before its model initializer can run, failing under an explicit MUSA default-device context.",
             strategy="Use the same narrowly scoped arange promotion only during Jamba mixer construction; preserve the parameter device, shape and original random draws, without rebuilding the constructor or changing torch.log.",
-            upstream="JambaMambaMixer.__init__ and JambaPreTrainedModel._init_weights identical across the four audited HF releases; current vendor gate only.",
+            upstream="JambaMambaMixer.__init__ and JambaPreTrainedModel._init_weights audited v5.15.1-v5.19.0; 5.18.0 prepends a use_mamba_kernels deprecation warning that the delegated constructor keeps, so only the arange scope is added.",
             remove_when="Remove when Jamba construction under MUSA/global-device contexts can create A_log directly; verify constructor parameters and subsequent checkpoint loading without this patch.",
         ),
         AttrPatch(
@@ -343,7 +343,7 @@ PATCHES = (
             version_gates=_GATES,
             rationale="Integer GLPN depth labels reach MUSA log without PyTorch's default floating-point promotion, although the prediction loss and gradients are otherwise supported.",
             strategy="Promote only plain MUSA integral labels to the current default floating dtype, then delegate the original valid-depth mask and loss. Preserve prediction gradients, invalid-depth filtering and all floating/CPU/subclass inputs.",
-            upstream="SiLogLoss.forward and GLPNForDepthEstimation.forward identical v5.15.1-v5.17.0; tested release pinned in model-zero source audit.",
+            upstream="SiLogLoss.forward and GLPNForDepthEstimation.forward identical v5.15.1-v5.19.0; tested release pinned in model-zero source audit.",
             remove_when="Remove when MUSA log accepts integer targets with native promotion; verify masked labels, default dtypes, autocast and prediction gradients against CPU.",
         ),
     )
@@ -422,7 +422,7 @@ PATCHES += tuple(
         id=f"transformers.{model}.initialize.half-constant-buffers",
         target=f"transformers.models.{model}.modeling_{model}:{owner}._init_weights",
         replace=functools.partial(replace_half_constant_buffers, names=names),
-        version_gates=("transformers ==5.16.1", "torch_musa ==2.7.1"),
+        version_gates=("transformers >=5.16.1,<5.20", "torch_musa >=2.7.1,<2.7.2"),
         rationale="Half checkpoint loading initializes nonpersistent scalar constants through fill_, which rejects values outside Half even though FP32 initialization followed by model.half() legitimately casts them to infinity.",
         strategy="Only inside the captured model initializer, intercept overflowing finite scalar fills of the named plain CPU/MUSA Half nonpersistent buffers. Copy a FP32-to-Half scalar cast in place, preserving buffer identity/dtype/device, original initialization and RNG. Leave other tensors, representable constants, BF16/FP32, public fill_ and exceptions untouched.",
         upstream="Gemma3n gradient_clipping and Reformer float32 mask buffers and _init_weights audited unchanged across HF v5.15.1/v5.16.0/v5.16.1/v5.17.0; runtime gate restricted to the tested stack.",

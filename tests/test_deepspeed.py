@@ -1,6 +1,7 @@
 # 契约要点: get_norm_dtype 在无 fp64 norm kernel 的设备上返回 fp32 (MUSA 加入
 # DeepSpeed 自身的 MPS 先例); 非 MUSA (CUDA/CPU) 保持 torch.double; torch 在工厂内
-# 导入; 门控 >=0.19.6,<0.20 (PyPI 0.19.0–0.19.5 无此函数);
+# 导入; 门控 >=0.19.6,<0.20 (get_norm_dtype 0.19.6 sdist 引入, 0.19.3-0.19.5 与
+# 0.17.2/0.18.9 无此函数; 安装的 MUSA fork 0.19.3+3791c4da 在归约内自行规避 fp64);
 # stage3/stage_1_and_2 按值绑定该名字, 补丁在 zero.utils exec 边界先行生效。
 """DeepSpeed ZeRO grad-norm dtype patch tests."""
 
@@ -115,11 +116,27 @@ def test_zero_warmup_preserves_counter_groups_and_decay(
     assert instance.get_lr() == pytest.approx([0.3, 0.6] if decay else [0.5, 1.0])
 
 
+def _warmup_lr_class(module):
+    """The WarmupLR class the fixture handed us (patch module or DeepSpeed)."""
+    return module.WarmupLR
+
+
 def test_zero_warmup_keeps_default_per_group_max(zero_warmup_schedules):
+    """Zero warmup keeps whatever per-group maximum the installed build defines.
+
+    Upstream 0.19.6/0.19.7 default ``warmup_max_lr`` to the list of group LRs; the
+    installed MUSA fork takes ``[...][0]`` (one scalar that ``_format_param``
+    broadcasts), which is a fork-local behaviour the patch must not rewrite.
+    """
+    import inspect
+
     optimizer = _scheduler_optimizer()
+    source = inspect.getsource(_warmup_lr_class(zero_warmup_schedules).__init__)
+    single_default = "param_groups][0]" in source
+    expected = [0.5, 0.5] if single_default else [0.5, 1.0]
     instance = zero_warmup_schedules.WarmupLR(optimizer, warmup_num_steps=0)
-    assert instance.max_lrs == [0.5, 1.0]
-    assert instance.get_lr() == [0.5, 1.0]
+    assert instance.max_lrs == expected
+    assert instance.get_lr() == expected
     instance.step()
     assert instance.last_batch_iteration == 0
 
@@ -244,7 +261,9 @@ def test_metadata_and_boundary_documented():
         ("0.19.5", False),
         ("0.19.6", True),
         ("0.19.7", True),
-        ("0.18.9", False),  # get_norm_dtype does not exist there
+        ("0.19.5", False),  # get_norm_dtype first appears in the 0.19.6 sdist
+        ("0.19.3+3791c4da", False),  # installed MUSA fork guards the reduction itself
+        ("0.18.9", False),
         ("0.17.2", False),
         ("0.20.0", False),  # conservative verification boundary
     ],

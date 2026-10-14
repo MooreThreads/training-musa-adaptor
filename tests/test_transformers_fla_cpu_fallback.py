@@ -101,7 +101,7 @@ def test_other_packages_decline_and_exceptions(monkeypatch):
     "package,value",
     [
         ("transformers", "5.16.0"),
-        ("transformers", "5.17.0"),
+        ("transformers", "5.20.0"),
         ("kernels", "0.16.1"),
         ("kernels", "0.16.3"),
         ("torch-musa", "2.10.0"),
@@ -182,3 +182,59 @@ def test_kda_cpu_shared_contract_only(monkeypatch, name):
     assert wrapped(*args, 0.5) is marker
     meta_args = (torch.empty(1, device="meta"), *args[1:])
     assert wrapped(*meta_args) is marker
+
+
+def test_v517_resolution_and_warning_are_inherited(monkeypatch):
+    """5.17.0 added the nested-module import and a fallback warning.
+
+    The wrapper only adds the CPU dispatch layer around whatever the captured
+    decorator built, so both the nested resolution (``full_module_path``) and
+    the warning stay upstream's; the CPU query must still reach the captured
+    Torch function even when the resolved implementation is a Hub kernel.
+    """
+    monkeypatch.setattr(
+        torch, "musa", SimpleNamespace(is_available=lambda: True), raising=False
+    )
+    resolved, warned, dispatched = [], [], []
+    marker = object()
+
+    def original_factory(func_name, package, internal_path=None):
+        # Mirrors the 5.17+ body: the package root does not expose the nested
+        # module, so the implementation is resolved through the module path.
+        assert (func_name, package, internal_path) == (
+            "chunk_kda",
+            "fla",
+            "ops.kda",
+        )
+        resolved.append(f"{package}.{internal_path}")
+
+        def decorator(torch_function):
+            def hub_implementation(*args, **kwargs):
+                dispatched.append(kwargs)
+                return marker
+
+            def wrapped(*args, **kwargs):
+                if not dispatched:
+                    warned.append(func_name)
+                return hub_implementation(*args, **kwargs)
+
+            return wrapped
+
+        return decorator
+
+    def reference(query, *, multiplier=2.0, **kwargs):
+        return query.square() * multiplier
+
+    decorate = patch.replace_fla_cpu_fallback(original_factory)(
+        "chunk_kda", "fla", internal_path="ops.kda"
+    )
+    wrapped = decorate(reference)
+    query = torch.tensor([2.0], requires_grad=True)
+    actual = wrapped(query=query)
+    torch.testing.assert_close(actual, query.detach().square() * 2)
+    assert resolved == ["fla.ops.kda"]
+    assert warned == [] and dispatched == []
+    # Non-CPU queries and non-shared KDA keywords keep the Hub implementation.
+    assert wrapped(torch.empty(1, device="meta")) is marker
+    assert dispatched and warned == ["chunk_kda"]
+    assert wrapped(query, multiplier=3) is marker

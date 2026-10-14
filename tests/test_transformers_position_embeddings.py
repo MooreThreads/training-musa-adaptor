@@ -57,8 +57,10 @@ def test_original_error_propagates():
         ("5.9.0", True),
         ("5.16.1", True),
         ("5.17.0", True),
-        ("5.18.0", False),
-        ("5.18.0rc1", False),
+        ("5.18.0", True),
+        ("5.19.0", True),
+        ("5.20.0rc1", False),
+        ("5.20.0", False),
     ],
 )
 def test_transformers_gate(version, accepted, monkeypatch):
@@ -66,3 +68,33 @@ def test_transformers_gate(version, accepted, monkeypatch):
     assert _compat.check_version_gate(patch.PATCHES[0].version_gates[0])[0] is (
         not accepted
     )
+
+
+@pytest.mark.parametrize(
+    "version,accepted",
+    [
+        ("5.16.0", False),
+        ("5.16.1", True),
+        ("5.17.0", False),
+    ],
+)
+def test_relation_buffer_patch_stops_at_the_in_place_copy(
+    version, accepted, monkeypatch
+):
+    """5.17.0 copies into the existing buffer, so no device can change.
+
+    Only the 5.16 line re-registers ``inv_freq`` (a fresh CPU tensor) while
+    initializing a MUSA model; the wrapper must not be applied afterwards.
+    """
+    spec = next(
+        item
+        for item in patch.PATCHES
+        if item.id == "transformers.pp_doclayout_v2.relation-buffer.device"
+    )
+    assert spec.version_gates == (
+        "transformers >=5.16.1,<5.17",
+        "torch_musa >=2.7.1,<2.7.2",
+    )
+    monkeypatch.setattr(_compat, "distribution_version", lambda _: version)
+    blocked, detail = _compat.check_version_gate(spec.version_gates[0])
+    assert blocked is (not accepted), detail

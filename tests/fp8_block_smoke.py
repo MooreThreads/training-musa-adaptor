@@ -1,10 +1,18 @@
 """Explicit dynamic-block FP8 numerical and autograd contract acceptance."""
 
+import inspect
 import json
 
 import torch
 
 import training_musa_adaptor as adaptor
+
+
+def output_dtype_probe(module):
+    """Keep the deprecated-argument contract on the lines that still declare it."""
+    if "output_dtype" in inspect.signature(module.finegrained_fp8_linear).parameters:
+        return {"output_dtype": torch.float64}
+    return {}
 
 
 def reference(a, w, s, block, bias=None):
@@ -75,7 +83,7 @@ def main():
                 *tensors[:3],
                 block_size=[block, block],
                 bias=tensors[3],
-                output_dtype=torch.float64,
+                **output_dtype_probe(fg),
             )
         assert actual.dtype == dtype
         torch.testing.assert_close(actual.cpu(), expected, rtol=2e-5, atol=2e-6)

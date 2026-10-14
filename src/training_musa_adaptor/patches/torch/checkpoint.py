@@ -47,7 +47,7 @@ PATCHES = (
         id="torch.checkpoint.musa-live-initialization",
         target="torch.utils.checkpoint:_get_device_module",
         replace=replace_checkpoint_device,
-        version_gates=("torch ==2.7.1", "torch_musa ==2.7.1"),
+        version_gates=("torch >=2.7.1,<2.7.2", "torch_musa >=2.7.1,<2.7.2"),
         rationale="torch_musa exports a stale _initialized=False snapshot, so checkpoint skips MUSA RNG capture and recomputes a different dropout mask even after the device is initialized.",
         strategy="Return a checkpoint-local device view whose _initialized property reads the vendor is_initialized() API; delegate every other attribute, preserve CPU/CUDA/meta modules, and never mutate global initialization flags or initialize a device.",
         upstream="torch/utils/checkpoint.py _get_device_module plus CheckpointFunction and nonreentrant callers in official v2.6.0/v2.7.1/v2.8.0; runtime vendor 2.7.1 and torch_musa core._lazy_init/init module source audit in the local-kernel report.",

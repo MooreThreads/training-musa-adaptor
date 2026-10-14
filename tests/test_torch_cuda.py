@@ -872,7 +872,7 @@ def test_platform_hook_metadata(engine):
         == "torch.cuda.compat-layer.transformers-utils-boundary"
     )
     assert transformers_utils_boundary.trigger == "transformers.configuration_utils"
-    assert transformers_utils_boundary.version_gates == ("transformers >=5.16,<5.17",)
+    assert transformers_utils_boundary.version_gates == ("transformers >=5.16,<5.20",)
     assert deepspeed_primary.id == "torch.cuda.compat-layer.deepspeed"
     assert deepspeed_primary.trigger == "deepspeed"
     assert deepspeed_late.trigger == "deepspeed.accelerator.real_accelerator"
@@ -880,8 +880,8 @@ def test_platform_hook_metadata(engine):
         deepspeed_primary.version_gates
         == deepspeed_late.version_gates
         == (
-            "deepspeed ==0.19.7",
-            "torch_musa ==2.7.1",
+            "deepspeed >=0.19.3,<0.20",
+            "torch_musa >=2.7.1,<2.7.2",
         )
     )
     for hook in platform.PATCHES:

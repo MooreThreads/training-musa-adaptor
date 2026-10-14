@@ -29,6 +29,13 @@ core_v0.17/0.18/0.19 分支逐目标校准（接口在边界处明显变化的�
 不是对版本门控内所有版本的硬件承诺。不同软件栈及改动后须按相关范围复验。
 性能、硬件和训练结果必须附环境、命令及输出记录，不能由“已实现”或测试文件存在推断。
 
+2026-10-14 起 transformers 门控放宽为 `>=5.16.1,<5.20`、torch / torch_musa 放宽为
+`>=2.7.1,<2.7.2`（镜像为 5.19.0 / 2.7.1.post1）。该轮完成 5.16.0–5.19.0 五个 tag 的
+逐目标源码/调用点核对、契约变化处理与单元 + 真实栈回归，证据、镜像差异和未完成项见
+[版本门控扩展记录](archive/TRANSFORMERS_MUSA_VERSION_GATE_EXTENSION_2026-10-14.md)。
+历史表格中“HF5.16.1 / torch_musa2.7.1”仍描述当时的设备验证范围，未被本轮升级为
+新区间的硬件结论；新区间内只有该记录第 5 节列出的入口在本轮实际执行。
+
 | 范围 | 本仓库验证入口 |
 |---|---|
 | 设备层与真实导入顺序 | [test_torch_cuda.py](../tests/test_torch_cuda.py) |
@@ -53,6 +60,64 @@ core_v0.17/0.18/0.19 分支逐目标校准（接口在边界处明显变化的�
 | RoPE 融合 | ✅ ROPE_PASS（8 项，真实 apex 核） |
 | GDN TileLang | ✅ SSM_PASS：分发位级一致、与 FLA 前向/反向一致、fla-only 降级位级一致、DISABLE 新进程恢复 |
 | factory-shim torchscript | ✅ 子进程端到端（ms-swift zigzag_ring_attn 形态）；✅ [09-23 链式 shim 修复](archive/REVIEW_2026-09-23.md)（torchada 0.1.86 在下、TE 在上，`import swift.megatron` 真实链） |
+
+## 2026-10-14 版本门控扩展（transformers 5.19.0 / torch·torch_musa 2.7.1.post1）
+
+镜像把 transformers 升到 5.19.0、torch 与 torch_musa 升到 2.7.1.post1，旧门控
+（`transformers ==5.16.1`、`torch ==2.7.1` 等）会拒绝全部补丁。本轮按
+[版本门控扩展记录](archive/TRANSFORMERS_MUSA_VERSION_GATE_EXTENSION_2026-10-14.md)
+完成逐目标源码核对与契约处理，门控改为 `transformers >=5.16.1,<5.20`、
+`torch / torch_musa >=2.7.1,<2.7.2`；上游已修复或契约变化的目标按该记录第 3 节
+收窄（`gguf <5.17`、`pp_doclayout_v2 relation-buffer <5.17`、`moshi <5.18`、
+`diffusion-gemma fp32-outer-product <5.19`）。
+
+全量回归对照（同一 torchada 0.1.86）：`HEAD` 基线 57 failed / 2711 passed / 27 skipped；
+transformers 轮 30 failed / 2843 passed / 27 skipped；全包门控复核轮
+**19 failed / 2954 passed / 27 skipped**。累计 38 项基线失败转通过、0 项功能回归；
+剩余 19 项均为镜像/厂商缺口：缺 `megatron`（12）、缺 `fla`（1）、缺 `kernels`（1）、
+缺 `tilelang`（1，MATE head_dim=256 反向）、MATE 0.2.3 反向 LSE 形状缺陷（1，
+禁用本包补丁可复现）、已装 `flash_attn` MUSA 后端不支持 dense 不等 q/k 长度（2）、
+既有 offload 预算差异（1）。未据此宣称对应能力通过。
+
+全包门控复核同时按发行版清单核对了当前 287 个补丁的 580 条声明门控：deepspeed `==0.19.7`
+→ `>=0.19.3,<0.20`（`zero.grad-norm.fp32` 单独收窄为 `>=0.19.6,<0.20`）、mate `==0.2.6`
+→ `>=0.2.3,<0.3`、flash-attn-3 `==0.2.6+musa` → `>=0.2.3,<0.3`、huggingface_hub `==1.31.0`
+→ `>=1.31,<2.3`，并新增 `deepspeed.fused-adam.musa-builder-apex` 变体（见下方行与
+[版本门控扩展记录](archive/TRANSFORMERS_MUSA_VERSION_GATE_EXTENSION_2026-10-14.md) 第 4b 节）。
+
+本轮逐 ID 的处理与证据（ID 已在下方“逐 ID 状态”中登记，不在此重复为表格行）：
+
+- FP8 block 家族（`transformers.fp8.dynamic-block-musa` / `static-block-musa` /
+  `tensor-scale-musa`）：按捕获目标是否声明 `output_dtype` 绑定两种包装签名，
+  5.16 行保留该实参、5.17+ 行不再转发；✅单元（双签名、第 7 实参拒绝）与
+  ✅真实 MUSA smoke（dynamic/static/tensor/UE8M0，`tests/test_fp8_block.py` 23 项通过）。
+- `transformers.fp8.experts-block-musa`：仅门控放宽，委派原生 forward 继承 5.18 的
+  sentinel 改动；✅真实 MUSA smoke。
+- `transformers.moe.grouped-experts.deterministic-counts`：按 `_is_expert_parallel`
+  分派掩码与裁剪；✅单元（EP/非 EP、梯度、sentinel 尾）。
+- `transformers.flash-attention.loader.failure-atomic`：5.19.0 的第二个 kwargs
+  构建器作为可选字段一并回滚；✅单元（7/8 字段命名空间、失败回滚、缺字段报错）。
+- `transformers.flash-attention.wide-value-head`：声明并在 5.19 行转发 `cache=`；
+  ✅单元（声明/转发/旧行不转发）。
+- `transformers.hub-kernels.fla-cpu-fallback`：门控放宽，5.17+ 的二次解析与回退告警
+  经捕获装饰器继承；✅单元（含新解析分支的 CPU 分派）。
+- `transformers.flash-attn-2.probe.rebind-integration`：门控 `>=5.16,<5.20`；5.18+
+  的 MUSA 版本分支仍由能力检查修正；✅单元（门控边界）。
+- `transformers.gguf.distribution-version`：收窄 `>=5.16.1,<5.17`；5.17.0 起上游
+  直接解析真实发行版，本地 5.19.0 探针返回 `(True, '0.19.0')`；✅单元。
+- `transformers.pp_doclayout_v2.relation-buffer.device`：收窄 `>=5.16.1,<5.17`；
+  5.17.0 起改为原位 `initialization.copy_`；✅单元。
+- `transformers.moshi.eager.missing-causal-mask`：收窄 `>=5.16.1,<5.18`；上游自
+  5.18.0 起无条件建掩码，真实 smoke 按上游守卫分支断言；✅单元 + ✅真实 MUSA smoke。
+- `transformers.diffusion-gemma.rope.fp32-outer-product`：收窄 `>=5.16.1,<5.19`；
+  5.19.0 用逐元素 FP32 乘法取代 K=1 matmul；✅单元（逐 ID 边界）+ ✅真实 smoke 对照。
+- `torch.ops.softmax/mean/where.double-cpu` 与 `torch.ops.multinomial.double-selection`：
+  目标边界改到 `torch.functional`（ATen 绑定与 `add_docstr` 之后），避免在
+  `torch.mean` 等函数被文档化之前安装 callable-object 包装而中断 `import torch`；
+  ✅真实栈（自动激活下 `import torch` + `torch.nn.functional` 成功、包装生效，
+  `tests/test_torch_double.py` 59 项通过）。
+- 其余 100 余个目标未变的 transformers 补丁：仅门控放宽；✅单元，
+  真实 smoke 覆盖见[版本门控扩展记录](archive/TRANSFORMERS_MUSA_VERSION_GATE_EXTENSION_2026-10-14.md)第 5 节。
 
 ## 逐 ID 状态
 
@@ -209,6 +274,7 @@ Megatron-Bridge 与 mcore-bridge 是不同项目。Bridge 以源码树放在 `PY
 
 | ID | 目标位置 | 状态 | 验证 |
 |---|---|---|---|
+| `deepspeed.fused-adam.musa-builder-apex` | [patches/deepspeed.py](../src/training_musa_adaptor/patches/deepspeed.py)（`deepspeed.ops.op_builder.musa.fused_adam:FusedAdamBuilder.load`） | 已实现（2026-10-14 新增变体） | ✅单元（按捕获的 `load(self, verbose=True)` 声明绑定、门控边界）；✅真实栈：`tests/test_deepspeed.py` 49 项通过，含新进程 checkpoint 恢复；MUSA fork 经 `get_accelerator().create_op_builder` 选择该子类，其原生 `torch.ops.torch_musa.fused_adam` 在本镜像不可用，改由本变体提供 Apex 实现 |
 | `deepspeed.zero.grad-norm.fp32` | [patches/deepspeed.py](../src/training_musa_adaptor/patches/deepspeed.py)（`deepspeed.runtime.zero.utils:get_norm_dtype`） | 已实现 | ✅单元（CUDA 保持/MUSA 降级/门控边界）；✅ZeRO-3 LoRA SFT 训练入口（Qwen2.5-0.5B，2×MUSA，社区 deepspeed 0.19.7） ；RC5 的 DS 0.19.3 不含该 API，本轮收紧下界到 0.19.6，按版本拒绝且不访问缺失符号；[本轮核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md) |
 
 门控证据（本轮校验 PyPI sdists 0.19.0/0.19.3/0.19.4/0.19.5/0.19.6/0.19.7，

@@ -50,7 +50,11 @@ PATCHES = (
         id="transformers.wav2vec2.perplexity-contiguous-reduction",
         target="transformers.models.wav2vec2.modeling_wav2vec2:Wav2Vec2GumbelVectorQuantizer._compute_perplexity",
         replace=replace_wav2vec2_perplexity,
-        version_gates=("transformers ==5.16.1", "torch ==2.7.1", "torch_musa ==2.7.1"),
+        version_gates=(
+            "transformers >=5.16.1,<5.20",
+            "torch >=2.7.1,<2.7.2",
+            "torch_musa >=2.7.1,<2.7.2",
+        ),
         rationale="MUSA FP32 sum over the sample axis of positive [455,2,320] codebook probabilities produces negative marginal values, making xlogy and the pretraining diversity loss NaN.",
         strategy="Only for plain nonempty 3D FP32 MUSA probabilities and an optional matching bool mask, move the sample axis to a contiguous last axis for sum/mean. Preserve the mask denominator and original xlogy entropy, dtype, device, gradients, invalid-value behavior and RNG; delegate other inputs.",
         upstream="Wav2Vec2GumbelVectorQuantizer._compute_perplexity/forward and Wav2Vec2ForPreTraining.forward audited at Transformers v5.15.1/v5.16.0/v5.16.1/v5.17.0; identical perplexity body. Only 5.16.1 with torch/torch_musa 2.7.1 is device verified; see TRANSFORMERS_MUSA_WAV2VEC2_PERPLEXITY_2026-10-10.md.",

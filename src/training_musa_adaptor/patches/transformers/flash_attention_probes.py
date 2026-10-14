@@ -29,9 +29,11 @@ exposes the full API (verified on this stack), so explicit
 loader branch.
 
 Version gates: the capability check targets the transformers 5.x loader
-shape. Gate ``transformers >=5.16,<5.17`` -- the verified line; wider ranges
-need their own import-graph evidence (platform hook and loader behaviour are
-version-sensitive).
+shape. Gate ``transformers >=5.16,<5.20``: the 5.16-5.19 import graphs all bind
+this probe by value in ``modeling_flash_attention_utils`` and consult it from
+``_lazy_imports``; 5.18.0 additionally routes MUSA through the version-only
+branch (``is_torch_musa_available()``), which is exactly what the capability
+check has to correct.
 """
 
 from __future__ import annotations
@@ -96,7 +98,7 @@ PATCHES = (
         id="transformers.flash-attn-2.probe.rebind-integration",
         target="transformers.modeling_flash_attention_utils:is_flash_attn_2_available",
         replace=replace_fa2_probe,
-        version_gates=("transformers >=5.16,<5.17",),
+        version_gates=("transformers >=5.16,<5.20",),
         rationale=(
             "modeling_flash_attention_utils binds the FA2 probe by value "
             "(``from .utils.import_utils import is_flash_attn_2_available``) "
@@ -125,7 +127,10 @@ PATCHES = (
         ),
         upstream=(
             "huggingface/transformers src/transformers/"
-            "modeling_flash_attention_utils.py:_lazy_imports"
+            "modeling_flash_attention_utils.py:_lazy_imports and "
+            "utils/import_utils.py:is_flash_attn_2_available, audited v5.16.0-v5.19.0; "
+            "5.18.0 adds is_torch_musa_available() to the version-only branch and "
+            "5.19.0 keeps the by-value import"
         ),
         remove_when=(
             "Remove once the MUSA flash-attn build exposes the 5.x "

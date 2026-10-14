@@ -9,6 +9,13 @@ from ..._engine import AttrPatch
 
 
 def replace_package_probe(original: Any) -> Any:
+    """Recover GGUF's distribution version while the probe maps names only.
+
+    v5.17.0 replaced the ``PACKAGE_DISTRIBUTION_MAPPING``-only lookup with
+    ``_candidate_distribution_names``, which always retries the import name, so
+    the probe reports the real 0.19.0 version by itself and this wrapper is
+    excluded from that line (see ``upstream``/``version_gates``).
+    """
     import importlib.metadata
     import importlib.util
     from pathlib import Path
@@ -41,10 +48,14 @@ PATCHES = (
         id="transformers.gguf.distribution-version",
         target="transformers.utils.import_utils:_is_package_available",
         replace=replace_package_probe,
-        version_gates=("transformers ==5.16.1", "gguf ==0.19.0", "torch_musa ==2.7.1"),
-        rationale="GGUF is installed with version 0.19.0 but absent from packages_distributions; without module __version__, the HF probe returns N/A and its version comparison raises during collection and loading.",
+        version_gates=(
+            "transformers >=5.16.1,<5.17",
+            "gguf ==0.19.0",
+            "torch_musa >=2.7.1,<2.7.2",
+        ),
+        rationale="GGUF is installed with version 0.19.0 but absent from packages_distributions; on the 5.16 line the probe maps distribution names only, and without a module __version__ it returns N/A, making its version comparison raise during collection and loading.",
         strategy="After the original probe reports importable GGUF with N/A version, recover the actual distribution version only when a recorded distribution file resolves to the imported module's origin. Preserve other packages, valid versions, missing/unowned modules and all non-metadata exceptions; no fake version, import alias or test skip.",
-        upstream="HF _is_package_available/is_gguf_available checked at 5.15.1/5.16.1/5.17.0; Python importlib.metadata distribution files and GGUF 0.19.0 install ownership verified locally. Exact tested stack only.",
-        remove_when="Remove when upstream resolves the real GGUF distribution version despite a missing package map entry; verify current/minimum-version rejection and shadow-module ownership without the patch.",
+        upstream="HF _is_package_available audited at 5.15.1/5.16.1/5.17.0/5.18.0/5.19.0; 5.17.0 adds _candidate_distribution_names, which retries the plain import name after the mapping misses, so the real GGUF distribution version resolves upstream and this patch is excluded from >=5.17. Local probe on the 5.19.0 stack returns (True, '0.19.0') while PACKAGE_DISTRIBUTION_MAPPING still lacks 'gguf'.",
+        remove_when="Removed from 5.17.0 on: upstream resolves the real GGUF distribution version despite the missing package-map entry (verified with the local 0.19.0 distribution). Keep only for the 5.16 line; verify current/minimum-version rejection and shadow-module ownership when retiring it there.",
     ),
 )
