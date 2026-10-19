@@ -8,6 +8,7 @@ kernels are exercised by ``gdn_smoke.py`` on a MUSA stack.
 
 from __future__ import annotations
 
+import pytest
 import torch
 
 from training_musa_adaptor.ops import gated_delta_rule as _gdn_ops
@@ -102,6 +103,7 @@ class StubStack:
                 and all(length >= _MIN_SEQ for length in lengths)
             )
 
+        stub_module("tilelang")
         stub_module("torch_kernels", __path__=[])
         self.attention = stub_module(
             "torch_kernels.attention", gated_delta_net=self.front_door
@@ -322,6 +324,32 @@ def test_packed_calls_check_per_sequence_lengths(engine, stub_module):
 
 
 # --- patch lifecycle --------------------------------------------------------
+
+
+@pytest.mark.parametrize("missing", ["tilelang", "compiler_internal_dependency"])
+def test_registered_tilelang_checks_optional_compiler(
+    stub_module, monkeypatch, missing
+):
+    import builtins
+
+    stack = StubStack(stub_module)
+    original = Recorder()
+    original_import = builtins.__import__
+    error = ModuleNotFoundError(f"No module named {missing!r}", name=missing)
+
+    def import_compiler(name, *args, **kwargs):
+        if name == "tilelang":
+            raise error
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", import_compiler)
+    if missing == "tilelang":
+        assert _gdn_ops.make_tilelang_dispatcher(original) is None
+    else:
+        with pytest.raises(ModuleNotFoundError) as failure:
+            _gdn_ops.make_tilelang_dispatcher(original)
+        assert failure.value is error
+    assert not original.calls and not stack.front_door.calls
 
 
 def test_broken_torch_kernels_stack_reports_original_error(engine, stub_module):

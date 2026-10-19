@@ -45,6 +45,9 @@ _KNOWN_KWARGS = frozenset(
     _POSITIONAL
     + (
         "scale",
+        # Transformers' Qwen3.5 reference binding exposes the chunk size as a
+        # Python argument; torch-kernels owns the actual specialization.
+        "chunk_size",
         "initial_state",
         "output_final_state",
         "use_qk_l2norm_in_kernel",
@@ -93,6 +96,20 @@ def _tilelang_stack() -> (
             "torch-kernels-no-tilelang",
             "training-musa-adaptor: torch-kernels has no tilelang gated-delta-rule "
             "backend registered; keeping flash-linear-attention.",
+        )
+        return None
+    # torch-kernels reports registration, not whether the lazy backend's
+    # optional compiler is installed. Check before replacing the binding;
+    # execution-time errors must not trigger a fallback/retry.
+    try:
+        import tilelang  # noqa: F401
+    except ModuleNotFoundError as exc:
+        if exc.name != "tilelang":
+            raise
+        _warn_once(
+            "tilelang-missing",
+            "training-musa-adaptor: TileLang is not installed; keeping the "
+            "original gated delta rule binding.",
         )
         return None
     return front_door, gdn_dense_supported, gdn_varlen_supported
@@ -166,6 +183,10 @@ def _supported_by_tilelang(
         ):
             return False
 
+    chunk_size = call.get("chunk_size", 64)
+    if type(chunk_size) is not int or chunk_size <= 0:
+        return False
+
     initial_state = call.get("initial_state")
     if initial_state is not None and (
         not torch.is_tensor(initial_state)
@@ -183,7 +204,7 @@ def _supported_by_tilelang(
         # kernel compile time, and FLA serves them fine.
         if heads > 8 and heads % 8:
             return False
-        return dense_supported(batch, seq, heads, key_dim, value_dim)
+        return dense_supported(batch, seq, heads, key_dim, value_dim, chunk_size)
     if (
         not torch.is_tensor(cu_seqlens)
         or cu_seqlens.ndim != 1
@@ -201,7 +222,7 @@ def _supported_by_tilelang(
     lengths = [end - start for start, end in zip(offsets, offsets[1:], strict=False)]
     if any(length < 0 for length in lengths):
         return False
-    return varlen_supported(lengths, heads, key_dim, value_dim)
+    return varlen_supported(lengths, heads, key_dim, value_dim, chunk_size)
 
 
 def make_tilelang_dispatcher(original: Any) -> Any:
