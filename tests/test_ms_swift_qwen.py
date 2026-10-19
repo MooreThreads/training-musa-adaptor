@@ -1,0 +1,113 @@
+"""Minimal ms-swift/Qwen series MUSA training contracts."""
+
+from __future__ import annotations
+
+import importlib.util
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).parents[1]
+
+
+def _musa_env() -> dict[str, str]:
+    env = {
+        k: v for k, v in os.environ.items() if not k.startswith("TRAINING_MUSA_ADAPTOR")
+    }
+    env.update(
+        {
+            "TORCH_DEVICE_BACKEND_AUTOLOAD": "1",
+            "TRAINING_MUSA_ADAPTOR_AUTOLOAD": "1",
+            "TRAINING_MUSA_ADAPTOR_ENABLED": "1",
+            "PYTHONPATH": os.pathsep.join(
+                [
+                    str(ROOT / "src"),
+                    str(ROOT.parent / "ms-swift"),
+                    env.get("PYTHONPATH", ""),
+                ]
+            ),
+        }
+    )
+    return env
+
+
+@pytest.mark.musa
+def test_ms_swift_megatron_qwen_import_without_torchada():
+    """The ms-swift Megatron entrypoint reaches Qwen loaders without torchada."""
+    if importlib.util.find_spec("torch_musa") is None:
+        pytest.skip("torch_musa unavailable")
+    script = """
+import sys
+sys.modules["torchada"] = None
+import torch
+import swift.megatron
+from swift.model.models.qwen import Qwen3_5Loader, Qwen3VLLoader
+assert torch.cuda.is_available()
+print("MS_SWIFT_QWEN_IMPORT_OK")
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        env=_musa_env(),
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    if result.returncode == 77:
+        pytest.skip("no visible MUSA device")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "MS_SWIFT_QWEN_IMPORT_OK" in result.stdout
+
+
+@pytest.mark.musa
+def test_qwen35_and_qwen3_vl_tiny_training_steps_without_torchada():
+    """Dense/MoE text and vision blocks complete a bf16 forward/backward."""
+    if importlib.util.find_spec("torch_musa") is None:
+        pytest.skip("torch_musa unavailable")
+    script = """
+import sys
+sys.modules["torchada"] = None
+import torch
+import torch_musa
+from training_musa_adaptor.backends import torch_cuda
+torch_cuda.apply()
+from transformers.models.qwen3_5.configuration_qwen3_5 import Qwen3_5TextConfig, Qwen3_5VisionConfig
+from transformers.models.qwen3_5.modeling_qwen3_5 import Qwen3_5TextModel, Qwen3_5VisionModel
+from transformers.models.qwen3_5_moe.configuration_qwen3_5_moe import Qwen3_5MoeTextConfig
+from transformers.models.qwen3_5_moe.modeling_qwen3_5_moe import Qwen3_5MoeTextModel
+from transformers.models.qwen3_vl.configuration_qwen3_vl import Qwen3VLTextConfig, Qwen3VLVisionConfig
+from transformers.models.qwen3_vl.modeling_qwen3_vl import Qwen3VLTextModel, Qwen3VLVisionModel
+from transformers.models.qwen3_vl_moe.configuration_qwen3_vl_moe import Qwen3VLMoeTextConfig
+from transformers.models.qwen3_vl_moe.modeling_qwen3_vl_moe import Qwen3VLMoeTextModel
+
+def run(model, ids):
+    model = model.to(device="musa", dtype=torch.bfloat16)
+    output = model(input_ids=ids)
+    output.last_hidden_state.float().mean().backward()
+
+ids = torch.randint(0, 128, (1, 8), device="musa")
+run(Qwen3_5TextModel(Qwen3_5TextConfig(vocab_size=128, hidden_size=64, intermediate_size=128, num_hidden_layers=2, num_attention_heads=4, num_key_value_heads=2, head_dim=16, linear_key_head_dim=8, linear_value_head_dim=8, linear_num_key_heads=2, linear_num_value_heads=2, layer_types=["full_attention", "linear_attention"], max_position_embeddings=128)), ids)
+run(Qwen3_5MoeTextModel(Qwen3_5MoeTextConfig(vocab_size=128, hidden_size=64, moe_intermediate_size=32, shared_expert_intermediate_size=32, num_hidden_layers=2, num_attention_heads=4, num_key_value_heads=2, head_dim=16, linear_key_head_dim=8, linear_value_head_dim=8, linear_num_key_heads=2, linear_num_value_heads=2, num_experts=4, num_experts_per_tok=2, layer_types=["full_attention", "linear_attention"], max_position_embeddings=128)), ids)
+run(Qwen3VLTextModel(Qwen3VLTextConfig(vocab_size=128, hidden_size=64, intermediate_size=128, num_hidden_layers=2, num_attention_heads=4, num_key_value_heads=2, head_dim=16, max_position_embeddings=128)), ids)
+run(Qwen3VLMoeTextModel(Qwen3VLMoeTextConfig(vocab_size=128, hidden_size=64, intermediate_size=128, num_hidden_layers=2, num_attention_heads=4, num_key_value_heads=2, head_dim=16, num_experts=4, num_experts_per_tok=2, max_position_embeddings=128)), ids)
+
+grid = torch.tensor([[2, 2, 2]], device="musa")
+pixels = torch.randn(8, 3 * 2 * 2 * 2, device="musa", dtype=torch.bfloat16)
+for cls, cfg in ((Qwen3_5VisionModel, Qwen3_5VisionConfig), (Qwen3VLVisionModel, Qwen3VLVisionConfig)):
+    vision = cls(cfg(depth=2, hidden_size=64, intermediate_size=128, num_heads=4, patch_size=2, temporal_patch_size=2, out_hidden_size=64, num_position_embeddings=64)).to(device="musa", dtype=torch.bfloat16)
+    vision(pixels, grid_thw=grid).last_hidden_state.float().mean().backward()
+print("QWEN_TINY_TRAINING_OK")
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        env=_musa_env(),
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    if result.returncode == 77:
+        pytest.skip("no visible MUSA device")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "QWEN_TINY_TRAINING_OK" in result.stdout

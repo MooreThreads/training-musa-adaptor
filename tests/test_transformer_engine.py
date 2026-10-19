@@ -683,6 +683,58 @@ def test_factory_shim_compat_end_to_end_subprocess():
     assert "FACTORY_SHIM_OK" in result.stdout
 
 
+@pytest.mark.musa
+@pytest.mark.parametrize(
+    "torch_first", [False, True], ids=["peft-first", "torch-first"]
+)
+def test_peft_te_import_uses_safe_utils_subprocess(tmp_path, torch_first):
+    """PEFT's optional TE probe must reach the pre-import safe-seed hook."""
+    import importlib.util
+    import subprocess
+    import sys
+
+    from tests.conftest import integration_env
+
+    pytest.importorskip("torch_musa")
+    if not __import__("torch").musa.is_available():
+        pytest.skip("no visible MUSA device")
+    if importlib.util.find_spec("peft") is None:
+        pytest.skip("PEFT unavailable")
+    if not _transformer_engine._te_fork_needs_mem_monitor():
+        pytest.skip("requires the MUSA TransformerEngine fork")
+    if (
+        _compat.module_source_contains(
+            "transformer_engine.musa.pytorch.utils",
+            "for k in sys.modules:",
+            "getattr(sys.modules[k], target, None)",
+        )
+        is not True
+    ):
+        pytest.skip("requires the vendor utils module with the unsafe scan")
+
+    code = ("import torch\n" if torch_first else "") + """
+from peft.import_utils import is_te_pytorch_available
+from peft.tuners.lora.te import dispatch_transformer_engine
+from training_musa_adaptor import report
+assert is_te_pytorch_available()
+assert callable(dispatch_transformer_engine)
+patch = next(p for p in report()['patches']
+             if p['id'] == 'megatron.te.utils-module.safe-seed')
+assert patch['status'] == 'applied', patch
+print('PEFT_TE_IMPORT_OK')
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=tmp_path,
+        env=integration_env({"OMP_NUM_THREADS": "1"}),
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "PEFT_TE_IMPORT_OK" in result.stdout
+
+
 @pytest.mark.usefixtures("legacy_te_layout")
 def test_jit_uninstall_preserves_foreign_wrapper(monkeypatch):
     import functools
