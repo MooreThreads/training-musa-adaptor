@@ -109,7 +109,7 @@ core_v0.17/0.18/0.19 分支逐目标校准（接口在边界处明显变化的�
 | `megatron.moe.unpermutation.unfused-musa` | 同上 | 已实现 | ✅单元 |
 | `megatron.moe.permutation.unfused-musa.core17` | 同上 | 已实现（core≥0.17 变体：permute 新增 tokens_per_expert/align_size） | ✅ 单元：参数透传、fused 选择与前置契约（[本轮检查](archive/RELEASE_REVIEW_2026-10-11.md)）；完整 Core 0.17 设备训练未据此验收 |
 | `megatron.moe.unpermutation.unfused-musa.core17` | 同上 | 已实现（core≥0.17 变体：unpermute 新增 pad_offsets） | ✅ 单元：参数透传、fused 选择与前置契约（[本轮检查](archive/RELEASE_REVIEW_2026-10-11.md)）；完整 Core 0.17 设备训练未据此验收 |
-| `megatron.moe.fused-router.topk-with-score-function` | 同上 | 已实现 | ✅单元 |
+| `megatron.moe.fused-router.topk-with-score-function` | 同上 | 已实现 | ✅单元（含[可选 router 组件缺失和内部错误边界](../tests/test_moe_router_optional.py)） |
 | `megatron.moe.fused-router.moe-aux-loss` | 同上 | 已实现 | ✅单元 |
 | `megatron.moe.fused-router.score-for-aux-loss` | 同上 | 已实现 | ✅单元 |
 | `megatron.moe.grouped-gemm.torch-ops` | [patches/megatron/grouped_gemm.py](../src/training_musa_adaptor/patches/megatron/grouped_gemm.py) | 已实现 | ✅单元 |

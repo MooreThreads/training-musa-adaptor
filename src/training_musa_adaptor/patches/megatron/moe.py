@@ -277,10 +277,11 @@ def _router_fp64_linear(original):
 
 
 def _torch_kernels_router_entry_points():
-    """torch_kernels' three fused-router entry points, or None when unusable.
+    """Return optional fused-router entry points, declining an absent component.
 
-    Imported lazily at patch time. A missing package declines the bridge;
-    failures inside an installed package propagate with their original cause.
+    Some torch-kernels builds provide attention/GEMM without a router module.
+    Missing that optional component keeps upstream routing. Import failures
+    inside a present router module still propagate with their original cause.
     """
     try:
         from torch_kernels.router import (
@@ -289,7 +290,7 @@ def _torch_kernels_router_entry_points():
             fused_topk_with_score_function,
         )
     except ModuleNotFoundError as exc:
-        if exc.name != "torch_kernels":
+        if exc.name not in {"torch_kernels", "torch_kernels.router"}:
             raise
         logger.info(
             "torch_kernels fused router unavailable (%s: %s); Megatron's "
