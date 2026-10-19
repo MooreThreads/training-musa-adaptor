@@ -8,7 +8,7 @@
 | 判断项目是否适用于自己的框架和负载 | [能力与兼容性](compatibility.md) |
 | 开启、排除补丁或选择 attention 实现 | [配置参考](configuration.md)、[TOML 样例](../examples/configs/training-musa-adaptor.toml) |
 | 在 Transformers / Trainer 中使用 | [Transformers 指南](guides/transformers.md) |
-| 运行 Megatron-Bridge 多模态示例 | [Qwen3-VL 示例](../examples/megatron_bridge/qwen3_vl/README.md) |
+| 运行 Megatron-Bridge 多模态示例 | [Qwen3-VL 示例](../examples/megatron_bridge/qwen3_vl/README.md)、[Qwen3.5 系列专用 Python / bash 入口](../examples/megatron_bridge/qwen35_vl/README.md) |
 | 理解补丁为何生效、何时生效和如何撤销 | [架构与生命周期](design.md) |
 | 判断补丁是否应用、定位错误 | [诊断与排障](troubleshooting.md) |
 | 开发一个补丁或修改公共机制 | [贡献指南](../CONTRIBUTING.md) |

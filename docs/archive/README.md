@@ -30,6 +30,7 @@
 - [2026-09-23 megatron-core 0.17–0.19 契约核查与变体补丁](CORE019_PORT_2026-09-23.md)
 - [2026-09-25 Megatron-Core 0.16.1 / 0.19 上游单测全量验收](CORE019_SWEEP_2026-09-25.md)
 - [Qwen3-VL-32B + Megatron-Bridge 0.4.2 拉起 SOP](MEGATRON_BRIDGE_EXAMPLE_2026-09-29.md)
+- [Qwen3.5-4B 环境与拉起 SOP（2026-10-16）](MEGATRON_BRIDGE_QWEN35_EXAMPLE_2026-10-16.md)
 - [上游单测 sweep：在 MUSA 上跑 Megatron-Core 和 Megatron-Bridge 的单元测试](UPSTREAM_SWEEP_2026-09-30.md)
 
 ## Torch、优化器与 kernel

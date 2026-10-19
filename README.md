@@ -84,7 +84,10 @@ tma.install()  # 自动加载关闭时也可用
 ```
 
 框架接入和训练边界见[Transformers 指南](docs/guides/transformers.md)及
-[Megatron-Bridge Qwen3-VL 示例](examples/megatron_bridge/qwen3_vl/README.md)。
+[Megatron-Bridge Qwen3-VL 示例](examples/megatron_bridge/qwen3_vl/README.md)及
+[Qwen3.5 系列专用训练示例](examples/megatron_bridge/qwen35_vl/README.md)。
+Qwen3.5 示例提供独立 Python / bash 入口，默认 Qwen3.5-4B、8 卡 TP=2 / PP=1，
+并记录 Qwen3.8-27B 与 Qwen3.5-35B-A3B 的启动配置和历史 1000 步压测结果。
 
 FP8 专家 `batched_mm` / `grouped_mm` 提供限定的 MUSA 动态 block 组合路径；适用条件、梯度边界与性能成本见[验收记录](docs/archive/TRANSFORMERS_MUSA_FP8_EXPERT_BLOCK_2026-10-11.md)。
 

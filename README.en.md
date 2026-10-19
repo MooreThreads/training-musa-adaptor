@@ -58,6 +58,12 @@ training. Broader checks live in the [RMSNorm tests](tests/integration/test_rms_
 For explicit integration, call `tma.install()` before importing target frameworks.
 Importing the adaptor alone does not patch anything. Development installation uses `--no-deps -e .`.
 
+For dedicated Python/bash launchers defaulting to Qwen3.5-4B on eight devices
+(TP=2, PP=1), see the [Qwen3.5 example](examples/megatron_bridge/qwen35_vl/README.md).
+It also records the Qwen3.8-27B and Qwen3.5-35B-A3B launch configurations and historical
+1,000-step stress runs. These validate execution; HF numerical alignment and checkpoint
+recovery remain unverified. The Qwen3.8 swish output-gate limitation is documented there.
+
 ## Configuration and suites
 
 Priority is **defaults < explicit TOML < environment**. Within a source, patch-specific
