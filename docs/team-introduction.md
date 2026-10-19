@@ -105,7 +105,9 @@ torchada 提供通用的 CUDA 风格 PyTorch 接口到 MUSA 的适配能力。�
 
 ### 3.1 安装并开启自动通道
 
-需要 Python 3.10+，并预先准备匹配的驱动、torch、torch_musa、torchada、目标框架及所需可选库。从 adaptor 仓库根目录安装：
+需要 Python 3.10+，并预先准备匹配的驱动、torch、torch_musa、目标框架及所需可选库。
+torchada 已安装时会优先使用；未安装时由 adaptor 的原生 Python fallback 覆盖已验证的
+CUDA-style 设备接口。从 adaptor 仓库根目录安装：
 
 ```bash
 python3 -m pip install --no-deps .

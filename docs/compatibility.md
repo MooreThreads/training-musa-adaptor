@@ -10,7 +10,7 @@
 
 | 领域 | 主要能力 | 使用前需核实 |
 |---|---|---|
-| 设备与 Torch | torchada 接口补偿；SDPA、FP64、UE8M0、SiLU、排序、checkpoint、FX 与分布式后端适配 | 每项 dtype / 布局 / 设备条件；部分路径涉及主机复制和同步 |
+| 设备与 Torch | torchada（若安装）或本库原生 Python fallback 的设备接口补偿；SDPA、FP64、UE8M0、SiLU、排序、checkpoint、FX 与分布式后端适配 | torchada 缺失时仅承诺已覆盖的 Python CUDA-style API；每项 dtype / 布局 / 设备条件仍需核实 |
 | Transformers | attention 探针及本地 FA3 接入，模型数值修复、设备映射、offload、ZeRO 初始化、量化和音频加载 | 模型类、框架版本、加载方式和所选 kernel；见[框架指南](guides/transformers.md) |
 | Megatron-Core / TE | attention、norm、RoPE、MoE、GEMM、SSM，以及通信、checkpoint、图接口和训练系统适配 | Core / TE 版本组合、并行配置、dropout、重算和恢复语义 |
 | DeepSpeed / PEFT | 指定调度器、优化器、ZeRO 及 PEFT 调用点 | provider 的真实实现、参数分片、优化器状态和多 rank 验证 |
@@ -32,7 +32,8 @@ RC5（Torch / torch_musa 2.9.0.post1、TE 2.13.0+213a232e）的指定 Qwen 训�
 2026-10-14 的历史核查中， transformers 补丁门控为 `>=5.16.1,<5.20`，torch / torch_musa 为
 `>=2.7.1,<2.7.2`（该轮镜像为 transformers 5.19.0、torch / torch_musa 2.7.1.post1）；
 该轮完成了 5.16.0–5.19.0 逐目标源码与调用点核对、契约差异处理和单元 + 真实栈回归，
-上游已修复或契约变化的目标按记录收窄。证据、镜像差异（torchada 未安装、
+上游已修复或契约变化的目标按记录收窄。设备层在 torchada 缺失时使用本库原生 fallback；
+该 fallback 不包含 torchada 的 C++ 扩展翻译和 CUDA 扩展构建适配。证据、镜像差异（
 `kernels` 缺失、mate / flash-attn-3 为 0.2.3）和未完成验收见
 [版本门控扩展记录](archive/TRANSFORMERS_MUSA_VERSION_GATE_EXTENSION_2026-10-14.md)。
 

@@ -50,6 +50,52 @@ print(json.dumps(tma.report(), indent=2, default=str))
 设备兼容层有经过审查的较晚边界，但这不能补齐所有 AttrPatch；
 排查时优先在框架导入前显式 `install()`，再复现真实自动导入顺序。
 
+## PEFT 导入 TE 时出现 dictionary changed size during iteration
+
+若堆栈落在 `transformer_engine/musa/pytorch/utils.py` 的 `for k in sys.modules:`，
+原因是厂商模块遍历 `sys.modules` 时对其他模块调用 `getattr`，触发懒加载导入并改变字典。
+PEFT 的 `is_te_pytorch_available()` 会真正导入 TE，因此全参数训练也可能在初始化阶段遇到它。
+
+本库已有 `megatron.te.utils-module.safe-seed`，在 TE 根模块执行前预置其所需工具函数，
+避开这段扫描。该 ID 属于 `transformer_engine` suite，无需等到 Megatron 导入才生效。
+旧脚本中的 `MEGATRON_MUSA_PATCH*` 变量不会启用本库；应在启动所有 worker 前设置：
+
+```bash
+export MEGATRON_MUSA_PATCH=0
+export MEGATRON_MUSA_PATCH_AUTOLOAD=0
+export TORCH_DEVICE_BACKEND_AUTOLOAD=1
+export TRAINING_MUSA_ADAPTOR_ENABLED=1
+export TRAINING_MUSA_ADAPTOR_AUTOLOAD=1
+```
+
+确保脚本内部没有覆盖这些设置，并确认 ONLY / DISABLE 未排除该补丁。可在同一解释器和
+启动环境中进行不加载模型的导入检查：
+
+```python
+from peft.import_utils import is_te_pytorch_available
+import training_musa_adaptor as tma
+
+assert is_te_pytorch_available()
+assert tma.is_applied("megatron.te.utils-module.safe-seed"), tma.report()
+```
+
+这只验证 PEFT → TE 导入，不代表训练、优化器或保存恢复已验收。若出现
+`module 'torchada' has no attribute 'is_patched'`，检查当前目录和 `PYTHONPATH`：
+未安装的同名源码目录可能被识别为命名空间包；从不包含该同名目录的工作目录启动，
+并确认 `torchada.__file__` / `torchada.__spec__` 指向预期的实际包。
+
+## Megatron RNG 调用仍进入 CUDA 初始化
+
+若 TE 参数初始化经 `CudaRNGStatesTracker.fork()` 调用
+`torch.cuda.random.get_rng_state()`，最终报 `Torch not compiled with CUDA enabled`，
+应检查根命名空间与 `random` 子模块是否都已适配。仅替换 `torch.cuda.get_rng_state`
+不会更新 `torch.cuda.random.get_rng_state`；后者仍可能引用原 CUDA 初始化函数。
+
+本库的无 torchada 分支现已原地接管两处的 RNG 状态读写、播种接口，复用 MUSA 实现。
+更新 adaptor 后重启所有 worker，使补丁在框架导入前安装。无需跳过随机初始化或关闭
+Megatron RNG tracker。此次验收覆盖状态恢复和 TE 参数初始化；完整分布式训练与恢复
+仍需单独验证。
+
 ## 做一次受控对照
 
 要完全关闭本库，在新进程启动前设置：

@@ -79,6 +79,11 @@ transformers 轮 30 failed / 2843 passed / 27 skipped；全包门控复核轮
 禁用本包补丁可复现）、已装 `flash_attn` MUSA 后端不支持 dense 不等 q/k 长度（2）、
 既有 offload 预算差异（1）。未据此宣称对应能力通过。
 
+ms-swift 入口补充回归：无 `torchada` 时 `import swift.megatron` 及 Qwen3.5/Qwen3-VL
+loader 导入通过；Qwen3.5 dense/MoE、Qwen3-VL dense/MoE 的 tiny Transformers 文本前反向，
+以及两种视觉 tower 的 bf16 前反向均通过。完整 `swift sft` 入口已完成 Qwen3.5-2B
+权重加载并进入数据阶段，随后因当前工作区磁盘空间不足退出，未将该次运行记为完整训练通过。
+
 全包门控复核同时按发行版清单核对了当前 287 个补丁的 580 条声明门控：deepspeed `==0.19.7`
 → `>=0.19.3,<0.20`（`zero.grad-norm.fp32` 单独收窄为 `>=0.19.6,<0.20`）、mate `==0.2.6`
 → `>=0.2.3,<0.3`、flash-attn-3 `==0.2.6+musa` → `>=0.2.3,<0.3`、huggingface_hub `==1.31.0`
@@ -126,6 +131,8 @@ transformers 轮 30 failed / 2843 passed / 27 skipped；全包门控复核轮
 | ID | 目标位置 | 状态 | 验证 |
 |---|---|---|---|
 | `transformers.qwen3-vl.text-rms-norm.fused-torch` | [patches/transformers/rms_norm.py](../src/training_musa_adaptor/patches/transformers/rms_norm.py) | 已实现（已验证） | ✅硬件；fp16/bf16 同 dtype 才融合 |
+| `transformers.qwen3_5.gated-delta-rule.tilelang` | [patches/transformers/qwen35.py](../src/training_musa_adaptor/patches/transformers/qwen35.py) | 已实现（可选 TileLang 快路径） | ✅Qwen3.5 tiny Transformers 文本前反向；torch-kernels 缺失时保留 Transformers reference fallback |
+| `transformers.qwen3_5_moe.gated-delta-rule.tilelang` | [patches/transformers/qwen35.py](../src/training_musa_adaptor/patches/transformers/qwen35.py) | 已实现（可选 TileLang 快路径） | ✅Qwen3.5-MoE tiny Transformers 文本前反向；torch-kernels 缺失时保留 Transformers reference fallback |
 | `python.typing.override.backport` | [patches/python_compat.py](../src/training_musa_adaptor/patches/python_compat.py)（触发 `emerging_optimizers`） | 已实现（emerging-optimizers 0.1/0.2 在模块顶层 `from typing import override`；core≥0.17 无保护导入，CPython 3.10 上 `import megatron.core` 失败） | ✅单元；✅硬件 0.16.1/0.19 上游单测全量无回归（[0.16.1 / 0.19 验收记录](archive/CORE019_SWEEP_2026-09-25.md)） |
 | `python.typing.override.backport.megatron-training` | 同上（触发 `megatron.training`） | 已实现（core≥0.18 `training/models/hybrid.py`、0.19 `gpt.py` 顶层导入 `override`；与上一项共用安装器，先触发者拥有撤销） | ✅单元；✅硬件 0.19 上游单测全量无回归（[0.16.1 / 0.19 验收记录](archive/CORE019_SWEEP_2026-09-25.md)）；⚠️ 专项硬件用例待验收 |
 | `python.typing.concatenate.ellipsis` | 同上（触发 `emerging_optimizers`） | 已实现（emerging-optimizers 0.2.0 `registry.py:88` 的 `Concatenate[ParamsT, ...]` 在 3.10 求值报错） | ✅单元；✅硬件 0.16.1/0.19 上游单测全量无回归（[0.16.1 / 0.19 验收记录](archive/CORE019_SWEEP_2026-09-25.md)） |
@@ -138,6 +145,22 @@ transformers 轮 30 failed / 2843 passed / 27 skipped；全包门控复核轮
 | `transformers.flash-attn-2.probe.rebind-integration` | [patches/transformers/flash_attention_probes.py](../src/training_musa_adaptor/patches/transformers/flash_attention_probes.py)（`transformers.modeling_flash_attention_utils:is_flash_attn_2_available` 按值绑定） | 已实现 | ✅单元（False 透传/缺 API 报 False/bert_padding 缺失报 False/非可调用符号报 False/ABI 与内部缺依赖异常透传/compile-constant 标记/门控边界）；testing-first 测试流中 testing_utils 在 watcher 安装前 exec、装饰器探测无法修正，rebind 使 `_lazy_imports` 中 is_fa2 如实为 False → 走 transformers 自带 hub-kernel fallback（upstream 设计路径）。范围注记：仅 rebind integration 模块按值绑定；import_utils 探针本身与已执行的测试装饰器不受影响（R5）。kernels hub 当前无 MUSA 构建变体，最终失败点为 `Cannot find a build variant`——vendor 缺口见下方缺口节 |
 | `torch.cuda.compat-layer.transformers-utils-boundary` | 同上（configuration_utils 边界） | 已实现（边界修正） | ✅ subprocess 边界测试：testing-first（`import transformers.testing_utils`）顺序接管；根/modeling 边界在该顺序均不可达（root 先于 torch、无 modeling 模块）。修复 transformers 测试套件与 trainer 进程的「设备层从未安装」家族（torch.Generator('cuda') → "Cannot get CUDA generator without ATen_cuda library"）。audit hook 实测 5.16.1：root/configuration_utils 之前 chat_template_utils 等已加载、configuration_utils 是首个 torch 后加载的 transformers 模块。同轮新增设备层子项：CUDA 内存统计/流入口族（reset_peak_memory_stats、default_stream、current_stream、set_stream、synchronize 等 13 项）路由 torch.musa（torch._C._cuda* 符号缺失：Trainer 内存统计 AttributeError、offloaded-cache `default_stream` 崩溃）、`torch.backends.musa.matmul.allow_tf32` 别名到 `mudnn.allow_tf32`（training_args musa 分支需要）、补注册 inductor 标准 device-op overrides（torch_musa 先注册 musa 使标准惰性注册被跳过，CPU 图 torch.compile 全量 `InductorError: KeyError: 'cpu'`——transformers test_import_utils 144 例根因）；SDPA/scatter/sampler 计算修复独立登记于 torch_ops，下列设备 Hook 不负责安装它们 |
 | `torch.cuda.device-capability.nvidia-scale` | [patches/megatron/device_arch.py](../src/training_musa_adaptor/patches/megatron/device_arch.py) | 已实现 | ✅单元；⚠️ [09-22 修复待复验](archive/REVIEW_2026-09-22.md) |
+
+2026-10-15：`torch.cuda.compat-layer` 的无 torchada 分支补齐 `torch.cuda.random` 的
+9 个 RNG 接口，并与根命名空间同步路由到 MUSA（包含此前遗漏的 `seed_all`）。保留子模块
+对象身份；撤销时只恢复仍由本库拥有的函数。源码核查与实测为 torch / torch_musa
+2.7.1.post1、Megatron-Core 0.16.1、MT-TE 2.0.0+b260a55d；没有调整 version gates。
+定向测试 8 项通过：接口绑定与第三方覆盖保护、真实 MUSA RNG 单设备 / 全设备状态恢复、
+Megatron tracker 正常及异常退出恢复、bf16 TE `LayerNormLinear` 参数初始化与 RNG 重放
+逐参数一致。修复前 `CudaRNGStatesTracker.fork()` 可复现 CUDA 初始化断言；未运行完整
+Qwen 八卡训练或 checkpoint 恢复。见[RNG 排障](troubleshooting.md#megatron-rng-调用仍进入-cuda-初始化)。
+
+2026-10-16：上述 `torch.cuda.compat-layer` 系列 Hook 共用的无 torchada 分支，在包装
+factory 前填充 PyTorch 2.7.1 的 `_device_constructors()` 缓存，保留原 C factory 的身份。
+修复 `with torch.device('meta')` 被包装后落到 CPU、导致 ms-swift Megatron 临时模型实际分配
+整份权重的问题；不修改 registry 成员规则，`*_like` 仍继承输入设备。冷缓存的真实子进程
+验证覆盖 meta Linear、嵌套 CPU/meta、显式设备优先、set_default_device、MUSA、TE 二次包装
+和撤销后 meta 行为；相关 4 项测试通过。训练记录见 [NeXTVideo 示例](../examples/ms_swift/nextvideo/README.md)。
 
 ### megatron attention / norm / RoPE / SSM
 
@@ -163,6 +186,14 @@ transformers 轮 30 failed / 2843 passed / 27 skipped；全包门控复核轮
 | `megatron.embeddings.fused-rope-thd.apex.core17` | 同上 | 已实现（core≥0.17 变体：thd 调用点新增 interleaved=） | ✅单元（torch-free 桩）；⚠️ [09-22 修复待复验](archive/REVIEW_2026-09-22.md) |
 | `megatron.ssm.gated-delta-rule.tilelang` | [patches/megatron/ssm.py](../src/training_musa_adaptor/patches/megatron/ssm.py) + [ops/gated_delta_rule.py](../src/training_musa_adaptor/ops/gated_delta_rule.py) | 已实现（已验证） | ✅硬件 smoke 全链路；⚠️ [09-22 修复待复验](archive/REVIEW_2026-09-22.md) |
 | `mcore_bridge.ssm.gated-delta-rule.tilelang` | [patches/mcore_bridge/ssm.py](../src/training_musa_adaptor/patches/mcore_bridge/ssm.py) | 已实现 | ✅单元；⚠️ mcore-bridge 未安装时真实桥接路径未跑（单元桩验证）；⚠️ [09-22 修复待复验](archive/REVIEW_2026-09-22.md) |
+
+2026-10-15 GDN 可选依赖核查：`megatron.ssm.gated-delta-rule.tilelang`、
+`mcore_bridge.ssm.gated-delta-rule.tilelang`、`transformers.qwen3_5.gated-delta-rule.tilelang`
+和 `transformers.qwen3_5_moe.gated-delta-rule.tilelang` 共用的工厂现于绑定前检查 TileLang。
+torch-kernels 的 backend 注册不代表可选编译器已安装；仅 `tilelang` 本身缺失时保留原函数，
+已安装编译器的内部依赖错误照常抛出，不在 kernel 执行失败后重试。相关
+`tests/test_ssm.py` / `tests/test_review_regressions.py`：54 passed、1 个未启用的硬件用例 skipped；
+本轮 full-SFT 实测状态见 [NeXTVideo 示例](../examples/ms_swift/nextvideo/README.md)。
 
 ### megatron MoE / GEMM / softmax
 
@@ -192,7 +223,7 @@ transformers 轮 30 failed / 2843 passed / 27 skipped；全包门控复核轮
 | `megatron.te.cpu-offload-context.signature-dispatch.core17` | 同上 | 已实现（core≥0.17 变体：公开包装新增 `retain_pinned_cpu_buffers`，TransformerBlock 按 7 个位置参数调用） | ✅单元；✅硬件 0.19 上游单测全量无回归（[0.16.1 / 0.19 验收记录](archive/CORE019_SWEEP_2026-09-25.md)）；⚠️ 专项硬件用例待验收 |
 | `megatron.te.grouped-linear.mem-monitor-compat` | 同上 | 已实现 | ✅单元 |
 | `megatron.te.factory-shim.torchscript-compat` | 同上 | 已实现（已验证） | ✅子进程端到端；✅单元（[09-23 链式 shim 修复](archive/REVIEW_2026-09-23.md)：torchada 层在 TE 之下时别名走查到真实 ATen 函数，真实 `import swift.megatron` 链验证）；2026-10-20 RC5 变更见[本轮记录](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
-| `megatron.te.utils-module.safe-seed` | 同上 | 已实现 | ✅单元 |
+| `megatron.te.utils-module.safe-seed` | 同上 | 已实现 | ✅单元；✅2026-10-15 PEFT-first / torch-first 真实子进程导入（PEFT 0.20.0、Transformers 5.19.0、MT-TE 2.0.0+b260a55d、torch/torch_musa 2.7.1.post1，无 torchada）；仅禁用此 ID 可复现字典迭代异常。另验证 `import swift.megatron`（ms-swift 4.5.3）通过，未运行完整训练；见[启动排障](troubleshooting.md#peft-导入-te-时出现-dictionary-changed-size-during-iteration) |
 | `megatron.te.make-weak-ref.graph-compat` | [patches/megatron/cuda_graphs.py](../src/training_musa_adaptor/patches/megatron/cuda_graphs.py) | 已实现 | ✅单元；⚠️ cuda graph 需 torch_musa>2.9，本栈 2.7.1 硬件验证延期 |
 | `megatron.te.telinear.delayed-init` | [patches/megatron/delayed_wgrad.py](../src/training_musa_adaptor/patches/megatron/delayed_wgrad.py) | 已实现 | ✅单元（含 requires 门控） |
 | `megatron.te.telinear.delayed-forward` | [patches/megatron/delayed_wgrad.py](../src/training_musa_adaptor/patches/megatron/delayed_wgrad.py) | 已实现 | ✅单元（含 requires 门控） |
