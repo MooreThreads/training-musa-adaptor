@@ -137,6 +137,9 @@ print(json.dumps(tma.report(), indent=2, default=str))
 ## 开发与验证范围
 
 从[贡献指南](CONTRIBUTING.md)了解代码布局、补丁作者接口和检查入口。
+commit / push 的 CI 子进程在 Linux 上默认预留 4 个物理核及其超线程，使用其余允许的 CPU、单线程数学库和
+2 个编译 / Black worker，并降低 CPU 调度优先级。可通过 `TMA_CI_RESERVED_CORES`、`TMA_CI_MAX_CPUS`、
+`TMA_CI_NUM_THREADS` 调整；说明见 [CI 资源限制](docs/testing.md#ci-资源限制)。
 具体环境下的验证状态由[台账](docs/PATCH_LEDGER.md)维护；历史实验和 review 保存在
 [证据归档](docs/archive/README.md)，不是新用户的必读材料。
 

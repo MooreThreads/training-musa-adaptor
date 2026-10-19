@@ -29,6 +29,44 @@ bash scripts/ci/quick-check.sh
 `*_smoke.py` 是 worker，通常由测试启动，不直接按 pytest 默认文件名收集。
 不要用修改 skip、断言或脚本过滤来隐藏本次失败。
 
+### CI 资源限制
+
+`quick-check.sh`、`lint.sh` 和 `unit-tests.sh` 共用
+[`_resource_limits.sh`](../scripts/ci/_resource_limits.sh)。限制只作用于执行检查的
+shell 和其子进程，不修改启动它的交互 shell 或训练任务环境。已安装的 Git hooks
+会在下一次 commit / push 时自动使用这些设置，无需重新安装。
+
+| 资源 | 默认限制 |
+|---|---|
+| Linux CPU 亲和性 | 从当前允许集合中预留 4 个物理核及其全部超线程，其余 CPU 供所有后代进程共享；多插槽轮流预留 |
+| OpenMP / MKL / OpenBLAS / NumExpr 等线程池 | 每个池 1 个线程，覆盖继承的过大线程数 |
+| 编译 / Black 进程 | 最多 2 个，CPU 预算不足时进一步缩小 |
+| Ruff / tokenizers | Rayon 线程受限，关闭 tokenizers 的额外并行 |
+| pytest | 保留串行命令；如果外部启用 xdist auto，auto worker 数设为 1 |
+| CPU 调度优先级 | 支持的平台使用 nice 至少为 10，让常规交互进程优先 |
+
+pytest 本身串行不代表底层数学库、编译器或子进程也是串行。
+Linux 的 CPU 亲和性限制为这些后代进程提供共同的 CPU 上限，线程设置进一步控制并发和空转。
+不支持 CPU 亲和性的平台会输出提示，只应用线程 / worker 限制。
+
+`TMA_CI_RESERVED_CORES` 默认 `4`，要求为非负整数；`0` 表示不预留。
+预留只从继承的 CPU 亲和性集合中选择，至少保留一个物理核给 CI；不会扩大容器或父进程的允许范围。
+例如双路 64 物理核 / 128 逻辑 CPU 的机器，每个插槽预留 2 核后，CI 可用 120 个逻辑 CPU。
+这只是让 CI 避开这些 CPU，不会修改 sshd、其他任务或中断的亲和性，也不构成系统级独占分区。
+物理拓扑不可读取时提示并按逻辑 CPU 预留；不支持亲和性的平台无法预留实际 CPU。
+
+`TMA_CI_MAX_CPUS` 默认不额外设上限；显式设置时要求为正整数，在预留之后进一步收紧。
+`TMA_CI_NUM_THREADS` 默认 `1`，要求为正整数，不超过实际 CPU 预算。
+数学库线程与编译并发限制保留，开放 CPU 集合不增加 pytest worker 数。资源较紧时可进一步收紧：
+
+```bash
+TMA_CI_MAX_CPUS=2 TMA_CI_NUM_THREADS=1 bash scripts/ci/unit-tests.sh
+TMA_CI_MAX_CPUS=2 git push
+```
+
+测试收集范围仍为整个 `tests`，没有新增 marker 过滤、skip 或成功返回的旁路。
+这些设置会影响运行速度，不代表全量 UT 已通过或所有 SSH 断连原因都已定位。
+
 ### 单元测试实现原则：精简且覆盖关键契约
 
 测试以可观察的行为和已知风险为单位，不以函数数量、用例数量或行覆盖率作为完成标准。

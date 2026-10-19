@@ -118,6 +118,11 @@ FP8 expert `batched_mm` / `grouped_mm` dispatch has a scoped MUSA dynamic-block 
 The maintained guides are in Chinese: [architecture](docs/design.md),
 [Transformers usage](docs/guides/transformers.md), [troubleshooting](docs/troubleshooting.md),
 [testing](docs/testing.md) and [contributing](CONTRIBUTING.md).
+On Linux, commit/push checks reserve four physical cores with their SMT siblings
+from the inherited CPU mask and use the remaining CPUs. Math-library pools stay
+single-threaded, compiler/Black workers are capped at two, and CPU priority is lowered.
+`TMA_CI_RESERVED_CORES`, `TMA_CI_MAX_CPUS` and `TMA_CI_NUM_THREADS` configure the limits; see
+[CI resource limits](docs/testing.md#ci-资源限制). These apply to CI descendants only.
 Dated development evidence is kept in the [archive](docs/archive/README.md).
 License: [LICENSE](LICENSE). Attribution: [NOTICE](NOTICE).
 

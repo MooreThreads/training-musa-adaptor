@@ -2,6 +2,7 @@
 # Level 2（git push）与 CI：完整静态检查 + 类型检查。
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+source scripts/ci/_resource_limits.sh
 
 ruff check src tests scripts/ci/check_docs.py
 black --check --quiet src tests scripts/ci/check_docs.py

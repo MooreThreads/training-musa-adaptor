@@ -4,5 +4,6 @@
 # MUSA/集成用例按各自条件执行；运行前检查设备与 TMA_RUN_INTEGRATION 等开关。
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+source scripts/ci/_resource_limits.sh
 
 python3 -m pytest tests -q
