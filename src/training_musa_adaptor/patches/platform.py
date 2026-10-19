@@ -65,7 +65,8 @@ from ..backends import torch_cuda
 __all__ = ["PATCHES"]
 
 _STRATEGY = (
-    "Delegate general CUDA-to-MUSA adaptation to torchada, then apply "
+    "Use torchada's general CUDA-to-MUSA adaptation when installed, or the "
+    "native Python fallback otherwise, then apply "
     "identity-tracked availability, tensor type, graph capture surface "
     "(graph class, capture context, pool handle, capture-state query), "
     "graph-safe RNG method restoration on the adapter's Generator "
@@ -95,7 +96,8 @@ _RATIONALE = (
 )
 
 _REMOVE_WHEN = (
-    "The supported torchada/torch_musa stack provides CUDA adaptation plus "
+    "The supported torchada/torch_musa stack, or the native fallback with "
+    "torch_musa alone, provides the covered CUDA adaptation plus "
     "MUSA availability, CUDA tensor type names, the routed graph capture "
     "surface (graph class, capture context, pool handle, capture-state "
     "query), graph-safe RNG methods visible on torch.Generator, "

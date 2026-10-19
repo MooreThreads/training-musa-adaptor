@@ -369,13 +369,234 @@ def test_no_musa_device_does_not_import_adapter(fake_backend, monkeypatch):
     assert not torch_cuda._OVERRIDES
 
 
-@pytest.mark.parametrize("dependency", ["torch", "torch_musa", "torchada"])
+@pytest.mark.parametrize("dependency", ["torch", "torch_musa"])
 def test_missing_dependencies_are_actionable(fake_backend, monkeypatch, dependency):
     monkeypatch.setitem(sys.modules, dependency, None)
     with pytest.raises(MusaUnavailable, match="not importable"):
         torch_cuda.apply()
     assert not torch_cuda.is_applied()
     assert not torch_cuda._OVERRIDES
+
+
+def test_missing_torchada_uses_native_musa_fallback(fake_backend, monkeypatch):
+    monkeypatch.setitem(sys.modules, "torchada", None)
+    assert torch_cuda.apply() is None
+    assert torch_cuda.is_applied()
+    assert fake_backend.torch.cuda.is_available()
+    assert fake_backend.torch.cuda.CUDAGraph is fake_backend.torch.musa.MUSAGraph
+    torch_cuda.unapply()
+    assert not torch_cuda.is_applied()
+
+
+@pytest.mark.parametrize("foreign", [False, True])
+def test_native_rng_submodule_aliases_and_ownership(fake_backend, monkeypatch, foreign):
+    """Keep cached module references valid and restore only owned functions."""
+    runtime = fake_backend.torch
+    random_module = types.ModuleType("torch.cuda.random")
+    monkeypatch.setattr(runtime.cuda, "random", random_module, raising=False)
+    monkeypatch.setitem(sys.modules, "torch.cuda.random", random_module)
+    monkeypatch.setitem(sys.modules, "torchada", None)
+    names = (
+        "get_rng_state",
+        "get_rng_state_all",
+        "set_rng_state",
+        "set_rng_state_all",
+        "manual_seed",
+        "manual_seed_all",
+        "seed",
+        "seed_all",
+        "initial_seed",
+    )
+    originals = {}
+    for name in names:
+        originals[name] = Mock(name=f"cuda.{name}")
+        setattr(runtime.cuda, name, originals[name])
+        setattr(random_module, name, originals[name])
+        setattr(runtime.musa, name, Mock(name=f"musa.{name}"))
+
+    torch_cuda.apply()
+    assert importlib.import_module("torch.cuda.random") is random_module
+    for name in names:
+        assert getattr(random_module, name) is getattr(runtime.musa, name)
+        assert getattr(runtime.cuda, name) is getattr(random_module, name)
+    replacement = Mock()
+    if foreign:
+        random_module.get_rng_state = replacement
+    torch_cuda.unapply()
+    for name in names:
+        assert getattr(runtime.cuda, name) is originals[name]
+        expected = (
+            replacement if foreign and name == "get_rng_state" else originals[name]
+        )
+        assert getattr(random_module, name) is expected
+
+
+@pytest.mark.musa
+def test_native_fallback_real_cuda_spellings(monkeypatch):
+    """The installed torch_musa backend works without importing torchada."""
+    runtime = pytest.importorskip("torch")
+    pytest.importorskip("torch_musa")
+    if not runtime.musa.is_available():
+        pytest.skip("no visible MUSA device")
+    monkeypatch.setitem(sys.modules, "torchada", None)
+    torch_cuda.apply()
+    try:
+        value = runtime.zeros(2, device="cuda")
+        assert value.device.type == "musa"
+        assert value.is_cuda
+        assert runtime.device("cuda:0").type == "musa"
+        assert runtime.Generator(device="cuda").device.type == "musa"
+        assert runtime.zeros(2).pin_memory(device="cuda").is_pinned()
+        assert runtime.cuda.is_available()
+    finally:
+        torch_cuda.unapply()
+
+
+@pytest.mark.musa
+def test_native_factory_device_contexts_subprocess(tmp_path):
+    """Cold constructor caches preserve meta models, nesting and like semantics."""
+    from tests.conftest import integration_env
+
+    runtime = pytest.importorskip("torch")
+    pytest.importorskip("torch_musa")
+    if not runtime.musa.is_available():
+        pytest.skip("no visible MUSA device")
+    code = """
+import sys
+sys.modules['torchada'] = None
+import torch
+from torch.utils._device import _device_constructors
+from training_musa_adaptor.backends import torch_cuda
+_device_constructors.cache_clear()
+torch_cuda.apply()
+
+def check():
+    cpu = torch.ones(2, device='cpu')
+    with torch.device('meta'):
+        assert torch.empty(2).device.type == 'meta'
+        assert torch.empty(2, device='cpu').device.type == 'cpu'
+        assert torch.zeros_like(cpu).device.type == 'cpu'
+        model = torch.nn.Sequential(torch.nn.Linear(16, 32), torch.nn.Linear(32, 8))
+        assert all(p.is_meta for p in model.parameters())
+        with torch.device('cpu'):
+            assert torch.ones(2).device.type == 'cpu'
+        assert torch.zeros(2).device.type == 'meta'
+    assert torch.empty(2).device.type == 'cpu'
+    torch.set_default_device('meta')
+    try:
+        assert torch.arange(3).device.type == 'meta'
+        assert torch.ones_like(cpu).device.type == 'cpu'
+    finally:
+        torch.set_default_device(None)
+    with torch.device('cuda:0'):
+        assert torch.empty(2).device.type == 'musa'
+
+check()
+import transformer_engine
+check()  # TE adds another factory wrapper layer, as in swift.megatron.
+torch_cuda.unapply()
+with torch.device('meta'):
+    assert torch.empty(2).device.type == 'meta'
+print('NATIVE_DEVICE_CONTEXT_OK')
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=tmp_path,
+        env=integration_env(),
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "NATIVE_DEVICE_CONTEXT_OK" in result.stdout
+
+
+@pytest.mark.musa
+def test_native_rng_megatron_tracker_and_te_initialization(tmp_path):
+    """RNG restoration and TE initialization work with torchada unavailable."""
+    from tests.conftest import integration_env
+
+    runtime = pytest.importorskip("torch")
+    pytest.importorskip("torch_musa")
+    if not runtime.musa.is_available():
+        pytest.skip("no visible MUSA device")
+    for name in ("megatron.core", "transformer_engine"):
+        if importlib.util.find_spec(name) is None:
+            pytest.skip(f"{name} unavailable")
+    code = """
+import sys
+sys.modules['torchada'] = None
+import torch
+from torch.cuda import random as cuda_random
+from megatron.core.tensor_parallel.random import CudaRNGStatesTracker
+from transformer_engine.pytorch import LayerNormLinear
+
+assert torch.cuda.random is cuda_random
+assert sys.modules['torch.cuda.random'] is cuda_random
+device = min(1, torch.musa.device_count() - 1)
+torch.musa.set_device(device)
+cuda_random.manual_seed_all(731)
+states = cuda_random.get_rng_state_all()
+assert len(states) == torch.musa.device_count()
+for spec in (device, f'cuda:{device}', torch.device('cuda', device)):
+    state = cuda_random.get_rng_state(spec)
+    assert torch.equal(state, torch.musa.get_rng_state(device))
+    expected = torch.rand(16, device='musa')
+    cuda_random.set_rng_state(state, spec)
+    assert torch.equal(torch.rand(16, device='musa'), expected)
+cuda_random.set_rng_state_all(states)
+assert all(torch.equal(a, b) for a, b in zip(states, torch.musa.get_rng_state_all()))
+cuda_random.manual_seed(997)
+assert cuda_random.initial_seed() == torch.musa.initial_seed() == 997
+
+tracker = CudaRNGStatesTracker()
+outer_state = torch.musa.get_rng_state()
+tracker.add('model-parallel-rng', 123)
+assert torch.equal(outer_state, torch.musa.get_rng_state())
+torch.musa.manual_seed(123)
+reference1 = torch.rand(16, device='musa')
+reference2 = torch.rand(16, device='musa')
+torch.musa.set_rng_state(outer_state)
+cpu_state = torch.get_rng_state()
+with tracker.fork():
+    assert torch.equal(torch.rand(16, device='musa'), reference1)
+assert torch.equal(outer_state, torch.musa.get_rng_state())
+try:
+    with tracker.fork():
+        assert torch.equal(torch.rand(16, device='musa'), reference2)
+        raise ValueError('exercise RNG restoration on exception')
+except ValueError:
+    pass
+assert torch.equal(outer_state, torch.musa.get_rng_state())
+assert torch.equal(cpu_state, torch.get_rng_state())
+
+saved = {k: v.clone() for k, v in tracker.get_states().items()}
+def build():
+    return LayerNormLinear(16, 32, device='cuda', params_dtype=torch.bfloat16,
+                           get_rng_state_tracker=lambda: tracker)
+first = build()
+assert torch.equal(outer_state, torch.musa.get_rng_state())
+assert not torch.equal(saved['model-parallel-rng'],
+                       tracker.get_states()['model-parallel-rng'])
+tracker.set_states(saved)
+second = build()
+for name, param in first.named_parameters():
+    assert param.device.type == 'musa' and param.device.index == device
+    assert torch.isfinite(param).all().item()
+    assert torch.equal(param, dict(second.named_parameters())[name])
+assert torch.equal(outer_state, torch.musa.get_rng_state())
+print('NATIVE_RNG_TE_OK')
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        env=integration_env({"OMP_NUM_THREADS": "1"}),
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "NATIVE_RNG_TE_OK" in result.stdout
 
 
 def test_adapter_non_musa_noop_is_not_success(fake_backend):
