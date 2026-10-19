@@ -411,6 +411,29 @@ def _te_padding_mask(attention_mask, sq, sk, attention_type="self"):
     return shaped_masks[0]
 
 
+@lru_cache(maxsize=1)
+def _te_unfused_alibi_cache() -> dict | None:
+    """TE 2.13 requires its native shared cache before the Q/K/V arguments.
+
+    Source-checked against MT-TE 2.0 and 2.13: the former takes Q/K/V first;
+    the latter's DotProductAttention passes this exact module-level cache.
+    No TE import is needed on the legacy path.
+    """
+    from .._engine.compat import check_version_gate, distribution_version
+
+    if distribution_version("transformer_engine") is None:
+        return None
+    blocked, _ = check_version_gate("transformer_engine >=2.13,<2.14")
+    if blocked:
+        return None
+    from importlib import import_module
+
+    module = import_module(
+        "transformer_engine.pytorch.attention.dot_product_attention.dot_product_attention"
+    )
+    return module._alibi_cache
+
+
 def _run_te_unfused(_payload, call) -> Any:
     """TE's own UnfusedDotProductAttention backend (the reference path)."""
     backend = getattr(call.module, "unfused_attention", None)
@@ -440,10 +463,12 @@ def _run_te_unfused(_payload, call) -> Any:
     # Other mask types drop the tensor exactly like the flash path they
     # replace (Megatron sometimes passes a dummy all-ones mask whose TE
     # semantics -- True=masked -- would blank the whole output).
+    args: tuple[Any, ...] = (call.query, call.key, call.value)
+    alibi_cache = _te_unfused_alibi_cache()
+    if alibi_cache is not None:
+        args = (alibi_cache, *args)
     return backend(
-        call.query,
-        call.key,
-        call.value,
+        *args,
         qkv_layout=f"{layout}_{layout}_{layout}",
         attn_mask_type=mask_kind,
         attention_mask=mask,

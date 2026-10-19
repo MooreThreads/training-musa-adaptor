@@ -408,3 +408,108 @@ def test_native_actual_signature_and_invalid_call_precede_dispatch(native, monke
     with pytest.raises(TypeError):
         wrapped(_te_module(), q, q, q, unknown=True)
     assert not calls
+
+
+@pytest.mark.parametrize(
+    "version,expected",
+    [(None, False), ("2.12.0", False), ("2.13.0+213a232e", True), ("2.14.0", False)],
+)
+def test_rc5_shim_requires_audited_te_version(monkeypatch, version, expected):
+    from training_musa_adaptor._engine import compat
+
+    monkeypatch.setattr(compat, "distribution_version", lambda _name: version)
+    monkeypatch.setattr(
+        attn,
+        "module_source_contains",
+        lambda module, marker: module != "transformer_engine.musa.pytorch.attention",
+    )
+    assert (attn._tedpa_forward(lambda *a, **kw: None) is not None) is expected
+
+
+@pytest.mark.parametrize(
+    "missing",
+    [
+        "from flash_attn.backends import musa as flash_attn_musa",
+        "_MAX_MUSA_DIM = 192",
+        'dense_bwd_op = _resolve_extension_op("dense_bwd")',
+    ],
+)
+def test_rc5_shim_declines_when_backend_fingerprint_differs(monkeypatch, missing):
+    from training_musa_adaptor._engine import compat
+
+    monkeypatch.setattr(compat, "distribution_version", lambda _name: "2.13.0")
+    monkeypatch.setattr(
+        attn,
+        "module_source_contains",
+        lambda module, marker: (
+            module != "transformer_engine.musa.pytorch.attention" and marker != missing
+        ),
+    )
+    assert attn._tedpa_forward(lambda *a, **kw: None) is None
+
+
+def _rc5_scope_setup(monkeypatch, policy="auto"):
+    from unittest.mock import Mock
+
+    import torch
+
+    class Tensor:
+        def __init__(self, dim, ndim=4):
+            self.device = SimpleNamespace(type="musa")
+            self.ndim = ndim
+            self.shape = (240, 2, 8, dim) if ndim == 4 else (240, 8, dim)
+
+    monkeypatch.setattr(torch, "Tensor", Tensor)
+    monkeypatch.setattr(attn, "module_source_contains", lambda *args: False)
+    monkeypatch.setattr(attn, "_te213_musa_flash_shim", lambda: True)
+    monkeypatch.setattr(
+        attn, "_frozen_selection", lambda: (SimpleNamespace(policy=policy), (), ())
+    )
+    monkeypatch.setattr(attn, "_eligible", lambda *args: True)
+    monkeypatch.setattr(attn, "_musa_live", lambda: True)
+    dense = Mock(return_value="adapted")
+    original = Mock(return_value="native")
+    monkeypatch.setattr(attn, "_dense_dispatch", dense)
+    return Tensor, original, dense, attn._tedpa_forward(original)
+
+
+@pytest.mark.parametrize(
+    "dims,ndim",
+    [
+        ((72, 72, 72), 4),
+        ((80, 80, 80), 4),
+        ((128, 128, 128), 4),
+        ((192, 192, 192), 4),
+        ((256, 256, 128), 4),
+        ((256, 256, 256), 3),
+    ],
+)
+def test_rc5_auto_preserves_native_other_shapes(monkeypatch, dims, ndim):
+    Tensor, original, dense, forward = _rc5_scope_setup(monkeypatch)
+    q, k, v = [Tensor(dim, ndim) for dim in dims]
+    module, mask, bias = _module(), object(), object()
+    mask_type, packed = SimpleNamespace(name="causal"), object()
+    assert forward(module, q, k, v, mask, mask_type, bias, packed, 7) == "native"
+    original.assert_called_once_with(
+        module,
+        q,
+        k,
+        v,
+        mask,
+        mask_type,
+        attention_bias=bias,
+        packed_seq_params=packed,
+        num_splits=7,
+    )
+    dense.assert_not_called()
+
+
+@pytest.mark.parametrize("dim,policy", [(256, "auto"), (128, "force")])
+def test_rc5_dense256_auto_and_explicit_force_reach_dispatch(monkeypatch, dim, policy):
+    Tensor, original, dense, forward = _rc5_scope_setup(monkeypatch, policy)
+    q, k, v = [Tensor(dim) for _ in range(3)]
+    assert (
+        forward(_module(), q, k, v, None, SimpleNamespace(name="causal")) == "adapted"
+    )
+    original.assert_not_called()
+    dense.assert_called_once()

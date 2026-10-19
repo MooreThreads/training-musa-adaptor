@@ -386,3 +386,74 @@ class TestMateBackwardCapability:
             "mate", meta(head_dim_qk=192, head_dim_v=192, may_require_backward=False)
         )
         assert ok, reason
+
+
+@pytest.fixture
+def te_unfused_cache_probe(monkeypatch):
+    import sys
+    from types import ModuleType
+
+    from training_musa_adaptor._engine import compat
+
+    cache = {"native_shared_cache": True}
+    owner = ModuleType(
+        "transformer_engine.pytorch.attention.dot_product_attention.dot_product_attention"
+    )
+    owner._alibi_cache = cache
+    monkeypatch.setitem(sys.modules, owner.__name__, owner)
+    ops._te_unfused_alibi_cache.cache_clear()
+    yield compat, cache
+    ops._te_unfused_alibi_cache.cache_clear()
+
+
+@pytest.mark.parametrize("version", [None, "2.0.0+b260a55d"])
+def test_te_unfused_preserves_legacy_three_tensor_arguments(
+    monkeypatch, te_unfused_cache_probe, version
+):
+    compat, _cache = te_unfused_cache_probe
+    monkeypatch.setattr(compat, "distribution_version", lambda _name: version)
+    q, k, v = (SimpleNamespace(shape=(8, 2, 4, 128)) for _ in range(3))
+
+    class LegacyBackend:
+        def __call__(self, query_layer, key_layer, value_layer, **kwargs):
+            assert (query_layer, key_layer, value_layer) == (q, k, v)
+            assert kwargs["qkv_layout"] == "sbhd_sbhd_sbhd"
+            return "legacy-result"
+
+    call = SimpleNamespace(
+        module=SimpleNamespace(unfused_attention=LegacyBackend()),
+        query=q,
+        key=k,
+        value=v,
+        meta=meta(),
+        attention_mask=None,
+        attention_bias=None,
+    )
+    assert ops._run_te_unfused(None, call) == "legacy-result"
+
+
+def test_te213_unfused_receives_exact_native_cache(monkeypatch, te_unfused_cache_probe):
+    compat, cache = te_unfused_cache_probe
+    monkeypatch.setattr(compat, "distribution_version", lambda _name: "2.13.0+213a232e")
+    q, k, v = (SimpleNamespace(shape=(8, 2, 4, 256)) for _ in range(3))
+    error = RuntimeError("native failure must propagate")
+
+    class Backend213:
+        def __call__(self, _alibi_cache, query_layer, key_layer, value_layer, **kwargs):
+            assert _alibi_cache is cache
+            assert (query_layer, key_layer, value_layer) == (q, k, v)
+            assert kwargs["qkv_layout"] == "sbhd_sbhd_sbhd"
+            raise error
+
+    call = SimpleNamespace(
+        module=SimpleNamespace(unfused_attention=Backend213()),
+        query=q,
+        key=k,
+        value=v,
+        meta=meta(head_dim_qk=256, head_dim_v=256),
+        attention_mask=None,
+        attention_bias=None,
+    )
+    with pytest.raises(RuntimeError) as caught:
+        ops._run_te_unfused(None, call)
+    assert caught.value is error

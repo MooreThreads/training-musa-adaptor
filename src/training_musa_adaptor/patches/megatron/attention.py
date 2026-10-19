@@ -430,17 +430,49 @@ def _packed_forward(self, query, key, value, mask_name, packed, original):
 # ---------------------------------------------------------------------------
 
 
+def _te213_musa_flash_shim() -> bool:
+    """Recognize the RC5 FA2/muDNN shim that produced Qwen3.5 backward NaNs.
+
+    TE 2.13 has a backend selector but this vendor shim still needs the
+    measured capability windows: the real D=256 run fails although small
+    random-input probes can pass. Do not infer that other native selectors
+    need interception merely because the legacy hard-coded marker is gone.
+    """
+    from ..._engine.compat import check_version_gate, distribution_version
+
+    if distribution_version("transformer_engine") is None:
+        return False
+    blocked, _ = check_version_gate("transformer_engine >=2.13,<2.14")
+    if blocked:
+        return False
+    return all(
+        module_source_contains(module, marker) is True
+        for module, marker in (
+            (
+                "flash_attn.flash_attn_interface",
+                "from flash_attn.backends import musa as flash_attn_musa",
+            ),
+            ("flash_attn.backends.musa", "_MAX_MUSA_DIM = 192"),
+            (
+                "flash_attn.backends.musa",
+                'dense_bwd_op = _resolve_extension_op("dense_bwd")',
+            ),
+        )
+    )
+
+
 def _tedpa_forward(original: Any) -> Any:
     """Wrap TEDotProductAttention.forward, or decline when not applicable.
 
     The dispatch exists because MT-TE hard-codes use_flash_attention; when
-    that source fingerprint is gone the patch declines (a missing marker
-    alone does not prove native THD/dropout/backward correctness).
+    that source fingerprint is gone, only the separately audited TE 2.13
+    MUSA FA2 shim is recognized. Other native selectors stay upstream.
     """
     hardcoded_flash = module_source_contains(
         "transformer_engine.musa.pytorch.attention", "use_flash_attention = True"
     )
-    if hardcoded_flash is False:
+    rc5_shim = hardcoded_flash is False
+    if rc5_shim and not _te213_musa_flash_shim():
         return None
 
     @functools.wraps(original)
@@ -458,7 +490,27 @@ def _tedpa_forward(original: Any) -> Any:
         packed = packed_seq_params
         musa_call = getattr(getattr(query, "device", None), "type", None) == "musa"
         selection = _frozen_selection()[0] if musa_call else None
-        if not musa_call or (selection is not None and selection.policy == "upstream"):
+        rc5_passthrough = False
+        if (
+            rc5_shim
+            and musa_call
+            and selection is not None
+            and selection.policy == "auto"
+        ):
+            import torch
+
+            # RC5's observed failure is dense, equal D=256 Q/K/V. Keep its
+            # working native selector for other shapes; the legacy TE 2.0
+            # branch and an explicit force policy retain their own contracts.
+            rc5_passthrough = not all(
+                type(t) is torch.Tensor and t.ndim == 4 and t.shape[-1] == 256
+                for t in (query, key, value)
+            )
+        if (
+            not musa_call
+            or rc5_passthrough
+            or (selection is not None and selection.policy == "upstream")
+        ):
             return original(
                 self,
                 query,
@@ -726,7 +778,9 @@ PATCHES = (
             "144 and 168..192 and every mixed qk/v pair fail, surfacing as "
             "'MuDNNFlashSDPABwd MUDNN failed'). Measured on muDNN v3107 / "
             "MT-TE 2.0.0 / torch_musa 2.7.1 / flash-attn 2.6.3 with Megatron "
-            "core_v0.16.1."
+            "core_v0.16.1. The RC5 TE 2.13 FA2/muDNN shim also produces "
+            "NaN dK in real Qwen3.5 D=256 training; its exact source fingerprint "
+            "is recognized separately from the legacy hard-coded selector."
         ),
         strategy=(
             "The patch owns the framework contract (eligibility, masks, "
