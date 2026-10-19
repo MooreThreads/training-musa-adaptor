@@ -1,6 +1,6 @@
 # Qwen3-VL 训练示例
 
-[项目首页](../../../README.md) · [兼容性](../../../docs/compatibility.md)
+[项目首页](../../../README.md) · [兼容性](../../../docs/compatibility.md) · [RC5 环境 SOP](../../../docs/archive/MEGATRON_BRIDGE_RC5_QWEN_EXAMPLE_2026-10-19.md)
 
 通过 Megatron-Bridge 0.4.2，在 MUSA 上运行 Qwen3-VL-32B 的 LLaVA-Pretrain 训练。
 本例展示适配器与上游训练入口的接入方式；固定使用 8 个 worker、TP=1、PP=8、BF16，
@@ -22,6 +22,10 @@
 数据目录包含 `blip_laion_cc_sbu_558k.json`，其中图片相对路径从该目录解析。
 模型目录应包含配置、tokenizer / processor 文件、权重索引和索引引用的全部分片。
 用实际训练解释器安装本仓库，确认相关设备空闲并有足够输出空间。
+
+RC5 的 Torch / torch_musa 2.9 + TE 2.13 组合已用本目录原始入口完成 8 卡 TP1 / PP8、
+5 步 / 320 样本，退出码 0，NaN / 跳步均为 0；见上方 RC5 环境 SOP。
+该镜像的正常 VL attention 形状保留原生选择器，新增兼容分支只处理 dense 等宽 D=256。
 
 ## 运行
 

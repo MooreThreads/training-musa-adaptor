@@ -25,6 +25,10 @@
 另有 Core 0.19 与 Bridge 0.4.2 专项记录。具体 build、源码、设备和运行条件应查对应证据。
 这些记录不是自动选择依赖的安装清单，也不是对门控范围内全部版本的兼容承诺。
 
+RC5（Torch / torch_musa 2.9.0.post1、TE 2.13.0+213a232e）的指定 Qwen 训练配置、
+所需 attention 修复、实测结果与限制见 [RC5 SOP](archive/MEGATRON_BRIDGE_RC5_QWEN_EXAMPLE_2026-10-19.md)。
+该记录只覆盖 eager 路径，不扩展为 TE 2.13 全量接口、原生 FA2 的全部形状或 compile 的验收。
+
 | 证据层级 | 能证明什么 |
 |---|---|
 | 源码契约核查 | 指定上游版本中的目标、签名和调用关系符合补丁要求 |

@@ -1,6 +1,6 @@
 # Qwen3.5 系列训练示例
 
-[项目首页](../../../README.md) · [兼容性](../../../docs/compatibility.md) · [环境准备与历史记录](../../../docs/archive/MEGATRON_BRIDGE_QWEN35_EXAMPLE_2026-10-16.md)
+[项目首页](../../../README.md) · [兼容性](../../../docs/compatibility.md) · [RC5 环境 SOP](../../../docs/archive/MEGATRON_BRIDGE_RC5_QWEN_EXAMPLE_2026-10-19.md) · [旧环境记录](../../../docs/archive/MEGATRON_BRIDGE_QWEN35_EXAMPLE_2026-10-16.md)
 
 使用 Megatron-Core `core_v0.19.0`、Megatron-Bridge `0.4.2` 和 training-musa-adaptor，
 在 8 × MTT S5000 上运行 LLaVA-Pretrain 多模态训练。
@@ -15,18 +15,22 @@ AutoBridge 从本地 HF 配置识别模型结构。Qwen3.8-27B 和 Qwen3.5-35B-A
 ## 前提
 
 - 8 张卡空闲，具备匹配的 torch / torch_musa、torchada 和 Transformer Engine。
+- RC5 原生 Torch / torch_musa `2.9.0.post1`、TE `2.13.0+213a232e`。需要按上述 RC5 SOP
+  补齐 HF / Bridge 依赖，并使用包含本轮 attention 兼容修复的适配器；仅补包还不够。
 - 历史验证栈为 torch / torch_musa `2.7.1.post1`、torchada `0.1.97`、
   Transformer Engine `2.0.0+b260a55d`、Transformers `5.16.1`。
 - MATE 系列 `0.2.4`、tilelang-musa `0.1.12+musa.2`、
-  apache-tvm-ffi `0.1.11.post1+musa.1`；TVM FFI 安装时显式强制重装。
+  apache-tvm-ffi `0.1.11.post1+musa.1`。RC5 原生提供此组合，检查导入与执行后保留；
+  旧环境的 TVM FFI 强制重装步骤仅用于修复当时的不匹配。
 - GDN 需要 `fla-core==0.5.2` 和 `flash-linear-attention==0.5.2`。
   使用适配器 GDN TileLang 路径时，还需要可导入的 `torch_kernels` GDN 源码。
 - 准备完整本地 HF 权重、tokenizer / processor、LLaVA JSON 和解压后的图片，
   以及对应版本的 Bridge / Core 源码。脚本不下载模型、数据或安装依赖。
 
 依赖安装均使用 `--no-deps`。安装、源码下载、输入校验和预热流程见
-[环境 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN35_EXAMPLE_2026-10-16.md)。
-该 SOP 第 6 节记录的是 FLA 预热；torch-kernels TileLang 的首次调用仍可能需要额外 JIT。
+[RC5 环境 SOP](../../../docs/archive/MEGATRON_BRIDGE_RC5_QWEN_EXAMPLE_2026-10-19.md)；旧栈见
+[10-16 环境记录](../../../docs/archive/MEGATRON_BRIDGE_QWEN35_EXAMPLE_2026-10-16.md)。
+10-16 记录的第 6 节是 FLA 预热；torch-kernels TileLang 的首次调用仍可能需要额外 JIT。
 当前 `torch_musa 2.7.1` 的 `torch.compile/Inductor` 不在验证范围，
 专用 bash 和 Python 入口均默认 `TORCHDYNAMO_DISABLE=1`，保留 eager Triton / TileLang JIT。
 
@@ -98,8 +102,11 @@ OUT="$WORKDIR/runs/qwen38_27b_$(date +%Y%m%d_%H%M%S)" \
 TRAIN_ITERS=1000 GLOBAL_BATCH_SIZE=64 bash \
     "$ADAPTOR/examples/megatron_bridge/qwen35_vl/run_qwen35_vl_bridge.sh" \
     --tp 1 --pp 8 --first-pp-layers 4 --last-pp-layers 6 \
-    --optimizer-offload-fraction 0.4
+    --optimizer-offload-fraction 0.6
 ```
+
+RC5 使用 offload=0.6，历史旧栈的 1000 步压测使用 0.4；RC5 的 0.4 在第 2 步 MTP FP32 logits 分配 OOM。
+RC5 本轮只验收 5 步，长 run 可按需要调整 `TRAIN_ITERS`。
 
 对应 TP=1 / PP=8 / DP=1。当前 Bridge / Core 不处理该权重配置中的
 `output_gate_type=swish`，此模型的结果仅作为运行稳定性记录，不能视为完整模型语义或 HF 数值对齐验证。
@@ -149,6 +156,15 @@ Core tag `core_v0.19.0` 源码自报版本 `0.19.1`。
 `chunked gated delta rule dispatched to torch-kernels tilelang`；
 安装 MATE / TileLang、补丁被注册或仅 import 成功都不等于实际命中该路径。
 新 TileLang 缓存的首次 JIT 可能耗时数分钟；可用 `TILELANG_CACHE_DIR` 指定持久缓存目录。
+
+## RC5 新镜像验收
+
+2026-10-19，在 Torch / torch_musa 2.9.0.post1、TE 2.13.0+213a232e 上，
+本目录原始入口完成 4B、27B、35B-A3B 各 5 步 / 320 样本，退出码均为 0，NaN / 跳步均为 0。
+4B offload=0.4；27B 和 MoE offload=0.6，GDN TileLang、MTP、full recompute 和 wgrad fusion 保留。
+需使用包含 RC5 dense D=256 attention 兼容修复的适配器。
+[RC5 SOP](../../../docs/archive/MEGATRON_BRIDGE_RC5_QWEN_EXAMPLE_2026-10-19.md)
+列出完整依赖差异、失败原因、原始日志和验证范围。此轮不等于在新栈重跑了 1000 步。
 
 ## 已完成的历史 1000 步压测
 

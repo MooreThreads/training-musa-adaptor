@@ -1,3 +1,6 @@
+> 新基础镜像 `v2.2.0-rc5-20261016` 请先读 [RC5 依赖核对与训练 SOP](MEGATRON_BRIDGE_RC5_QWEN_EXAMPLE_2026-10-19.md)。
+> 下文版本与结果保留为历史记录；RC5 已有的 torchada / MATE / TileLang / TVM FFI 不按旧清单降级或重复重装。
+
 > 2026-10-16 的环境与操作记录。当前入口见 [Qwen3.5-4B 示例](../../examples/megatron_bridge/qwen35_vl/README.md)；本文记录特定软件栈，不作为完整数值正确性或发布支持承诺。
 
 # Qwen3.5-4B + Megatron-Bridge 0.4.2 环境与拉起 SOP

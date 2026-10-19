@@ -63,6 +63,7 @@ For dedicated Python/bash launchers defaulting to Qwen3.5-4B on eight devices
 It also records the Qwen3.8-27B and Qwen3.5-35B-A3B launch configurations and historical
 1,000-step stress runs. These validate execution; HF numerical alignment and checkpoint
 recovery remain unverified. The Qwen3.8 swish output-gate limitation is documented there.
+For the new image dependency audit and scoped runtime evidence, see the [RC5 SOP](docs/archive/MEGATRON_BRIDGE_RC5_QWEN_EXAMPLE_2026-10-19.md) (Chinese).
 
 ## Configuration and suites
 

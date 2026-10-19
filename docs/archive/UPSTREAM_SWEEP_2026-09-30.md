@@ -1,3 +1,6 @@
+> 新基础镜像 `v2.2.0-rc5-20261016` 请先读 [RC5 依赖核对与训练 SOP](MEGATRON_BRIDGE_RC5_QWEN_EXAMPLE_2026-10-19.md)。
+> 下文版本与结果保留为历史记录；RC5 已有的 torchada / MATE / TileLang / TVM FFI 不按旧清单降级或重复重装。
+
 > 历史环境与操作记录。当前使用方法见原目录的 README；本文不作为发布支持承诺。
 
 # 上游单测 sweep：在 MUSA 上跑 Megatron-Core 和 Megatron-Bridge 的单元测试

@@ -1,3 +1,6 @@
+> 新基础镜像 `v2.2.0-rc5-20261016` 请先读 [RC5 依赖核对与训练 SOP](MEGATRON_BRIDGE_RC5_QWEN_EXAMPLE_2026-10-19.md)。
+> 下文版本与结果保留为历史记录；RC5 已有的 torchada / MATE / TileLang / TVM FFI 不按旧清单降级或重复重装。
+
 # 2026-09-25 Megatron-Bridge 0.4.2 on Megatron-Core 0.19：验证记录
 
 本记录是 [PATCH_LEDGER](../PATCH_LEDGER.md) 中 Megatron-Bridge 套件（`megatron_bridge`）与

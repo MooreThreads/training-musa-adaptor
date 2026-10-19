@@ -78,7 +78,7 @@ core_v0.17/0.18/0.19 分支逐目标校准（接口在边界处明显变化的�
 
 | ID | 目标位置 | 状态 | 验证 |
 |---|---|---|---|
-| `megatron.te.attention.capability-dispatch` | [patches/megatron/attention.py](../src/training_musa_adaptor/patches/megatron/attention.py) + [ops/attention.py](../src/training_musa_adaptor/ops/attention.py) | 已实现（已验证；需要反向的调用仅在 mate `>=0.2.5,<0.2.8` 时选 mate：0.2.3/0.2.4 的反向对 128/256 以外的 head dim 回落 muDNN，144–192 窗口实测 NOT_SUPPORTED；源码核对 0.2.3–0.2.7） | ✅硬件全矩阵（见上）；框架契约保留；⚠️ [09-22 修复待复验](archive/REVIEW_2026-09-22.md) |
+| `megatron.te.attention.capability-dispatch` | [patches/megatron/attention.py](../src/training_musa_adaptor/patches/megatron/attention.py) + [ops/attention.py](../src/training_musa_adaptor/ops/attention.py) | 已实现（已验证；需要反向的调用仅在 mate `>=0.2.5,<0.2.8` 时选 mate：0.2.3/0.2.4 的反向对 128/256 以外的 head dim 回落 muDNN，144–192 窗口实测 NOT_SUPPORTED；源码核对 0.2.3–0.2.7） | ✅硬件全矩阵（见上）；框架契约保留；⚠️ [09-22 修复待复验](archive/REVIEW_2026-09-22.md) ；2026-10-19 RC5 Torch 2.9 / TE 2.13：精确识别 FA2/MUSA shim 并补齐 unfused cache 参数，默认 auto 仅处理 dense 等宽 D256，其他形状保留原生；相关 UT 新旧栈各 118 passed，实际模型验证与限制见 [RC5 SOP](archive/MEGATRON_BRIDGE_RC5_QWEN_EXAMPLE_2026-10-19.md) |
 | `transformer_engine.dot-product-attention.capability-dispatch` | [patches/megatron/attention.py](../src/training_musa_adaptor/patches/megatron/attention.py) | 已实现（原地替换 TE `DotProductAttention.forward`；稠密 sbhd/bshd 调用复用 Megatron 包装的资格判断与 ops 选择，Megatron 子类实例直接透传） | ✅单元；✅硬件 0.16.1 `test_mfsdp_fully_shard` 35 条转通过，0.19 `mfsdp_v1` 与旧包一致（[0.16.1 / 0.19 验收记录](archive/CORE019_SWEEP_2026-09-25.md)） |
 | `megatron.te.norm.unfused-musa` | [patches/megatron/layer_norm.py](../src/training_musa_adaptor/patches/megatron/layer_norm.py) | 已实现（门控收窄为 core <0.17.0rc0，见[core 0.17–0.19 契约核查](archive/CORE019_PORT_2026-09-23.md)） | ✅单元 + fp8 集成 |
 | `megatron.te.norm.unfused-musa.core17` | 同上 | 已实现（core≥0.17 变体：`TENorm.__new__` 新增 `has_residual`；`fused_residual_rmsnorm` 与 `has_residual` 同时开启时保持上游 `TEFusedResidualRMSNorm`，不仿真） | ✅单元；✅硬件 0.19 上游单测全量无回归（[0.16.1 / 0.19 验收记录](archive/CORE019_SWEEP_2026-09-25.md)）；⚠️ 专项硬件用例待验收 |
@@ -209,7 +209,7 @@ Megatron-Bridge 与 mcore-bridge 是不同项目。Bridge 以源码树放在 `PY
 
 | ID | 目标位置 | 状态 | 验证 |
 |---|---|---|---|
-| `deepspeed.zero.grad-norm.fp32` | [patches/deepspeed.py](../src/training_musa_adaptor/patches/deepspeed.py)（`deepspeed.runtime.zero.utils:get_norm_dtype`） | 已实现 | ✅单元（CUDA 保持/MUSA 降级/门控边界）；✅ZeRO-3 LoRA SFT 训练入口（Qwen2.5-0.5B，2×MUSA，社区 deepspeed 0.19.7） |
+| `deepspeed.zero.grad-norm.fp32` | [patches/deepspeed.py](../src/training_musa_adaptor/patches/deepspeed.py)（`deepspeed.runtime.zero.utils:get_norm_dtype`） | 已实现 | ✅单元（CUDA 保持/MUSA 降级/门控边界）；✅ZeRO-3 LoRA SFT 训练入口（Qwen2.5-0.5B，2×MUSA，社区 deepspeed 0.19.7） ；⚠️ RC5 容器的厂商 DeepSpeed 缺少该符号，实际状态 failed，未在本轮修复；[现场记录](archive/MEGATRON_BRIDGE_RC5_QWEN_EXAMPLE_2026-10-19.md) |
 
 门控证据（deepspeed sdists 0.17.2/0.18.9/0.19.7，证据副本在任务目录
 `upstream-src/ds-*/`）：`get_norm_dtype` 0.19.0 引入（0.17.2/0.18.9 无此函数），
