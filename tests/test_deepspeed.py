@@ -1,6 +1,6 @@
 # 契约要点: get_norm_dtype 在无 fp64 norm kernel 的设备上返回 fp32 (MUSA 加入
 # DeepSpeed 自身的 MPS 先例); 非 MUSA (CUDA/CPU) 保持 torch.double; torch 在工厂内
-# 导入; 门控 >=0.19,<0.20 (get_norm_dtype 0.19.0 引入, 0.17.2/0.18.9 无此函数);
+# 导入; 门控 >=0.19.6,<0.20 (PyPI 0.19.0–0.19.5 无此函数);
 # stage3/stage_1_and_2 按值绑定该名字, 补丁在 zero.utils exec 边界先行生效。
 """DeepSpeed ZeRO grad-norm dtype patch tests."""
 
@@ -239,7 +239,10 @@ def test_metadata_and_boundary_documented():
 @pytest.mark.parametrize(
     "installed,applies",
     [
-        ("0.19.0", True),
+        ("0.19.0", False),
+        ("0.19.3+d9080f7f", False),
+        ("0.19.5", False),
+        ("0.19.6", True),
         ("0.19.7", True),
         ("0.18.9", False),  # get_norm_dtype does not exist there
         ("0.17.2", False),
@@ -273,11 +276,11 @@ def test_musa_fp16_gate_bounds(monkeypatch, package, value):
 @pytest.mark.parametrize(
     "package,value",
     [
-        ("deepspeed", "0.19.6"),
-        ("deepspeed", "0.19.7rc1"),
-        ("deepspeed", "0.19.8"),
+        ("deepspeed", "0.19.2"),
+        ("deepspeed", "0.19.3rc1"),
+        ("deepspeed", "0.20.0"),
         ("torch-musa", "2.7.0"),
-        ("torch-musa", "2.7.2"),
+        ("torch-musa", "2.10.0"),
     ],
 )
 def test_zero_warmup_gates_reject_before_factory(
@@ -407,16 +410,14 @@ def test_fused_adam_non_musa_builder_delegates(stub_module, monkeypatch):
 @pytest.mark.parametrize(
     "package,value",
     [
-        ("deepspeed", "0.19.6"),
-        ("deepspeed", "0.19.8"),
-        ("torch-musa", "2.7.2"),
+        ("deepspeed", "0.19.2"),
+        ("deepspeed", "0.20.0"),
+        ("torch-musa", "2.10.0"),
         ("apex", "0.2"),
-        ("torch", "2.7.2"),
+        ("torch", "2.10.0"),
     ],
 )
-def test_fused_adam_exact_gate_boundaries(
-    engine, stub_module, monkeypatch, package, value
-):
+def test_fused_adam_gate_boundaries(engine, stub_module, monkeypatch, package, value):
     from dataclasses import replace
 
     versions = {

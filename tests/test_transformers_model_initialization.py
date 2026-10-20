@@ -287,13 +287,31 @@ def test_half_constant_scope_does_not_swallow_errors(monkeypatch):
         torch.empty((), dtype=torch.float16).fill_(1e10)
 
     stack = _get_current_function_mode_stack()
-    with pytest.raises(RuntimeError, match="overflow"):
-        patch.replace_half_constant_buffers(original, names=("constant",))(None, module)
+    try:
+        torch.empty((), dtype=torch.float16).fill_(1e10)
+    except RuntimeError as exc:
+        assert "overflow" in str(exc)
+        native_rejects = True
+    else:
+        native_rejects = False
+    wrapped = patch.replace_half_constant_buffers(original, names=("constant",))
+    for persistent in (False, True):
+        if persistent:
+            module._non_persistent_buffers_set.clear()
+        if native_rejects:
+            with pytest.raises(RuntimeError, match="overflow"):
+                wrapped(None, module)
+        else:
+            wrapped(None, module)
+        assert _get_current_function_mode_stack() == stack
+        assert torch.isposinf(module.constant)
+
+    def fails(owner, module):
+        raise ValueError("initializer failed")
+
+    with pytest.raises(ValueError, match="initializer failed"):
+        patch.replace_half_constant_buffers(fails, names=("constant",))(None, module)
     assert _get_current_function_mode_stack() == stack
-    assert torch.isposinf(module.constant)
-    module._non_persistent_buffers_set.clear()
-    with pytest.raises(RuntimeError, match="overflow"):
-        patch.replace_half_constant_buffers(original, names=("constant",))(None, module)
 
 
 @pytest.mark.musa

@@ -88,8 +88,22 @@ def _rope_utils(stub_module, *, bshd=None, thd=None, dispatch=None):
 
 
 @pytest.fixture(autouse=True)
-def _no_stale_warnings():
-    """Warnings are once-per-process; keep tests independent of each other."""
+def _no_stale_warnings(monkeypatch):
+    """Keep synthetic pre-0.19 contracts independent of installed metadata.
+
+    The core19 helper overrides this local default for its distinct signature;
+    hardware workers run in fresh processes and retain their real versions.
+    """
+    distribution_version = _compat.distribution_version
+    monkeypatch.setattr(
+        _compat,
+        "distribution_version",
+        lambda name: (
+            "0.16.1"
+            if name.replace("_", "-") == "megatron-core"
+            else distribution_version(name)
+        ),
+    )
     _rope._warned.clear()
     yield
     _rope._warned.clear()

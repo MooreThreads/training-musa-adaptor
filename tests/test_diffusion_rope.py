@@ -26,7 +26,10 @@ from training_musa_adaptor.patches.transformers import position_embeddings as pa
         ("transformers", "5.16.1+vendor", True),
         ("transformers", "5.17.0", False),
         ("torch-musa", "2.7.0", False),
-        ("torch-musa", "2.7.2", False),
+        ("torch-musa", "2.7.2", True),
+        ("torch-musa", "2.8.0", True),
+        ("torch-musa", "2.9.0.post1", True),
+        ("torch-musa", "2.10.0", False),
     ],
 )
 def test_gate(engine, stub_module, monkeypatch, package, version, allowed, patch_id):

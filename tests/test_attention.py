@@ -454,7 +454,8 @@ def _rc5_scope_setup(monkeypatch, policy="auto"):
     import torch
 
     class Tensor:
-        def __init__(self, dim, ndim=4):
+        def __init__(self, dim, ndim=4, dtype=torch.bfloat16):
+            self.dtype = dtype
             self.device = SimpleNamespace(type="musa")
             self.ndim = ndim
             self.shape = (240, 2, 8, dim) if ndim == 4 else (240, 8, dim)
@@ -479,7 +480,6 @@ def _rc5_scope_setup(monkeypatch, policy="auto"):
         ((72, 72, 72), 4),
         ((80, 80, 80), 4),
         ((128, 128, 128), 4),
-        ((192, 192, 192), 4),
         ((256, 256, 128), 4),
         ((256, 256, 256), 3),
     ],
@@ -504,7 +504,7 @@ def test_rc5_auto_preserves_native_other_shapes(monkeypatch, dims, ndim):
     dense.assert_not_called()
 
 
-@pytest.mark.parametrize("dim,policy", [(256, "auto"), (128, "force")])
+@pytest.mark.parametrize("dim,policy", [(192, "auto"), (256, "auto"), (128, "force")])
 def test_rc5_dense256_auto_and_explicit_force_reach_dispatch(monkeypatch, dim, policy):
     Tensor, original, dense, forward = _rc5_scope_setup(monkeypatch, policy)
     q, k, v = [Tensor(dim) for _ in range(3)]
@@ -513,3 +513,36 @@ def test_rc5_dense256_auto_and_explicit_force_reach_dispatch(monkeypatch, dim, p
     )
     original.assert_not_called()
     dense.assert_called_once()
+
+
+def test_rc5_fp32_and_padded_thd_use_existing_contracts(monkeypatch):
+    from unittest.mock import Mock
+
+    import torch
+
+    Tensor, original, dense, forward = _rc5_scope_setup(monkeypatch)
+    q, k, v = [Tensor(64, dtype=torch.float32) for _ in range(3)]
+    assert (
+        forward(_module(), q, k, v, None, SimpleNamespace(name="causal")) == "adapted"
+    )
+    dense.assert_called_once()
+    packed_dispatch = Mock(return_value="packed")
+    monkeypatch.setattr(attn, "_packed_forward", packed_dispatch)
+    packed = SimpleNamespace(
+        qkv_format="thd", cu_seqlens_q_padded=object(), cu_seqlens_kv_padded=object()
+    )
+    q, k, v = [Tensor(64, ndim=3) for _ in range(3)]
+    assert (
+        forward(
+            _module(),
+            q,
+            k,
+            v,
+            None,
+            SimpleNamespace(name="causal"),
+            packed_seq_params=packed,
+        )
+        == "packed"
+    )
+    packed_dispatch.assert_called_once()
+    original.assert_not_called()

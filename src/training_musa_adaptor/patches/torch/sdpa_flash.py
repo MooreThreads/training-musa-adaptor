@@ -25,6 +25,7 @@ def replace_sdpa(original: Any) -> Any:
         return None
     provider = None
     provider_module = None
+    varlen_provider = None
 
     @functools.wraps(original)
     def sdpa(
@@ -38,7 +39,7 @@ def replace_sdpa(original: Any) -> Any:
         scale=None,
         enable_gqa=False,
     ):
-        nonlocal provider, provider_module
+        nonlocal provider, provider_module, varlen_provider
         tensors = (query, key, value)
         supported = (
             all(type(t) in (torch.Tensor, torch.nn.Parameter) for t in tensors)
@@ -133,7 +134,29 @@ def replace_sdpa(original: Any) -> Any:
             provider_module, provider = interface, candidate
         with torch.autocast("musa", enabled=False):
             q, k, v = (t.to(dtype).transpose(1, 2) for t in tensors)
-            result = provider(q, k, v, softmax_scale=scale, causal=is_causal)
+            from ...ops.attention import (
+                mate_dense_needs_varlen,
+                run_mate_dense_as_varlen,
+            )
+
+            if mate_dense_needs_varlen(q, k, v):
+                candidate = provider_module.flash_attn_varlen_func
+                if varlen_provider is None:
+                    if (
+                        not inspect.isfunction(candidate)
+                        or candidate.__module__ != "flash_attn_3.interface"
+                        or candidate.__name__ != "flash_attn_varlen_func"
+                        or inspect.unwrap(candidate) is not candidate
+                    ):
+                        return delegate()
+                    varlen_provider = candidate
+                if candidate is not varlen_provider:
+                    return delegate()
+                result = run_mate_dense_as_varlen(
+                    varlen_provider, q, k, v, softmax_scale=scale, causal=is_causal
+                )
+            else:
+                result = provider(q, k, v, softmax_scale=scale, causal=is_causal)
         return result.transpose(1, 2)
 
     return sdpa
@@ -145,10 +168,10 @@ PATCHES = (
         target="torch.nn.functional:scaled_dot_product_attention",
         replace=replace_sdpa,
         version_gates=(
-            "torch ==2.7.1",
-            "torch_musa ==2.7.1",
-            "flash-attn-3 ==0.2.6+musa",
-            "mate ==0.2.6",
+            "torch >=2.7.1,<2.10",
+            "torch_musa >=2.7.1,<2.10",
+            "flash-attn-3 >=0.2.4,<0.2.7",
+            "mate >=0.2.4,<0.2.7",
         ),
         rationale="Native MUSA Flash-only SDPA rejects 256-wide GQA although the installed local FA3 provider can execute its forward and backward.",
         strategy="Preflight plain same-device 4D tensors, width256, FP16/BF16 effective autocast dtype, integral GQA, no mask/dropout, noncausal or square causal, and exclusively enabled Flash backend. Convert BHLD to BLHD and call the lazily imported native FA3 provider; preserve scale, gradients and autocast output dtype. Unsupported requests, deterministic mode and preexisting/replaced provider functions delegate. Verify provider identity before reusing its cached handle. No math fallback or retry; graph capture requires prior provider/kernel warmup.",

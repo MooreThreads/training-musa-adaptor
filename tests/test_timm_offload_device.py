@@ -73,7 +73,10 @@ def test_device_only_changes_hooked_meta(hook_type, physical, execution, expecte
         ("transformers", "5.17.0", False),
         ("accelerate", "1.11.0", False),
         ("accelerate", "1.13.0", False),
-        ("torch-musa", "2.7.2", False),
+        ("torch-musa", "2.7.2", True),
+        ("torch-musa", "2.8.0", True),
+        ("torch-musa", "2.9.0.post1", True),
+        ("torch-musa", "2.10.0", False),
     ],
 )
 def test_gate_and_inherited_property_restore(

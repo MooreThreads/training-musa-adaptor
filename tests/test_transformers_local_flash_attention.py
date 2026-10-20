@@ -72,6 +72,27 @@ def bridge(stub_module):
     )
 
 
+@pytest.mark.parametrize("fingerprint", [False, None, True])
+@pytest.mark.parametrize("paged", [False, True])
+def test_complete_native_package_intercepts_only_audited_musa_shim(
+    bridge, stub_module, monkeypatch, fingerprint, paged
+):
+    native = lambda *a, **k: None
+    stub_module(
+        "flash_attn",
+        flash_attn_func=native,
+        flash_attn_varlen_func=native,
+        flash_attn_with_kvcache=native,
+    )
+    monkeypatch.setattr(patch, "module_source_contains", lambda *a: fingerprint)
+    functions = bridge.load("paged|flash_attention_2" if paged else "flash_attention_2")
+    if fingerprint is True and paged:
+        assert functions[2] is None
+        assert functions[0] is not bridge.original()[0]
+    else:
+        assert functions == bridge.original()
+
+
 def test_dense_forwards_features_and_reports_no_kvcache(bridge):
     dense, varlen, kv, pad, unpad = bridge.load("flash_attention_2")
     q = bridge.Tensor()
@@ -245,10 +266,12 @@ def test_narrow_padding_preserves_scale_values_and_gradients(width):
     "changed,version,accepted",
     [
         (None, None, True),
-        ("mate", "0.2.5", False),
+        ("mate", "0.2.4", True),
+        ("mate", "0.2.5", True),
         ("mate", "0.2.7", False),
         ("transformers", "5.17.0", False),
-        ("torch-musa", "2.7.2", False),
+        ("torch-musa", "2.9.0.post1", True),
+        ("torch-musa", "2.10.0", False),
     ],
 )
 def test_registered_version_gate(

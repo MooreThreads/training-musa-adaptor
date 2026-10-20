@@ -33,10 +33,11 @@ Boundary note: ``zero/stage3.py`` and ``zero/stage_1_and_2.py`` bind
 their import time.  The AttrPatch applies at the ``zero.utils`` execution
 boundary, which precedes both, so the patched probe is what they bind.
 
-Version gates: ``get_norm_dtype`` first appears in 0.19.0 (sdists 0.17.2 /
-0.18.9 do not have it; 0.19.0-0.19.7 carry the same signature and
-``is_fp64_supported()``-based logic -- verified 0.19.7 sources).  0.20 does
-not exist yet; the upper bound is a conservative verification boundary.
+Version gates: ``get_norm_dtype`` first appears in 0.19.6: hash-verified
+PyPI sources for 0.19.0/0.19.3/0.19.4/0.19.5 lack it, while 0.19.6/0.19.7
+provide the same no-argument dtype selector. The installed 0.19.3 vendor
+builds use the earlier inline norm implementation and must not target this
+newer API. The 0.20 upper bound is a conservative verification boundary.
 """
 
 from __future__ import annotations
@@ -142,6 +143,8 @@ def replace_warmup_lr_init(original: Any) -> Any:
             return original(self, optimizer, **options)
         # Let the original validate optimizer/groups and establish all fields.
         # Keep last_batch_iteration verbatim, including explicit resume values.
+        if warmup_max_lr is None and hasattr(optimizer, "param_groups"):
+            options["warmup_max_lr"] = [group["lr"] for group in optimizer.param_groups]
         options["warmup_num_steps"] = 1
         result = original(self, optimizer, **options)
         self.warmup_num_steps = 0
@@ -227,7 +230,7 @@ PATCHES: tuple[AttrPatch, ...] = (
         id="deepspeed.lr-scheduler.zero-warmup-initial-lr",
         target="deepspeed.runtime.lr_schedules:WarmupLR.get_lr",
         replace=replace_zero_warmup_get_lr,
-        version_gates=("deepspeed ==0.19.7", "torch_musa ==2.7.1"),
+        version_gates=("deepspeed >=0.19.3,<0.20", "torch_musa >=2.7.1,<2.10"),
         rationale="WarmupLR.get_lr returns min_lrs before step zero, which contradicts immediate max_lr for an explicitly requested zero-warmup schedule.",
         strategy="Only in a MUSA process with warmup_num_steps=0 and a negative last_batch_iteration, return a fresh list of max_lrs. Delegate all active, positive-warmup and non-MUSA cases to the captured method, retaining WarmupDecayLR's original decay formula.",
         upstream="WarmupLR.get_lr and WarmupDecayLR._get_gamma compared in local DeepSpeed 0.17.2, 0.18.9, 0.19.6, 0.19.7 release sources; only 0.19.7 vendor build is enabled and device tested. See 2026-10-08 scheduler audit.",
@@ -237,7 +240,7 @@ PATCHES: tuple[AttrPatch, ...] = (
         id="deepspeed.lr-scheduler.zero-warmup",
         target="deepspeed.runtime.lr_schedules:WarmupLR.__init__",
         replace=replace_warmup_lr_init,
-        version_gates=("deepspeed ==0.19.7", "torch_musa ==2.7.1"),
+        version_gates=("deepspeed >=0.19.3,<0.20", "torch_musa >=2.7.1,<2.10"),
         requires=("deepspeed.lr-scheduler.zero-warmup-initial-lr",),
         rationale="DeepSpeed 0.19.7 rejects warmup_num_steps=0 although its scheduler formulas naturally define zero warmup as immediate max_lr on the first step; Transformers resume tests use this explicit configuration.",
         strategy="Only in a MUSA process and for exact integer zero, construct through original validation with a temporary positive value, then restore zero warmup. Preserve last_batch_iteration: -1 starts with max_lr, first step is 0, and explicit resumed counters retain the optimizer LR and native get_last_lr precondition. Requires the initial-LR repair; positive warmup, other validation and non-MUSA calls delegate.",
@@ -258,7 +261,7 @@ PATCHES: tuple[AttrPatch, ...] = (
         id="deepspeed.zero.grad-norm.fp32",
         target="deepspeed.runtime.zero.utils:get_norm_dtype",
         replace=replace_get_norm_dtype,
-        version_gates=("deepspeed >=0.19,<0.20",),
+        version_gates=("deepspeed >=0.19.6,<0.20",),
         rationale=(
             "ZeRO-3's first optimizer step dies on MUSA with 'Norm only "
             "supports Float/Half/BFloat16 input, but now it is Double': "
@@ -430,14 +433,33 @@ PATCHES += (
         target="deepspeed.ops.op_builder.fused_adam:FusedAdamBuilder.load",
         replace=replace_fused_adam_load,
         version_gates=(
-            "torch ==2.7.1",
-            "deepspeed ==0.19.7",
-            "torch_musa ==2.7.1",
+            "torch >=2.7.1,<2.10",
+            "deepspeed >=0.19.3,<0.20",
+            "torch_musa >=2.7.1,<2.10",
             "apex ==0.1",
         ),
         rationale="DeepSpeed's CUDA FusedAdamBuilder JIT requests unavailable CUDA architecture/toolchain support on MUSA, while the installed MUSA Apex amp_C exposes the same multi_tensor_adam ABI.",
         strategy="Require the Apex provider source to declare fp32 moments; only for the current accelerator resolving to MUSA, return a local kernel binding to amp_C.multi_tensor_adam. Preserve DeepSpeed's optimizer class, steps, closures, groups, bias correction, Adam/AdamW mode and checkpoint state. Adapt low-precision moment storage through temporary fp32 buffers and copy back; fp32 states are reused. Reject unsupported layouts/devices before dispatch; backend errors propagate with no retry or fallback.",
         upstream="DeepSpeed FusedAdam.__init__/step and FusedAdamBuilder audited 0.17.2/0.18.9/0.19.6/0.19.7; installed Apex 0.1 MUSA multi_tensor_adam uses float moments. Only the documented local binary/software stack is device-tested.",
         remove_when="Remove once native DeepSpeed FusedAdamBuilder loads a MUSA kernel; compare Adam/AdamW moments/updates, bias correction, mixed precision, skipped steps and checkpoint continuation with the patch disabled.",
+    ),
+)
+
+
+PATCHES += (
+    AttrPatch(
+        id="deepspeed.fused-adam.local-musa-apex.vendor-builder",
+        target="deepspeed.ops.op_builder.musa.fused_adam:FusedAdamBuilder.load",
+        replace=replace_fused_adam_load,
+        version_gates=(
+            "torch >=2.7.1,<2.10",
+            "deepspeed >=0.19.3,<0.20",
+            "torch_musa >=2.7.1,<2.10",
+            "apex ==0.1",
+        ),
+        rationale="The 0.19.3 MUSA fork overrides the standard builder and returns a torch_musa.fused_adam provider absent from the image, bypassing the base load adapter.",
+        strategy="Bind the same checked local Apex multi-tensor ABI at the actual vendor builder entry; keep the DeepSpeed optimizer, moments, counters, validation and native exceptions unchanged.",
+        upstream="Installed vendor 0.19.3+d9080f7f ops/op_builder/musa/fused_adam.py load(self, verbose=True), compared with upstream 0.19.0/0.19.3/0.19.4/0.19.5/0.19.6/0.19.7 FusedAdam and the MUSA Apex provider.",
+        remove_when="Remove after the vendor builder provides its native fused_adam operator and the independent optimizer/checkpoint checks pass without this binding.",
     ),
 )

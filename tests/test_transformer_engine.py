@@ -11,6 +11,13 @@ from training_musa_adaptor._engine import compat as _compat
 from training_musa_adaptor.patches import transformer_engine as _transformer_engine
 
 
+@pytest.fixture
+def legacy_te_layout(monkeypatch):
+    """Synthetic old-layout contracts must not inspect the installed TE build."""
+    monkeypatch.setattr(_transformer_engine, "_te_fork_needs_mem_monitor", lambda: True)
+    monkeypatch.setattr(_compat, "module_source_contains", lambda *args: True)
+
+
 def test_te_version_predicate_is_not_overridden(engine, stub_module):
     """The fork's reported version decides; no blanket true result any more."""
     original = Mock(return_value=False, __name__="is_te_min_version")
@@ -189,7 +196,23 @@ def _upstream_wrapper(target):
     return get_cpu_offload_context
 
 
-def test_cpu_offload_context_uses_the_fork_signature(engine, stub_module):
+@pytest.fixture
+def core16_contract_version(monkeypatch):
+    native_version = _compat.distribution_version
+    monkeypatch.setattr(
+        _compat,
+        "distribution_version",
+        lambda name: (
+            "0.16.1"
+            if name.replace("_", "-") == "megatron-core"
+            else native_version(name)
+        ),
+    )
+
+
+def test_cpu_offload_context_uses_the_fork_signature(
+    engine, stub_module, core16_contract_version
+):
     fork = TeFork(arity=5)
     upstream = _upstream_wrapper(fork.target)
     module = stub_module(
@@ -205,7 +228,9 @@ def test_cpu_offload_context_uses_the_fork_signature(engine, stub_module):
     assert fork.calls == [(True, 4, 4, True, False)]
 
 
-def test_cpu_offload_context_leaves_a_six_argument_fork_alone(engine, stub_module):
+def test_cpu_offload_context_leaves_a_six_argument_fork_alone(
+    engine, stub_module, core16_contract_version
+):
     fork = TeFork(arity=6)
     upstream = _upstream_wrapper(fork.target)
     module = stub_module(
@@ -216,11 +241,15 @@ def test_cpu_offload_context_leaves_a_six_argument_fork_alone(engine, stub_modul
     engine.register([_cpu_offload_patch()])
     engine.install()
 
-    assert engine.report()["patches"][0]["status"] == "skipped"
+    record = engine.report()["patches"][0]
+    assert record["status"] == "skipped"
+    assert record["detail"] == "patch declined to run"
     assert module.get_cpu_offload_context(True, 4, 4, True, False, True) == "six"
 
 
-def test_cpu_offload_context_declines_on_an_unknown_signature(engine, stub_module):
+def test_cpu_offload_context_declines_on_an_unknown_signature(
+    engine, stub_module, core16_contract_version
+):
     fork = TeFork(variadic=True)
     upstream = _upstream_wrapper(fork.target)
     module = stub_module(
@@ -231,18 +260,24 @@ def test_cpu_offload_context_declines_on_an_unknown_signature(engine, stub_modul
     engine.register([_cpu_offload_patch()])
     engine.install()
 
-    assert engine.report()["patches"][0]["status"] == "skipped"
+    record = engine.report()["patches"][0]
+    assert record["status"] == "skipped"
+    assert record["detail"] == "patch declined to run"
     assert module.get_cpu_offload_context is upstream
 
 
-def test_cpu_offload_context_declines_without_transformer_engine(engine, stub_module):
+def test_cpu_offload_context_declines_without_transformer_engine(
+    engine, stub_module, core16_contract_version
+):
     module = stub_module(
         "megatron.core.extensions.transformer_engine", get_cpu_offload_context=None
     )
     engine.register([_cpu_offload_patch()])
     engine.install()
 
-    assert engine.report()["patches"][0]["status"] == "skipped"
+    record = engine.report()["patches"][0]
+    assert record["status"] == "skipped"
+    assert record["detail"] == "patch declined to run"
     assert module.get_cpu_offload_context is None
 
 
@@ -448,7 +483,11 @@ def test_quantized_init_context_and_ownership(monkeypatch):
         _transformer_engine._uninstall_quantized_model_init()
 
 
-def test_jit_script_compat_round_trip(monkeypatch):
+@pytest.mark.usefixtures("legacy_te_layout")
+@pytest.mark.parametrize(
+    "factory_module", ["transformer_engine.musa", "transformer_engine"]
+)
+def test_jit_script_compat_round_trip(monkeypatch, factory_module):
     """Scripting resolves the builtin while eager shims stay installed."""
     import torch
 
@@ -471,7 +510,10 @@ def test_jit_script_compat_round_trip(monkeypatch):
         return torch.arange(n) + 1
 
     wrapper = make_wrapper()
-    wrapper.__module__ = "transformer_engine.musa"
+    wrapper.__module__ = factory_module
+    monkeypatch.setattr(
+        _compat, "module_source_contains", lambda name, *m: name == factory_module
+    )
     previous = torch.arange
     monkeypatch.setattr(torch, "arange", wrapper)
     script_before = torch.jit.script
@@ -495,6 +537,7 @@ def test_jit_script_compat_round_trip(monkeypatch):
         torch.arange = previous
 
 
+@pytest.mark.usefixtures("legacy_te_layout")
 def test_factory_shim_alias_survives_chained_shims(monkeypatch):
     """MT-TE wrappers capturing torchada's factory wrapper still alias.
 
@@ -551,6 +594,7 @@ def test_factory_shim_alias_survives_chained_shims(monkeypatch):
         torch.arange = previous
 
 
+@pytest.mark.usefixtures("legacy_te_layout")
 def test_factory_shim_alias_declines_unrelated_capture(monkeypatch):
     """A wrapper not delegating to the real ATen factory gets no alias.
 
@@ -639,6 +683,7 @@ def test_factory_shim_compat_end_to_end_subprocess():
     assert "FACTORY_SHIM_OK" in result.stdout
 
 
+@pytest.mark.usefixtures("legacy_te_layout")
 def test_jit_uninstall_preserves_foreign_wrapper(monkeypatch):
     import functools
 
@@ -661,6 +706,7 @@ def test_jit_uninstall_preserves_foreign_wrapper(monkeypatch):
         torch.jit.script = before
 
 
+@pytest.mark.usefixtures("legacy_te_layout")
 def test_jit_compile_keeps_eager_factory_binding(monkeypatch):
     """An eager caller must never observe an untranslated factory during compile."""
     import torch
@@ -705,6 +751,7 @@ def test_early_te_hooks_decline_non_musa_fork(monkeypatch, install):
     monkeypatch.setattr(
         _transformer_engine, "_te_fork_needs_mem_monitor", lambda: False
     )
+    monkeypatch.setattr(_compat, "module_source_contains", lambda *args: False)
     try:
         assert install() is False
     finally:
@@ -712,6 +759,7 @@ def test_early_te_hooks_decline_non_musa_fork(monkeypatch, install):
         _transformer_engine._uninstall_safe_te_utils_module()
 
 
+@pytest.mark.usefixtures("legacy_te_layout")
 @pytest.mark.parametrize("foreign", [False, True])
 def test_safe_utils_lifecycle_preserves_module_ownership(monkeypatch, foreign):
     import sys
@@ -756,6 +804,7 @@ def test_factory_shim_skips_when_vendor_shim_removed(monkeypatch):
     assert torch.jit.script is script_before
 
 
+@pytest.mark.usefixtures("legacy_te_layout")
 def test_factory_shim_installs_when_shim_marker_present(monkeypatch):
     import torch
 
@@ -782,6 +831,7 @@ def test_safe_seed_skips_when_vendor_loop_fixed(monkeypatch):
     assert name not in sys.modules
 
 
+@pytest.mark.usefixtures("legacy_te_layout")
 def test_safe_seed_seeds_when_unsafe_loop_present(monkeypatch):
     import sys
 

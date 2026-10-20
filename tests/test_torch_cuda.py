@@ -700,6 +700,69 @@ def test_tf32_standard_switches_drive_the_musa_flag(fake_backend):
     assert state["musa"] is True
 
 
+def test_tf32_split_mublas_setter_synchronizes_policy_and_mudnn(fake_backend):
+    state, _, _ = _with_tf32_switches(fake_backend)
+    state["mublas"] = False
+    c = fake_backend.torch._C
+    binding = fake_backend.torch.musa._MUSAC
+    binding._get_mublas_allow_tf32 = lambda: state["mublas"]
+    binding._set_mublas_allow_tf32 = lambda value: state.__setitem__(
+        "mublas", bool(value)
+    )
+    c._set_cublas_allow_tf32 = binding._set_mublas_allow_tf32
+    torch_cuda.apply()
+    c._set_cublas_allow_tf32(True)
+    assert state == {"musa": True, "standard": True, "mublas": True}
+    c._set_float32_matmul_precision("highest")
+    assert state == {"musa": False, "standard": False, "mublas": False}
+
+
+def test_tf32_new_precision_api_updates_only_effective_matmul_policy(fake_backend):
+    state, _, _ = _with_tf32_switches(fake_backend)
+    c = fake_backend.torch._C
+    current = {"policy": "ieee"}
+
+    def setter(device, operation, value):
+        if (device, operation) == ("cuda", "matmul"):
+            current["policy"] = value
+
+    c._get_fp32_precision_getter = lambda device, operation: current["policy"]
+    c._set_fp32_precision_setter = setter
+    torch_cuda.apply()
+    c._set_fp32_precision_setter("cuda", "matmul", "tf32")
+    assert state["musa"] is True
+    c._set_fp32_precision_setter("cuda", "matmul", "ieee")
+    assert state["musa"] is False
+    c._set_fp32_precision_setter("cuda", "conv", "tf32")
+    assert state["musa"] is False
+
+
+def test_tf32_public_cuda_matmul_proxy_uses_standard_policy(fake_backend):
+    state, _, _ = _with_tf32_switches(fake_backend)
+
+    class cuBLASModule:
+        def __setattr__(self, name, value):
+            state["vendor"] = value
+
+        def __getattr__(self, name):
+            return state.get("vendor", False)
+
+    cuBLASModule.__module__ = "torch.backends.cuda"
+    backend = cuBLASModule()
+    fake_backend.torch.backends = types.SimpleNamespace(
+        cuda=types.SimpleNamespace(matmul=backend)
+    )
+    torch_cuda.apply()
+    backend.allow_tf32 = True
+    assert state["musa"] and state["standard"] and backend.allow_tf32
+    assert "vendor" not in state
+    backend.other = 7
+    assert state["vendor"] == 7
+    torch_cuda.unapply()
+    backend.allow_tf32 = False
+    assert state["vendor"] is False
+
+
 def test_tf32_opt_in_before_activation_is_kept(fake_backend):
     state, _, _ = _with_tf32_switches(fake_backend, musa_flag=True, standard=True)
     torch_cuda.apply()

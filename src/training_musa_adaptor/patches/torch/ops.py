@@ -598,7 +598,11 @@ PATCHES += (
         id="torchada.multinomial.preserve-native-rng",
         target="torchada._cpp_ops:load_cpp_ops",
         replace=replace_torchada_cpp_multinomial_loader,
-        version_gates=("torch ==2.7.1", "torch_musa ==2.7.1", "torchada ==0.1.86"),
+        version_gates=(
+            "torch >=2.7.1,<2.10",
+            "torch_musa >=2.7.1,<2.10",
+            "torchada >=0.1.86,<0.1.98",
+        ),
         rationale="torchada 0.1.86's C++ multinomial mixes clock64/counter into the seed and bypasses MUSA generator state, breaking seeded cached/uncached generation despite identical probabilities.",
         strategy="During the original first extension load only, use torchada's supported per-op disable flag to preserve native torch_musa multinomial. Restore the environment afterward, honor explicit settings, serialize wrapper calls, propagate load errors, and decline if the extension is already loaded. Other C++ overrides remain enabled.",
         upstream="PyPI SHA-verified torchada 0.1.84/0.1.85/0.1.86 loader, root caller, ops.h and musa_ops.mu: clock64 sampler appears in 0.1.85; only 0.1.86 with torch_musa 2.7.1 device-validated. See TRANSFORMERS_MUSA_SAMPLING_RNG_2026-10-08.md.",
@@ -713,11 +717,12 @@ def replace_double_tensor_multinomial(original: Any) -> Any:
 PATCHES += (
     AttrPatch(
         id="torch.ops.multinomial.double-selection",
-        # The Tensor module has completed when backend autoload runs, while
-        # root torch is still initializing. Its torch alias owns the same API.
-        target="torch._tensor:torch.multinomial",
+        # VariableFunctions are exported after _tensor. The completed meta
+        # module owns a ready torch alias before backend autoload on2.7/2.9,
+        # also when explicit install preceded the very first torch import.
+        target="torch._meta_registrations:torch.multinomial",
         replace=replace_double_multinomial,
-        version_gates=("torch ==2.7.1", "torch_musa ==2.7.1"),
+        version_gates=("torch >=2.7.1,<2.10", "torch_musa >=2.7.1,<2.10"),
         rationale="Native MUSA float64 multinomial lacks double topk (without replacement) and cumulative sum (with replacement).",
         strategy="Use MUSA generator-driven exponential races without replacement and inverse CDF with replacement, computing double selection/CDF on CPU and returning MUSA int64 indices. Preserve exact input precision and out identity, reject invalid distributions before RNG, and delegate other inputs. Host copies/synchronization are limited to the missing double path.",
         upstream="torch_musa Multinomial.cpp native exponential race; vendor kuae-release-v2.1.4/v2.1.5/v2.1.6-rc1 and tested torch_musa 2.7.1; see sampling RNG report.",
@@ -727,7 +732,7 @@ PATCHES += (
         id="torch.ops.multinomial.double-tensor-selection",
         target="torch._tensor:Tensor.multinomial",
         replace=replace_double_tensor_multinomial,
-        version_gates=("torch ==2.7.1", "torch_musa ==2.7.1"),
+        version_gates=("torch >=2.7.1,<2.10", "torch_musa >=2.7.1,<2.10"),
         rationale="Tensor.multinomial shares the native missing double topk path.",
         strategy="Apply the same exact-double exponential-race repair to the method API, preserving its lack of an out argument and all other delegation behavior.",
         upstream="PyTorch Tensor.multinomial and torch_musa Multinomial.cpp; see sampling RNG report.",

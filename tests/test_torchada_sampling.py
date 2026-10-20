@@ -81,7 +81,9 @@ def test_loaded_extension_and_unavailable_device_decline(loader, monkeypatch):
         ("0.1.86rc1", False),
         ("0.1.86", True),
         ("0.1.86+vendor", True),
-        ("0.1.87", False),
+        ("0.1.87", True),
+        ("0.1.97", True),
+        ("0.1.98", False),
     ],
 )
 def test_loader_version_gate(engine, stub_module, monkeypatch, version, allowed):
@@ -125,7 +127,10 @@ def test_double_api_delegation_and_declared_pins():
             "torch.ops.multinomial.double-selection",
             "torch.ops.multinomial.double-tensor-selection",
         }:
-            assert item.version_gates == ("torch ==2.7.1", "torch_musa ==2.7.1")
+            assert item.version_gates == (
+                "torch >=2.7.1,<2.10",
+                "torch_musa >=2.7.1,<2.10",
+            )
 
 
 @pytest.mark.musa

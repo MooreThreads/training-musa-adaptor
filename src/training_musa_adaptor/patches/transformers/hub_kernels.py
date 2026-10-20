@@ -193,7 +193,7 @@ PATCHES += (
         version_gates=(
             "transformers ==5.16.1",
             "kernels ==0.16.2",
-            "torch_musa ==2.7.1",
+            "torch_musa >=2.7.1,<2.10",
         ),
         rationale="In the MUSA/FLA stack the HF decorator chooses FLA once at import time, so CPU checkpoint loading and CPU training invoke Triton with CPU pointers instead of the existing Torch GDN/KDA fallback.",
         strategy="For the two GDN and two KDA FLA decorator names, route plain CPU queries with dense default-layout/scale arguments to the captured Torch function before dispatch. Preserve arguments, gradients, dtype, the generated Hub module class/instance/signature and explicit Hub kernel replacements. KDA permits only five core positional inputs, shared semantic keywords and the two audited GLM5 metadata keys; advanced or unknown options delegate. MUSA/CUDA/subclass and explicit packed/custom-scale requests keep the captured dispatch; no retry after kernel failure.",

@@ -98,7 +98,7 @@ def test_rejects_unsupported_types(make_weak_ref):
 @musa_device
 def test_alias_is_zero_copy_and_isolates_autograd(make_weak_ref):
     device = torch.device("musa", 0)
-    original = torch.arange(4, device=device)
+    original = torch.arange(4, device=device, dtype=torch.float32)
     ref = make_weak_ref(original)
     assert torch.is_tensor(ref)
     assert ref.data_ptr() == original.data_ptr()

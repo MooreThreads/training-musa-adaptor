@@ -126,12 +126,12 @@ def test_real_flash256():
     "package,version",
     [
         ("torch", "2.6.0"),
-        ("torch", "2.8.0"),
+        ("torch", "2.10.0"),
         ("torch-musa", "2.7.0"),
-        ("torch-musa", "2.8.0"),
-        ("flash-attn-3", "0.2.6"),
+        ("torch-musa", "2.10.0"),
+        ("flash-attn-3", "0.2.3+musa"),
         ("flash-attn-3", "0.2.7+musa"),
-        ("mate", "0.2.5"),
+        ("mate", "0.2.3"),
         ("mate", "0.2.7"),
     ],
 )

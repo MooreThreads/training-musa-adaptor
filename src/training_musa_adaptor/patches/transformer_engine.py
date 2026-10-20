@@ -189,9 +189,11 @@ def _script_factory_aliases(torch_module):
         try:
             for name in _FACTORY_NAMES:
                 wrapper = getattr(torch_module, name, None)
-                if (
-                    type(wrapper) is not types.FunctionType
-                    or wrapper.__module__ != "transformer_engine.musa"
+                if type(
+                    wrapper
+                ) is not types.FunctionType or wrapper.__module__ not in (
+                    "transformer_engine.musa",
+                    "transformer_engine",
                 ):
                     continue
                 # A function without cells has no closure at all: keep the
@@ -230,21 +232,18 @@ def _script_factory_aliases(torch_module):
 def _install_jit_script_compat() -> bool:
     """Adapt scripting without temporarily disabling eager device translation."""
     global _jit_script_owned
-    if _jit_script_owned is not None or not _te_fork_needs_mem_monitor():
+    if _jit_script_owned is not None:
         return False
     shimmed = _compat.module_source_contains(
         "transformer_engine.musa", "torch.arange = patched_arange"
     )
-    if shimmed is False:
-        # The installed TE no longer wraps factory functions: the alias guard
-        # would never register anything, so skip owning torch.jit.script.
-        logger.info(
-            "factory-shim skipped: transformer_engine.musa has no factory "
-            "wrappers (te=%s torch_musa=%s)",
-            _compat.distribution_version("transformer-engine"),
-            _compat.distribution_version("torch-musa"),
-        )
-        return False
+    # TE 2.13 moved the same closure-based MUSA factories to its root module.
+    root_shimmed = _compat.module_source_contains(
+        "transformer_engine", "torch.arange = patched_arange"
+    )
+    if shimmed is not True and root_shimmed is not True:
+        if not (_te_fork_needs_mem_monitor() and shimmed is None):
+            return False
     import inspect
 
     import torch

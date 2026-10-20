@@ -326,6 +326,57 @@ def _load_mate() -> tuple[Any, str | None]:
     return fn, None
 
 
+@lru_cache(maxsize=1)
+def _mate_024_requires_varlen() -> bool:
+    """The audited 0.2.4 DNN backward accepts THD plus explicit offsets only."""
+    from .._engine.compat import check_version_gate, distribution_version
+
+    if distribution_version("mate") is None:
+        return False
+    blocked, _ = check_version_gate("mate >=0.2.4,<0.2.5")
+    return not blocked
+
+
+def mate_dense_needs_varlen(q, k, v) -> bool:
+    if not (
+        q.ndim == 4
+        and q.device.type == "musa"
+        and any(getattr(t, "requires_grad", False) for t in (q, k, v))
+    ):
+        return False
+    import torch
+
+    return torch.is_grad_enabled() and _mate_024_requires_varlen()
+
+
+def run_mate_dense_as_varlen(fn, q, k, v, **kwargs):
+    """Represent a validated dense BLHD batch as THD without changing tokens.
+
+    Only fixed-size device offsets are allocated; no tensor values are read on
+    the host. Q and K retain independent lengths and the original causal scale.
+    Used by the local HF FA2 and Flash-only SDPA adapters on old MATE backward.
+    """
+    import torch
+
+    batch, sq = q.shape[:2]
+    sk = k.shape[1]
+    cq = torch.arange(batch + 1, dtype=torch.int32, device=q.device) * sq
+    ck = torch.arange(batch + 1, dtype=torch.int32, device=q.device) * sk
+    out = fn(
+        q.reshape(-1, *q.shape[2:]),
+        k.reshape(-1, *k.shape[2:]),
+        v.reshape(-1, *v.shape[2:]),
+        cu_seqlens_q=cq,
+        cu_seqlens_k=ck,
+        max_seqlen_q=sq,
+        max_seqlen_k=sk,
+        **kwargs,
+    )
+    if out.requires_grad:
+        out.register_hook(lambda grad: grad.contiguous())
+    return out.reshape(batch, sq, *out.shape[1:])
+
+
 def _run_mate(fn, call) -> Any:
     """mate consumes/produces [batch, seq, heads, dim]; sbhd is transposed
     in and the output flattened back to TE's dense contract."""

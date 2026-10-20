@@ -499,13 +499,25 @@ def _tedpa_forward(original: Any) -> Any:
         ):
             import torch
 
-            # RC5's observed failure is dense, equal D=256 Q/K/V. Keep its
-            # working native selector for other shapes; the legacy TE 2.0
-            # branch and an explicit force policy retain their own contracts.
-            rc5_passthrough = not all(
-                type(t) is torch.Tensor and t.ndim == 4 and t.shape[-1] == 256
-                for t in (query, key, value)
+            # The audited RC5 selector sends FP32 to FA2, whose forward
+            # rejects it; its D=192 dense backward also fails in muDNN.
+            # Padded THD offsets are ignored by that native path. Route only
+            # these measured gaps and D=256 through the existing dispatcher;
+            # keep native selection for other shapes and contracts.
+            tensors = (query, key, value)
+            dense_gap = all(
+                type(t) is torch.Tensor and t.ndim == 4 for t in tensors
+            ) and (
+                all(t.dtype == torch.float32 for t in tensors)
+                or all(t.shape[-1] == 192 for t in tensors)
+                or all(t.shape[-1] == 256 for t in tensors)
             )
+            padded_thd = (
+                getattr(packed, "qkv_format", None) == "thd"
+                and getattr(packed, "cu_seqlens_q_padded", None) is not None
+                and getattr(packed, "cu_seqlens_kv_padded", None) is not None
+            )
+            rc5_passthrough = not (dense_gap or padded_thd)
         if (
             not musa_call
             or rc5_passthrough

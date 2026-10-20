@@ -133,7 +133,7 @@ def test_explicit_environment_and_unknown_vendor_decline(launch_runtime, monkeyp
         ("triton", "3.3.0"),
         ("fla-core", "0.5.1"),
         ("fla-core", "0.5.3"),
-        ("torch-musa", "2.7.2"),
+        ("torch-musa", "2.10.0"),
     ],
 )
 def test_precision_gate_rejects_before_factory(

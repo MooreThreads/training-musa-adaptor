@@ -198,13 +198,21 @@ def test_qwen_cpu_scatter_scope_preserves_indices_and_global_error(
         return mask.scatter(-1, indices, True)[..., :3]
 
     expected = torch.tensor([[[True, False, True], [False, True, False]]])
-    with pytest.raises(RuntimeError, match="int64"):
-        original(None, mask, None, None, None)
+    try:
+        native_result = original(None, mask, None, None, None)
+    except RuntimeError as exc:
+        assert "int64" in str(exc)
+        native_result = None
     actual = patch.replace_qwen4_cpu_scatter(original)(None, mask, None, None, None)
     torch.testing.assert_close(actual, expected, rtol=0, atol=0)
     assert indices.dtype == torch.int32 and not mask.any()
-    with pytest.raises(RuntimeError, match="int64"):
-        original(None, mask, None, None, None)
+    if native_result is None:
+        with pytest.raises(RuntimeError, match="int64"):
+            original(None, mask, None, None, None)
+    else:
+        torch.testing.assert_close(
+            original(None, mask, None, None, None), native_result
+        )
     monkeypatch.setattr(torch.musa, "is_available", lambda: False)
     assert patch.replace_qwen4_cpu_scatter(original) is None
 

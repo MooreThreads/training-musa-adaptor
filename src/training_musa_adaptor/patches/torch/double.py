@@ -165,7 +165,10 @@ def replace_tensor_where(original: Any) -> Any:
     return _make_where(original, method=True)
 
 
-_GATES = ("torch ==2.7.1", "torch_musa ==2.7.1")
+# Both audited Torch2.7.1 and2.9 export VariableFunctions after _tensor,
+# then execute _meta_registrations before backend autoload. Its torch alias
+# is ready in both explicit-before-torch and backend-autoload activation.
+_GATES = ("torch >=2.7.1,<2.10", "torch_musa >=2.7.1,<2.10")
 
 
 def _patch(patch_id, target, factory, rationale):
@@ -184,7 +187,7 @@ def _patch(patch_id, target, factory, rationale):
 PATCHES: tuple[AttrPatch, ...] = (
     _patch(
         "torch.ops.softmax.double-cpu",
-        "torch._tensor:torch.softmax",
+        "torch._meta_registrations:torch.softmax",
         replace_softmax,
         "MuDNN Softmax explicitly rejects DOUBLE input/output used by SynthID scores.",
     ),
@@ -196,7 +199,7 @@ PATCHES: tuple[AttrPatch, ...] = (
     ),
     _patch(
         "torch.ops.mean.double-cpu",
-        "torch._tensor:torch.mean",
+        "torch._meta_registrations:torch.mean",
         replace_mean,
         "MuDNN MEAN rejects INT64 input with DOUBLE output used for SynthID bias statistics.",
     ),
@@ -208,7 +211,7 @@ PATCHES: tuple[AttrPatch, ...] = (
     ),
     _patch(
         "torch.ops.where.double-cpu",
-        "torch._tensor:torch.where",
+        "torch._meta_registrations:torch.where",
         replace_where,
         "MuDNN Ternary SELECT rejects DOUBLE branches used by SynthID finite/repeated-context masks.",
     ),

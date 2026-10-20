@@ -1,10 +1,12 @@
 """Reduction gradients for the validated dense FA2 MATE head widths."""
 
 import json
+from importlib.metadata import version
 
 import torch
 import torch_musa  # noqa: F401
 from mate import flash_attn_varlen_func
+from packaging.version import Version
 
 from training_musa_adaptor.patches.transformers.local_flash_attention import _run_mate
 
@@ -24,9 +26,21 @@ for dtype in (torch.float16, torch.bfloat16):
         values = [t.requires_grad_() for t in (q, k, v)]
         reference = [t.detach().cpu().double().requires_grad_() for t in values]
         native_values = [t.detach().clone().requires_grad_() for t in values]
-        native = flash_attn_varlen_func(
-            *native_values, causal=False, softmax_scale=0.125
-        )
+        if Version(version("mate")) < Version("0.2.5"):
+            offsets = torch.tensor([0, 4], device="musa", dtype=torch.int32)
+            native = flash_attn_varlen_func(
+                *(t.reshape(4, *t.shape[2:]) for t in native_values),
+                cu_seqlens_q=offsets,
+                cu_seqlens_k=offsets,
+                max_seqlen_q=4,
+                max_seqlen_k=4,
+                causal=False,
+                softmax_scale=0.125,
+            ).reshape(1, 4, 2, width)
+        else:
+            native = flash_attn_varlen_func(
+                *native_values, causal=False, softmax_scale=0.125
+            )
         native.backward(torch.ones_like(native))
         before = torch.musa.get_rng_state()
         actual = _run_mate(

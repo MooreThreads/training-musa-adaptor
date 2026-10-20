@@ -13,6 +13,7 @@ import functools
 from typing import Any
 
 from ..._engine import AttrPatch
+from ..._engine.compat import module_source_contains
 
 
 def _validate(q, k, v, *, packed, dropout_p, return_attn_probs, s_aux, paged=False):
@@ -77,7 +78,14 @@ def _run_mate(fn, q, k, v, *, softmax_scale, **kwargs):
         import torch.nn.functional as F
 
         q, k, v = (F.pad(t, (0, 64 - width)) for t in (q, k, v))
-    result = fn(q, k, v, softmax_scale=softmax_scale, **kwargs)
+    from ...ops.attention import mate_dense_needs_varlen, run_mate_dense_as_varlen
+
+    if mate_dense_needs_varlen(q, k, v):
+        result = run_mate_dense_as_varlen(
+            fn, q, k, v, softmax_scale=softmax_scale, **kwargs
+        )
+    else:
+        result = fn(q, k, v, softmax_scale=softmax_scale, **kwargs)
     if result.requires_grad:
         # Reductions can deliver a zero-stride gradient; MATE's backward
         # requires a contiguous feature dimension. Preserve gradient values.
@@ -114,28 +122,46 @@ def replace_local_fa2_imports(original: Any) -> Any:
             return original(
                 implementation, attention_wrapper, allow_all_kernels=allow_all_kernels
             )
-        # A complete local FA2 implementation owns the original path. The
-        # installed mate-flash-attention shim is missing flash_attn_func.
+        # Complete ordinary FA2 implementations keep their entire native tuple.
+        # Only the audited RC5 paged wrapper needs MATE; the older incomplete
+        # mate-flash-attention shim also needs the local implementation.
         # Broken dependencies/ABI imports propagate; no execution retry.
+        complete = native_shim = False
         try:
             package = importlib.import_module("flash_attn")
         except ModuleNotFoundError as exc:
             if exc.name != "flash_attn":
                 raise
         else:
-            if all(
+            complete = all(
                 callable(getattr(package, name, None))
                 for name in (
                     "flash_attn_func",
                     "flash_attn_varlen_func",
                     "flash_attn_with_kvcache",
                 )
-            ):
+            )
+            native_shim = (
+                module_source_contains(
+                    "flash_attn.backends.musa",
+                    "_MAX_MUSA_DIM = 192",
+                    'dense_bwd_op = _resolve_extension_op("dense_bwd")',
+                )
+                is True
+            )
+            if complete and (not native_shim or not paged):
                 return original(
                     implementation,
                     attention_wrapper,
                     allow_all_kernels=allow_all_kernels,
                 )
+        native = (
+            original(
+                implementation, attention_wrapper, allow_all_kernels=allow_all_kernels
+            )
+            if complete and native_shim
+            else None
+        )
         from mate import flash_attn_varlen_func
 
         def dense(
@@ -157,6 +183,25 @@ def replace_local_fa2_imports(original: Any) -> Any:
                     attention_wrapper,
                     allow_all_kernels=allow_all_kernels,
                 )[0](
+                    q,
+                    k,
+                    v,
+                    dropout_p=dropout_p,
+                    softmax_scale=softmax_scale,
+                    causal=causal,
+                    window_size=window_size,
+                    softcap=softcap,
+                    deterministic=deterministic,
+                    return_attn_probs=return_attn_probs,
+                    **({"s_aux": s_aux} if s_aux is not None else {}),
+                )
+            if native is not None and (
+                q.shape[-1] not in (4, 8, 12, 16, 32, 48, 64, 128)
+                or dropout_p != 0
+                or return_attn_probs
+                or s_aux is not None
+            ):
+                return native[0](
                     q,
                     k,
                     v,
@@ -214,6 +259,29 @@ def replace_local_fa2_imports(original: Any) -> Any:
                     attention_wrapper,
                     allow_all_kernels=allow_all_kernels,
                 )[1](
+                    q,
+                    k,
+                    v,
+                    cu_seqlens_q,
+                    cu_seqlens_k,
+                    max_seqlen_q,
+                    max_seqlen_k,
+                    dropout_p=dropout_p,
+                    softmax_scale=softmax_scale,
+                    causal=causal,
+                    window_size=window_size,
+                    softcap=softcap,
+                    deterministic=deterministic,
+                    return_attn_probs=return_attn_probs,
+                    **({"s_aux": s_aux} if s_aux is not None else {}),
+                )
+            if native is not None and (
+                q.shape[-1] not in (4, 8, 12, 16, 32, 48, 64, 128)
+                or dropout_p != 0
+                or return_attn_probs
+                or s_aux is not None
+            ):
+                return native[1](
                     q,
                     k,
                     v,
@@ -300,7 +368,11 @@ PATCHES: tuple[AttrPatch, ...] = (
         id="transformers.flash-attention.fa2-local-mate",
         target="transformers.modeling_flash_attention_utils:_lazy_imports",
         replace=replace_local_fa2_imports,
-        version_gates=("transformers ==5.16.1", "torch_musa ==2.7.1", "mate ==0.2.6"),
+        version_gates=(
+            "transformers ==5.16.1",
+            "torch_musa >=2.7.1,<2.10",
+            "mate >=0.2.4,<0.2.7",
+        ),
         rationale="The installed mate-flash-attention shim shadows flash_attn, lacks dense FA2 and passes an incompatible keyword; the Hub FA2 repository has no MUSA build.",
         strategy="Serve ordinary explicit FA2 dense/true-packed calls with local MATE, HF padding and explicit feature validation; preserve original scale for narrow-head padding, reject nonzero dropout/sinks, serve the standard paged FA2 read/write-index wrapper for full-attention head64/128 with Python lengths and prewarmed no-grad graph capture; advertise no fused KV updater, keep FA3/custom wrappers/repositories upstream, and never retry kernel errors.",
         upstream="Transformers v5.15.1/v5.16.0/v5.16.1/v5.17.0 modeling_flash_attention_utils loader, kwargs processor and forward; installed MATE 0.2.6. Runtime gate pins the tested vendor combination; see local-kernel assessment.",

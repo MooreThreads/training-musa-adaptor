@@ -118,15 +118,18 @@ def test_moe_registry_dependency_is_explicit_and_not_implicitly_enabled(
     ],
 )
 @pytest.mark.parametrize(
-    "transformers_version,musa_version,allowed",
+    "transformers_version,musa_version,allowed_exact,allowed_range",
     [
-        ("5.16.0", "2.7.1", False),
-        ("5.16.1rc1", "2.7.1", False),
-        ("5.16.1", "2.7.1", True),
-        ("5.16.1+vendor", "2.7.1+vendor", True),
-        ("5.17.0", "2.7.1", False),
-        ("5.16.1", "2.7.0", False),
-        ("5.16.1", "2.7.2", False),
+        ("5.16.0", "2.7.1", False, False),
+        ("5.16.1rc1", "2.7.1", False, False),
+        ("5.16.1", "2.7.1", True, True),
+        ("5.16.1+vendor", "2.7.1+vendor", True, True),
+        ("5.17.0", "2.7.1", False, False),
+        ("5.16.1", "2.7.0", False, False),
+        ("5.16.1", "2.7.2", False, True),
+        ("5.16.1", "2.8.0", False, True),
+        ("5.16.1", "2.9.0.post1", False, True),
+        ("5.16.1", "2.10.0", False, False),
     ],
 )
 def test_double_fallback_gate_boundaries(
@@ -136,8 +139,18 @@ def test_double_fallback_gate_boundaries(
     patch_id,
     transformers_version,
     musa_version,
-    allowed,
+    allowed_exact,
+    allowed_range,
 ):
+    allowed = (
+        allowed_range
+        if patch_id
+        in {
+            "transformers.gemma4.ple.scalar-opmath",
+            "transformers.moshi.eager.missing-causal-mask",
+        }
+        else allowed_exact
+    )
     versions = {"transformers": transformers_version, "torch-musa": musa_version}
     monkeypatch.setattr(_compat, "distribution_version", lambda name: versions[name])
     original, replacement = object(), object()

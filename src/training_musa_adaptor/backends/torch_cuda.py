@@ -439,16 +439,31 @@ def _align_tf32_with_cuda(torch: Any) -> None:
     binding = getattr(sys.modules.get("torch_musa"), "_MUSAC", None)
     get_musa = getattr(binding, "_get_allow_tf32", None)
     set_musa = getattr(binding, "_set_allow_tf32", None)
-    torch_c = getattr(torch, "_C", None)
+    torch_c: Any = getattr(torch, "_C", None)
     get_standard = getattr(torch_c, "_get_cublas_allow_tf32", None)
     if get_musa is None or set_musa is None or get_standard is None:
         return
 
-    def _mirrored(original: Any) -> Any:
+    # Torch/MUSA 2.9 split MUBLAS from muDNN. Its legacy CUDA setter
+    # changes MUBLAS while the ATen getter still reports the matmul policy.
+    # Preserve native validation, then synchronize the policy and both engines.
+    set_mublas = getattr(binding, "_set_mublas_allow_tf32", None)
+    get_mublas = getattr(binding, "_get_mublas_allow_tf32", None)
+    set_precision = vars(torch_c).get("_set_float32_matmul_precision")
+
+    def mirror(enabled):
+        set_musa(enabled)
+        if set_mublas is not None:
+            set_mublas(enabled)
+
+    def _mirrored(original: Any, explicit_allow: bool = False) -> Any:
         @functools.wraps(original)
         def _setter(*args, **kwargs):
             result = original(*args, **kwargs)
-            set_musa(bool(get_standard()))
+            if explicit_allow and get_mublas is not None and set_precision is not None:
+                enabled = bool(args[0])
+                set_precision("high" if enabled else "highest")
+            mirror(bool(get_standard()))
             return result
 
         return _setter
@@ -456,8 +471,63 @@ def _align_tf32_with_cuda(torch: Any) -> None:
     for name in ("_set_cublas_allow_tf32", "_set_float32_matmul_precision"):
         original = vars(torch_c).get(name)
         if original is not None:
-            _set_attr(torch_c, name, _mirrored(original))
+            _set_attr(
+                torch_c, name, _mirrored(original, name == "_set_cublas_allow_tf32")
+            )
+
+    get_precision = vars(torch_c).get("_get_fp32_precision_getter")
+    set_new_precision = vars(torch_c).get("_set_fp32_precision_setter")
+    if get_precision is not None and set_new_precision is not None:
+
+        @functools.wraps(set_new_precision)
+        def _precision_setter(*args, **kwargs):
+            result = set_new_precision(*args, **kwargs)
+            effective = get_precision("cuda", "matmul")
+            if effective in ("tf32", "ieee"):
+                mirror(effective == "tf32")
+            return result
+
+        _set_attr(torch_c, "_set_fp32_precision_setter", _precision_setter)
+    # torchada redirects the public CUDA matmul object's attributes directly
+    # to MUBLAS on 2.9, bypassing the C setters above. Own only this object's
+    # standard precision properties; leave all other backend attributes alone.
+    matmul = getattr(
+        getattr(getattr(torch, "backends", None), "cuda", None), "matmul", None
+    )
+    cls: Any = type(matmul)
+    if cls.__module__ == "torch.backends.cuda" and cls.__name__ == "cuBLASModule":
+        previous_setattr = cls.__setattr__
+        previous_getattr = cls.__getattr__
+
+        @functools.wraps(previous_setattr)
+        def set_matmul(self, name, value):
+            if self is matmul and name == "allow_tf32":
+                return torch_c._set_cublas_allow_tf32(value)
+            if (
+                self is matmul
+                and name == "fp32_precision"
+                and set_new_precision is not None
+            ):
+                return torch_c._set_fp32_precision_setter("cuda", "matmul", value)
+            return previous_setattr(self, name, value)
+
+        @functools.wraps(previous_getattr)
+        def get_matmul(self, name):
+            if self is matmul and name == "allow_tf32":
+                return get_standard()
+            if (
+                self is matmul
+                and name == "fp32_precision"
+                and get_precision is not None
+            ):
+                return get_precision("cuda", "matmul")
+            return previous_getattr(self, name)
+
+        _set_attr(cls, "__setattr__", set_matmul)
+        _set_attr(cls, "__getattr__", get_matmul)
     _set_flag(get_musa, set_musa, bool(get_standard()))
+    if get_mublas is not None and set_mublas is not None:
+        _set_flag(get_mublas, set_mublas, bool(get_standard()))
 
 
 def _fix_tensor_musa_for_subclasses(torch: Any) -> None:

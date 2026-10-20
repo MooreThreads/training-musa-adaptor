@@ -68,6 +68,16 @@ def test_delayed_patch_dependencies_and_uninstall(
     engine, stub_module, monkeypatch, reverse
 ):
     monkeypatch.setattr(patch, "musa_available", lambda: True)
+    from training_musa_adaptor._engine import compat
+
+    native_version = compat.distribution_version
+    monkeypatch.setattr(
+        compat,
+        "distribution_version",
+        lambda name: {"megatron-core": "0.19.1", "transformer-engine": "2.0.0"}.get(
+            name.replace("_", "-"), native_version(name)
+        ),
+    )
 
     class Linear:
         def __init__(self, *, config):

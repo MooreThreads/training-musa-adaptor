@@ -44,10 +44,14 @@ def test_cpu_call_preserves_arguments(spec):
         ("2.7.1", "2.7.1", True),
         ("2.7.1+vendor", "2.7.1+vendor", True),
         ("2.7.0", "2.7.1", False),
-        ("2.7.2", "2.7.1", False),
+        ("2.7.2", "2.7.1", True),
         ("2.7.1rc1", "2.7.1", False),
         ("2.7.1", "2.7.0", False),
-        ("2.7.1", "2.7.2", False),
+        ("2.7.1", "2.7.2", True),
+        ("2.8.0", "2.8.0", True),
+        ("2.9.0.post1", "2.9.0.post1", True),
+        ("2.10.0", "2.9.0", False),
+        ("2.9.0", "2.10.0", False),
     ],
 )
 def test_gates(
@@ -141,3 +145,40 @@ def test_jit_real_import_and_native_graphs():
         pytest.skip("no visible MUSA device")
     assert result.returncode == 0, result.stdout + result.stderr
     assert "JIT:" in result.stdout
+
+
+@pytest.mark.parametrize("first_import", ["torch", "megatron.core"])
+def test_explicit_install_before_first_torch_import(first_import):
+    """Functional APIs do not exist yet at the _tensor execution boundary."""
+    import importlib.metadata
+    import subprocess
+    import sys
+
+    if first_import == "megatron.core":
+        try:
+            importlib.metadata.version("megatron-core")
+        except importlib.metadata.PackageNotFoundError:
+            pytest.skip("megatron-core is not installed")
+    env = integration_env()
+    code = (
+        "import training_musa_adaptor as tma; tma.install(); "
+        f"import {first_import}; import torch; "
+        "records = {r['id']: r for r in tma.report()['patches']}; "
+        "ids = ['torch.ops.softmax.double-cpu', 'torch.ops.mean.double-cpu', "
+        "'torch.ops.where.double-cpu', 'torch.ops.multinomial.double-selection']; "
+        "assert all(records[k]['status'] == 'applied' for k in ids), records; "
+        "x = torch.tensor([1., 2.], dtype=torch.float64); "
+        "assert torch.softmax(x, 0).shape == x.shape; "
+        "assert torch.mean(x).item() == 1.5; "
+        "assert torch.equal(torch.where(x > 1, x, 0.), torch.tensor([0., 2.], dtype=x.dtype)); "
+        "print('EARLY_INSTALL_PASS')"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "EARLY_INSTALL_PASS" in result.stdout

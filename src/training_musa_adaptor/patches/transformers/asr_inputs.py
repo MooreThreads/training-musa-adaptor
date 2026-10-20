@@ -40,7 +40,7 @@ PATCHES = (
         id="transformers.asr.preserve-input-dict",
         target="transformers.pipelines.automatic_speech_recognition:AutomaticSpeechRecognitionPipeline.preprocess",
         replace=replace_preprocess,
-        version_gates=("transformers ==5.16.1", "torch_musa ==2.7.1"),
+        version_gates=("transformers ==5.16.1", "torch_musa >=2.7.1,<2.10"),
         rationale="ASR preprocess pops audio, sampling_rate and stride from the caller's dictionary; reusing the same input fails before the second model invocation.",
         strategy="Shallow-copy only plain dictionaries at the original generator's iteration boundary, then yield from the captured native preprocess. Preserve audio/metadata references, laziness, arguments, generator return/close and original errors. Non-dict inputs, dictionary subclasses and preexisting custom preprocess implementations retain ownership.",
         upstream="HF5.15.1/5.16.1/5.17.0 ASR preprocess source/signature and dictionary pop sites audited; original assisted-generation input reuse and native feature-extractor contracts reproduced on HF5.16.1/MUSA2.7.1.",

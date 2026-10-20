@@ -104,7 +104,7 @@ def test_other_packages_decline_and_exceptions(monkeypatch):
         ("transformers", "5.17.0"),
         ("kernels", "0.16.1"),
         ("kernels", "0.16.3"),
-        ("torch-musa", "2.7.2"),
+        ("torch-musa", "2.10.0"),
     ],
 )
 def test_fallback_gate_rejects_before_factory(
