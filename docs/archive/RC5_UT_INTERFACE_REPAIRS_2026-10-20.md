@@ -10,6 +10,11 @@
 
 ## 环境和独立导入
 
+Python **3.10.12**（`/usr/bin/python3`），MUSA SDK/Toolkit **4.3.8**，mcc 编译器 **5.1.0**。
+SDK 根目录 `/usr/local/musa` 指向 `/usr/local/musa-4.3.8`；2026-10-20 用
+`python3 --version`、`/usr/local/musa/version.json` 与 `mcc --version` 补核对，
+SDK 总版本和编译器版本分开记录。
+
 当前 Torch / torch_musa `2.9.0.post1`、TE `2.13.0+213a232e`、torchada `0.1.97`、
 DeepSpeed `0.19.3+d9080f7f`、MATE `0.2.4`、FA3 `0.2.4+musa`、
 tilelang-musa `0.1.12+musa.2`、apache-tvm-ffi `0.1.11.post1+musa.1`、HF `5.16.1`。

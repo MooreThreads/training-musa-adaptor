@@ -20,6 +20,8 @@
 | 组件 | 旧容器实测 | RC5 原生提供 | 本轮动作 |
 |---|---|---|---|
 | Python / glibc | 3.10.12 / 2.35 | 3.10.12 / 2.35 | 保留 |
+| MUSA SDK / Toolkit | 本次未复核 | **4.3.8** | 保留；以 SDK 的 `version.json` 为准 |
+| mcc 编译器 | 本次未复核 | **5.1.0** | 保留；与 SDK 总版本分别记录 |
 | torch / torch_musa | 2.7.1.post1 | **2.9.0.post1** | 保留厂商构建 |
 | torchada | 0.1.97 | 0.1.97 | 保留，不按旧 UT SOP 降到 0.1.86 |
 | Transformer Engine | 2.0.0+b260a55d | **2.13.0+213a232e** | 保留厂商构建 |
@@ -32,6 +34,11 @@
 | Transformers | 5.16.1 | **4.57.0** | 更新到 5.16.1 |
 | tokenizers / huggingface-hub | 0.23.3 / 1.33.0 | **0.22.2 / 0.36.2** | 更新到 0.23.3 / 1.33.0 |
 | 驱动 / mthreads-gmi | 5.2.0-server / 2.4.2 | 同宿主驱动 | 保留 |
+
+2026-10-20 补核对：Python 为 `/usr/bin/python3` 的 **3.10.12**；
+`/usr/local/musa` 指向 `/usr/local/musa-4.3.8`，SDK/Toolkit 版本来自
+`/usr/local/musa/version.json` 的 `musa_toolkits.version`，mcc **5.1.0** 同时由该文件和
+`mcc --version` 确认。两者不是同一个版本字段。
 
 RC5 原版 Transformers 能读取 Qwen3-VL，但读取本地 Qwen3.5-4B 报
 `unrecognized architecture qwen3_5`。本轮沿用旧 Qwen3.5 实跑的 HF 三包版本；
