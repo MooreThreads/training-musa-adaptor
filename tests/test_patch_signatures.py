@@ -84,6 +84,11 @@ CONTRACTS = [
         "replace_optimizer_selection.get_optimizer_cls_and_kwargs",
         "args, model=None",
     ),
+    (
+        "torch.graph_capture",
+        "replace_capture_begin.capture_begin",
+        'self, pool=None, capture_error_mode="global"',
+    ),
     ("transformers.fp8_offload", "replace_reader.load", "weight_file, weight_info"),
     (
         "transformers.fp8_offload",

@@ -10,10 +10,13 @@ import torch_musa  # noqa: F401
 from torch.overrides import _get_current_function_mode_stack
 from transformers.models.gemma4.modeling_gemma4 import Gemma4RMSNorm, Gemma4TextModel
 
+import training_musa_adaptor as adaptor
 from training_musa_adaptor.patches.transformers.model_shapes import (
     replace_gemma4_ple_scalar_opmath,
 )
 
+# The test restricts ONLY to the graph-capture patch; the PLE contracts run natively.
+adaptor.install()
 if not torch.musa.is_available():
     raise SystemExit(77)
 torch.ones(1, device="musa")

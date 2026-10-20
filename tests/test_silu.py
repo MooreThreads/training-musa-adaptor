@@ -71,9 +71,6 @@ def test_gates_refuse_without_calling_factory(
     factory.assert_not_called()
 
 
-@pytest.mark.skip(
-    reason="RC5 graph capture solution pending discussion; see docs/testing.md#rc5-待商榷的硬件测试"
-)
 @pytest.mark.musa
 @pytest.mark.parametrize("dtype,index", [("bf16", 0), ("fp16", 1)])
 def test_real_silu_contracts(dtype, index):
@@ -93,7 +90,12 @@ def test_real_silu_contracts(dtype, index):
             "--dtype",
             dtype,
         ],
-        env=integration_env({"TRAINING_MUSA_ADAPTOR_ONLY": patch.PATCHES[index].id}),
+        env=integration_env(
+            {
+                "TRAINING_MUSA_ADAPTOR_ONLY": f"{patch.PATCHES[index].id},"
+                "torch.musa-graph.relaxed-capture-allocation"
+            }
+        ),
         capture_output=True,
         text=True,
         timeout=180,

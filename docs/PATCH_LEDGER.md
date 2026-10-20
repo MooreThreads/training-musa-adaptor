@@ -713,6 +713,12 @@ SeedableRandomSampler 的逐 epoch 重播种已测；非 seedable 多 rank 同�
 | --- | --- | --- |
 | `mate.attention.learnable-sink-gradient` | [patches/mate.py](../src/training_musa_adaptor/patches/mate.py)（独立 mate 套件） | MATE 0.2.6、torch/torch_musa 2.7.1；BF16 dense/packed、可训练逐 head sink、单 rank、tensor-only 输出，保留原生 Q/K/V backward 并补齐 sink 梯度；五组 CPU double 参考及 sink-only、11 项局部回归通过。限制与证据见[记录](archive/MATE_SINK_GRADIENT_2026-10-10.md)，不宣称 HF 指定 FA3/FA4 仓库已支持。  本轮门控及验证见[2.9 镜像核查](archive/IMAGE_VERSION_GATE_AUDIT_2026-10-19.md)。 |
 
+## 2026-10-20 MUSA graph capture 新显存分配
+
+| 补丁 ID | 实现 | 范围与证据 |
+| --- | --- | --- |
+| `torch.musa-graph.relaxed-capture-allocation` | [patches/torch/graph_capture.py](../src/training_musa_adaptor/patches/torch/graph_capture.py)（torch_ops 套件） | torch_musa `>=2.7.1,<2.9.1`（源码核查 release/2.7.1 `b7862e1c`、2.9.0 `08d66e77`；2.9.1 `01a53e62` 在 MUSA≥5.1 构建时已原生启用 guard，排除），并要求 `capture_begin` 签名源码指纹；global/thread_local capture 以 relaxed 开始，pool、relaxed 与未知模式原样透传。RC5 上 gemma4 PLE、SiLU×2、paged FA2 graph replay、FA2 生成对照、flash256 与 4 模式×3 分配的设备 smoke 通过；旧栈 2.7.1 上 graph 用例通过。根因、原生复现矩阵与限制见[记录](archive/MUSA_GRAPH_CAPTURE_2026-10-20.md)。 |
+
 ## 2026-10-10 本地 FA3 模型策略
 
 | 补丁 ID | 范围与证据 |

@@ -409,9 +409,6 @@ def test_paged_graph_scope_and_unverified_features_rejected(bridge):
     assert not bridge.calls
 
 
-@pytest.mark.skip(
-    reason="RC5 graph capture solution pending discussion; see docs/testing.md#rc5-待商榷的硬件测试"
-)
 @pytest.mark.musa
 def test_real_paged_fa2_graph_replay():
     import importlib.util

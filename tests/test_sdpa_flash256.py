@@ -96,9 +96,6 @@ def test_unknown_provider_rejects(stub_module, monkeypatch, probe):
     assert patch.replace_sdpa(Mock()) is None
 
 
-@pytest.mark.skip(
-    reason="RC5 graph capture solution pending discussion; see docs/testing.md#rc5-待商榷的硬件测试"
-)
 @pytest.mark.musa
 def test_real_flash256():
     import importlib.util
@@ -114,7 +111,8 @@ def test_real_flash256():
         [sys.executable, str(Path(__file__).with_name("sdpa_flash256_smoke.py"))],
         env=integration_env(
             {
-                "TRAINING_MUSA_ADAPTOR_ONLY": "torch.ops.sdpa.flash-head256-local-fa3,mate"
+                "TRAINING_MUSA_ADAPTOR_ONLY": "torch.ops.sdpa.flash-head256-local-fa3,mate,"
+                "torch.musa-graph.relaxed-capture-allocation"
             }
         ),
         capture_output=True,

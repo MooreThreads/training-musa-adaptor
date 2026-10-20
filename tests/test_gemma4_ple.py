@@ -25,9 +25,6 @@ def test_cpu_project_delegates_and_keeps_public_ops(dtype):
     assert torch.mul is multiply
 
 
-@pytest.mark.skip(
-    reason="RC5 graph capture solution pending discussion; see docs/testing.md#rc5-待商榷的硬件测试"
-)
 @pytest.mark.musa
 def test_real_ple_scalars_and_gradients():
     import importlib.util
@@ -40,6 +37,7 @@ def test_real_ple_scalars_and_gradients():
         pytest.skip("torch_musa unavailable")
     script = Path(__file__).with_name("gemma4_ple_smoke.py")
     env = dict(os.environ, TORCH_DEVICE_BACKEND_AUTOLOAD="0")
+    env["TRAINING_MUSA_ADAPTOR_ONLY"] = "torch.musa-graph.relaxed-capture-allocation"
     env["PYTHONPATH"] = (
         str(script.parents[1] / "src") + os.pathsep + env.get("PYTHONPATH", "")
     )

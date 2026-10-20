@@ -67,6 +67,7 @@ from .torch import dynamo as torch_dynamo
 from .torch import export as torch_export
 from .torch import flex_attention as torch_flex_attention
 from .torch import fx as torch_fx
+from .torch import graph_capture as torch_graph_capture
 from .torch import graph_markers as torch_graph_markers
 from .torch import inductor as torch_inductor
 from .torch import ops as torch_ops
@@ -168,6 +169,7 @@ MODULES = (
     torch_inductor,
     torch_ops,
     torch_sdpa_flash,
+    torch_graph_capture,
     triton_compat,
     distributed_backend,
     flash_attention_probes,
@@ -300,6 +302,7 @@ SUITES = {
         torch_inductor,
         torch_ops,
         torch_sdpa_flash,
+        torch_graph_capture,
         triton_compat,
         distributed_backend,
     ),

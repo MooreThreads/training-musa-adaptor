@@ -272,3 +272,7 @@ reduction smoke 不安装 adapter。现分别加入 `mate` 套件、在 smoke �
 其余补丁保持关闭，原生对照的含义不变。
 
 旧栈（torch/torch_musa 2.7.1，同样是 MATE 0.2.4 + tilelang-musa 0.1.12+musa.2）原生也报 `cannot import name 'tir'`，当前门控因 torch 版本跳过。在临时副本中把 torch/torch_musa 门控放宽到 `>=2.7.1,<2.10` 后，reduction smoke 4 组在旧栈全部通过；仓库中的门控暂未修改。
+
+## graph capture 用例（2026-10-20 后续）
+
+剩余 5 项 graph capture 用例已由 `torch.musa-graph.relaxed-capture-allocation` 修复并恢复执行。根因是 torch_musa caching allocator 在 capture 中 malloc 时未切换 relaxed 模式，旧栈 2.7.1 同样存在，并非 RC5 回归；详见 [graph capture 记录](MUSA_GRAPH_CAPTURE_2026-10-20.md)。
