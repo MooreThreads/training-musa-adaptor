@@ -392,6 +392,199 @@ def test_native_patch_is_registered_with_checked_gates():
     )
 
 
+def _te213_native_forward(calls):
+    """TE DotProductAttention.forward's signature (vendor TE 2.13.0)."""
+
+    def forward(
+        self,
+        query_layer,
+        key_layer,
+        value_layer,
+        attention_mask=None,
+        qkv_format=None,
+        cu_seqlens_q=None,
+        cu_seqlens_kv=None,
+        cu_seqlens_q_padded=None,
+        cu_seqlens_kv_padded=None,
+        max_seqlen_q=None,
+        max_seqlen_kv=None,
+        attn_mask_type=None,
+        window_size=None,
+        bottom_right_diagonal=None,
+        checkpoint_core_attention=False,
+        core_attention_bias_type="no_bias",
+        core_attention_bias=None,
+        alibi_slopes=None,
+        fast_zero_fill=True,
+        inference_params=None,
+        pad_between_seqs=None,
+        fp8_output=False,
+        num_splits=1,
+    ):
+        calls.append(dict(q=query_layer, fmt=qkv_format, fp8_output=fp8_output))
+        return "te-native"
+
+    return forward
+
+
+@pytest.fixture
+def native213(monkeypatch):
+    import torch
+
+    class Tensor:
+        def __init__(self, dim=128, dtype=torch.bfloat16):
+            self.dtype = dtype
+            self.device = SimpleNamespace(type="musa")
+            self.ndim = 4
+            self.shape = (16, 2, 8, dim)
+
+    monkeypatch.setattr(torch, "Tensor", Tensor)
+    monkeypatch.setattr(attn, "_musa_live", lambda: True)
+    monkeypatch.setattr(attn, "module_source_contains", lambda *a: True)
+    monkeypatch.setattr(attn, "_te213_musa_flash_shim", lambda: True)
+    monkeypatch.setattr(attn, "_eligible", lambda *a: True)
+    monkeypatch.setattr(attn, "_build_meta", lambda *a: "meta")
+    seen = []
+
+    def select_and_run(
+        site, candidates, pre, meta, call, *, original_supports, call_original
+    ):
+        seen.append(site)
+        return "adapted"
+
+    monkeypatch.setattr(attn._ops, "select_and_run", select_and_run)
+    calls = []
+    wrapper = attn._native_dpa_dispatch_te213(_te213_native_forward(calls))
+    assert wrapper is not None
+    return wrapper, calls, seen, Tensor
+
+
+def _policy(monkeypatch, policy):
+    monkeypatch.setattr(
+        attn,
+        "_frozen_selection",
+        lambda: (SimpleNamespace(policy=policy), ("cands",), ("pre",)),
+    )
+
+
+@pytest.mark.parametrize(
+    "probe", ["no_musa", "no_hardcode", "hardcode_unknown", "no_shim"]
+)
+def test_native213_declines_outside_the_audited_build(monkeypatch, probe):
+    monkeypatch.setattr(attn, "_musa_live", lambda: probe != "no_musa")
+    monkeypatch.setattr(
+        attn,
+        "module_source_contains",
+        lambda *a: {"no_hardcode": False, "hardcode_unknown": None}.get(probe, True),
+    )
+    monkeypatch.setattr(attn, "_te213_musa_flash_shim", lambda: probe != "no_shim")
+    assert attn._native_dpa_dispatch_te213(_te213_native_forward([])) is None
+
+
+def test_native213_hardcode_fingerprint_targets_the_defining_module(monkeypatch):
+    probes = []
+    monkeypatch.setattr(attn, "_musa_live", lambda: True)
+    monkeypatch.setattr(
+        attn, "module_source_contains", lambda *a: probes.append(a) or False
+    )
+    attn._native_dpa_dispatch_te213(_te213_native_forward([]))
+    assert probes == [
+        (
+            "transformer_engine.pytorch.attention.dot_product_attention."
+            "dot_product_attention",
+            "use_flash_attention = True #TODO:huang.huang set fa manually now!",
+        )
+    ]
+
+
+def test_native213_auto_dispatches_only_measured_gaps(native213, monkeypatch):
+    import torch
+
+    wrapper, calls, seen, Tensor = native213
+    _policy(monkeypatch, "auto")
+    bf16 = Tensor(128)
+    assert wrapper(_te_module(), bf16, bf16, bf16) == "te-native"
+    assert seen == [] and calls[0]["q"] is bf16
+    for gap in (Tensor(64, torch.float32), Tensor(32), Tensor(256)):
+        assert wrapper(_te_module(), gap, gap, gap) == "adapted"
+    dropout = _te_module(training=True, attention_dropout=0.1)
+    assert wrapper(dropout, bf16, bf16, bf16) == "adapted"
+    assert (
+        seen
+        == ["transformer_engine.dot-product-attention.capability-dispatch.te213"] * 4
+    )
+    assert len(calls) == 1
+
+
+def test_native213_force_dispatches_every_eligible_call(native213, monkeypatch):
+    wrapper, calls, seen, Tensor = native213
+    _policy(monkeypatch, "force")
+    q = Tensor(128)
+    assert wrapper(_te_module(), q, q, q) == "adapted"
+    assert not calls
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"bottom_right_diagonal": True},
+        {"pad_between_seqs": True},
+        {"fp8_output": True},
+        {"num_splits": 2},
+    ],
+)
+def test_native213_new_arguments_must_keep_defaults(native213, monkeypatch, extra):
+    import torch
+
+    wrapper, calls, seen, Tensor = native213
+    _policy(monkeypatch, "auto")
+    q = Tensor(64, torch.float32)
+    assert wrapper(_te_module(), q, q, q, **extra) == "te-native"
+    assert not seen
+
+
+@pytest.mark.parametrize(
+    "diagonal,mask,expected",
+    [
+        (False, "causal", "adapted"),
+        (True, "causal_bottom_right", "adapted"),
+        (True, "causal", "te-native"),
+        (False, "causal_bottom_right", "te-native"),
+    ],
+)
+def test_native213_mask_consistent_diagonal_is_handled(
+    native213, monkeypatch, diagonal, mask, expected
+):
+    """MultiheadAttention passes the alignment it derived from the mask type."""
+    import torch
+
+    wrapper, calls, seen, Tensor = native213
+    _policy(monkeypatch, "auto")
+    q = Tensor(64, torch.float32)
+    module = _te_module(attn_mask_type=mask)
+    assert wrapper(module, q, q, q, bottom_right_diagonal=diagonal) == expected
+
+
+def test_native213_signature_and_registration(native213):
+    import inspect
+
+    wrapper = native213[0]
+    assert inspect.signature(wrapper, follow_wrapped=False) == inspect.signature(
+        wrapper.__wrapped__
+    )
+    patch = {p.id: p for p in attn.PATCHES}[
+        "transformer_engine.dot-product-attention.capability-dispatch.te213"
+    ]
+    assert patch.target == (
+        "transformer_engine.pytorch.attention.dot_product_attention."
+        "dot_product_attention:DotProductAttention.forward"
+    )
+    assert patch.version_gates == (
+        "megatron-core >=0.16,<0.20",
+        "transformer_engine >=2.13,<2.14",
+    )
+
+
 def test_native_actual_signature_and_invalid_call_precede_dispatch(native, monkeypatch):
     import inspect
 

@@ -466,6 +466,33 @@ def _te213_musa_flash_shim() -> bool:
     )
 
 
+def _rc5_flash_gap(self, query, key, value) -> bool:
+    """Calls the audited RC5 FA2/MUSA shim is measured not to serve.
+
+    The RC5 selector sends FP32 to FA2, whose forward rejects it; the D=192
+    dense backward fails in muDNN and D=256 is outside its window.  TE 2.13
+    reaches the shim through flash_attn_varlen_func, also for dense inputs,
+    and the shim refuses dropout_p != 0 (_check_common) and a q head dim
+    outside [64, 192] (_check_varlen_tensors) before any kernel runs.
+    Every other call keeps the native selection.
+    """
+    import torch
+
+    tensors = (query, key, value)
+    if any(type(t) is not torch.Tensor for t in tensors):
+        return False
+    dense_gap = all(t.ndim == 4 for t in tensors) and (
+        all(t.dtype == torch.float32 for t in tensors)
+        or all(t.shape[-1] == 192 for t in tensors)
+        or all(t.shape[-1] == 256 for t in tensors)
+    )
+    return (
+        dense_gap
+        or _effective_dropout(self) != 0.0
+        or not _FA2_MUSA_MIN_DIM <= query.shape[-1] <= _FA2_MUSA_MAX_DIM
+    )
+
+
 def _tedpa_forward(original: Any) -> Any:
     """Wrap TEDotProductAttention.forward, or decline when not applicable.
 
@@ -502,36 +529,14 @@ def _tedpa_forward(original: Any) -> Any:
             and selection is not None
             and selection.policy == "auto"
         ):
-            import torch
-
-            # The audited RC5 selector sends FP32 to FA2, whose forward
-            # rejects it; its D=192 dense backward also fails in muDNN.
-            # Padded THD offsets are ignored by that native path. Route only
-            # these measured gaps and D=256 through the existing dispatcher;
-            # keep native selection for other shapes and contracts.
-            tensors = (query, key, value)
-            dense_gap = all(
-                type(t) is torch.Tensor and t.ndim == 4 for t in tensors
-            ) and (
-                all(t.dtype == torch.float32 for t in tensors)
-                or all(t.shape[-1] == 192 for t in tensors)
-                or all(t.shape[-1] == 256 for t in tensors)
-            )
             padded_thd = (
                 getattr(packed, "qkv_format", None) == "thd"
                 and getattr(packed, "cu_seqlens_q_padded", None) is not None
                 and getattr(packed, "cu_seqlens_kv_padded", None) is not None
             )
-            # TE 2.13 reaches the shim through flash_attn_varlen_func, also
-            # for dense inputs, and the shim refuses dropout_p != 0
-            # (_check_common) and a q head dim outside [64, 192]
-            # (_check_varlen_tensors) before any kernel runs. Routing those
-            # calls cannot change one that runs natively.
-            native_refuses = _effective_dropout(self) != 0.0 or (
-                type(query) is torch.Tensor
-                and not _FA2_MUSA_MIN_DIM <= query.shape[-1] <= _FA2_MUSA_MAX_DIM
+            rc5_passthrough = not (
+                _rc5_flash_gap(self, query, key, value) or padded_thd
             )
-            rc5_passthrough = not (dense_gap or padded_thd or native_refuses)
         if (
             not musa_call
             or rc5_passthrough
@@ -644,6 +649,98 @@ def _is_megatron_wrapper(module) -> bool:
     )
 
 
+def _native_dispatch(
+    original, signature, self, args, kwargs, *, patch_id, rc5_gaps_only
+):
+    """Dispatch one bound DotProductAttention.forward call (both TE variants).
+
+    ``rc5_gaps_only`` keeps TE 2.13 auto-policy calls native unless the
+    audited FA2/MUSA shim is measured not to serve them.
+    """
+    if _is_megatron_wrapper(self):
+        return original(self, *args, **kwargs)
+    bound = signature.bind(self, *args, **kwargs)
+    arguments = dict(bound.arguments)
+    handled = _NATIVE_HANDLED
+    diagonal = arguments.get("bottom_right_diagonal")
+    if diagonal is not None:
+        # TE 2.13's MultiheadAttention passes the alignment it derived from
+        # the mask type; the mask name already expresses a consistent value.
+        mask = arguments.get("attn_mask_type") or getattr(self, "attn_mask_type", "")
+        if bool(diagonal) != ("bottom_right" in str(mask)):
+            return original(self, *args, **kwargs)
+        handled = handled | {"bottom_right_diagonal"}
+    for name, parameter in signature.parameters.items():
+        if (
+            name not in handled
+            and name in arguments
+            and arguments[name] is not parameter.default
+        ):
+            return original(self, *args, **kwargs)
+    query = arguments["query_layer"]
+    key = arguments["key_layer"]
+    value = arguments["value_layer"]
+    attention_mask = arguments.get("attention_mask")
+    layout = arguments.get("qkv_format") or getattr(self, "qkv_format", "sbhd")
+    mask_type = arguments.get("attn_mask_type") or getattr(self, "attn_mask_type", None)
+    window = arguments.get("window_size")
+    bias_type = arguments.get("core_attention_bias_type", "no_bias")
+    bias = arguments.get("core_attention_bias")
+    if (
+        getattr(getattr(query, "device", None), "type", None) != "musa"
+        or layout not in ("sbhd", "bshd")
+        or mask_type is None
+        or arguments.get("cu_seqlens_q") is not None
+        or arguments.get("cu_seqlens_kv") is not None
+        or arguments.get("checkpoint_core_attention", False)
+        or arguments.get("alibi_slopes") is not None
+        or (window is not None and tuple(window) not in ((-1, -1), (-1, 0)))
+        or bias_type not in ("no_bias", "post_scale_bias")
+        or (bias_type == "no_bias") != (bias is None)
+    ):
+        return original(self, *args, **kwargs)
+    mask_name = _mask_type_name(mask_type)
+    if not _eligible(self, query, key, value, None, None, mask_name, attention_mask):
+        return original(self, *args, **kwargs)
+    selection, candidates, pre_rejections = _frozen_selection()
+    if selection.policy == "upstream":
+        return original(self, *args, **kwargs)
+    if (
+        rc5_gaps_only
+        and selection.policy == "auto"
+        and not _rc5_flash_gap(self, query, key, value)
+    ):
+        return original(self, *args, **kwargs)
+
+    def call_original(*_unused, **_unused_kw):
+        # The native path is TE's forward with the bound upstream arguments.
+        return original(self, *args, **kwargs)
+
+    meta = _build_meta(
+        self, query, key, value, attention_mask, bias, None, mask_name, layout
+    )
+    call = _AttentionCall(
+        self,
+        query,
+        key,
+        value,
+        attention_mask,
+        mask_type,
+        bias,
+        call_original,
+        meta,
+    )
+    return _ops.select_and_run(
+        patch_id,
+        candidates,
+        pre_rejections,
+        meta,
+        call,
+        original_supports=lambda c: _original_supports(self, c),
+        call_original=lambda c: call_original(),
+    )
+
+
 def _native_dpa_dispatch(original: Any) -> Any:
     """Wrap TE's DotProductAttention.forward for direct TE models.
 
@@ -708,82 +805,116 @@ def _native_dpa_dispatch(original: Any) -> Any:
             fast_zero_fill=fast_zero_fill,
             inference_params=inference_params,
         )
-        if _is_megatron_wrapper(self):
-            return original(self, *args, **kwargs)
-        bound = signature.bind(self, *args, **kwargs)
-        arguments = dict(bound.arguments)
-        for name, parameter in signature.parameters.items():
-            if (
-                name not in _NATIVE_HANDLED
-                and name in arguments
-                and arguments[name] is not parameter.default
-            ):
-                return original(self, *args, **kwargs)
-        query = arguments["query_layer"]
-        key = arguments["key_layer"]
-        value = arguments["value_layer"]
-        attention_mask = arguments.get("attention_mask")
-        layout = arguments.get("qkv_format") or getattr(self, "qkv_format", "sbhd")
-        mask_type = arguments.get("attn_mask_type") or getattr(
-            self, "attn_mask_type", None
-        )
-        window = arguments.get("window_size")
-        bias_type = arguments.get("core_attention_bias_type", "no_bias")
-        bias = arguments.get("core_attention_bias")
-        if (
-            getattr(getattr(query, "device", None), "type", None) != "musa"
-            or layout not in ("sbhd", "bshd")
-            or mask_type is None
-            or arguments.get("cu_seqlens_q") is not None
-            or arguments.get("cu_seqlens_kv") is not None
-            or arguments.get("checkpoint_core_attention", False)
-            or arguments.get("alibi_slopes") is not None
-            or (window is not None and tuple(window) not in ((-1, -1), (-1, 0)))
-            or bias_type not in ("no_bias", "post_scale_bias")
-            or (bias_type == "no_bias") != (bias is None)
-        ):
-            return original(self, *args, **kwargs)
-        mask_name = _mask_type_name(mask_type)
-        if not _eligible(
-            self, query, key, value, None, None, mask_name, attention_mask
-        ):
-            return original(self, *args, **kwargs)
-        selection, candidates, pre_rejections = _frozen_selection()
-        if selection.policy == "upstream":
-            return original(self, *args, **kwargs)
-
-        def call_original(*_unused, **_unused_kw):
-            # The native path is TE's forward with the bound upstream arguments.
-            return original(self, *args, **kwargs)
-
-        meta = _build_meta(
-            self, query, key, value, attention_mask, bias, None, mask_name, layout
-        )
-        call = _AttentionCall(
+        return _native_dispatch(
+            original,
+            signature,
             self,
-            query,
-            key,
-            value,
-            attention_mask,
-            mask_type,
-            bias,
-            call_original,
-            meta,
+            args,
+            kwargs,
+            patch_id=_NATIVE_PATCH_ID,
+            rc5_gaps_only=False,
         )
-        return _ops.select_and_run(
-            _NATIVE_PATCH_ID,
-            candidates,
-            pre_rejections,
-            meta,
-            call,
-            original_supports=lambda c: _original_supports(self, c),
-            call_original=lambda c: call_original(),
+
+    return forward
+
+
+_NATIVE_TE213_TARGET = (
+    "transformer_engine.pytorch.attention.dot_product_attention.dot_product_attention:"
+    "DotProductAttention.forward"
+)
+_TE213_HARDCODED_FLASH = (
+    "use_flash_attention = True #TODO:huang.huang set fa manually now!"
+)
+
+
+def _native_dpa_dispatch_te213(original: Any) -> Any:
+    """TE 2.13 variant: the vendor build overrides its own backend selector.
+
+    ``DotProductAttention.forward`` computes ``get_attention_backend`` and then
+    forces ``use_flash_attention = True``, so FP32, dropout and out-of-window
+    head dims reach the FA2/MUSA shim, which rejects them.  Only those
+    measured gaps are dispatched; every call the shim serves stays native.
+    """
+    import inspect
+
+    if not _musa_live():
+        return None
+    if (
+        module_source_contains(
+            _NATIVE_TE213_TARGET.partition(":")[0], _TE213_HARDCODED_FLASH
+        )
+        is not True
+    ):
+        return None
+    if not _te213_musa_flash_shim():
+        return None
+    signature = inspect.signature(original)
+
+    @functools.wraps(original)
+    def forward(
+        self,
+        query_layer,
+        key_layer,
+        value_layer,
+        attention_mask=None,
+        qkv_format=None,
+        cu_seqlens_q=None,
+        cu_seqlens_kv=None,
+        cu_seqlens_q_padded=None,
+        cu_seqlens_kv_padded=None,
+        max_seqlen_q=None,
+        max_seqlen_kv=None,
+        attn_mask_type=None,
+        window_size=None,
+        bottom_right_diagonal=None,
+        checkpoint_core_attention=False,
+        core_attention_bias_type="no_bias",
+        core_attention_bias=None,
+        alibi_slopes=None,
+        fast_zero_fill=True,
+        inference_params=None,
+        pad_between_seqs=None,
+        fp8_output=False,
+        num_splits=1,
+    ):
+        args = (query_layer, key_layer, value_layer)
+        kwargs = dict(
+            attention_mask=attention_mask,
+            qkv_format=qkv_format,
+            cu_seqlens_q=cu_seqlens_q,
+            cu_seqlens_kv=cu_seqlens_kv,
+            cu_seqlens_q_padded=cu_seqlens_q_padded,
+            cu_seqlens_kv_padded=cu_seqlens_kv_padded,
+            max_seqlen_q=max_seqlen_q,
+            max_seqlen_kv=max_seqlen_kv,
+            attn_mask_type=attn_mask_type,
+            window_size=window_size,
+            bottom_right_diagonal=bottom_right_diagonal,
+            checkpoint_core_attention=checkpoint_core_attention,
+            core_attention_bias_type=core_attention_bias_type,
+            core_attention_bias=core_attention_bias,
+            alibi_slopes=alibi_slopes,
+            fast_zero_fill=fast_zero_fill,
+            inference_params=inference_params,
+            pad_between_seqs=pad_between_seqs,
+            fp8_output=fp8_output,
+            num_splits=num_splits,
+        )
+        return _native_dispatch(
+            original,
+            signature,
+            self,
+            args,
+            kwargs,
+            patch_id=_NATIVE_TE213_PATCH_ID,
+            rc5_gaps_only=True,
         )
 
     return forward
 
 
 _NATIVE_PATCH_ID = "transformer_engine.dot-product-attention.capability-dispatch"
+_NATIVE_TE213_PATCH_ID = _NATIVE_PATCH_ID + ".te213"
 
 PATCHES = (
     AttrPatch(
@@ -882,6 +1013,50 @@ PATCHES = (
             "the MUSA TransformerEngine selects backends by input capability; "
             "re-run distributed/mfsdp_v1/test_mfsdp_fully_shard.py with this patch "
             "disabled before deleting."
+        ),
+    ),
+    AttrPatch(
+        id=_NATIVE_TE213_PATCH_ID,
+        target=_NATIVE_TE213_TARGET,
+        # Vendor TE 2.13 (213a232e, develop-v2.13 773c4c1a, develop-v2.13-musa520
+        # 0dc5c761) shares this forward signature and forces flash after the
+        # selector; the 2.0 line keeps the hard-code in musa/pytorch/attention.py
+        # (previous variant). Same megatron envelope as that variant.
+        version_gates=(
+            "megatron-core >=0.16,<0.20",
+            "transformer_engine >=2.13,<2.14",
+        ),
+        replace=_native_dpa_dispatch_te213,
+        rationale=(
+            "Vendor TE 2.13 DotProductAttention.forward runs get_attention_backend "
+            "and then sets use_flash_attention = True, so FP32 activations, "
+            "dropout and head dims outside [64, 192] reach the FA2/MUSA shim, "
+            "which rejects them. Direct TE models (te.pytorch.TransformerLayer "
+            "in the megatron-FSDP suite) bypass the Megatron wrapper patch: "
+            "distributed/mfsdp_v1/test_mfsdp_fully_shard.py fails with "
+            "'FlashAttention only supports FP16 and BF16 data types'."
+        ),
+        strategy=(
+            "Same in-place forward replacement and dense-only scope as the TE 2.0 "
+            "variant, with the 2.13 signature; the four new arguments must keep "
+            "their defaults or the call stays TE's. Under the auto policy only "
+            "the measured RC5 shim gaps (FP32, D=192/256, training dropout, q "
+            "head dim outside [64, 192]) are dispatched; every other call and "
+            "Megatron's own subclass run TE unchanged. force/upstream keep their "
+            "meaning. Declines unless the hard-coded flash line and the audited "
+            "FA2/MUSA shim fingerprints are both present."
+        ),
+        upstream=(
+            "TransformerEngine pytorch/attention/dot_product_attention/"
+            "dot_product_attention.py:DotProductAttention.forward (vendor 2.13 "
+            "213a232e); flash_attn/backends/musa.py _check_common, "
+            "_check_varlen_tensors"
+        ),
+        remove_when=(
+            "Remove when the vendor TE honors get_attention_backend instead of "
+            "forcing flash: disable this id and re-run "
+            "distributed/mfsdp_v1/test_mfsdp_fully_shard.py with FP32 "
+            "te_transformer models."
         ),
     ),
 )

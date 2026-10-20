@@ -703,7 +703,7 @@ AUDITED_VARIADIC = {
     ): "internal isinstance helper accepts audited candidate class names; public initializer stays (self, module)",
     (
         "megatron/attention.py",
-        "_native_dpa_dispatch.forward.call_original",
+        "_native_dispatch.call_original",
     ): "internal dispatcher callback forwards normalized upstream arguments",
     (
         "megatron/rope.py",
