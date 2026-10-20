@@ -486,8 +486,15 @@ def _rc5_flash_gap(self, query, key, value) -> bool:
         or all(t.shape[-1] == 192 for t in tensors)
         or all(t.shape[-1] == 256 for t in tensors)
     )
+    # Mixed qk/v head dims (MLA: 192/128) run forward natively but the MuDNN
+    # flash backward fails (MuDNNFlashBwd); they are a gap only when a
+    # backward may run.
+    mixed_backward = query.shape[-1] != value.shape[-1] and _may_require_backward(
+        self, tensors
+    )
     return (
         dense_gap
+        or mixed_backward
         or _effective_dropout(self) != 0.0
         or not _FA2_MUSA_MIN_DIM <= query.shape[-1] <= _FA2_MUSA_MAX_DIM
     )

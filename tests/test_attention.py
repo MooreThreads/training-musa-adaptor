@@ -749,6 +749,19 @@ def test_rc5_native_accepted_calls_stay_native(monkeypatch, dim, overrides):
     dense.assert_not_called()
 
 
+@pytest.mark.parametrize("training,expected", [(True, "adapted"), (False, "native")])
+def test_rc5_mixed_head_dims_route_only_when_backward_may_run(
+    monkeypatch, training, expected
+):
+    """MLA's 192/128 dims fail the MuDNN flash backward, not its forward."""
+    Tensor, original, dense, forward = _rc5_scope_setup(monkeypatch)
+    q, k, v = Tensor(192), Tensor(192), Tensor(128)
+    module = _module(training=training)
+    assert forward(module, q, k, v, None, SimpleNamespace(name="causal")) == expected
+    assert dense.call_count == (expected == "adapted")
+    assert original.call_count == (expected == "native")
+
+
 def test_rc5_fp32_and_padded_thd_use_existing_contracts(monkeypatch):
     from unittest.mock import Mock
 
