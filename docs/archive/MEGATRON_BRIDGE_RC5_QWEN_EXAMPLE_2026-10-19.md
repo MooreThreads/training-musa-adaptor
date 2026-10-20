@@ -423,3 +423,17 @@ FP8、compile、checkpoint / optimizer / RNG 恢复，也不等于完成 Core / 
 
 `nvidia-resiliency-ext` 仍未安装；入口仅使用 annotation stub，inprocess_restart 必须关闭。
 Qwen3.8-27B 的 `output_gate_type=swish` 仍未被 Bridge/Core 处理，其运行结果仅作为执行稳定性记录。
+
+
+## 8. 2026-10-20 UT 补充
+
+上述训练记录中的 Core shim / `PYTHONPATH` 不等于独立进程已经安装 Core / Bridge。
+本轮在 tmux2 用相同已核验源码做 `pip install --no-deps -e`，并补齐 `kernels0.16.2`
+自身缺失的依赖；无 `PYTHONPATH` 的 `import megatron.core` / `import megatron.bridge`
+均成功。准确命令、发行包增量、门控更正和设备测试边界见
+[RC5 UT 接口修复](RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。
+
+新的 UT 还暴露了独立问题：默认 global graph capture 下原生 allocator 分配失败，
+以及 MATE0.2.4 的 TileLang 反向源码与当前 tilelang-musa0.1.12+musa.2 不匹配。
+这两项不推翻上面特定训练配置的历史结果，也不能由它们推导所有 graph / MATE 算子可用。
+本轮没有全局切换 relaxed capture，也没有修改厂商安装源码或添加新的非 FP8 skip。

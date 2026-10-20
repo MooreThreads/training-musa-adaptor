@@ -64,7 +64,7 @@ core_v0.17/0.18/0.19 分支逐目标校准（接口在边界处明显变化的�
 | `python.typing.override.backport` | [patches/python_compat.py](../src/training_musa_adaptor/patches/python_compat.py)（触发 `emerging_optimizers`） | 已实现（emerging-optimizers 0.1/0.2 在模块顶层 `from typing import override`；core≥0.17 无保护导入，CPython 3.10 上 `import megatron.core` 失败） | ✅单元；✅硬件 0.16.1/0.19 上游单测全量无回归（[0.16.1 / 0.19 验收记录](archive/CORE019_SWEEP_2026-09-25.md)） |
 | `python.typing.override.backport.megatron-training` | 同上（触发 `megatron.training`） | 已实现（core≥0.18 `training/models/hybrid.py`、0.19 `gpt.py` 顶层导入 `override`；与上一项共用安装器，先触发者拥有撤销） | ✅单元；✅硬件 0.19 上游单测全量无回归（[0.16.1 / 0.19 验收记录](archive/CORE019_SWEEP_2026-09-25.md)）；⚠️ 专项硬件用例待验收 |
 | `python.typing.concatenate.ellipsis` | 同上（触发 `emerging_optimizers`） | 已实现（emerging-optimizers 0.2.0 `registry.py:88` 的 `Concatenate[ParamsT, ...]` 在 3.10 求值报错） | ✅单元；✅硬件 0.16.1/0.19 上游单测全量无回归（[0.16.1 / 0.19 验收记录](archive/CORE019_SWEEP_2026-09-25.md)） |
-| `torch.cuda.compat-layer` | [patches/platform.py](../src/training_musa_adaptor/patches/platform.py) + [backends/torch_cuda.py](../src/training_musa_adaptor/backends/torch_cuda.py) | 已实现（已验证；新增 `torch._C._cuda_attach_out_of_memory_observer` → torch_musa 别名与 fp32 matmul TF32 对齐 CUDA 契约，由 Megatron-Bridge 单测暴露，见 [Bridge 0.4.2 验证记录](archive/BRIDGE_0.4.2_2026-09-25.md)） | ✅ 边界测试（torch-first/megatron-first 两种顺序） |
+| `torch.cuda.compat-layer` | [patches/platform.py](../src/training_musa_adaptor/patches/platform.py) + [backends/torch_cuda.py](../src/training_musa_adaptor/backends/torch_cuda.py) | 已实现（已验证；新增 `torch._C._cuda_attach_out_of_memory_observer` → torch_musa 别名与 fp32 matmul TF32 对齐 CUDA 契约，由 Megatron-Bridge 单测暴露，见 [Bridge 0.4.2 验证记录](archive/BRIDGE_0.4.2_2026-09-25.md)） | ✅ 边界测试（torch-first/megatron-first 两种顺序）；2026-10-20 RC5 变更见[本轮记录](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
 | `torch.cuda.compat-layer.megatron-late-boundary` | 同上（parallel_state 边界） | 已实现（边界修正） | ✅ megatron-first 顺序接管 |
 | `torch.cuda.compat-layer.transformers` | 同上（transformers 根边界） | 已实现（多框架） | ✅ transformers-only 独立激活 |
 | `torch.cuda.compat-layer.transformers-late-boundary` | 同上（modeling_utils 边界） | 已实现（边界修正） | ✅ modeling-first 顺序由 configuration_utils 边界接管，本 Hook 拒绝重复安装；⚠️ RMSNorm AttrPatch 仍错过边界 |
@@ -78,7 +78,7 @@ core_v0.17/0.18/0.19 分支逐目标校准（接口在边界处明显变化的�
 
 | ID | 目标位置 | 状态 | 验证 |
 |---|---|---|---|
-| `megatron.te.attention.capability-dispatch` | [patches/megatron/attention.py](../src/training_musa_adaptor/patches/megatron/attention.py) + [ops/attention.py](../src/training_musa_adaptor/ops/attention.py) | 已实现（已验证；需要反向的调用仅在 mate `>=0.2.5,<0.2.8` 时选 mate：0.2.3/0.2.4 的反向对 128/256 以外的 head dim 回落 muDNN，144–192 窗口实测 NOT_SUPPORTED；源码核对 0.2.3–0.2.7） | ✅硬件全矩阵（见上）；框架契约保留；⚠️ [09-22 修复待复验](archive/REVIEW_2026-09-22.md) ；2026-10-19 RC5 Torch 2.9 / TE 2.13：精确识别 FA2/MUSA shim 并补齐 unfused cache 参数，默认 auto 仅处理 dense 等宽 D256，其他形状保留原生；相关 UT 新旧栈各 118 passed，实际模型验证与限制见 [RC5 SOP](archive/MEGATRON_BRIDGE_RC5_QWEN_EXAMPLE_2026-10-19.md) |
+| `megatron.te.attention.capability-dispatch` | [patches/megatron/attention.py](../src/training_musa_adaptor/patches/megatron/attention.py) + [ops/attention.py](../src/training_musa_adaptor/ops/attention.py) | 已实现（已验证；需要反向的调用仅在 mate `>=0.2.5,<0.2.8` 时选 mate：0.2.3/0.2.4 的反向对 128/256 以外的 head dim 回落 muDNN，144–192 窗口实测 NOT_SUPPORTED；源码核对 0.2.3–0.2.7） | ✅硬件全矩阵（见上）；框架契约保留；⚠️ [09-22 修复待复验](archive/REVIEW_2026-09-22.md) ；2026-10-19 RC5 Torch 2.9 / TE 2.13：精确识别 FA2/MUSA shim 并补齐 unfused cache 参数，默认 auto 仅处理 dense 等宽 D256，其他形状保留原生；相关 UT 新旧栈各 118 passed，实际模型验证与限制见 [RC5 SOP](archive/MEGATRON_BRIDGE_RC5_QWEN_EXAMPLE_2026-10-19.md)；2026-10-20 RC5 变更见[本轮记录](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
 | `transformer_engine.dot-product-attention.capability-dispatch` | [patches/megatron/attention.py](../src/training_musa_adaptor/patches/megatron/attention.py) | 已实现（原地替换 TE `DotProductAttention.forward`；稠密 sbhd/bshd 调用复用 Megatron 包装的资格判断与 ops 选择，Megatron 子类实例直接透传） | ✅单元；✅硬件 0.16.1 `test_mfsdp_fully_shard` 35 条转通过，0.19 `mfsdp_v1` 与旧包一致（[0.16.1 / 0.19 验收记录](archive/CORE019_SWEEP_2026-09-25.md)） |
 | `megatron.te.norm.unfused-musa` | [patches/megatron/layer_norm.py](../src/training_musa_adaptor/patches/megatron/layer_norm.py) | 已实现（门控收窄为 core <0.17.0rc0，见[core 0.17–0.19 契约核查](archive/CORE019_PORT_2026-09-23.md)） | ✅单元 + fp8 集成 |
 | `megatron.te.norm.unfused-musa.core17` | 同上 | 已实现（core≥0.17 变体：`TENorm.__new__` 新增 `has_residual`；`fused_residual_rmsnorm` 与 `has_residual` 同时开启时保持上游 `TEFusedResidualRMSNorm`，不仿真） | ✅单元；✅硬件 0.19 上游单测全量无回归（[0.16.1 / 0.19 验收记录](archive/CORE019_SWEEP_2026-09-25.md)）；⚠️ 专项硬件用例待验收 |
@@ -126,7 +126,7 @@ core_v0.17/0.18/0.19 分支逐目标校准（接口在边界处明显变化的�
 | `megatron.te.cpu-offload-context.signature-dispatch` | 同上 | 已实现（新增门控 core <0.17.0rc0，见[core 0.17–0.19 契约核查](archive/CORE019_PORT_2026-09-23.md)） | ✅单元 |
 | `megatron.te.cpu-offload-context.signature-dispatch.core17` | 同上 | 已实现（core≥0.17 变体：公开包装新增 `retain_pinned_cpu_buffers`，TransformerBlock 按 7 个位置参数调用） | ✅单元；✅硬件 0.19 上游单测全量无回归（[0.16.1 / 0.19 验收记录](archive/CORE019_SWEEP_2026-09-25.md)）；⚠️ 专项硬件用例待验收 |
 | `megatron.te.grouped-linear.mem-monitor-compat` | 同上 | 已实现 | ✅单元 |
-| `megatron.te.factory-shim.torchscript-compat` | 同上 | 已实现（已验证） | ✅子进程端到端；✅单元（[09-23 链式 shim 修复](archive/REVIEW_2026-09-23.md)：torchada 层在 TE 之下时别名走查到真实 ATen 函数，真实 `import swift.megatron` 链验证） |
+| `megatron.te.factory-shim.torchscript-compat` | 同上 | 已实现（已验证） | ✅子进程端到端；✅单元（[09-23 链式 shim 修复](archive/REVIEW_2026-09-23.md)：torchada 层在 TE 之下时别名走查到真实 ATen 函数，真实 `import swift.megatron` 链验证）；2026-10-20 RC5 变更见[本轮记录](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
 | `megatron.te.utils-module.safe-seed` | 同上 | 已实现 | ✅单元 |
 | `megatron.te.make-weak-ref.graph-compat` | [patches/megatron/cuda_graphs.py](../src/training_musa_adaptor/patches/megatron/cuda_graphs.py) | 已实现 | ✅单元；⚠️ cuda graph 需 torch_musa>2.9，本栈 2.7.1 硬件验证延期 |
 | `megatron.te.telinear.delayed-init` | [patches/megatron/delayed_wgrad.py](../src/training_musa_adaptor/patches/megatron/delayed_wgrad.py) | 已实现 | ✅单元（含 requires 门控） |
@@ -209,15 +209,16 @@ Megatron-Bridge 与 mcore-bridge 是不同项目。Bridge 以源码树放在 `PY
 
 | ID | 目标位置 | 状态 | 验证 |
 |---|---|---|---|
-| `deepspeed.zero.grad-norm.fp32` | [patches/deepspeed.py](../src/training_musa_adaptor/patches/deepspeed.py)（`deepspeed.runtime.zero.utils:get_norm_dtype`） | 已实现 | ✅单元（CUDA 保持/MUSA 降级/门控边界）；✅ZeRO-3 LoRA SFT 训练入口（Qwen2.5-0.5B，2×MUSA，社区 deepspeed 0.19.7） ；⚠️ RC5 容器的厂商 DeepSpeed 缺少该符号，实际状态 failed，未在本轮修复；[现场记录](archive/MEGATRON_BRIDGE_RC5_QWEN_EXAMPLE_2026-10-19.md) |
+| `deepspeed.zero.grad-norm.fp32` | [patches/deepspeed.py](../src/training_musa_adaptor/patches/deepspeed.py)（`deepspeed.runtime.zero.utils:get_norm_dtype`） | 已实现 | ✅单元（CUDA 保持/MUSA 降级/门控边界）；✅ZeRO-3 LoRA SFT 训练入口（Qwen2.5-0.5B，2×MUSA，社区 deepspeed 0.19.7） ；RC5 的 DS 0.19.3 不含该 API，本轮收紧下界到 0.19.6，按版本拒绝且不访问缺失符号；[本轮核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md) |
 
-门控证据（deepspeed sdists 0.17.2/0.18.9/0.19.7，证据副本在任务目录
-`upstream-src/ds-*/`）：`get_norm_dtype` 0.19.0 引入（0.17.2/0.18.9 无此函数），
+门控证据（本轮校验 PyPI sdists 0.19.0/0.19.3/0.19.4/0.19.5/0.19.6/0.19.7，
+源码摘要见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)）：
+`get_norm_dtype` 在 0.19.6 首次出现；0.19.0/0.19.3/0.19.4/0.19.5 均无此函数，
 0.19.7 的 CUDA accelerator `is_fp64_supported()` 恒 True 而 torch_musa 无 fp64 norm
 kernel，ZeRO-3 首个 optimizer step 在 `get_grad_norm_direct` 崩溃；MPS accelerator
 `is_fp64_supported() -> False` 是上游对「无可用 fp64 设备」的既有先例。
-补丁范围 `>=0.19,<0.20`：0.20 尚未发布，上界为保守核查边界。
-deepspeed 采用社区版 0.19.7（用户指令：弃用 vendor fork `/home/DeepSpeed`）。
+补丁范围 `>=0.19.6,<0.20`：0.20 是保守核查上界，不宣称后续版本不兼容。
+历史训练采用社区 0.19.7；RC5 当前厂商构建为 0.19.3+d9080f7f，不能把历史包版本当作现场版本。
 
 ### sampler 适配背景
 
@@ -272,14 +273,14 @@ SeedableRandomSampler 的逐 epoch 重播种已测；非 seedable 多 rank 同�
 | `transformers.inkling.scale-plan.cpu-context` | `transformers.models.inkling.modeling_inkling:plan_out_scales` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录 |
 | `transformers.granite_speech.projector.window-batch` | `transformers.models.granite_speech.modeling_granite_speech:GraniteSpeechEncoderProjector.forward` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录 |
 | `transformers.granite_speech_plus.projector.window-batch` | `transformers.models.granite_speech_plus.modeling_granite_speech_plus:GraniteSpeechPlusEncoderProjector.forward` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录 |
-| `transformers.deimv2.position-embedding.cpu-fp64` | `transformers.models.deimv2.modeling_deimv2:build_2d_sinusoidal_position_embedding` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录 |
-| `transformers.d_fine.position-embedding.cpu-fp64` | `transformers.models.d_fine.modeling_d_fine:build_2d_sinusoidal_position_embedding` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录 |
-| `transformers.pp_doclayout_v2.position-embedding.cpu-fp64` | `transformers.models.pp_doclayout_v2.modeling_pp_doclayout_v2:build_2d_sinusoidal_position_embedding` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录 |
-| `transformers.pp_doclayout_v3.position-embedding.cpu-fp64` | `transformers.models.pp_doclayout_v3.modeling_pp_doclayout_v3:build_2d_sinusoidal_position_embedding` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录 |
-| `transformers.rt_detr.position-embedding.cpu-fp64` | `transformers.models.rt_detr.modeling_rt_detr:build_2d_sinusoidal_position_embedding` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录 |
-| `transformers.rt_detr_v2.position-embedding.cpu-fp64` | `transformers.models.rt_detr_v2.modeling_rt_detr_v2:build_2d_sinusoidal_position_embedding` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录 |
-| `transformers.vit_mae.position-embedding.cpu-fp64` | `transformers.models.vit_mae.modeling_vit_mae:build_2d_sinusoidal_position_embedding` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录 |
-| `transformers.pp_doclayout_v2.relation-buffer.device` | `transformers.models.pp_doclayout_v2.modeling_pp_doclayout_v2:PPDocLayoutV2PreTrainedModel._init_weights` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录 |
+| `transformers.deimv2.position-embedding.cpu-fp64` | `transformers.models.deimv2.modeling_deimv2:build_2d_sinusoidal_position_embedding` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
+| `transformers.d_fine.position-embedding.cpu-fp64` | `transformers.models.d_fine.modeling_d_fine:build_2d_sinusoidal_position_embedding` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
+| `transformers.pp_doclayout_v2.position-embedding.cpu-fp64` | `transformers.models.pp_doclayout_v2.modeling_pp_doclayout_v2:build_2d_sinusoidal_position_embedding` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
+| `transformers.pp_doclayout_v3.position-embedding.cpu-fp64` | `transformers.models.pp_doclayout_v3.modeling_pp_doclayout_v3:build_2d_sinusoidal_position_embedding` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
+| `transformers.rt_detr.position-embedding.cpu-fp64` | `transformers.models.rt_detr.modeling_rt_detr:build_2d_sinusoidal_position_embedding` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
+| `transformers.rt_detr_v2.position-embedding.cpu-fp64` | `transformers.models.rt_detr_v2.modeling_rt_detr_v2:build_2d_sinusoidal_position_embedding` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
+| `transformers.vit_mae.position-embedding.cpu-fp64` | `transformers.models.vit_mae.modeling_vit_mae:build_2d_sinusoidal_position_embedding` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
+| `transformers.pp_doclayout_v2.relation-buffer.device` | `transformers.models.pp_doclayout_v2.modeling_pp_doclayout_v2:PPDocLayoutV2PreTrainedModel._init_weights` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
 | `transformers.dtensor.shard-size-offset` | `transformers.distributed.sharding_utils` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录 |
 | `transformers.dtensor.strided-shard.classification` | `transformers.distributed.sharding_utils:DtensorShardOperation.shard_tensor` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录 |
 | `transformers.zero3.initialize.gather-parameters` | `transformers.modeling_utils:PreTrainedModel._initialize_weights` | 已实现；单元与本轮定点硬件验证，剩余覆盖见开发记录 |
@@ -307,7 +308,7 @@ SeedableRandomSampler 的逐 epoch 重播种已测；非 seedable 多 rank 同�
 | 补丁 ID | 状态与范围 | 验证及边界 |
 | --- | --- | --- |
 | `transformers.mamba2.musa-kernel-method-fallback` | `transformers.models.mamba2.modeling_mamba2:Mamba2Mixer.__init__` | MUSA 2.7.1 无 hub kernel 方法时，为原生 `forward` 暴露 parity fallback；不替换已注册 provider、不宣称融合 kernel；真实 slow/fast 与 grouped 节点回归中 |
-| `transformers.flash-attention.fa2-local-mate` | 已实现；本轮加入12/48维，42项算子前后向通过；8/12/48维三步Adam/checkpoint通过；本轮模型2通过/2失败 | Transformers 5.16.1 / torch_musa 2.7.1 / MATE 0.2.6；拒绝非零 dropout 和 sink；自定义 Hub/FA3 保留原路径。[评估与边界](archive/TRANSFORMERS_LOCAL_KERNEL_ASSESSMENT_2026-09-28.md)；历史全组156/177通过、11失败、10上游skip未全量重跑。[本轮证据与剩余问题](archive/TRANSFORMERS_MUSA_FA2_WIDTHS_2026-10-08.md)。  续轮reduction梯度布局修复：4组设备+42组原数值回归及checkpoint通过，强制GQA/SDPA四节点仍失败。[证据](archive/TRANSFORMERS_MUSA_MATE_REDUCTION_2026-10-09.md)。  续轮标准paged read/write-index接入：原始CB2节点、12组graph重放、实际prefix-sharing对照通过；无融合KV更新。[边界及compile分类](archive/TRANSFORMERS_MUSA_PAGED_FA2_2026-10-09.md)。 |
+| `transformers.flash-attention.fa2-local-mate` | 已实现；本轮加入12/48维，42项算子前后向通过；8/12/48维三步Adam/checkpoint通过；本轮模型2通过/2失败 | Transformers 5.16.1 / torch_musa 2.7.1 / MATE 0.2.6；拒绝非零 dropout 和 sink；自定义 Hub/FA3 保留原路径。[评估与边界](archive/TRANSFORMERS_LOCAL_KERNEL_ASSESSMENT_2026-09-28.md)；历史全组156/177通过、11失败、10上游skip未全量重跑。[本轮证据与剩余问题](archive/TRANSFORMERS_MUSA_FA2_WIDTHS_2026-10-08.md)。  续轮reduction梯度布局修复：4组设备+42组原数值回归及checkpoint通过，强制GQA/SDPA四节点仍失败。[证据](archive/TRANSFORMERS_MUSA_MATE_REDUCTION_2026-10-09.md)。  续轮标准paged read/write-index接入：原始CB2节点、12组graph重放、实际prefix-sharing对照通过；无融合KV更新。[边界及compile分类](archive/TRANSFORMERS_MUSA_PAGED_FA2_2026-10-09.md)。；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
 | `transformers.deepseek-v3.router.valid-topk-indices` | 已实现；18组独立路由权重/梯度及84项相关测试通过；两模型30个历史eager失败回归29通过/1失败，FA2续写3种子复验通过 | Transformers 5.16.1 / torch_musa 2.7.1；局部FP32 router最终topk，专家数≤256，设备sort避免-inf返回255索引。[根因、边界与成本](archive/TRANSFORMERS_MUSA_ROUTER_TOPK_2026-10-08.md)。 |
 | `transformers.kimi-k25.position.weighted-bags` | 已实现；FP16/BF16独立bag与真实位置模块前后向通过；Kimi static-cache原失败及3个训练/checkpoint节点通过 | Transformers 5.16.1 / torch_musa 2.7.1；仅4/16邻点加权sum，FP32累加并还原dtype；最终专属测试9通过。[数值、边界与显存成本](archive/TRANSFORMERS_MUSA_KIMI_POSITION_2026-10-08.md)。 |
 | `transformers.eomt.sdpa.fp32-additive-mask` | 已实现；16个原始SDPA失败全部通过；6组独立输出/梯度与9项专属测试通过 | Transformers 5.16.1 / torch_musa 2.7.1；保留FP32有限mask，Math允许时临时提升Q/K/V，输出还原；Flash-only透传。[契约纠正与验收](archive/TRANSFORMERS_MUSA_EOMT_MASK_2026-10-08.md)。 |
@@ -315,19 +316,19 @@ SeedableRandomSampler 的逐 epoch 重播种已测；非 seedable 多 rank 同�
 | `torch.ops.sdpa.empty-additive-rows` | 已实现；Parakeet/Nemotron ASR 36 原始节点、181 相关回归通过；性能验收待完成 | torch / torch_musa 2.7.1；只修复有限且保守无溢出的全 -inf 行，保留 RNG、后端及异常值。[边界、成本与剩余清单](archive/TRANSFORMERS_MUSA_EMPTY_MASK_ROWS_2026-10-09.md)。 |
 | `torch.ops.sdpa.unit-stride-operands` | 已实现；Inkling20/20通过；17组独立attention梯度/autocast及最终115节点回归通过 | torch / torch_musa 2.7.1；Math允许时规范feature stride，零dropout半精度用FP32中间计算，恢复输出dtype。[边界与证据](archive/TRANSFORMERS_MUSA_SDPA_LAYOUT_2026-10-09.md)。 |
 | `torch.export.dynamic-dim-hint` | `torch.export.dynamic_shapes:Dim.DYNAMIC` | torch 2.7.1 public API compatibility: bounded `Dim.DYNAMIC(max=...)` factory delegates to native `Dim`; internal sentinel and other devices/versions unchanged; DynamicCache export 3 个节点通过；hybrid export 因 Dynamo/UE8M0 tracing 边界仍开放 |
-| `torch.ops.softmax.double-cpu` | 已实现；严格FP64数值/梯度、102项相关回归及SynthID三个原始统计节点通过 | torch / torch_musa 2.7.1；函数API，CPU double计算并返回MUSA，保留广播/参数/梯度；eager限定。[边界与成本](archive/TRANSFORMERS_MUSA_DOUBLE_OPS_2026-10-09.md)。 |
-| `torch.ops.softmax.double-tensor-cpu` | 已实现；严格FP64数值/梯度、102项相关回归及SynthID三个原始统计节点通过 | torch / torch_musa 2.7.1；Tensor API，CPU double计算并返回MUSA，保留广播/参数/梯度；eager限定。[边界与成本](archive/TRANSFORMERS_MUSA_DOUBLE_OPS_2026-10-09.md)。 |
-| `torch.ops.mean.double-cpu` | 已实现；严格FP64数值/梯度、102项相关回归及SynthID三个原始统计节点通过 | torch / torch_musa 2.7.1；函数API，CPU double计算并返回MUSA，保留广播/参数/梯度；eager限定。[边界与成本](archive/TRANSFORMERS_MUSA_DOUBLE_OPS_2026-10-09.md)。 |
-| `torch.ops.mean.double-tensor-cpu` | 已实现；严格FP64数值/梯度、102项相关回归及SynthID三个原始统计节点通过 | torch / torch_musa 2.7.1；Tensor API，CPU double计算并返回MUSA，保留广播/参数/梯度；eager限定。[边界与成本](archive/TRANSFORMERS_MUSA_DOUBLE_OPS_2026-10-09.md)。 |
-| `torch.ops.where.double-cpu` | 已实现；严格FP64数值/梯度、102项相关回归及SynthID三个原始统计节点通过 | torch / torch_musa 2.7.1；函数API，CPU double计算并返回MUSA，保留广播/参数/梯度；eager限定。[边界与成本](archive/TRANSFORMERS_MUSA_DOUBLE_OPS_2026-10-09.md)。 |
-| `torch.ops.where.double-tensor-cpu` | 已实现；严格FP64数值/梯度、102项相关回归及SynthID三个原始统计节点通过 | torch / torch_musa 2.7.1；Tensor API，CPU double计算并返回MUSA，保留广播/参数/梯度；eager限定。[边界与成本](archive/TRANSFORMERS_MUSA_DOUBLE_OPS_2026-10-09.md)。 |
+| `torch.ops.softmax.double-cpu` | 已实现；严格FP64数值/梯度、102项相关回归及SynthID三个原始统计节点通过 | torch / torch_musa 2.7.1；函数API，CPU double计算并返回MUSA，保留广播/参数/梯度；eager限定。[边界与成本](archive/TRANSFORMERS_MUSA_DOUBLE_OPS_2026-10-09.md)。；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
+| `torch.ops.softmax.double-tensor-cpu` | 已实现；严格FP64数值/梯度、102项相关回归及SynthID三个原始统计节点通过 | torch / torch_musa 2.7.1；Tensor API，CPU double计算并返回MUSA，保留广播/参数/梯度；eager限定。[边界与成本](archive/TRANSFORMERS_MUSA_DOUBLE_OPS_2026-10-09.md)。；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
+| `torch.ops.mean.double-cpu` | 已实现；严格FP64数值/梯度、102项相关回归及SynthID三个原始统计节点通过 | torch / torch_musa 2.7.1；函数API，CPU double计算并返回MUSA，保留广播/参数/梯度；eager限定。[边界与成本](archive/TRANSFORMERS_MUSA_DOUBLE_OPS_2026-10-09.md)。；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
+| `torch.ops.mean.double-tensor-cpu` | 已实现；严格FP64数值/梯度、102项相关回归及SynthID三个原始统计节点通过 | torch / torch_musa 2.7.1；Tensor API，CPU double计算并返回MUSA，保留广播/参数/梯度；eager限定。[边界与成本](archive/TRANSFORMERS_MUSA_DOUBLE_OPS_2026-10-09.md)。；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
+| `torch.ops.where.double-cpu` | 已实现；严格FP64数值/梯度、102项相关回归及SynthID三个原始统计节点通过 | torch / torch_musa 2.7.1；函数API，CPU double计算并返回MUSA，保留广播/参数/梯度；eager限定。[边界与成本](archive/TRANSFORMERS_MUSA_DOUBLE_OPS_2026-10-09.md)。；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
+| `torch.ops.where.double-tensor-cpu` | 已实现；严格FP64数值/梯度、102项相关回归及SynthID三个原始统计节点通过 | torch / torch_musa 2.7.1；Tensor API，CPU double计算并返回MUSA，保留广播/参数/梯度；eager限定。[边界与成本](archive/TRANSFORMERS_MUSA_DOUBLE_OPS_2026-10-09.md)。；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
 | `torch.ops.sdpa.odd-half-head-math` | 已实现；SAM/SAM-HQ、SeamlessM4T、PP-FormulaNet及pipeline相关节点通过 | torch / torch_musa 2.7.1；奇数半精度head且Math允许、dropout=0时FP32运算；保留强制Flash和原scale。[数值、门控与成本](archive/TRANSFORMERS_MUSA_SDPA_LAYOUT_2026-10-09.md)。 |
-| `torchada.multinomial.preserve-native-rng` | 已实现；三个cache生成失败关闭；最终关联50节点全部通过；加载前后48项样本/RNG矩阵通过 | torch / torch_musa 2.7.1、torchada 0.1.86；仅首次C++加载时禁用时钟采样覆盖，显式配置保留，已加载则拒绝。[证据与生命周期](archive/TRANSFORMERS_MUSA_SAMPLING_RNG_2026-10-08.md)。 |
-| `torch.ops.multinomial.double-selection` | 已实现；FP64指数竞赛/CDF独立参考与新进程状态恢复通过 | torch / torch_musa 2.7.1；MUSA随机源、CPU double选择、MUSA int64结果，保持out身份；eager限定。[精度与成本](archive/TRANSFORMERS_MUSA_SAMPLING_RNG_2026-10-08.md)。 |
-| `torch.ops.multinomial.double-tensor-selection` | 已实现；Tensor API及generator状态通过 | 与functional共享数学实现，保留方法无out的契约。[验证](archive/TRANSFORMERS_MUSA_SAMPLING_RNG_2026-10-08.md)。 |
+| `torchada.multinomial.preserve-native-rng` | 已实现；三个cache生成失败关闭；最终关联50节点全部通过；加载前后48项样本/RNG矩阵通过 | torch / torch_musa 2.7.1、torchada 0.1.86；仅首次C++加载时禁用时钟采样覆盖，显式配置保留，已加载则拒绝。[证据与生命周期](archive/TRANSFORMERS_MUSA_SAMPLING_RNG_2026-10-08.md)。；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
+| `torch.ops.multinomial.double-selection` | 已实现；FP64指数竞赛/CDF独立参考与新进程状态恢复通过 | torch / torch_musa 2.7.1；MUSA随机源、CPU double选择、MUSA int64结果，保持out身份；eager限定。[精度与成本](archive/TRANSFORMERS_MUSA_SAMPLING_RNG_2026-10-08.md)。；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
+| `torch.ops.multinomial.double-tensor-selection` | 已实现；Tensor API及generator状态通过 | 与functional共享数学实现，保留方法无out的契约。[验证](archive/TRANSFORMERS_MUSA_SAMPLING_RNG_2026-10-08.md)。；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
 | `transformers.vit-mae.masking.fp64-noise-sort` | 已实现；原始25节点全部通过，三种dtype的精确排序/梯度/RNG通过 | 保留 double 精度、原始 RNG 与 feature gather 梯度；仅移动排序输入，捕获时拒绝。 |
 | `torch.checkpoint.musa-live-initialization` | 已实现；两种checkpoint的参数/loss/CPU与MUSA RNG对照通过；原SwitchTransformers3节点通过 | 不修改全局状态，不主动初始化；修复 dropout 重算漏存 RNG。torch / torch_musa 均限定 2.7.1。 |
-| `triton.sglang.next-power-of-two.constexpr` | 已实现；host边界与独立eager JIT通过；与GLM5索引补丁合用70个原节点通过 | 只解包 `tl.constexpr`，保留 Python int 语义；以身份修复 `triton` 的既有别名。6个KDA训练/梯度节点仍未关闭，原生反向编译有600s超时证据。 |
+| `triton.sglang.next-power-of-two.constexpr` | 已实现；host边界与独立eager JIT通过；与GLM5索引补丁合用70个原节点通过 | 只解包 `tl.constexpr`，保留 Python int 语义；以身份修复 `triton` 的既有别名。6个KDA训练/梯度节点仍未关闭，原生反向编译有600s超时证据。；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
 | `transformers.glm5-next.topk-mask.int64-indices` | 已实现；六项精确mask检查通过；与constexpr补丁合用70个原节点通过 | 保留原始 sentinel 过滤、重复计数与 mask 生成；不包装全局 scatter_add_。 |
 
 ## 2026-09-28 模型初始化与 ZeRO 续轮
@@ -362,9 +363,9 @@ SeedableRandomSampler 的逐 epoch 重播种已测；非 seedable 多 rank 同�
 | `transformers.oneformer.loss.double-exp` | 2026-10-08 修正：标量 Exp/Clamp 在 CPU float64 执行，可微拷贝保持原 Parameter；阈值附近值与梯度零容差通过 | 仅 scalar double MUSA、标量 clamp 边界；与下面 CE 补丁组合后完整 loss/梯度及 4 个原始节点通过，拒绝 capture。 |
 | `transformers.oneformer.loss.contiguous-cross-entropy` | 新增：OneFormer 内非连续 2D float32 logits 在设备上连续化，修复 fused CE 转置输入反向错误；loss、双侧特征与 scale 梯度对照通过 | 仅 loss_contrastive 调用域；保留 CE 所有参数和输入存储；额外分配 batch² 个 float32 元素，不包装全局 CE。 |
 | `deepspeed.accelerator.musa-fp16-capability` | 收窄：仅当前 accelerator 解析为 MUSA 时修正 fp16 探测，保留其他设备和非法参数原行为 | DS==0.19.7/musa==2.7.1；与 fused Adam 桥接组合的最新原节点 33 passed/3 上游 skip，首次梯度累积 NaN 仍保留为待查。 |
-| `deepspeed.fused-adam.local-musa-apex` | 新增：复用已安装 Apex MUSA multi_tensor_adam，保留原 DeepSpeed optimizer/state；三种 dtype 的多步独立参考及新进程恢复通过 | 原生 ABI/版本与 provider 源码探针门控；低精度 moment 经临时 fp32 更新后写回。性能、一次性 NaN 和未验收项见[本轮记录](archive/DEEPSPEED_MUSA_FUSED_ADAM_2026-10-08.md)。 |
-| `deepspeed.lr-scheduler.zero-warmup-initial-lr` | 2026-10-08 新增：zero-warmup 在 step -1 返回 max_lrs；保留正数 warmup 及原衰减公式 | 构造补丁的显式前置；门控 DS==0.19.7/musa==2.7.1，见[验收与退出限制](archive/DEEPSPEED_ZERO_WARMUP_FIX_2026-10-08.md)。 |
-| `deepspeed.lr-scheduler.zero-warmup` | 修正：保留初始 -1/显式恢复计数及恢复 optimizer LR；31 项局部测试含新进程参数/momentum/LR 一致性通过 | 五个原始节点断言通过；默认退出 MCCL abort 仍开放，显式单 rank group 清理后退出码 0。不扩大为多 rank/ZeRO 新进程恢复支持。 |
+| `deepspeed.fused-adam.local-musa-apex` | 新增：复用已安装 Apex MUSA multi_tensor_adam，保留原 DeepSpeed optimizer/state；三种 dtype 的多步独立参考及新进程恢复通过 | 原生 ABI/版本与 provider 源码探针门控；低精度 moment 经临时 fp32 更新后写回。性能、一次性 NaN 和未验收项见[本轮记录](archive/DEEPSPEED_MUSA_FUSED_ADAM_2026-10-08.md)。；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
+| `deepspeed.lr-scheduler.zero-warmup-initial-lr` | 2026-10-08 新增：zero-warmup 在 step -1 返回 max_lrs；保留正数 warmup 及原衰减公式 | 构造补丁的显式前置；门控 DS==0.19.7/musa==2.7.1，见[验收与退出限制](archive/DEEPSPEED_ZERO_WARMUP_FIX_2026-10-08.md)。；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
+| `deepspeed.lr-scheduler.zero-warmup` | 修正：保留初始 -1/显式恢复计数及恢复 optimizer LR；31 项局部测试含新进程参数/momentum/LR 一致性通过 | 五个原始节点断言通过；默认退出 MCCL abort 仍开放，显式单 rank group 清理后退出码 0。不扩大为多 rank/ZeRO 新进程恢复支持。；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
 
 2026-10-08：撤回未验收的 SynthID `torch.ops.softmax.double-musa` 实验注册（未发布）；float32 softmax/where 不能保持 float64 契约，原始 SynthID 工作项仍开放。ONLY/DISABLE 中若手工加入过该实验 ID，应删除该条目；它现在按未知 ID 报错。参见[本轮记录](archive/TRANSFORMERS_MUSA_PRECISION_FIXES_2026-10-08.md)。
 
@@ -375,7 +376,7 @@ SeedableRandomSampler 的逐 epoch 重播种已测；非 seedable 多 rank 同�
 
 | 补丁 ID | 验收 | 边界 |
 | --- | --- | --- |
-| `transformers.hub-kernels.fla-cpu-fallback` | 新增：捕获的 Torch GDN/KDA 函数服务受限 plain CPU query；GDN 历史八节点通过，KDA 本轮六组数值/梯度与 CPU 模型续算通过 | 保留 Hub wrapper 身份和显式 kernel 替换；MUSA/CUDA、子类及非默认 packed/scale 布局委托原路径；不重试失败 kernel。 |
+| `transformers.hub-kernels.fla-cpu-fallback` | 新增：捕获的 Torch GDN/KDA 函数服务受限 plain CPU query；GDN 历史八节点通过，KDA 本轮六组数值/梯度与 CPU 模型续算通过 | 保留 Hub wrapper 身份和显式 kernel 替换；MUSA/CUDA、子类及非默认 packed/scale 布局委托原路径；不重试失败 kernel。；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
 | `transformers.qwen4-exp.qsa.cpu-scatter-indices` | 新增：Qwen4 indexer 内 CPU int32 scatter index 局部转 int64；四个 CPU 节点及完整组中对应节点通过 | 普通 CPU scatter 行为保留；MUSA 调用不进入模式。Qwen4 全组 155 passed/11 failed，剩余数值/offload 项仍开放。 |
 
 
@@ -386,18 +387,18 @@ SeedableRandomSampler 的逐 epoch 重播种已测；非 seedable 多 rank 同�
 
 | 补丁 ID | 已实现与验收边界 | 仍未关闭 |
 | --- | --- | --- |
-| `transformers.loading.single-device-map-metadata` | 成功 finalize 后发布实际 single non-disk map 副本；CPU/MUSA/整数/auto 加载、保存重载与真实混合 hooks 验收通过 | 不改变预算/放置。Qwen4 原 CPU offload 仍要求混合 map，不能由 metadata 修复算作通过。 |
+| `transformers.loading.single-device-map-metadata` | 成功 finalize 后发布实际 single non-disk map 副本；CPU/MUSA/整数/auto 加载、保存重载与真实混合 hooks 验收通过 | 不改变预算/放置。Qwen4 原 CPU offload 仍要求混合 map，不能由 metadata 修复算作通过。；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
 | `transformers.gemma3n.initialize.half-constant-buffers` | 已实现；1个原始dtype加载节点通过；常量/guard/梯度与门控验收通过 | Transformers5.16.1 / torch_musa2.7.1；仅指定非持久Half标量的局部FP32→Half初始化。[语义与证据](archive/TRANSFORMERS_MUSA_HALF_CONSTANT_BUFFERS_2026-10-09.md)。 |
 | `transformers.reformer.initialize.half-constant-buffers` | 已实现；2个原始dtype加载节点通过；常量/guard/梯度与门控验收通过 | Transformers5.16.1 / torch_musa2.7.1；仅指定非持久Half标量的局部FP32→Half初始化。[语义与证据](archive/TRANSFORMERS_MUSA_HALF_CONSTANT_BUFFERS_2026-10-09.md)。 |
-| `transformers.diffusion-gemma.rope.linear-constants` | 已实现；原始缩放节点及27项相关回归通过 | HF5.16.1 / torch_musa2.7.1；linear频率CPU常量重算并原位复制；其他RoPE类型、buffer和配置不变。[精度和设备参考核查](archive/TRANSFORMERS_MUSA_DIFFUSION_ROPE_2026-10-09.md)。 |
-| `transformers.diffusion-gemma.rope.fp32-outer-product` | 已实现；原始缩放节点及27项相关回归通过 | HF5.16.1 / torch_musa2.7.1；K=1频率外积使用FP32广播乘法；保留全局TF32设置。[精度和设备参考核查](archive/TRANSFORMERS_MUSA_DIFFUSION_ROPE_2026-10-09.md)。 |
-| `transformers.gemma4.ple.scalar-opmath` | 已实现；原始packed节点、冻结反例及128项相关回归通过；PLE梯度/AMP/graph检查通过 | HF5.16.1 / torch_musa2.7.1；仅两个BF16 PLE系数乘法使用FP32中间计算并恢复dtype。[反例、CPU归因更正与证据](archive/TRANSFORMERS_MUSA_GEMMA4_REPRO_2026-10-09.md)。 |
-| `transformers.moshi.eager.missing-causal-mask` | 已实现；原始BF16 packed节点、140项相关回归通过；完整CPU double输出/梯度和cache对照通过 | HF5.16.1 / torch_musa2.7.1；仅Moshi eager缺mask时使用原builder，保留packed识别和单次embedding。[证据及Gemma4待办](archive/TRANSFORMERS_MUSA_MOSHI_MASK_2026-10-09.md)。 |
+| `transformers.diffusion-gemma.rope.linear-constants` | 已实现；原始缩放节点及27项相关回归通过 | HF5.16.1 / torch_musa2.7.1；linear频率CPU常量重算并原位复制；其他RoPE类型、buffer和配置不变。[精度和设备参考核查](archive/TRANSFORMERS_MUSA_DIFFUSION_ROPE_2026-10-09.md)。；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
+| `transformers.diffusion-gemma.rope.fp32-outer-product` | 已实现；原始缩放节点及27项相关回归通过 | HF5.16.1 / torch_musa2.7.1；K=1频率外积使用FP32广播乘法；保留全局TF32设置。[精度和设备参考核查](archive/TRANSFORMERS_MUSA_DIFFUSION_ROPE_2026-10-09.md)。；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
+| `transformers.gemma4.ple.scalar-opmath` | 已实现；原始packed节点、冻结反例及128项相关回归通过；PLE梯度/AMP/graph检查通过 | HF5.16.1 / torch_musa2.7.1；仅两个BF16 PLE系数乘法使用FP32中间计算并恢复dtype。[反例、CPU归因更正与证据](archive/TRANSFORMERS_MUSA_GEMMA4_REPRO_2026-10-09.md)。；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
+| `transformers.moshi.eager.missing-causal-mask` | 已实现；原始BF16 packed节点、140项相关回归通过；完整CPU double输出/梯度和cache对照通过 | HF5.16.1 / torch_musa2.7.1；仅Moshi eager缺mask时使用原builder，保留packed识别和单次embedding。[证据及Gemma4待办](archive/TRANSFORMERS_MUSA_MOSHI_MASK_2026-10-09.md)。；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
 | `transformers.bark.flash.cache-head-layout` | 已实现；Semantic/Coarse两个原始FA2续写节点、125项相关回归通过 | HF5.16.1 / torch_musa2.7.1；仅Bark Flash的BSHD与标准BHSD cache边界转置，外部cache和kernel不变。[源码与梯度证据](archive/TRANSFORMERS_MUSA_BARK_CACHE_2026-10-09.md)。 |
-| `transformers.timm-wrapper.offload-execution-device` | 已实现；PE AudioVideo三个原始offload节点、75项相关测试通过 | HF5.16.1 / Accelerate1.12 / torch_musa2.7.1；仅meta参数且真实AlignDevicesHook指定MUSA执行的Timm wrapper。保留权重存储、预算及未分派meta行为。[源码和生命周期验收](archive/TRANSFORMERS_MUSA_TIMM_OFFLOAD_2026-10-09.md)。 |
-| `transformers.loading.tied-disk-index` | 已实现；GLM4V-MoE原始bin offload节点、78项相关回归通过 | HF5.16.1 / Accelerate1.12 / torch_musa2.7.1；仅真实共享Parameter且均在disk的缺失safe-file别名，保留原index/预算。[源码与单文件读取证据](archive/TRANSFORMERS_MUSA_TIED_DISK_INDEX_2026-10-09.md)。 |
-| `transformers.loading.empty-no-split-balance` | 已实现；12 原始 offload 节点、57 相关测试及真实预算参考通过 | Transformers 5.16.1 / torch_musa 2.7.1；仅规范当前实例中全部缺席的 no-split 声明，保留原预算与实际块约束。[版本核查与证据](archive/TRANSFORMERS_MUSA_EMPTY_NO_SPLIT_2026-10-09.md)。 |
-| `transformers.loading.offload-bfs-fallback` | 已实现；Qwen4三个原始CPU/disk offload节点通过，37项规划/加载约束测试通过 | Transformers5.16.1 / Accelerate1.12.0 / torch_musa2.7.1；仅全CPU/disk的auto/balanced计划，原预算、大小与ties一致才启用BFS；显式sequential不变。[证据与边界](archive/TRANSFORMERS_MUSA_OFFLOAD_FALLBACK_2026-10-09.md)。 |
+| `transformers.timm-wrapper.offload-execution-device` | 已实现；PE AudioVideo三个原始offload节点、75项相关测试通过 | HF5.16.1 / Accelerate1.12 / torch_musa2.7.1；仅meta参数且真实AlignDevicesHook指定MUSA执行的Timm wrapper。保留权重存储、预算及未分派meta行为。[源码和生命周期验收](archive/TRANSFORMERS_MUSA_TIMM_OFFLOAD_2026-10-09.md)。；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
+| `transformers.loading.tied-disk-index` | 已实现；GLM4V-MoE原始bin offload节点、78项相关回归通过 | HF5.16.1 / Accelerate1.12 / torch_musa2.7.1；仅真实共享Parameter且均在disk的缺失safe-file别名，保留原index/预算。[源码与单文件读取证据](archive/TRANSFORMERS_MUSA_TIED_DISK_INDEX_2026-10-09.md)。；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
+| `transformers.loading.empty-no-split-balance` | 已实现；12 原始 offload 节点、57 相关测试及真实预算参考通过 | Transformers 5.16.1 / torch_musa 2.7.1；仅规范当前实例中全部缺席的 no-split 声明，保留原预算与实际块约束。[版本核查与证据](archive/TRANSFORMERS_MUSA_EMPTY_NO_SPLIT_2026-10-09.md)。；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
+| `transformers.loading.offload-bfs-fallback` | 已实现；Qwen4三个原始CPU/disk offload节点通过，37项规划/加载约束测试通过 | Transformers5.16.1 / Accelerate1.12.0 / torch_musa2.7.1；仅全CPU/disk的auto/balanced计划，原预算、大小与ties一致才启用BFS；显式sequential不变。[证据与边界](archive/TRANSFORMERS_MUSA_OFFLOAD_FALLBACK_2026-10-09.md)。；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
 | `transformers.oneformer.zero3.initialize-child-parameters` | 已实现；原始ZeRO节点、358项相关回归、普通四节点及两rank值/RNG/克隆独立性检查通过 | HF5.16.1 / DS0.19.7 / torch_musa2.7.1；局部初始化与完整层克隆后同partitioner分片分别处理。[证据与内存边界](archive/TRANSFORMERS_MUSA_ZERO_ONEFORMER_2026-10-09.md)。 |
 | `transformers.oneformer.zero3.clone-query-parameters` | 已实现；原始ZeRO节点、358项相关回归、普通四节点及两rank值/RNG/克隆独立性检查通过 | HF5.16.1 / DS0.19.7 / torch_musa2.7.1；局部初始化与完整层克隆后同partitioner分片分别处理。[证据与内存边界](archive/TRANSFORMERS_MUSA_ZERO_ONEFORMER_2026-10-09.md)。 |
 | `transformers.mask2former.zero3.initialize-child-parameters` | 已实现；原始节点、340项相关回归、普通四节点及两rank参数/RNG验收通过 | HF5.16.1 / DS0.19.7 / torch_musa2.7.1；限定网格/投影及逻辑rank矩阵集合，保留Sequential排除。[证据与边界](archive/TRANSFORMERS_MUSA_ZERO_MASK2FORMER_2026-10-09.md)。 |
@@ -444,8 +445,8 @@ SeedableRandomSampler 的逐 epoch 重播种已测；非 seedable 多 rank 同�
 | `transformers.lightglue.matching.max-layout` | 已实现；原始批量等价节点通过，20项专用检查含36组设备值/索引/梯度对照通过 | HF5.16.1 / torch2.7.1 / torch_musa2.7.1；只在模型匹配范围连续化singleton-batch分数切片，保留native max。[根因、边界与证据](archive/TRANSFORMERS_MUSA_KEYPOINT_MAX_2026-10-09.md)。 |
 | `transformers.superglue.matching.max-layout` | 已实现；原始批量等价节点通过，20项专用检查含36组设备值/索引/梯度对照通过 | HF5.16.1 / torch2.7.1 / torch_musa2.7.1；只在模型匹配范围连续化singleton-batch分数切片，保留native max。[根因、边界与证据](archive/TRANSFORMERS_MUSA_KEYPOINT_MAX_2026-10-09.md)。 |
 | `torch.fx.device-literal-binding` | 已实现；两个原始缓存导出节点通过；CPU/MUSA图执行、梯度、pickle及门控验证通过 | torch/torch_musa2.7.1；只修复代理与原生device builtin之间的绑定失配；第三个节点的有界动态提示API仍开放。[源码、验收和后续边界](archive/TRANSFORMERS_MUSA_FX_DEVICE_2026-10-09.md)。 |
-| `torch.ops.double.torchscript-builtins` | 已实现；DeBERTa真实导入、原生aten图、Tensor方法/模块算子属性及pickle通过 | torch/torch_musa2.7.1；只识别当前自有FP64函数算子对象，保留既有JIT映射；不是编译态FP64桥接。[回归原因与验证](archive/TRANSFORMERS_MUSA_OFFLOAD_FALLBACK_2026-10-09.md)。 |
-| `transformers.loading.single-device-map-qwen4-boundary` | 经 Qwen4 真实 PreTrainedModel alias 补齐 framework-first 绑定；descriptor 幂等/撤销与原节点 applied 已验证 | 只验证该 late boundary，不宣称所有模型的导入顺序均覆盖。 |
+| `torch.ops.double.torchscript-builtins` | 已实现；DeBERTa真实导入、原生aten图、Tensor方法/模块算子属性及pickle通过 | torch/torch_musa2.7.1；只识别当前自有FP64函数算子对象，保留既有JIT映射；不是编译态FP64桥接。[回归原因与验证](archive/TRANSFORMERS_MUSA_OFFLOAD_FALLBACK_2026-10-09.md)。；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
+| `transformers.loading.single-device-map-qwen4-boundary` | 经 Qwen4 真实 PreTrainedModel alias 补齐 framework-first 绑定；descriptor 幂等/撤销与原节点 applied 已验证 | 只验证该 late boundary，不宣称所有模型的导入顺序均覆盖。；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
 
 2026-10-09 续查：[全 disk 预算约束分析](archive/TRANSFORMERS_MUSA_ALL_DISK_ANALYSIS_2026-10-09.md)。6 个 safetensors 节点仍失败；新增真实 planner 的不可拆分块/bool-buffer 越预算拒绝回归，不改变预算或消账。
 
@@ -456,7 +457,7 @@ SeedableRandomSampler 的逐 epoch 重播种已测；非 seedable 多 rank 同�
 
 | 补丁 ID | 实现/证据 | 范围 |
 | --- | --- | --- |
-| `triton.fla.fp32-chunk-ieee` | 显式十四个 FLA kernel 的 BT=64/fp32/MUSA launch 在 mudnn TF32 关闭时使用 IEEE-only 编译选项；原 cached 节点、8 项 Qwen 回归、27 项局部测试含短/跨 chunk 六类梯度和缓存切换通过；完整 Qwen4 166 项为 163 passed/3 offload failed | Triton3.2.0/fla-core0.5.2/musa2.7.1，保留显式 Triton 精度策略与半精度原路径。小输入前向约 0.88ms→2.89ms；完整节点进度和限制见[记录](archive/TRANSFORMERS_MUSA_GDN_PRECISION_2026-10-08.md)。 |
+| `triton.fla.fp32-chunk-ieee` | 显式十四个 FLA kernel 的 BT=64/fp32/MUSA launch 在 mudnn TF32 关闭时使用 IEEE-only 编译选项；原 cached 节点、8 项 Qwen 回归、27 项局部测试含短/跨 chunk 六类梯度和缓存切换通过；完整 Qwen4 166 项为 163 passed/3 offload failed | Triton3.2.0/fla-core0.5.2/musa2.7.1，保留显式 Triton 精度策略与半精度原路径。小输入前向约 0.88ms→2.89ms；完整节点进度和限制见[记录](archive/TRANSFORMERS_MUSA_GDN_PRECISION_2026-10-08.md)。；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
 
 
 | `transformers.patchtst.batchnorm.contiguous-input` | 新增：PatchTST 非连续 BatchNorm 输入局部连续化；2 个原始反向节点、fp32 输出/梯度/statistics smoke 和 75 项回归通过 | 生产范围仅 MUSA fp32；fp16/bf16 vendor dtype/statistics 仍开放。证据见[PatchTST BN 记录](archive/TRANSFORMERS_MUSA_PATCHTST_BN_2026-10-08.md)。 |
@@ -542,13 +543,13 @@ SeedableRandomSampler 的逐 epoch 重播种已测；非 seedable 多 rank 同�
 | `transformers.fp8.expert-forward-musa` | 候选补丁已撤回，未注册；原专家入口保持上游行为 | provider ImportError 被吞并、CPU 透传失效及梯度边界缺口；不计为适配通过。见 [复审](archive/TRANSFORMERS_MUSA_FP8_EXPERT_2026-10-10.md)。 |
 | `transformers.fp8.expert-grouped-musa` | 候选补丁已撤回，未注册；原专家入口保持上游行为 | provider ImportError 被吞并、CPU 透传失效及梯度边界缺口；不计为适配通过。见 [复审](archive/TRANSFORMERS_MUSA_FP8_EXPERT_2026-10-10.md)。 |
 
-| `torch.ops.silu.bf16-fp32-intermediates` | MUSA BF16 非原地 SiLU 使用原生 FP32 中间量后转回 BF16，保留原生 autograd | 仅 torch/torch_musa 2.7.1；inplace、其它 dtype/device、子类与非 strided 委托；CPU 非逐位一致。见 [SiLU 验收](archive/TORCH_MUSA_SILU_2026-10-11.md)。 |
+| `torch.ops.silu.bf16-fp32-intermediates` | MUSA BF16 非原地 SiLU 使用原生 FP32 中间量后转回 BF16，保留原生 autograd | 仅 torch/torch_musa 2.7.1；inplace、其它 dtype/device、子类与非 strided 委托；CPU 非逐位一致。见 [SiLU 验收](archive/TORCH_MUSA_SILU_2026-10-11.md)。；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
 
 | `transformers.fp8.experts-block-musa` | 原生 FP8 专家注册表的动态 E4M3 block 组合路径；保留 grouped 排序、门控、sentinel 和输出归约 | 精确 HF5.16.1 / torch、torch_musa2.7.1 / kernels0.16.2；仅对齐 block；核心 backward 拒绝，路由权重梯度及其它格式委托；固定形状计算有 E×S 成本。见 [验收](archive/TRANSFORMERS_MUSA_FP8_EXPERT_BLOCK_2026-10-11.md)。 |
 
 FP8 动态 block、静态 block、tensor-scale 三个既有 ID 与专家 ID 共用原生 loader 来源判定，拒绝安装前已替换的公共 loader；126 项回归含真实 MUSA 输出/参数/梯度所有权验证通过。见 [所有权修复](archive/TRANSFORMERS_MUSA_FP8_LOADER_OWNERSHIP_2026-10-11.md)。
 
-| `torch.ops.silu.fp16-fp32-intermediates` | MUSA FP16 非原地 SiLU 采用原生 FP32 中间计算，独立于 BF16 ID | 有限 FP16、前后向、布局、ONLY 与图回放通过；仍有少量舍入差异和额外开销。见 [FP16 验收](archive/TORCH_MUSA_SILU_FP16_2026-10-11.md)。 |
+| `torch.ops.silu.fp16-fp32-intermediates` | MUSA FP16 非原地 SiLU 采用原生 FP32 中间计算，独立于 BF16 ID | 有限 FP16、前后向、布局、ONLY 与图回放通过；仍有少量舍入差异和额外开销。见 [FP16 验收](archive/TORCH_MUSA_SILU_FP16_2026-10-11.md)。；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
 
 | `transformers.fp8.explicit-musa-environment` | 显式 MUSA device_map 保留 FP8 量化请求，不将架构3.1当作NVIDIA SM门槛 | 保留 accelerate 与混合 offload 检查；原生MUSA自动/索引映射及真实CUDA别名已补齐；真实CUDA、CPU、未知映射及显式dequantize委托；[checkpoint验收](archive/TRANSFORMERS_MUSA_FP8_CHECKPOINT_2026-10-11.md) |
 | `transformers.fp8.parallel-plan-defaults` | 缺失expert override按恒等处理；Qwen3 MoE保留专家计划；避免重复scale后缀 | 保留已有映射及原字典，计划单测不代表多rank训练验收；[记录](archive/TRANSFORMERS_MUSA_FP8_CHECKPOINT_2026-10-11.md) |
@@ -574,23 +575,37 @@ FP8加载与专家路径后续补齐小模型预量化checkpoint的CPU/disk offl
 
 | 新增 ID | 功能 | 验证边界 |
 |---|---|---|
-| `transformers.asr.preserve-input-dict` | ASR 原生 preprocess 迭代开始时浅复制普通输入 dict，避免 pop 消耗调用方音频字段 | 保留数组/元数据引用、生成器协议和原生异常；dict 子类/自定义实现委托或不包装；[验收](archive/TRANSFORMERS_MUSA_ASR_INPUT_2026-10-12.md) |
+| `transformers.asr.preserve-input-dict` | ASR 原生 preprocess 迭代开始时浅复制普通输入 dict，避免 pop 消耗调用方音频字段 | 保留数组/元数据引用、生成器协议和原生异常；dict 子类/自定义实现委托或不包装；[验收](archive/TRANSFORMERS_MUSA_ASR_INPUT_2026-10-12.md)；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
 
 | 新增 ID | 功能 | 验证边界 |
 |---|---|---|
-| `torch.ops.sdpa.flash-head256-local-fa3` | 显式 Flash-only 的 MUSA head256 SDPA 调用本地 FA3，保留 GQA、scale 和 AMP | 无 mask/dropout，非 causal 或方阵 causal，正 scale；其它后端和确定性模式委托；[验收](archive/TRANSFORMERS_MUSA_SDPA_FUSED_ASSESSMENT_2026-10-12.md) |
+| `torch.ops.sdpa.flash-head256-local-fa3` | 显式 Flash-only 的 MUSA head256 SDPA 调用本地 FA3，保留 GQA、scale 和 AMP | 无 mask/dropout，非 causal 或方阵 causal，正 scale；其它后端和确定性模式委托；[验收](archive/TRANSFORMERS_MUSA_SDPA_FUSED_ASSESSMENT_2026-10-12.md)；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
 
 
 | 新增 ID | 功能 | 验证边界 |
 |---|---|---|
-| `transformers.loading.single-device-map-layers-boundary` | 在 modeling_layers 完成导入时通过真实 PreTrainedModel 别名应用原单设备 metadata finalizer | 补齐 framework-first 遗漏，不改变预算、no-split、实际放置；[验收](archive/TRANSFORMERS_MUSA_LOADING_BOUNDARY_2026-10-12.md) |
+| `transformers.loading.single-device-map-layers-boundary` | 在 modeling_layers 完成导入时通过真实 PreTrainedModel 别名应用原单设备 metadata finalizer | 补齐 framework-first 遗漏，不改变预算、no-split、实际放置；[验收](archive/TRANSFORMERS_MUSA_LOADING_BOUNDARY_2026-10-12.md)；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
 
 | 新增 ID | 功能 | 验证边界 |
 |---|---|---|
-| `transformers.images.integer-normalization-values` | 原生 ImagesKwargs 的整数 mean/std 无损转 float，兼容普通归一化参数 | 仅普通整数及数值 list/tuple，范围±2^53；bool、非法值、自定义 schema 和其它字段保留原验证；[验收](archive/TRANSFORMERS_MUSA_IMAGE_NUMERIC_2026-10-12.md) |
+| `transformers.images.integer-normalization-values` | 原生 ImagesKwargs 的整数 mean/std 无损转 float，兼容普通归一化参数 | 仅普通整数及数值 list/tuple，范围±2^53；bool、非法值、自定义 schema 和其它字段保留原验证；[验收](archive/TRANSFORMERS_MUSA_IMAGE_NUMERIC_2026-10-12.md)；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
 
 | 新增 ID | 功能 | 验证边界 |
 |---|---|---|
-| `transformers.loading.nested-buffer-work-queue` | HF 原生规划初始化队列保留嵌套直接 buffer，拒绝任何执行设备都放不下的非持久 buffer | 不改模型/预算/no-split；量化、共享、自定义遍历及既有dispatch等委托；[验收](archive/TRANSFORMERS_MUSA_BUFFER_PLANNING_2026-10-12.md) |
-| `transformers.loading.accelerate-buffer-work-queue` | Accelerate 自身初始化队列采用相同 buffer 补齐 | 保留原 dtype/special_dtypes 与 ties、BFS策略，不调用另一补丁私有状态 |
-| `transformers.loading.accelerate-bool-storage-size` | torch.bool 按实际1字节而非1/8字节计数 | 其它dtype和packed INT2/INT4委托；公共utils别名/卸载/第三方后写验证 |
+| `transformers.loading.nested-buffer-work-queue` | HF 原生规划初始化队列保留嵌套直接 buffer，拒绝任何执行设备都放不下的非持久 buffer | 不改模型/预算/no-split；量化、共享、自定义遍历及既有dispatch等委托；[验收](archive/TRANSFORMERS_MUSA_BUFFER_PLANNING_2026-10-12.md)；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
+| `transformers.loading.accelerate-buffer-work-queue` | Accelerate 自身初始化队列采用相同 buffer 补齐 | 保留原 dtype/special_dtypes 与 ties、BFS策略，不调用另一补丁私有状态；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
+| `transformers.loading.accelerate-bool-storage-size` | torch.bool 按实际1字节而非1/8字节计数 | 其它dtype和packed INT2/INT4委托；公共utils别名/卸载/第三方后写验证；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
+
+
+
+
+
+## 2026-10-20 RC5 UT 接口核查
+
+[版本范围、源码对照、依赖导入修复及未通过项](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。
+本轮只调整记录中列出的非 FP8 gate；历史逐项验收仍保留其原版本和日期。
+`>=2.7.1,<2.10` 是选定 Python/API 契约的核查范围，不代表全部补丁、全部负载或 2.8 设备验收。
+
+| ID | 本轮变化及边界 |
+|---|---|
+| `deepspeed.fused-adam.local-musa-apex.vendor-builder` | 补齐厂商 `deepspeed.ops.op_builder.musa.fused_adam:FusedAdamBuilder.load` 实际覆盖入口；复用原 Apex 绑定，保持 optimizer/state 与错误传播；DS >=0.19.3,<0.20 / Torch、MUSA >=2.7.1,<2.10 / Apex0.1；新进程 checkpoint 回归通过。；本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |

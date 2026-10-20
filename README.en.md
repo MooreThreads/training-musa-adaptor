@@ -12,6 +12,8 @@ DeepSpeed, PEFT, Megatron-Bridge and mcore-bridge interfaces. Support is specifi
 patch, software stack and workload. See [capabilities and limits](docs/compatibility.md)
 and the [per-patch validation ledger](docs/PATCH_LEDGER.md).
 
+Selected non-FP8 RC5 patches use audited version ranges. See the [UT repair record](docs/archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md) for standalone Core/Bridge imports, interface changes and unresolved graph/MATE stack issues.
+
 ## Quick start
 
 Use Python **3.10+** and preinstall matching MUSA drivers, `torch`, `torch_musa`, `torchada`

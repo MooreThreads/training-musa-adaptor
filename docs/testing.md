@@ -188,3 +188,12 @@ TMA_RUN_INTEGRATION=1 MEGATRON_LM_PATH=/path/to/Megatron-LM \
 复用 [conftest fixtures](../tests/conftest.py) 隔离环境、合成模块和全局引擎状态。
 真实自动入口用新子进程测试；桩测试证明局部契约，不能证明硬件、ABI 或数值正确。
 原始上游测试保持原断言；版本/依赖/设备限制、未执行、跳过和实际失败分别报告。
+
+
+### RC5 的 Core / Bridge 直接导入
+
+训练 bash 的临时 `PYTHONPATH` 不能修复独立 pytest 子进程的环境。RC5 使用已核验的
+Core / Bridge 源码做 editable 安装，再在无 `PYTHONPATH` 的新进程验证 import。
+安装命令、Python 声明版本例外以及仍开放的 graph / MATE 依赖问题见
+[本轮 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。
+不可将补丁按版本拒绝、用户要求的 FP8 skip 或已有训练记录计作全量 UT 通过。

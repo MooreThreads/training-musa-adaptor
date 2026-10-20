@@ -11,6 +11,8 @@ DeepSpeed、PEFT，以及 Megatron-Bridge / mcore-bridge 的指定调用点。
 **支持以具体补丁、软件栈和负载为单位**：参见[能力与兼容性](docs/compatibility.md)和
 [逐 ID 验证台账](docs/PATCH_LEDGER.md)。安装本库并不代表所有模型或训练模式都已验证。
 
+RC5 的选定非 FP8 补丁使用经过核查的版本范围；独立 Core/Bridge 导入、接口修复及仍开放的 graph / MATE 配套问题见[本轮 UT 记录](docs/archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。
+
 ## 功能与工作方式
 
 | 需求 | 本库提供的机制 |
