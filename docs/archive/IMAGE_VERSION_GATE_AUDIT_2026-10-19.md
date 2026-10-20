@@ -279,8 +279,8 @@ torchada wheel SHA256（来源为 PyPI 各版本 JSON 中的 wheel，下载后�
 
 | 补丁 ID | 目标 / 导入边界 | 本轮决策与依据 |
 |---|---|---|
-| `torch.sort.bool-keys` | `megatron.core` | 扩展：`torch-musa >=2.7,<2.9.1,!=2.8.*` |
-| `torch.sort.bool-keys.megatron-late-boundary` | `megatron.core.parallel_state` | 扩展：`torch-musa >=2.7,<2.9.1,!=2.8.*` |
+| `torch.sort.bool-keys` | `megatron.core` | 扩展：`torch-musa >=2.7,<2.9.1,!=2.8.*`；2026-10-21 放宽为 `>=2.7,<2.10`（release/2.9.1 `Sort.cpp` 与 2.9.0 一致，2.9.1 未实测） |
+| `torch.sort.bool-keys.megatron-late-boundary` | `megatron.core.parallel_state` | 扩展：`torch-musa >=2.7,<2.9.1,!=2.8.*`；2026-10-21 同上放宽为 `>=2.7,<2.10` |
 
 ### python_compat
 

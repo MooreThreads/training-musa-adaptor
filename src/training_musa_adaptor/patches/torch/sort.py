@@ -2,7 +2,7 @@
 
 ``muDNN NOT_SUPPORTED in Sort::Run: radix sort kernel launch fail`` ->
 ``RuntimeError: SortCall MUDNN failed in: Sort run kernel failed``.  The
-measured failure matrix on torch_musa 2.7.1 is exactly one dtype:
+measured failure matrix on torch_musa 2.7.1 and 2.9.0 is exactly one dtype:
 ``torch.bool`` fails for every combination of ``stable``, ``descending``, rank
 and length, while uint8, int8, int32, int64, float16, bfloat16 and float32 all
 pass.  From core_v0.17.0 Megatron's MoE token permutation sorts its boolean
@@ -33,8 +33,9 @@ from ..._engine import HookPatch
 from ...backends import musa_available
 
 # 2.7.1 and 2.9.0.post1 targets/callers audited; no torch_musa 2.8 line.
-# <2.9.1 is an unaudited-release boundary, not a known incompatibility.
-# Evidence: docs/archive/IMAGE_VERSION_GATE_AUDIT_2026-10-19.md.
+# The gate's upper bound is explained at the megatron.core hook below.
+# Evidence: docs/archive/IMAGE_VERSION_GATE_AUDIT_2026-10-19.md (callers) and
+# the torch.sort.bool-keys row of docs/PATCH_LEDGER.md (2.9.0 dtype matrix).
 
 
 __all__ = ["PATCHES"]
@@ -169,7 +170,7 @@ _RATIONALE = (
     "with 'SortCall MUDNN failed in: Sort run kernel failed' (muDNN "
     "'NOT_SUPPORTED in Sort::Run'), independent of stable, descending, rank and "
     "length, while uint8/int8/int32/int64/fp16/bf16/fp32 all pass (measured dtype "
-    "matrix on torch_musa 2.7.1). From core_v0.17.0 Megatron's MoE token "
+    "matrix on torch_musa 2.7.1 and 2.9.0). From core_v0.17.0 Megatron's MoE token "
     "permutation argsorts its flattened boolean routing map "
     "(megatron/core/transformer/moe/moe_utils.py:permute default branch; "
     "core_v0.16.1 sorts an int8 copy), so every MoE case reaching the reference "
@@ -204,11 +205,13 @@ PATCHES = (
         trigger="megatron.core",
         # The Megatron consumer (boolean argsort in moe_utils.permute) exists
         # from core_v0.17.0 through core_v0.19.0 (core_v0.16.1 sorts int8).
-        # The kernel gap itself is gated on the torch_musa line whose dtype
-        # matrix was measured (2.7.1); re-measure before widening.
+        # torch_musa Sort.cpp hands every dtype to muDNN Sort::Run unchanged on
+        # release/2.7.1 and release/2.9.0 (identical file) and release/2.9.1
+        # (setup refactor only); the bool gap is muDNN's.  The dtype matrix was
+        # measured on 2.7.1 and 2.9.0; <2.10 is a conservative check boundary.
         version_gates=(
             "megatron-core >=0.17.0rc0,<0.20",
-            "torch-musa >=2.7,<2.9.1,!=2.8.*",
+            "torch-musa >=2.7,<2.10",
         ),
         run=_install_bool_sort,
         undo=_uninstall_bool_sort,
@@ -224,7 +227,7 @@ PATCHES = (
         trigger="megatron.core.parallel_state",
         version_gates=(
             "megatron-core >=0.17.0rc0,<0.20",
-            "torch-musa >=2.7,<2.9.1,!=2.8.*",
+            "torch-musa >=2.7,<2.10",
         ),
         run=_install_bool_sort,
         undo=_uninstall_bool_sort,

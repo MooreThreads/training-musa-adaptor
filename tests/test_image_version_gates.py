@@ -169,12 +169,9 @@ EXTENDED = (
     [
         ("2.7.1", True),
         ("2.7.1.post1", True),
-        ("2.8.0", False),
         ("2.9.0", True),
         ("2.9.0.post1", True),
         ("2.9.0.post1+vendor", True),
-        ("2.9.1rc1", False),
-        ("2.9.1", False),
         ("2.10.0", False),
     ],
 )

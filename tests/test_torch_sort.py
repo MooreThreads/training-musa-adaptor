@@ -198,7 +198,22 @@ def test_hooks_use_real_megatron_boundaries_and_checked_gates():
             "0.17.0",
             "0.19.1",
         ]
-        assert SpecifierSet(musa.split(" ", 1)[1]).contains("2.7.1")
+        musa_spec = SpecifierSet(musa.split(" ", 1)[1], prereleases=True)
+        # Sort.cpp passes torch.bool to muDNN unchanged on 2.7.1, 2.9.0 and 2.9.1.
+        checked = (
+            "2.6.0",
+            "2.7.0",
+            "2.7.1.post1",
+            "2.9.0.post1",
+            "2.9.1.post1",
+            "2.10.0",
+        )
+        assert [v for v in checked if musa_spec.contains(v)] == [
+            "2.7.0",
+            "2.7.1.post1",
+            "2.9.0.post1",
+            "2.9.1.post1",
+        ]
 
 
 @pytest.mark.skipif(
