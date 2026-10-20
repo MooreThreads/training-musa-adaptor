@@ -8,8 +8,12 @@ import torch_musa  # noqa: F401
 from mate import flash_attn_varlen_func
 from packaging.version import Version
 
+import training_musa_adaptor as adaptor
 from training_musa_adaptor.patches.transformers.local_flash_attention import _run_mate
 
+# The test restricts ONLY to the mate suite: the native MATE baseline needs its
+# RC5 backward compatibility layer, while every other patch stays off.
+adaptor.install()
 if not torch.musa.is_available():
     raise SystemExit(77)
 torch.ones(1, device="musa")

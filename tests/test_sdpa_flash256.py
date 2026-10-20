@@ -97,7 +97,7 @@ def test_unknown_provider_rejects(stub_module, monkeypatch, probe):
 
 
 @pytest.mark.skip(
-    reason="RC5 MATE/TileLang backward solution pending discussion; see docs/testing.md#rc5-待商榷的硬件测试"
+    reason="RC5 graph capture solution pending discussion; see docs/testing.md#rc5-待商榷的硬件测试"
 )
 @pytest.mark.musa
 def test_real_flash256():
@@ -113,7 +113,9 @@ def test_real_flash256():
     result = subprocess.run(
         [sys.executable, str(Path(__file__).with_name("sdpa_flash256_smoke.py"))],
         env=integration_env(
-            {"TRAINING_MUSA_ADAPTOR_ONLY": "torch.ops.sdpa.flash-head256-local-fa3"}
+            {
+                "TRAINING_MUSA_ADAPTOR_ONLY": "torch.ops.sdpa.flash-head256-local-fa3,mate"
+            }
         ),
         capture_output=True,
         text=True,

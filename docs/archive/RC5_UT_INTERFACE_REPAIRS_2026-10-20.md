@@ -244,3 +244,31 @@ continuous batching/graph及prefix sharing对照。
 当前 RC5 待商榷 skip 剩余 **6项：4项 graph capture +2项 MATE/TileLang backward**；
 原23项FP8硬件skip保持不变。历史7项skip的验证记录保留其原时间范围。
 本次只验证恢复收集与静态检查；Core sweep仍占用设备，尚未启动该硬件测试，不能据此判定问题已解决。
+
+## MATE0.2.4 / TileLang 反向接口补丁（2026-10-20）
+
+新增 [patches/mate_tilelang.py](../../src/training_musa_adaptor/patches/mate_tilelang.py)，归入 `mate` 套件，共 7 个补丁 ID：
+
+- `mate.tilelang.backward-tir-import`：MATE 反向公共模块执行前，只把真实的 `tirx.Cast`、`tirx.call_extern`
+  挂到缺失的 `tvm.tir` 上；不别名整个 `tirx`，不写 `sys.modules`。
+- `mate.tilelang.backward-copy-barrier.{split,split_dq,split_dkdv,unsplit,unsplit_dq,unsplit_dkdv}`：
+  只代理这 6 个反向模块的 `T`，带 `barrier=` 的 `T.copy` 转发到原生 `T.tma_copy`，其余调用原样转发。
+
+门控：MATE `==0.2.4`、tilelang-musa `==0.1.12+musa.2`、torch/torch_musa `>=2.9.0,<2.9.1`，另需源码指纹
+（公共模块含 `from tvm import tir`，TileLang `copy_op` 含 `tma_copy`）。MATE 0.2.6 已原生修复，不启用。
+
+验证（RC5，单卡）：
+
+| 项目 | 结果 |
+|---|---|
+| 进程内状态 | 7 项均 `applied`；`tvm.tir` 为两项构造器的命名空间，6 个反向模块的 `T` 为代理，公共模块 `T` 未改 |
+| `test_real_mate_reduction_gradients` | 通过：FP16/BF16 × head64/128 共 4 组，`_run_mate` 与原生 MATE 前后向逐位一致，并与 CPU FP64 参考一致 |
+| `test_real_flash256` | 6 组 dtype/causal 前后向与 CPU 参考通过；随后 graph capture 报 `operation not permitted when stream is capturing`，改按 graph capture 继续 skip |
+| `test_ledger.py`、`test_version_gates.py`、`test_patch_signatures.py` | 578 passed（`_MateLanguage.copy` 的 `**kwargs` 已登记到 `AUDITED_VARIADIC`） |
+| FA/MATE 相关 11 个测试文件 | 812 passed；仅 `test_real_paged_fa2_generation_matches_ordinary` 因 graph capture 失败（与本补丁无关） |
+
+两个设备测试的子进程原先不会启用这些补丁：`test_real_flash256` 的 `ONLY` 只含 head256 补丁，
+reduction smoke 不安装 adapter。现分别加入 `mate` 套件、在 smoke 中以 `ONLY=mate` 显式 `install()`，
+其余补丁保持关闭，原生对照的含义不变。
+
+旧栈（torch/torch_musa 2.7.1，同样是 MATE 0.2.4 + tilelang-musa 0.1.12+musa.2）原生也报 `cannot import name 'tir'`，当前门控因 torch 版本跳过。在临时副本中把 torch/torch_musa 门控放宽到 `>=2.7.1,<2.10` 后，reduction smoke 4 组在旧栈全部通过；仓库中的门控暂未修改。

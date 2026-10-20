@@ -93,9 +93,10 @@ FP8 的纯逻辑、参数、版本门控、签名、所有权和拒绝路径测�
 
 ### RC5 待商榷的硬件测试
 
-RC5 曾登记以下 **7 个失败节点**。其中 FA2 cached decode 测试已按用户要求恢复执行，
-状态为**已恢复执行，待复测**；其余 **6 项（4项 graph capture + 2项 MATE/TileLang backward）**
-继续直接 `pytest.mark.skip`，列为**等待商榷解决方法**，不按 TE 版本判断；这6项在其它环境也暂时跳过。
+RC5 曾登记以下 **7 个失败节点**。FA2 cached decode 测试已按用户要求恢复执行，
+状态为**已恢复执行，待复测**；MATE0.2.4/TileLang 反向接口不匹配已由 `mate.tilelang.*` 补丁修复，
+`test_real_mate_reduction_gradients` 恢复执行并通过，`test_real_flash256` 的前后向已通过但仍卡在 graph capture。
+目前剩余 **5 项 graph capture** 继续直接 `pytest.mark.skip`，列为**等待商榷解决方法**，不按 TE 版本判断；这5项在其它环境也暂时跳过。
 原测试正文、数值阈值与 smoke 脚本保留，相关纯逻辑、版本门控和 CPU 契约测试继续运行。
 这项临时策略不代表问题修复或设备验收通过，也不改变上游 Core / Bridge sweep 的过滤条件。
 
@@ -105,8 +106,8 @@ RC5 曾登记以下 **7 个失败节点**。其中 FA2 cached decode 测试已�
 | `test_silu.py::test_real_silu_contracts[bf16-0]` | 同上 | 等待商榷解决方法 |
 | `test_silu.py::test_real_silu_contracts[fp16-1]` | 同上 | 等待商榷解决方法 |
 | `test_transformers_local_flash_attention.py::test_real_paged_fa2_graph_replay` | 默认 graph capture 中 MATE 分配触发原生 allocator 限制 | 等待商榷解决方法 |
-| `test_sdpa_flash256.py::test_real_flash256` | MATE0.2.4 backward 与 TileLang/TVM 的 TIR、copy/barrier 接口不匹配 | 等待商榷解决方法 |
-| `test_transformers_local_flash_attention.py::test_real_mate_reduction_gradients` | 同上 | 等待商榷解决方法 |
+| `test_sdpa_flash256.py::test_real_flash256` | 原 MATE0.2.4 backward 接口不匹配已由 `mate.tilelang.*` 修复，6 组前后向与 CPU 参考通过；随后 `torch.musa.graph` capture 失败 | 等待商榷解决方法（graph capture） |
+| `test_transformers_local_flash_attention.py::test_real_mate_reduction_gradients` | MATE0.2.4 backward 与 TileLang/TVM 的 TIR、copy/barrier 接口不匹配；`mate.tilelang.*` 修复后 4 组 dtype/width 与原生逐位一致并与 FP64 参考一致 | 已修复，恢复执行 |
 | `test_transformers_local_flash_attention.py::test_real_paged_fa2_generation_matches_ordinary` | 历史普通 FA2 dense 解码拒绝 Q 长度1、KV长度25；恢复后验证当前 FA2 与 paged 对照 | 已恢复执行，待复测 |
 
 原始失败、调用栈和历史全量结果见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。

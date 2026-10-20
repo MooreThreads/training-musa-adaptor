@@ -339,9 +339,6 @@ def test_mate_reduction_gradient_is_contiguous_without_changing_values():
         torch.testing.assert_close(value.grad, torch.ones_like(value), rtol=0, atol=0)
 
 
-@pytest.mark.skip(
-    reason="RC5 MATE/TileLang backward solution pending discussion; see docs/testing.md#rc5-待商榷的硬件测试"
-)
 @pytest.mark.musa
 def test_real_mate_reduction_gradients():
     import importlib.util
@@ -357,6 +354,7 @@ def test_real_mate_reduction_gradients():
         pytest.skip("MUSA/MATE unavailable")
     script = Path(__file__).with_name("mate_reduction_smoke.py")
     env = dict(os.environ, TORCH_DEVICE_BACKEND_AUTOLOAD="0")
+    env["TRAINING_MUSA_ADAPTOR_ONLY"] = "mate"
     env["PYTHONPATH"] = (
         str(script.parents[1] / "src") + os.pathsep + env.get("PYTHONPATH", "")
     )
