@@ -235,3 +235,12 @@ continuous batching/graph及prefix sharing对照。
 本次策略验证：指定7个节点实际为 `7 skipped`；上述4个文件的非设备逻辑回归为
 `76 passed / 7 deselected`，静态与文档检查通过。AST对照确认只增加skip装饰器，测试正文与原装饰器不变；
 上游sweep的独立adapter快照指纹未变。本次未重跑完整套件。
+
+### FA2 cached decode 恢复执行
+
+按用户后续要求，移除
+`tests/test_transformers_local_flash_attention.py::test_real_paged_fa2_generation_matches_ordinary`
+的临时 skip，保留原测试正文、断言及 `musa` marker，状态为**已恢复执行，待复测**。
+当前 RC5 待商榷 skip 剩余 **6项：4项 graph capture +2项 MATE/TileLang backward**；
+原23项FP8硬件skip保持不变。历史7项skip的验证记录保留其原时间范围。
+本次只验证恢复收集与静态检查；Core sweep仍占用设备，尚未启动该硬件测试，不能据此判定问题已解决。

@@ -441,9 +441,6 @@ def test_real_paged_fa2_graph_replay():
     assert result.stdout.count('"status": "passed"') == 12
 
 
-@pytest.mark.skip(
-    reason="RC5 FA2 cached decode solution pending discussion; see docs/testing.md#rc5-待商榷的硬件测试"
-)
 @pytest.mark.musa
 def test_real_paged_fa2_generation_matches_ordinary():
     import importlib.util

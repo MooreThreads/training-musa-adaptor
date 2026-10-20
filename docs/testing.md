@@ -93,8 +93,9 @@ FP8 的纯逻辑、参数、版本门控、签名、所有权和拒绝路径测�
 
 ### RC5 待商榷的硬件测试
 
-RC5 曾有以下 **7 个失败节点**。按用户要求暂时直接 `pytest.mark.skip`，状态统一为
-**等待商榷解决方法**，不按 TE 版本判断；这些指定测试在其它环境也暂时跳过。
+RC5 曾登记以下 **7 个失败节点**。其中 FA2 cached decode 测试已按用户要求恢复执行，
+状态为**已恢复执行，待复测**；其余 **6 项（4项 graph capture + 2项 MATE/TileLang backward）**
+继续直接 `pytest.mark.skip`，列为**等待商榷解决方法**，不按 TE 版本判断；这6项在其它环境也暂时跳过。
 原测试正文、数值阈值与 smoke 脚本保留，相关纯逻辑、版本门控和 CPU 契约测试继续运行。
 这项临时策略不代表问题修复或设备验收通过，也不改变上游 Core / Bridge sweep 的过滤条件。
 
@@ -106,7 +107,7 @@ RC5 曾有以下 **7 个失败节点**。按用户要求暂时直接 `pytest.mar
 | `test_transformers_local_flash_attention.py::test_real_paged_fa2_graph_replay` | 默认 graph capture 中 MATE 分配触发原生 allocator 限制 | 等待商榷解决方法 |
 | `test_sdpa_flash256.py::test_real_flash256` | MATE0.2.4 backward 与 TileLang/TVM 的 TIR、copy/barrier 接口不匹配 | 等待商榷解决方法 |
 | `test_transformers_local_flash_attention.py::test_real_mate_reduction_gradients` | 同上 | 等待商榷解决方法 |
-| `test_transformers_local_flash_attention.py::test_real_paged_fa2_generation_matches_ordinary` | 普通 FA2 dense 解码拒绝 Q 长度1、KV长度25；尚未进入 paged 对照 | 等待商榷解决方法 |
+| `test_transformers_local_flash_attention.py::test_real_paged_fa2_generation_matches_ordinary` | 历史普通 FA2 dense 解码拒绝 Q 长度1、KV长度25；恢复后验证当前 FA2 与 paged 对照 | 已恢复执行，待复测 |
 
 原始失败、调用栈和历史全量结果见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。
 确定方案后移除对应 skip，在目标设备与软件栈上保留原断言重跑；不能仅凭 skip 后检查通过
