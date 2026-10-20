@@ -78,6 +78,27 @@ FP8 的纯逻辑、参数、版本门控、签名、所有权和拒绝路径测�
 普通 BF16 / FP32 测试不受此策略影响。恢复 FP8 硬件验收时，应移除对应 skip，
 先验证依赖与运行环境，再保留原断言完整运行；不能用捕获任意异常后 skip 代替能力判断。
 
+### RC5 待商榷的硬件测试
+
+RC5 曾有以下 **7 个失败节点**。按用户要求暂时直接 `pytest.mark.skip`，状态统一为
+**等待商榷解决方法**，不按 TE 版本判断；这些指定测试在其它环境也暂时跳过。
+原测试正文、数值阈值与 smoke 脚本保留，相关纯逻辑、版本门控和 CPU 契约测试继续运行。
+这项临时策略不代表问题修复或设备验收通过，也不改变上游 Core / Bridge sweep 的过滤条件。
+
+| 测试节点（相对 `tests/`） | 已观察到的问题 | 状态 |
+|---|---|---|
+| `test_gemma4_ple.py::test_real_ple_scalars_and_gradients` | 默认 graph capture 中原生 allocator 分配失败 | 等待商榷解决方法 |
+| `test_silu.py::test_real_silu_contracts[bf16-0]` | 同上 | 等待商榷解决方法 |
+| `test_silu.py::test_real_silu_contracts[fp16-1]` | 同上 | 等待商榷解决方法 |
+| `test_transformers_local_flash_attention.py::test_real_paged_fa2_graph_replay` | 默认 graph capture 中 MATE 分配触发原生 allocator 限制 | 等待商榷解决方法 |
+| `test_sdpa_flash256.py::test_real_flash256` | MATE0.2.4 backward 与 TileLang/TVM 的 TIR、copy/barrier 接口不匹配 | 等待商榷解决方法 |
+| `test_transformers_local_flash_attention.py::test_real_mate_reduction_gradients` | 同上 | 等待商榷解决方法 |
+| `test_transformers_local_flash_attention.py::test_real_paged_fa2_generation_matches_ordinary` | 普通 FA2 dense 解码拒绝 Q 长度1、KV长度25；尚未进入 paged 对照 | 等待商榷解决方法 |
+
+原始失败、调用栈和历史全量结果见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。
+确定方案后移除对应 skip，在目标设备与软件栈上保留原断言重跑；不能仅凭 skip 后检查通过
+把表中状态改为已解决。原来的 23 个 FP8 硬件 skip 策略独立保留。
+
 ### 单元测试实现原则：精简且覆盖关键契约
 
 测试以可观察的行为和已知风险为单位，不以函数数量、用例数量或行覆盖率作为完成标准。

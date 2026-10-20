@@ -25,6 +25,9 @@ def test_cpu_project_delegates_and_keeps_public_ops(dtype):
     assert torch.mul is multiply
 
 
+@pytest.mark.skip(
+    reason="RC5 graph capture solution pending discussion; see docs/testing.md#rc5-待商榷的硬件测试"
+)
 @pytest.mark.musa
 def test_real_ple_scalars_and_gradients():
     import importlib.util

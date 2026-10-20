@@ -336,6 +336,9 @@ def test_mate_reduction_gradient_is_contiguous_without_changing_values():
         torch.testing.assert_close(value.grad, torch.ones_like(value), rtol=0, atol=0)
 
 
+@pytest.mark.skip(
+    reason="RC5 MATE/TileLang backward solution pending discussion; see docs/testing.md#rc5-待商榷的硬件测试"
+)
 @pytest.mark.musa
 def test_real_mate_reduction_gradients():
     import importlib.util
@@ -405,6 +408,9 @@ def test_paged_graph_scope_and_unverified_features_rejected(bridge):
     assert not bridge.calls
 
 
+@pytest.mark.skip(
+    reason="RC5 graph capture solution pending discussion; see docs/testing.md#rc5-待商榷的硬件测试"
+)
 @pytest.mark.musa
 def test_real_paged_fa2_graph_replay():
     import importlib.util
@@ -432,6 +438,9 @@ def test_real_paged_fa2_graph_replay():
     assert result.stdout.count('"status": "passed"') == 12
 
 
+@pytest.mark.skip(
+    reason="RC5 FA2 cached decode solution pending discussion; see docs/testing.md#rc5-待商榷的硬件测试"
+)
 @pytest.mark.musa
 def test_real_paged_fa2_generation_matches_ordinary():
     import importlib.util

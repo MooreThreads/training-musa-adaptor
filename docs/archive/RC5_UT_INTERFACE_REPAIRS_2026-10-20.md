@@ -2,6 +2,8 @@
 
 [补丁台账](../PATCH_LEDGER.md) · [测试入口](../testing.md) · [RC5 训练 SOP](MEGATRON_BRIDGE_RC5_QWEN_EXAMPLE_2026-10-19.md)
 
+下文保留临时 skip 前的接口修复验收结果；后续策略见文末“临时跳过：等待商榷解决方法”。
+
 本轮在 tmux2 的 RC5 容器测试；tmux0 是旧环境对照。基础 HEAD 为 `059e52e`，
 保留之前用户要求的 23 个 FP8 硬件参数化 skip，不给现有失败添加 skip/xfail，不修改数值阈值。
 本记录不把历史训练结果、版本比较通过或 skipped 当作本轮设备通过。
@@ -211,4 +213,20 @@ continuous batching/graph及prefix sharing对照。
 - FP8 硬件23项按用户要求无条件 skip，其余纯逻辑测试保持执行；没有为上述开放项添加 skip。
 
 最终命令：上文两卡命令，`pre_push_02.log` / `.exit_code`；结构化结果为 `final_results.json`。
-完整命令、退出码、日志及各次 SHA 校验部署清单保留在证据目录。源文件仍是可审查未提交 diff，未 push。
+完整命令、退出码、日志及各次 SHA 校验部署清单保留在证据目录。上述验收时源文件尚未提交；接口修复与记录随后已提交至 `35112a7`（包含前置 `7164889`、`993f034`），未 push。
+
+## 临时跳过：等待商榷解决方法
+
+按用户后续要求，将上述 7 个真实失败节点临时直接标为 `pytest.mark.skip`，不按 TE 版本判断。
+分类保持 **4 项 graph capture + 2 项 MATE/TileLang backward + 1 项 FA2 cached decode**，
+全部登记为 **等待商榷解决方法**，具体节点见[测试策略](../testing.md#rc5-待商榷的硬件测试)。
+这新增7个参数化 skip，与原23个FP8硬件skip独立；没有删除测试正文、修改算子实现、放宽阈值
+或调整上游 sweep。前述 `2874 passed / 7 failed / 28 skipped` 仍是临时 skip 之前的真实历史结果，
+不能改写为问题已修复，也不能在未重跑完整套件时预报新的全量通过数。
+
+恢复标准：商榷确定方案，移除对应 skip，在相同目标设备和软件栈下执行原始前后向、graph
+或生成对照；通过后再更新状态。当前正在运行的 Core/Bridge sweep 使用独立旧快照，不受此改动影响。
+
+本次策略验证：指定7个节点实际为 `7 skipped`；上述4个文件的非设备逻辑回归为
+`76 passed / 7 deselected`，静态与文档检查通过。AST对照确认只增加skip装饰器，测试正文与原装饰器不变；
+上游sweep的独立adapter快照指纹未变。本次未重跑完整套件。

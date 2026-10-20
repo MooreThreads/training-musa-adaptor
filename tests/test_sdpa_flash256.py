@@ -96,6 +96,9 @@ def test_unknown_provider_rejects(stub_module, monkeypatch, probe):
     assert patch.replace_sdpa(Mock()) is None
 
 
+@pytest.mark.skip(
+    reason="RC5 MATE/TileLang backward solution pending discussion; see docs/testing.md#rc5-待商榷的硬件测试"
+)
 @pytest.mark.musa
 def test_real_flash256():
     import importlib.util
