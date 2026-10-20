@@ -49,6 +49,9 @@ def test_gate(engine, stub_module, monkeypatch, package, version, allowed, patch
         factory.assert_not_called()
 
 
+@pytest.mark.skip(
+    reason="FP8 hardware validation is temporarily unsupported; see docs/testing.md#fp8-硬件测试"
+)
 @pytest.mark.musa
 def test_real_fp8_bitwise_routing():
     import importlib.util

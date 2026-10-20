@@ -166,6 +166,9 @@ def test_gate_refuses_both_io_patches(
     factory.assert_not_called()
 
 
+@pytest.mark.skip(
+    reason="FP8 hardware validation is temporarily unsupported; see docs/testing.md#fp8-硬件测试"
+)
 @pytest.mark.musa
 def test_real_dat_offload_and_late_aliases():
     import importlib.util

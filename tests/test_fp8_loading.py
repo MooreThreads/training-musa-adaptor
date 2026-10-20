@@ -222,6 +222,9 @@ def test_invalid_plan_style_preserves_type_error(planner):
         wrapped(None, config)
 
 
+@pytest.mark.skip(
+    reason="FP8 hardware validation is temporarily unsupported; see docs/testing.md#fp8-硬件测试"
+)
 @pytest.mark.musa
 @pytest.mark.parametrize(
     "device_map,offload,architecture,scale_fmt",

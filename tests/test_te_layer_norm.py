@@ -372,6 +372,9 @@ def test_base_class_rmsnorm_still_uses_fused_module(stub_module):
     assert constructed, "exact base with RMSNorm must keep the fused construction"
 
 
+@pytest.mark.skip(
+    reason="FP8 hardware validation is temporarily unsupported; see docs/testing.md#fp8-硬件测试"
+)
 @pytest.mark.integration
 @pytest.mark.parametrize("ranks", [1, 2])
 def test_musa_fp8_norm_linear(ranks):

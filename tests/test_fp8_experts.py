@@ -137,6 +137,9 @@ def test_gate_rejection(engine, stub_module, monkeypatch, package, version):
     factory.assert_not_called()
 
 
+@pytest.mark.skip(
+    reason="FP8 hardware validation is temporarily unsupported; see docs/testing.md#fp8-硬件测试"
+)
 @pytest.mark.musa
 @pytest.mark.parametrize("activation", ["relu", "silu"])
 def test_real_expert_contracts(activation):

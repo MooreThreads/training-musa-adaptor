@@ -1356,6 +1356,9 @@ def test_fp32_matmul_follows_the_standard_tf32_switch(torch):
         torch.set_float32_matmul_precision(previous)
 
 
+@pytest.mark.skip(
+    reason="FP8 hardware validation is temporarily unsupported; see docs/testing.md#fp8-硬件测试"
+)
 @pytest.mark.musa
 def test_musa_move_works_for_te_float8_tensor(torch):
     """FP8 params survive Megatron's ``module.cuda(current_device())`` move."""

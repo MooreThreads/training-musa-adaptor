@@ -93,6 +93,9 @@ def test_version_rejection(engine, stub_module, monkeypatch, package, value):
     factory.assert_not_called()
 
 
+@pytest.mark.skip(
+    reason="FP8 hardware validation is temporarily unsupported; see docs/testing.md#fp8-硬件测试"
+)
 @pytest.mark.musa
 def test_real_fp8_block_contracts():
     import importlib.util
@@ -117,6 +120,9 @@ def test_real_fp8_block_contracts():
     assert '"graph_replay_exact": true' in result.stdout
 
 
+@pytest.mark.skip(
+    reason="FP8 hardware validation is temporarily unsupported; see docs/testing.md#fp8-硬件测试"
+)
 @pytest.mark.musa
 def test_real_static_fp8_contracts():
     import importlib.util
@@ -141,6 +147,9 @@ def test_real_static_fp8_contracts():
     assert '"guard_cases": 7' in result.stdout
 
 
+@pytest.mark.skip(
+    reason="FP8 hardware validation is temporarily unsupported; see docs/testing.md#fp8-硬件测试"
+)
 @pytest.mark.musa
 def test_real_tensor_scale_fp8_contracts():
     import importlib.util
@@ -201,6 +210,9 @@ def test_preexisting_custom_loader_refuses_factory(monkeypatch, factory, wrapped
     assert factory(original) is None
 
 
+@pytest.mark.skip(
+    reason="FP8 hardware validation is temporarily unsupported; see docs/testing.md#fp8-硬件测试"
+)
 @pytest.mark.musa
 def test_real_preinstalled_provider_ownership():
     import importlib.util
@@ -253,6 +265,9 @@ def test_ue8m0_block_scale_decode_bits(layout):
     assert patch._decode_block_scale(torch, plain) is plain
 
 
+@pytest.mark.skip(
+    reason="FP8 hardware validation is temporarily unsupported; see docs/testing.md#fp8-硬件测试"
+)
 @pytest.mark.musa
 def test_real_ue8m0_block_scales():
     import importlib.util

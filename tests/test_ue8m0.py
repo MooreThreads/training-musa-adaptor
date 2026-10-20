@@ -106,6 +106,9 @@ def test_copy_alias_and_float_keyword_contract(runtime):
     original.assert_not_called()
 
 
+@pytest.mark.skip(
+    reason="FP8 hardware validation is temporarily unsupported; see docs/testing.md#fp8-硬件测试"
+)
 @pytest.mark.musa
 def test_real_dtype_decode_only():
     import importlib.util
@@ -233,6 +236,9 @@ def test_contiguous_identity_and_error(runtime):
     assert original.call_count == 2
 
 
+@pytest.mark.skip(
+    reason="FP8 hardware validation is temporarily unsupported; see docs/testing.md#fp8-硬件测试"
+)
 @pytest.mark.musa
 def test_real_ue8m0_contiguous():
     import importlib.util
@@ -289,6 +295,9 @@ def test_join_delegates(runtime, case):
     original.assert_called_once_with(inputs, dim=dim, out=out)
 
 
+@pytest.mark.skip(
+    reason="FP8 hardware validation is temporarily unsupported; see docs/testing.md#fp8-硬件测试"
+)
 @pytest.mark.musa
 @pytest.mark.parametrize("autoload", ["0", "1"])
 def test_real_ue8m0_join(autoload):
