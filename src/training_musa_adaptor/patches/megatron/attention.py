@@ -430,6 +430,10 @@ def _packed_forward(self, query, key, value, mask_name, packed, original):
 # ---------------------------------------------------------------------------
 
 
+#: q head-dim window the audited FA2/MUSA shim accepts (its _MIN/_MAX_MUSA_DIM).
+_FA2_MUSA_MIN_DIM, _FA2_MUSA_MAX_DIM = 64, 192
+
+
 def _te213_musa_flash_shim() -> bool:
     """Recognize the RC5 FA2/muDNN shim that produced Qwen3.5 backward NaNs.
 
@@ -452,6 +456,7 @@ def _te213_musa_flash_shim() -> bool:
                 "flash_attn.flash_attn_interface",
                 "from flash_attn.backends import musa as flash_attn_musa",
             ),
+            ("flash_attn.backends.musa", "_MIN_MUSA_DIM = 64"),
             ("flash_attn.backends.musa", "_MAX_MUSA_DIM = 192"),
             (
                 "flash_attn.backends.musa",
@@ -517,7 +522,16 @@ def _tedpa_forward(original: Any) -> Any:
                 and getattr(packed, "cu_seqlens_q_padded", None) is not None
                 and getattr(packed, "cu_seqlens_kv_padded", None) is not None
             )
-            rc5_passthrough = not (dense_gap or padded_thd)
+            # TE 2.13 reaches the shim through flash_attn_varlen_func, also
+            # for dense inputs, and the shim refuses dropout_p != 0
+            # (_check_common) and a q head dim outside [64, 192]
+            # (_check_varlen_tensors) before any kernel runs. Routing those
+            # calls cannot change one that runs natively.
+            native_refuses = _effective_dropout(self) != 0.0 or (
+                type(query) is torch.Tensor
+                and not _FA2_MUSA_MIN_DIM <= query.shape[-1] <= _FA2_MUSA_MAX_DIM
+            )
+            rc5_passthrough = not (dense_gap or padded_thd or native_refuses)
         if (
             not musa_call
             or rc5_passthrough

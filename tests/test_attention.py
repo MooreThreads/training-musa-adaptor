@@ -430,6 +430,7 @@ def test_rc5_shim_requires_audited_te_version(monkeypatch, version, expected):
     "missing",
     [
         "from flash_attn.backends import musa as flash_attn_musa",
+        "_MIN_MUSA_DIM = 64",
         "_MAX_MUSA_DIM = 192",
         'dense_bwd_op = _resolve_extension_op("dense_bwd")',
     ],
@@ -513,6 +514,46 @@ def test_rc5_dense256_auto_and_explicit_force_reach_dispatch(monkeypatch, dim, p
     )
     original.assert_not_called()
     dense.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "dim,overrides",
+    [
+        (32, {}),
+        (48, {}),
+        (224, {}),
+        (128, {"training": True, "attention_dropout": 0.1}),
+    ],
+)
+def test_rc5_routes_calls_the_native_shim_refuses(monkeypatch, dim, overrides):
+    """The shim raises NotImplementedError for dropout and a q head dim outside
+    [64, 192]; those calls go through the dispatcher instead."""
+    Tensor, original, dense, forward = _rc5_scope_setup(monkeypatch)
+    q, k, v = [Tensor(dim) for _ in range(3)]
+    module = _module(**overrides)
+    assert forward(module, q, k, v, None, SimpleNamespace(name="causal")) == "adapted"
+    original.assert_not_called()
+    dense.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "dim,overrides",
+    [
+        (64, {}),
+        (192 - 64, {"training": False, "attention_dropout": 0.1}),
+        (128, {"training": True, "attention_dropout": 0.0}),
+    ],
+)
+def test_rc5_native_accepted_calls_stay_native(monkeypatch, dim, overrides):
+    """Window edge and eval-mode dropout (not applied) keep the native path."""
+    Tensor, original, dense, forward = _rc5_scope_setup(monkeypatch)
+    q, k, v = [Tensor(dim) for _ in range(3)]
+    assert (
+        forward(_module(**overrides), q, k, v, None, SimpleNamespace(name="causal"))
+        == "native"
+    )
+    original.assert_called_once()
+    dense.assert_not_called()
 
 
 def test_rc5_fp32_and_padded_thd_use_existing_contracts(monkeypatch):
