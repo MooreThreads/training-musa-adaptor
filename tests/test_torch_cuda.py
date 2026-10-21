@@ -1354,10 +1354,7 @@ def test_transformers_utils_first_order_uses_utils_boundary():
 
 
 def test_transformers_modeling_first_order_uses_modeling_utils_boundary():
-    """Extreme order: a modeling module triggers torch's first import. The
-    device layer still lands at transformers.modeling_utils; the modeling
-    module's own boundary (and with it the RMSNorm AttrPatch) is missed --
-    pinned here as the documented compatibility gap."""
+    """A modeling-first import completes both the device and AttrPatch paths."""
     pytest.importorskip("torch")
     result = _run_activation_script(
         """
@@ -1392,8 +1389,11 @@ def test_transformers_modeling_first_order_uses_modeling_utils_boundary():
         assert (
             statuses["torch.cuda.compat-layer.transformers-utils-boundary"] == "skipped"
         )
-    # Documented gap: the RMSNorm patch cannot apply in this import order.
-    assert statuses["transformers.qwen3-vl.text-rms-norm.fused-torch"] == "pending"
+    # The in-flight completion boundary applies AttrPatch after model execution;
+    # the already missed root Hook above is still not replayed.
+    assert statuses["transformers.qwen3-vl.text-rms-norm.fused-torch"] == (
+        "applied" if musa else "skipped"
+    )
 
 
 # ---------------------------------------------------------------------------

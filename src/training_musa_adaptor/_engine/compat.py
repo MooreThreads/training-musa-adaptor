@@ -10,7 +10,9 @@ from __future__ import annotations
 import importlib.metadata as md
 import logging
 import re
+import sys
 from functools import lru_cache
+from types import ModuleType
 from typing import Any
 
 from .errors import PatchTargetMissing
@@ -245,13 +247,26 @@ def _specifier_set(distribution: str, specifier: str):
 
 
 def check_version_gate(gate: str) -> tuple[bool, str]:
-    """(blocked, detail) for one gate against the installed distribution.
+    """(blocked, detail) against metadata or an already-loaded source package.
 
-    Unknown metadata does NOT block by itself (the patch's own source or
-    capability probes decide); an out-of-range version always blocks.
+    Distribution metadata wins. Without it, use only a concrete __version__
+    already published by the mapped module; never import a framework or invoke
+    its lazy attribute loader here. Unknown versions still defer to patch probes.
     """
     name, specifier = parse_version_gate(gate)
     version = distribution_version(name)
+    source = ""
+    if version is None:
+        import_name = _IMPORT_NAMES.get(name, name.replace("-", "_"))
+        module = sys.modules.get(import_name)
+        loaded = (
+            vars(module).get("__version__") if isinstance(module, ModuleType) else None
+        )
+        if isinstance(loaded, str) and loaded:
+            version = loaded
+            source = (
+                f" (loaded {import_name}.__version__; distribution metadata missing)"
+            )
     if version is None:
         return False, f"{name} metadata not found (patch probes decide)"
     try:
@@ -259,5 +274,5 @@ def check_version_gate(gate: str) -> tuple[bool, str]:
     except ValueError as exc:
         return True, str(exc)
     if spec.contains(version, prereleases=True):
-        return False, f"{name} {version}"
-    return True, f"{name} {version} does not match {specifier!r}"
+        return False, f"{name} {version}{source}"
+    return True, f"{name} {version}{source} does not match {specifier!r}"

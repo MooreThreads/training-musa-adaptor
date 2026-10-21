@@ -145,6 +145,8 @@ class Engine:
                 self._schedule(patch)
         if self._installed and self._config_ready:
             self._apply_already_imported()
+        if self._installed:
+            self._observe_inflight()
 
     @staticmethod
     def _validate_dependencies(patches: list[Patch]) -> None:
@@ -233,7 +235,9 @@ class Engine:
         record = self._records[patch.id]
         if record.status == "applied" and isinstance(patch, HookPatch):
             return  # irreversible hook retained across uninstall
-        if record.status != "pending":
+        if record.status != "pending" and not (
+            record.status == "failed" and record.detail.startswith("import failed:")
+        ):
             return
         if not self.config.config.patch_enabled(patch.id, set(self._records)):
             record.status, record.detail = "skipped", "disabled by configuration"
@@ -282,13 +286,17 @@ class Engine:
 
         ``eager=False`` (the automatic torch.backends channel) only installs
         the watcher: configuration parsing is deferred to the first relevant
-        import boundary so ``import torch`` stays light.
+        import boundary so ``import torch`` stays light. It excludes the
+        innermost bootstrap load from in-flight observation. Standard ancestor
+        imports already executing are completed before their import lock opens;
+        eager installation can also observe its own enclosing target load.
         """
         if not self.config.enabled():
             return
         if config_path is not None:
             self.config.set_config_path(config_path)
         if self._installed:
+            self._observe_inflight(skip_innermost=not eager)
             if eager:
                 self._ensure_config()
             return
@@ -321,12 +329,42 @@ class Engine:
                 f"cannot install the import watcher: {type(exc).__name__}: {exc}; "
                 "there is no reliable interception point"
             ) from exc
+        self._observe_inflight(skip_innermost=not eager)
         if eager:
             self._ensure_config()
 
     # ------------------------------------------------------------------
     # Import boundary callbacks (from imports.py)
     # ------------------------------------------------------------------
+
+    def _observe_inflight(self, *, skip_innermost: bool = False) -> None:
+        names = {
+            record.patch.module_name
+            for record in self._records.values()
+            if isinstance(record.patch, AttrPatch) and record.status == "pending"
+        }
+        self._watcher.observe_inflight(names, skip_innermost=skip_innermost)
+
+    def _note_inflight_unavailable(self, fullname: str) -> None:
+        for record in self._records.values():
+            if (
+                isinstance(record.patch, AttrPatch)
+                and record.patch.module_name == fullname
+                and record.status == "pending"
+            ):
+                record.detail = "in-flight completion unavailable for a nonstandard ModuleSpec; install before importing the target"
+
+    def _complete_inflight(self, fullname: str, module: types.ModuleType) -> None:
+        self._ensure_config()
+        for patch in self._hooks.get(fullname, ()):
+            record = self._records[patch.id]
+            if record.status == "pending":
+                record.status = "skipped"
+                record.detail = (
+                    f"phase_missed: {fullname!r} began executing before installation"
+                )
+                self._log(record)
+        self._apply_for_module(fullname, module, trigger="in-flight-import")
 
     def _watches(self, fullname: str) -> bool:
         if not self._installed:
@@ -365,8 +403,18 @@ class Engine:
         # attr patches on a namespace module can never resolve either, but a
         # submodule of the same prefix may carry the target; leave them.
 
-    def _mark_import_failed(self, fullname: str, exc: Exception) -> None:
-        for patch in self._attrs.get(fullname, ()):
+    def _mark_import_failed(self, fullname: str, exc: BaseException) -> None:
+        patches = (
+            self._attrs.get(fullname, ())
+            if self._config_ready
+            else (
+                record.patch
+                for record in self._records.values()
+                if isinstance(record.patch, AttrPatch)
+                and record.patch.module_name == fullname
+            )
+        )
+        for patch in patches:
             record = self._records[patch.id]
             if record.status == "pending":
                 record.status, record.detail = (
@@ -779,6 +827,7 @@ class Engine:
         if self._watcher in sys.meta_path:
             sys.meta_path.remove(self._watcher)
         self._installed = False
+        self._watcher.cancel_inflight()
         self._config_ready = False
         self._attrs.clear()
         self._hooks.clear()

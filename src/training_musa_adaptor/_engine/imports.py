@@ -10,6 +10,9 @@ Import-boundary contracts:
 - Namespace packages have no execution body: they are not hook boundaries
   (the engine marks such hooks instead of guessing).
 - Only watched targets are wrapped; unrelated modules are untouched.
+- If installation occurs inside an existing import, only declared attr targets
+  on that thread's standard importlib stack receive a temporary completion
+  spec. This does not retroactively execute before-exec hooks or scan modules.
 
 Note: Python's own ``importlib.util.find_spec("a.b")`` may import the parent
 package ``a`` itself -- this module only guarantees that *our* finder adds
@@ -22,6 +25,8 @@ import importlib.abc
 import importlib.util
 import sys
 from typing import Any
+
+from . import inflight
 
 __all__ = ["ImportWatcher", "WATCHER_MARKER", "find_spec_without_watchers"]
 
@@ -91,7 +96,17 @@ class ImportWatcher(importlib.abc.MetaPathFinder):
 
     def __init__(self, engine: Any) -> None:
         self._engine = engine
+        self._inflight: set[inflight._Completion] = set()
         setattr(self, WATCHER_MARKER, True)
+
+    def observe_inflight(
+        self, module_names: set[str], *, skip_innermost: bool = False
+    ) -> None:
+        inflight.observe(self, module_names, skip_innermost=skip_innermost)
+
+    def cancel_inflight(self) -> None:
+        for state in tuple(self._inflight):
+            state.cancel(self)
 
     def find_spec(self, fullname, path=None, target=None):
         if not self._engine._watches(fullname):

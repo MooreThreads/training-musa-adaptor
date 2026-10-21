@@ -322,3 +322,131 @@ def test_registered_variant_families_tile_the_checked_core_versions():
                 )
             ]
             assert len(owners) == 1, (base, version, owners)
+
+
+@pytest.mark.parametrize(
+    "version,allowed",
+    [
+        ("0.12.9", False),
+        ("0.13.0", True),
+        ("0.16.1", True),
+        ("0.17.0rc0", False),
+        ("0.19.1+5be962670", False),
+    ],
+)
+def test_checkout_version_gates_real_checkpoint_patch(
+    engine, stub_module, monkeypatch, version, allowed
+):
+    from dataclasses import replace
+    from unittest.mock import Mock
+
+    from training_musa_adaptor.patches.megatron.checkpointing import PATCHES
+
+    monkeypatch.setattr(_compat, "distribution_version", lambda name: None)
+    stub_module("megatron.core", __version__=version)
+    original, replacement = object(), object()
+    # Newer Core really has no such method: the gate must run before resolution.
+    writer = type("FileSystemWriterAsync", (), {})
+    if allowed:
+        writer.write_preloaded_data_multiproc = original
+    stub_module("checkout_writer", FileSystemWriterAsync=writer)
+    factory = Mock(return_value=replacement)
+    spec = next(p for p in PATCHES if p.id == "megatron.dist-ckpt.no-fork-writer")
+    engine.register(
+        [
+            replace(
+                spec,
+                target="checkout_writer:FileSystemWriterAsync.write_preloaded_data_multiproc",
+                replace=factory,
+            )
+        ]
+    )
+    engine.install()
+    record = engine.report()["patches"][0]
+    if allowed:
+        assert record["status"] == "applied"
+        factory.assert_called_once_with(original)
+        assert writer.write_preloaded_data_multiproc is replacement
+    else:
+        assert record["status"] == "skipped"
+        assert "does not match" in record["detail"]
+        assert "megatron.core.__version__" in record["detail"]
+        assert version in record["detail"]
+        factory.assert_not_called()
+        assert not hasattr(writer, "write_preloaded_data_multiproc")
+
+
+def test_checkout_fallback_preserves_missing_target_error(
+    engine, stub_module, monkeypatch
+):
+    from training_musa_adaptor._engine.errors import PatchTargetMissing
+
+    monkeypatch.setattr(_compat, "distribution_version", lambda name: None)
+    stub_module("megatron.core", __version__="0.16.1")
+    stub_module("checkout_missing")
+    engine.register(
+        [
+            AttrPatch(
+                "missing",
+                "checkout_missing:removed",
+                lambda old: old,
+                version_gates=("megatron-core >=0.13,<0.17",),
+            )
+        ]
+    )
+    with pytest.raises(PatchTargetMissing):
+        engine.install()
+    assert engine.report()["patches"][0]["status"] == "failed"
+
+
+def test_loaded_version_does_not_override_distribution_metadata(
+    stub_module, monkeypatch
+):
+    monkeypatch.setattr(_compat, "distribution_version", lambda name: "0.19.1")
+    stub_module("megatron.core", __version__="0.16.1")
+    blocked, detail = _compat.check_version_gate("megatron-core <0.17")
+    assert blocked and "0.19.1" in detail
+    assert "__version__" not in detail
+
+
+def test_checkout_version_is_rechecked_without_import_or_lazy_getattr(
+    fake_package, stub_module, monkeypatch
+):
+    monkeypatch.setattr(_compat, "distribution_version", lambda name: None)
+    name = fake_package("unloaded_source", "raise AssertionError('must not import')")
+    gate = name + " <3"
+    assert not _compat.check_version_gate(gate)[0]
+    assert name not in sys.modules
+    module = stub_module(name)
+    module.__getattr__ = lambda attr: pytest.fail("must not evaluate lazy attributes")
+    assert not _compat.check_version_gate(gate)[0]
+    module.__version__ = "3.0"
+    assert _compat.check_version_gate(gate)[0]
+    module.__version__ = "2.0"
+    assert not _compat.check_version_gate(gate)[0]
+    module.__version__ = "invalid"
+    with pytest.raises(InvalidVersion):
+        _compat.check_version_gate(gate)
+
+
+def test_checkout_version_blocks_hook_before_exec(
+    engine, fake_package, stub_module, monkeypatch
+):
+    monkeypatch.setattr(_compat, "distribution_version", lambda name: None)
+    stub_module("megatron.core", __version__="0.19.1")
+    name = fake_package("checkout_hook_consumer", "value = 1")
+    engine.register(
+        [
+            HookPatch(
+                "old-hook",
+                name,
+                lambda: pytest.fail("must not run"),
+                version_gates=("megatron-core <0.17",),
+            )
+        ]
+    )
+    engine.install()
+    assert importlib.import_module(name).value == 1
+    record = engine.report()["patches"][0]
+    assert record["status"] == "skipped"
+    assert "megatron.core.__version__" in record["detail"]

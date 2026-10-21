@@ -16,6 +16,7 @@ src/training_musa_adaptor/
 │   ├── patch.py         AttrPatch、HookPatch、AppliedPatch 数据定义
 │   ├── registry.py      注册、调度、目标事务、所有权与撤销
 │   ├── imports.py       MetaPathFinder 与 loader 包装
+│   ├── inflight.py      已开始的标准导入之属性完成边界
 │   ├── config.py        配置优先级、校验和冻结
 │   ├── compat.py        目标解析、版本与源码契约探针
 │   └── errors.py        可诊断的错误类型
@@ -58,6 +59,9 @@ flowchart TD
     D[显式 tma.install] --> E[注册并立即冻结配置，处理已加载目标]
     E --> F[等待后续相关模块导入]
     C --> F
+    C --> M[当前导入栈中已开始的属性目标]
+    M --> N[模块体完成，仍保持初始化锁]
+    N --> J
     F --> G[find_spec 只定位和包装 loader]
     G --> H[真实 exec_module 边界：冻结配置、运行 HookPatch]
     H --> I[执行上游模块原来的模块体]
@@ -80,9 +84,22 @@ flowchart TD
 `apply(patch_ids=(... ,))` 用于按指定 ID 主动导入目标，不能省略 ID 请求全量导入；
 它不是独立的补丁白名单，相关模块导入时仍按正常配置调度其他补丁。
 
-框架先导入、在模块体内才导入 torch 时，watcher 可能错过正在执行模块的 loader。
-平台层已有部分经过审查的较晚触发点；它们不能自动覆盖所有属性补丁。
-新增框架接入必须测试真实导入顺序，不能仅在测试开始调用 install 后就声称自动入口通过。
+框架在自己的模块体内首次导入 torch 时，watcher 的安装可能晚于该 loader 的启动。
+引擎只检查当前线程的标准 importlib 导入栈，为已经声明的 AttrPatch 目标记录完成边界；
+不扫描或主动导入全局模块，也不接管 profiler/tracer。普通 ModuleSpec 在这段窗口使用
+临时子类，只有所属 `_load_unlocked` 设置 `_initializing=False` 时才完成属性绑定；
+绑定提交前保持初始化标志为 True，随后恢复原 spec 类并释放观察状态。`from ... import`
+的调用方和等待导入的其他线程因此拿到已完成绑定的对象。
+
+自动通道的惰性安装排除最内层 bootstrap 模块，保持普通 import torch 的配置延迟语义；
+显式 install 则可观察其自身所在的目标导入。已错过的 before-exec Hook 仍记 phase_missed，
+不会晚跑。导入体失败保留原异常并支持后续重试；属性工厂失败沿用引擎错误链并清理仍
+持有的 sys.modules 条目。撤销会取消未完成的观察，多引擎按安装顺序协作。
+
+此补偿仅适用于当前调用栈上的标准 ModuleSpec / `_load_unlocked` 生命周期。自定义 spec、
+执行中替换 spec 类、已离开该生命周期的特殊 loader 不被强行改写；应在导入目标之前
+显式安装。并发运行时切换不作为默认能力。新增框架仍须验证真实导入顺序及具体目标，
+不能从一个模型或提前 install 的测试外推所有入口。
 
 ### 导入边界
 
