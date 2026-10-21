@@ -37,8 +37,17 @@ def test_constexpr_unwrap_and_host_edge_cases(constexpr):
         fn(None)
 
 
-def test_alias_repaired_and_owned_undo(engine, stub_module, monkeypatch, constexpr):
-    versions = {"sglang": "0.5.6.post2", "triton": "3.2.0", "torch-musa": "2.7.1"}
+@pytest.mark.parametrize(
+    "index,sglang,musa",
+    [
+        (0, "0.5.6.post2", "2.7.1"),
+        (1, "0.0.0.dev13011+gfba6600cd.d20261017", "2.9.0.post1"),
+    ],
+)
+def test_alias_repaired_and_owned_undo(
+    engine, stub_module, monkeypatch, constexpr, index, sglang, musa
+):
+    versions = {"sglang": sglang, "triton": "3.2.0", "torch-musa": musa}
     monkeypatch.setattr(_compat, "distribution_version", lambda name: versions[name])
 
     def old(n):
@@ -47,7 +56,11 @@ def test_alias_repaired_and_owned_undo(engine, stub_module, monkeypatch, constex
     target = stub_module("sglang_constexpr_target", next_power_of_2=old)
     alias = stub_module("triton", next_power_of_2=old)
     engine.register(
-        [replace(patch.PATCHES[0], target="sglang_constexpr_target:next_power_of_2")]
+        [
+            replace(
+                patch.PATCHES[index], target="sglang_constexpr_target:next_power_of_2"
+            )
+        ]
     )
     engine.install()
     assert target.next_power_of_2 is alias.next_power_of_2
@@ -81,3 +94,14 @@ def test_outside_gate_does_not_import_factory(engine, stub_module, monkeypatch):
     assert record["status"] == "skipped" and "does not match" in record["detail"]
     assert target.helper is old
     factory.assert_not_called()
+
+
+@pytest.mark.parametrize("version", [None, "0.0.0.dev13012+gunknown.d20261018"])
+def test_vendor_variant_requires_known_snapshot(monkeypatch, version):
+    monkeypatch.setattr(_compat, "distribution_version", lambda name: version)
+    monkeypatch.setattr(
+        patch,
+        "replace_sglang_next_power",
+        lambda original: pytest.fail("unknown snapshot must not build a wrapper"),
+    )
+    assert patch.replace_vendor_sglang_next_power(object()) is None

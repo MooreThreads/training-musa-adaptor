@@ -16,6 +16,9 @@ from typing import Any
 
 from ..._engine import AttrPatch
 
+# Only the explicitly extended targets below were re-audited for the 2.9 image.
+# Kernel-specific holdbacks and evidence: IMAGE_VERSION_GATE_AUDIT_2026-10-19.md.
+
 
 def replace_position_embedding(original: Any) -> Any:
     import torch
@@ -121,7 +124,10 @@ PATCHES += (
         id="transformers.pp_doclayout_v2.relation-buffer.device",
         target="transformers.models.pp_doclayout_v2.modeling_pp_doclayout_v2:PPDocLayoutV2PreTrainedModel._init_weights",
         replace=replace_relation_initialization,
-        version_gates=("transformers >=5.16.1,<5.17", "torch_musa >=2.7.1,<2.10"),
+        version_gates=(
+            "transformers >=5.16.1,<5.17",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
+        ),
         rationale="Meta-to-MUSA initialization regenerates the registered inv_freq buffer on CPU, causing the next position-relation multiplication to mix devices.",
         strategy="Capture this relation module's existing buffer device, call upstream initialization unchanged, and move only the regenerated constant back to the original MUSA destination. Keep its dtype and nonpersistent buffer registration.",
         upstream="transformers/models/pp_doclayout_v2/modeling_pp_doclayout_v2.py:PPDocLayoutV2PreTrainedModel._init_weights; 5.16.1 re-registered the inv_freq buffer (new CPU tensor), while 5.17.0/5.18.0/5.19.0 copy into the existing buffer with initialization.copy_, so the device cannot change and the patch is excluded from >=5.17; original failing all_tensors_are_parameter_or_buffer node; round source audit",

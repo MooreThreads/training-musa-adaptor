@@ -1,12 +1,24 @@
 """Optional router capability must not break unrelated attention backends."""
 
+import sys
+
 import pytest
 
 from training_musa_adaptor.patches.megatron import moe
 
 
+@pytest.fixture(autouse=True)
+def isolated_router_module(monkeypatch):
+    # Other tests can import the real child before we replace its parent.
+    # Restore that child at teardown; each test owns only its synthetic package.
+    monkeypatch.delitem(sys.modules, "torch_kernels.router", raising=False)
+
+
 def test_attention_only_package_keeps_upstream_router(stub_module, monkeypatch):
     stub_module("torch_kernels", __path__=[])
+    # An editable install's finder may resolve the real child despite the
+    # synthetic parent's empty path. Model an absent child explicitly.
+    monkeypatch.setitem(sys.modules, "torch_kernels.router", None)
     monkeypatch.setattr(moe, "_musa_live", lambda: True)
     assert moe._TOPK_BRIDGE(None) is None
     assert moe._AUX_LOSS_BRIDGE(None) is None

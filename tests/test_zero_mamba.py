@@ -51,7 +51,7 @@ def register_pair(engine, stub_module, specs):
         ("deepspeed", "0.19.2", False),
         ("deepspeed", "0.20.0", False),
         ("torch-musa", "2.7.0", False),
-        ("torch-musa", "2.7.2", False),
+        ("torch-musa", "2.9.1", False),
     ],
 )
 def test_pair_gates(engine, stub_module, monkeypatch, package, version, allowed, specs):

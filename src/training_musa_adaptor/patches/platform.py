@@ -62,6 +62,11 @@ from __future__ import annotations
 from .._engine import HookPatch
 from ..backends import torch_cuda
 
+# 2.7.1 and 2.9.0.post1 targets/callers audited; no torch_musa 2.8 line.
+# <2.9.1 is an unaudited-release boundary, not a known incompatibility.
+# Evidence: docs/archive/IMAGE_VERSION_GATE_AUDIT_2026-10-19.md.
+
+
 __all__ = ["PATCHES"]
 
 _STRATEGY = (
@@ -196,7 +201,7 @@ PATCHES += tuple(
         trigger=trigger,
         run=torch_cuda.ensure_cuda_compat,
         undo=torch_cuda.unapply,
-        version_gates=("deepspeed >=0.19.3,<0.20", "torch_musa >=2.7.1,<2.7.2"),
+        version_gates=("deepspeed >=0.19.3,<0.20", "torch_musa >=2.7.1,<2.9.1,!=2.8.*"),
         rationale="DeepSpeed-first imports otherwise capture CPU tensor constructors before the MUSA device layer is installed, so later ZeRO broadcasts receive CPU tensors on an MCCL-only group.",
         strategy=_STRATEGY
         + " Boundary: before the DeepSpeed root or its real_accelerator module snapshots device and tensor-factory behavior.",

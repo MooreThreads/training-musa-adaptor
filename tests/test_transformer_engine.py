@@ -483,10 +483,21 @@ def test_quantized_init_context_and_ownership(monkeypatch):
         _transformer_engine._uninstall_quantized_model_init()
 
 
-@pytest.mark.usefixtures("legacy_te_layout")
-@pytest.mark.parametrize(
-    "factory_module", ["transformer_engine.musa", "transformer_engine"]
-)
+@pytest.fixture(params=["transformer_engine.musa", "transformer_engine"])
+def factory_module(request, monkeypatch):
+    """Old TE2.0 and TE2.13 root layouts, independent of the host wheel."""
+    module = request.param
+    monkeypatch.setattr(
+        _transformer_engine,
+        "_te_fork_needs_mem_monitor",
+        lambda: module == "transformer_engine.musa",
+    )
+    monkeypatch.setattr(
+        _compat, "module_source_contains", lambda name, *markers: name == module
+    )
+    return module
+
+
 def test_jit_script_compat_round_trip(monkeypatch, factory_module):
     """Scripting resolves the builtin while eager shims stay installed."""
     import torch
@@ -511,9 +522,6 @@ def test_jit_script_compat_round_trip(monkeypatch, factory_module):
 
     wrapper = make_wrapper()
     wrapper.__module__ = factory_module
-    monkeypatch.setattr(
-        _compat, "module_source_contains", lambda name, *m: name == factory_module
-    )
     previous = torch.arange
     monkeypatch.setattr(torch, "arange", wrapper)
     script_before = torch.jit.script
@@ -537,8 +545,7 @@ def test_jit_script_compat_round_trip(monkeypatch, factory_module):
         torch.arange = previous
 
 
-@pytest.mark.usefixtures("legacy_te_layout")
-def test_factory_shim_alias_survives_chained_shims(monkeypatch):
+def test_factory_shim_alias_survives_chained_shims(monkeypatch, factory_module):
     """MT-TE wrappers capturing torchada's factory wrapper still alias.
 
     This project's torch.cuda compat layer wraps the ATen factory first
@@ -573,7 +580,7 @@ def test_factory_shim_alias_survives_chained_shims(monkeypatch):
         return torch.arange(n) + 1
 
     wrapper = make_te_wrapper()
-    wrapper.__module__ = "transformer_engine.musa"
+    wrapper.__module__ = factory_module
     assert _transformer_engine._reaches_aten_factory(raw, torch, "arange") is True
     assert (
         _transformer_engine._reaches_aten_factory(torchada_style, torch, "arange")
@@ -594,8 +601,7 @@ def test_factory_shim_alias_survives_chained_shims(monkeypatch):
         torch.arange = previous
 
 
-@pytest.mark.usefixtures("legacy_te_layout")
-def test_factory_shim_alias_declines_unrelated_capture(monkeypatch):
+def test_factory_shim_alias_declines_unrelated_capture(monkeypatch, factory_module):
     """A wrapper not delegating to the real ATen factory gets no alias.
 
     The guard never guesses: with the capture unrelated, the compiler still
@@ -619,7 +625,7 @@ def test_factory_shim_alias_declines_unrelated_capture(monkeypatch):
         return torch.arange(n) + 1
 
     wrapper = make_te_wrapper()
-    wrapper.__module__ = "transformer_engine.musa"
+    wrapper.__module__ = factory_module
     assert (
         _transformer_engine._reaches_aten_factory(unrelated, torch, "arange") is False
     )
@@ -738,8 +744,7 @@ print('PEFT_TE_IMPORT_OK')
     assert "PEFT_TE_IMPORT_OK" in result.stdout
 
 
-@pytest.mark.usefixtures("legacy_te_layout")
-def test_jit_uninstall_preserves_foreign_wrapper(monkeypatch):
+def test_jit_uninstall_preserves_foreign_wrapper(monkeypatch, factory_module):
     import functools
 
     import torch
@@ -761,8 +766,7 @@ def test_jit_uninstall_preserves_foreign_wrapper(monkeypatch):
         torch.jit.script = before
 
 
-@pytest.mark.usefixtures("legacy_te_layout")
-def test_jit_compile_keeps_eager_factory_binding(monkeypatch):
+def test_jit_compile_keeps_eager_factory_binding(monkeypatch, factory_module):
     """An eager caller must never observe an untranslated factory during compile."""
     import torch
 
@@ -771,7 +775,7 @@ def test_jit_compile_keeps_eager_factory_binding(monkeypatch):
     def patched_arange(*args, **kwargs):
         return original_arange(*args, **kwargs)
 
-    patched_arange.__module__ = "transformer_engine.musa"
+    patched_arange.__module__ = factory_module
     monkeypatch.setattr(torch, "arange", patched_arange)
 
     from torch.jit import _builtins
@@ -803,6 +807,7 @@ def test_jit_compile_keeps_eager_factory_binding(monkeypatch):
     ],
 )
 def test_early_te_hooks_decline_non_musa_fork(monkeypatch, install):
+    monkeypatch.setattr(_compat, "module_source_contains", lambda name, *markers: False)
     monkeypatch.setattr(
         _transformer_engine, "_te_fork_needs_mem_monitor", lambda: False
     )
@@ -824,6 +829,9 @@ def test_safe_utils_lifecycle_preserves_module_ownership(monkeypatch, foreign):
     parent = types.ModuleType("transformer_engine.musa.pytorch")
     monkeypatch.setitem(sys.modules, parent.__name__, parent)
     monkeypatch.delitem(sys.modules, name, raising=False)
+    monkeypatch.setattr(
+        _compat, "module_source_contains", lambda module, *markers: module == name
+    )
     monkeypatch.setattr(_transformer_engine, "_utils_module_owned", None)
     monkeypatch.setattr(_transformer_engine, "_te_fork_needs_mem_monitor", lambda: True)
     try:
@@ -849,12 +857,13 @@ def test_safe_utils_lifecycle_preserves_module_ownership(monkeypatch, foreign):
         _transformer_engine._uninstall_safe_te_utils_module()
 
 
-def test_factory_shim_skips_when_vendor_shim_removed(monkeypatch):
+@pytest.mark.parametrize("probe", [False, None])
+def test_factory_shim_skips_when_vendor_shim_removed(monkeypatch, probe):
     """A TE build without factory wrappers no longer owns torch.jit.script."""
     import torch
 
     script_before = torch.jit.script
-    monkeypatch.setattr(_compat, "module_source_contains", lambda name, *m: False)
+    monkeypatch.setattr(_compat, "module_source_contains", lambda name, *m: probe)
     assert _transformer_engine._install_jit_script_compat() is False
     assert torch.jit.script is script_before
 
@@ -888,6 +897,7 @@ def test_safe_seed_skips_when_vendor_loop_fixed(monkeypatch):
 
 @pytest.mark.usefixtures("legacy_te_layout")
 def test_safe_seed_seeds_when_unsafe_loop_present(monkeypatch):
+    monkeypatch.setattr(_transformer_engine, "_te_fork_needs_mem_monitor", lambda: True)
     import sys
 
     name = "transformer_engine.musa.pytorch.utils"

@@ -8,6 +8,10 @@ from typing import Any
 
 from ..._engine import AttrPatch
 
+# HF targets/callers match v5.16.1; public Torch operations and unchanged
+# DeepSpeed partitioner re-audited on the 2.9.0.post1 image. <2.9.1 remains
+# a conservative review boundary; see IMAGE_VERSION_GATE_AUDIT_2026-10-19.md.
+
 
 def replace_validate_environment(original: Any) -> Any:
     import torch
@@ -131,8 +135,8 @@ PATCHES = (
         replace=replace_validate_environment,
         version_gates=(
             "transformers >=5.16.1,<5.20",
-            "torch >=2.7.1,<2.7.2",
-            "torch_musa >=2.7.1,<2.7.2",
+            "torch >=2.7.1,<2.9.1,!=2.8.*",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         ),
         rationale="The CUDA alias exposes the real MUSA architecture 3.1, which the FP8 quantizer mistakes for a pre-SM89 NVIDIA GPU and silently dequantizes an explicit MUSA request.",
         strategy="For explicit MUSA maps, or automatic/index maps on a native MUSA build (CUDA spellings require the real alias identity), retain accelerate and on-the-fly mixed-offload checks without applying NVIDIA SM thresholds or mutating dequantize. Other targets and explicit dequantization delegate. No capability spoofing or provider probing.",
@@ -143,7 +147,10 @@ PATCHES = (
         id="transformers.fp8.parallel-plan-defaults",
         target="transformers.quantizers.quantizer_finegrained_fp8:FineGrainedFP8HfQuantizer.update_tp_plan",
         replace=replace_update_tp_plan,
-        version_gates=("transformers >=5.16.1,<5.20", "torch_musa >=2.7.1,<2.7.2"),
+        version_gates=(
+            "transformers >=5.16.1,<5.20",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
+        ),
         rationale="Missing optional expert overrides cause None.get during loading; the Qwen3 substring check also replaces MoE parallel plans with dense-only keys.",
         strategy="Treat absent overrides as identity, preserve grouped expert scale entries and caller plan ownership, and apply dense Qwen3 projection rules only to model_type=qwen3. Retain existing overrides and native errors without temporary global-map changes.",
         upstream="FineGrainedFP8HfQuantizer.update_tp_plan and FP8Experts._impl_tp_layer_overrides audited at HF5.15.1/5.16.1/5.17.0/5.18.0/5.19.0; 5.17.0 defaults the override lookup with .get(impl, {}), which the replacement already treats as identity; _impl_tp_layer_overrides is unchanged; Qwen3/Qwen3Moe plan distinction verified against model configs.",

@@ -22,6 +22,11 @@ from typing import Any
 
 from ..._engine import AttrPatch
 
+# 2.7.1 and 2.9.0.post1 targets/callers audited; no torch_musa 2.8 line.
+# <2.9.1 is an unaudited-release boundary, not a known incompatibility.
+# Evidence: docs/archive/IMAGE_VERSION_GATE_AUDIT_2026-10-19.md.
+
+
 __all__ = ["PATCHES"]
 
 _TORCH_MUSA_GATE = ("torch_musa >=2.7,<2.8",)
@@ -384,7 +389,7 @@ PATCHES: tuple[AttrPatch, ...] = (
         id="torch.random-sampler.musa-cpu-generator",
         target="torch.utils.data.sampler:RandomSampler.__iter__",
         replace=replace_random_sampler_iter,
-        version_gates=_TORCH_MUSA_GATE,
+        version_gates=("torch_musa >=2.7,<2.9.1,!=2.8.*",),
         rationale=(
             "accelerate builds sampler generators from "
             "torch.get_default_device(), which the MT-TE musa module forces "
@@ -437,7 +442,7 @@ PATCHES += (
         id="torch.ops.sdpa.short-value-pad",
         target="torch.nn.functional:scaled_dot_product_attention",
         replace=replace_sdpa_value_padding,
-        version_gates=("torch_musa >=2.7.1,<2.7.2",),
+        version_gates=("torch_musa >=2.7.1,<2.9.1,!=2.8.*",),
         rationale="MuDNN Math SDPA rejects mixed Q/K and V widths, including fp32 48/32 and half 8/4, although the SDPA contract permits them.",
         strategy="For plain Tensor/Parameter 4D floating MUSA inputs with equal Q/K width greater than V width, zero-pad V to Q width and slice the output back. Scale, mask, backend selection and dropout stay unchanged; never retry a failed kernel.",
         upstream="torch.nn.functional.scaled_dot_product_attention independent value embedding dimension; DeepseekV3 recorded input [13,4,7,48]/[13,4,7,32]",
@@ -447,7 +452,7 @@ PATCHES += (
         id="torch.ops.pad.long-right-replicate",
         target="torch.nn.functional:pad",
         replace=replace_long_pad,
-        version_gates=("torch_musa >=2.7.1,<2.7.2",),
+        version_gates=("torch_musa >=2.7.1,<2.9.1,!=2.8.*",),
         rationale="GLM-Image pads Long position IDs with right replication but the vendor PadImpl rejects Long tensors.",
         strategy="For plain nonempty 2D MUSA int64 tensors with nonnegative right-only replicate padding, concatenate expanded last columns without casting values; all other shapes, modes and values delegate.",
         upstream="torch.nn.functional.pad; transformers.models.glm_image.modeling_glm_image:get_rope_index",
@@ -546,7 +551,10 @@ PATCHES += (
         id="torch.ops.sdpa.materialize-broadcast-mask",
         target="torch.nn.functional:scaled_dot_product_attention",
         replace=replace_sdpa_broadcast_mask,
-        version_gates=("torch >=2.7.1,<2.7.2", "torch_musa >=2.7.1,<2.7.2"),
+        version_gates=(
+            "torch >=2.7.1,<2.9.1,!=2.8.*",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
+        ),
         rationale="MuDNN accepts the declared broadcastable SDPA mask shape but fails executing BLIP-2/T5 decode with batch-1 position bias and batch-4 Q/K/V.",
         strategy="For plain matching-batch/head 4D MUSA Q/K/V, materialize broadcast or noncanonical masks with explicit contiguous-format clone. With zero dropout and Math permitted, half inputs/bias use FP32 before expansion so mask-gradient reduction stays FP32; restore output dtype. Preserve mask values and Flash-only requests; delegate other inputs without retry.",
         upstream="PyTorch v2.7.1 SDPA broadcasting contract; torch_musa kuae-release-v2.1.4/v2.1.5/v2.1.6-rc1 ParseMaskType and MuDNN mask materialization audited. Runtime limited to tested torch/torch_musa 2.7.1; see TRANSFORMERS_MUSA_SDPA_BROADCAST_2026-10-08.md.",
@@ -599,8 +607,8 @@ PATCHES += (
         target="torchada._cpp_ops:load_cpp_ops",
         replace=replace_torchada_cpp_multinomial_loader,
         version_gates=(
-            "torch >=2.7.1,<2.10",
-            "torch_musa >=2.7.1,<2.10",
+            "torch >=2.7.1,<2.9.1,!=2.8.*",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
             "torchada >=0.1.86,<0.1.98",
         ),
         rationale="torchada 0.1.86's C++ multinomial mixes clock64/counter into the seed and bypasses MUSA generator state, breaking seeded cached/uncached generation despite identical probabilities.",
@@ -722,7 +730,10 @@ PATCHES += (
         # also when explicit install preceded the very first torch import.
         target="torch._meta_registrations:torch.multinomial",
         replace=replace_double_multinomial,
-        version_gates=("torch >=2.7.1,<2.10", "torch_musa >=2.7.1,<2.10"),
+        version_gates=(
+            "torch >=2.7.1,<2.9.1,!=2.8.*",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
+        ),
         rationale="Native MUSA float64 multinomial lacks double topk (without replacement) and cumulative sum (with replacement).",
         strategy="Use MUSA generator-driven exponential races without replacement and inverse CDF with replacement, computing double selection/CDF on CPU and returning MUSA int64 indices. Preserve exact input precision and out identity, reject invalid distributions before RNG, and delegate other inputs. Host copies/synchronization are limited to the missing double path.",
         upstream="torch_musa Multinomial.cpp native exponential race; vendor kuae-release-v2.1.4/v2.1.5/v2.1.6-rc1 and tested torch_musa 2.7.1; see sampling RNG report.",
@@ -732,7 +743,10 @@ PATCHES += (
         id="torch.ops.multinomial.double-tensor-selection",
         target="torch._tensor:Tensor.multinomial",
         replace=replace_double_tensor_multinomial,
-        version_gates=("torch >=2.7.1,<2.10", "torch_musa >=2.7.1,<2.10"),
+        version_gates=(
+            "torch >=2.7.1,<2.9.1,!=2.8.*",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
+        ),
         rationale="Tensor.multinomial shares the native missing double topk path.",
         strategy="Apply the same exact-double exponential-race repair to the method API, preserving its lack of an out argument and all other delegation behavior.",
         upstream="PyTorch Tensor.multinomial and torch_musa Multinomial.cpp; see sampling RNG report.",
@@ -759,11 +773,7 @@ def replace_sdpa_last_dim_layout(original: Any) -> Any:
     ):
         args = (query, key, value, attn_mask, dropout_p, is_causal)
         kwargs = {"scale": scale, "enable_gqa": enable_gqa}
-        names = ("query", "key", "value", "attn_mask", "dropout_p", "is_causal")
-        if not torch.backends.cuda.math_sdp_enabled():
-            return original(*args, **kwargs)
-        values = {**dict(zip(names, args, strict=False)), **kwargs}
-        tensors: list[Any] = [values.get(name) for name in names[:3]]
+        tensors = (query, key, value)
         if not (
             all(
                 type(t) is torch.Tensor and t.device.type == "musa" and t.ndim == 4
@@ -777,10 +787,14 @@ def replace_sdpa_last_dim_layout(original: Any) -> Any:
             and any(t.stride(-1) != 1 for t in tensors)
         ):
             return original(*args, **kwargs)
-        mask: Any = values.get("attn_mask")
+        # A normal layout does not depend on backend flags. Keep its hot path
+        # free of Python-returning torch probes under Dynamo/fullgraph.
+        if not torch.backends.cuda.math_sdp_enabled():
+            return original(*args, **kwargs)
+        mask = attn_mask
         promote = (
             tensors[0].dtype in (torch.float16, torch.bfloat16)
-            and values.get("dropout_p", 0.0) == 0.0
+            and dropout_p == 0.0
             and (
                 mask is None
                 or (
@@ -872,7 +886,10 @@ PATCHES += (
         id="torch.ops.sdpa.unit-stride-operands",
         target="torch.nn.functional:scaled_dot_product_attention",
         replace=replace_sdpa_last_dim_layout,
-        version_gates=("torch >=2.7.1,<2.7.2", "torch_musa >=2.7.1,<2.7.2"),
+        version_gates=(
+            "torch >=2.7.1,<2.9.1,!=2.8.*",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
+        ),
         rationale="Inkling supplies transposed K/V with nonunit feature stride; MuDNN Flash fails Validate k stride.",
         strategy="When Math is allowed, normalize nonunit feature strides of plain four-dimensional MUSA operands. Zero-dropout half inputs and additive masks use FP32 math to avoid native BF16 all-blocked-row NaNs; restore output dtype and locally disable autocast. Preserve exact mask values and explicit Flash-only requests.",
         upstream="PyTorch v2.7.1 SDPA operand layout contract; torch_musa kuae-release-v2.1.4/v2.1.5/v2.1.6-rc1 SDP.cpp; captured Inkling K/V stride [1600,800,1,50].",
@@ -882,7 +899,10 @@ PATCHES += (
         id="torch.ops.sdpa.odd-half-head-math",
         target="torch.nn.functional:scaled_dot_product_attention",
         replace=replace_sdpa_odd_half_head,
-        version_gates=("torch >=2.7.1,<2.7.2", "torch_musa >=2.7.1,<2.7.2"),
+        version_gates=(
+            "torch >=2.7.1,<2.9.1,!=2.8.*",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
+        ),
         rationale="MuDNN Flash rejects odd head widths (SAM 9; SeamlessM4T/PP-FormulaNet 3). A pad-to-64 candidate failed the independent SAM gradient reference.",
         strategy="For plain four-dimensional half/bfloat16 Q/K/V with an odd QK or V width, zero dropout and Math permitted, execute native SDPA with FP32 operands/additive mask and local autocast disabled, then restore output dtype. Preserve exact mask values and scale. Never change explicit Flash-only selection or retry errors.",
         upstream="PyTorch v2.7.1 math SDPA FP32-intermediate contract; vendor SDP selectors audited across three local releases; real odd-width inputs and CPU double gradients recorded in the 2026-10-09 report.",
@@ -977,7 +997,10 @@ PATCHES = (
         id="torch.ops.sdpa.empty-additive-rows",
         target="torch.nn.functional:scaled_dot_product_attention",
         replace=replace_sdpa_empty_additive_rows,
-        version_gates=("torch >=2.7.1,<2.7.2", "torch_musa >=2.7.1,<2.7.2"),
+        version_gates=(
+            "torch >=2.7.1,<2.9.1,!=2.8.*",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
+        ),
         rationale="MuDNN math returns NaN for all-negative-infinity additive mask rows, contaminating Parakeet/Nemotron padding despite finite Q/K/V; CPU SDPA safe-softmax returns zero.",
         strategy="For plain four-dimensional matching-device/dtype MUSA attention, make only all--inf mask rows with finite operands safe for the original kernel, then zero their outputs and gradients. Preserve finite biases, nonfinite operands, scale, backend and dropout arguments; use device reductions without host synchronization or retries. Install inside metadata-based SDPA wrappers.",
         upstream="PyTorch v2.7.1 _safe_softmax in aten/native/transformers/attention.cpp; torch_musa three audited vendor releases' MuDNN math path; original Parakeet relative-bias input.",
@@ -1067,7 +1090,10 @@ PATCHES += (
         id="torch.ops.sdpa.fp32-single-query-math",
         target="torch.nn.functional:scaled_dot_product_attention",
         replace=replace_sdpa_fp32_decode,
-        version_gates=("torch >=2.7.1,<2.7.2", "torch_musa >=2.7.1,<2.7.2"),
+        version_gates=(
+            "torch >=2.7.1,<2.9.1,!=2.8.*",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
+        ),
         rationale="MuDNN FP32 additive-mask SDPA corrupts some single-token decode outputs (captured Pix2Struct Q=[12,4,1,3], K=[12,4,12,3], max error 1.01 versus CPU); contiguous operands and feature padding do not repair it.",
         strategy="For plain matching-head 4D FP32 MUSA operands, one query, a broadcastable 4D FP32 additive mask, zero dropout, no GQA/causal/autocast and Math permitted, use split-scale matmul, additive mask, safe softmax and matmul. Preserve mask gradients, TF32 policy, RNG and forced backend rejection; delegate all other calls without retry.",
         upstream="ATen v2.7.1/v2.7.1-rc5 attention.cpp math SDPA and torch_musa kuae-release-v2.1.4/v2.1.5/v2.1.6-rc1 MuDNNMathSDPAFwd audited; exact tested runtime only. See TRANSFORMERS_MUSA_SDPA_DECODE_2026-10-10.md.",

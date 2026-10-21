@@ -26,10 +26,26 @@ NEW_ZERO_IDS = {
 
 
 def test_declared_pins_match_audited_deployment():
+    extended = {
+        "transformers.bamba.initialize.log-arange-promotion",
+        "transformers.falcon_h1.initialize.log-arange-promotion",
+        "transformers.jamba.initialize.log-arange-promotion",
+        "transformers.nemotron_h.initialize.log-arange-promotion",
+        "transformers.zamba2.initialize.log-arange-promotion",
+        "transformers.jamba.construct.log-arange-promotion",
+        "transformers.glpn.silog.integer-target",
+        "transformers.ibert.quant.fixed-point-double-round",
+        "transformers.ibert.quant.residual-gradient-slot",
+        "transformers.oneformer.loss.double-exp",
+        "transformers.moe.grouped-experts.deterministic-counts",
+        "transformers.moe.grouped-experts.registry-binding",
+    }
     for item in model_initialization.PATCHES + moe_counts.PATCHES:
         assert item.version_gates == (
             "transformers >=5.16.1,<5.20",
-            "torch_musa >=2.7.1,<2.7.2",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*"
+            if item.id in extended
+            else "torch_musa >=2.7.1,<2.7.2",
         )
     selected = [item for item in zero_init.PATCHES if item.id in NEW_ZERO_IDS]
     assert len(selected) == 8
@@ -37,13 +53,13 @@ def test_declared_pins_match_audited_deployment():
         assert item.version_gates == (
             "transformers >=5.16.1,<5.20",
             "deepspeed >=0.19.3,<0.20",
-            "torch_musa >=2.7.1,<2.7.2",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         )
 
 
 @pytest.mark.parametrize(
     "package,value",
-    [("transformers", "5.16.0"), ("torch-musa", "2.7.2"), ("deepspeed", "0.19.2")],
+    [("transformers", "5.16.0"), ("torch-musa", "2.9.1"), ("deepspeed", "0.19.2")],
 )
 def test_new_zero_gate_rejects_without_factory_or_mutation(
     engine, stub_module, monkeypatch, package, value
@@ -122,20 +138,21 @@ def test_moe_registry_dependency_is_explicit_and_not_implicitly_enabled(
     ],
 )
 @pytest.mark.parametrize(
-    "transformers_version,musa_version,allowed_exact,allowed_range",
+    "transformers_version,musa_version,allowed_exact,allowed_range,allowed_reviewed",
     [
-        ("5.16.0", "2.7.1", False, False),
-        ("5.16.1rc1", "2.7.1", False, False),
-        ("5.16.1", "2.7.1", True, True),
-        ("5.16.1+vendor", "2.7.1+vendor", True, True),
-        ("5.17.0", "2.7.1", True, True),
-        ("5.19.0", "2.7.1", True, True),
-        ("5.20.0", "2.7.1", False, False),
-        ("5.16.1", "2.7.0", False, False),
-        ("5.16.1", "2.7.2", False, True),
-        ("5.16.1", "2.8.0", False, True),
-        ("5.16.1", "2.9.0.post1", False, True),
-        ("5.16.1", "2.10.0", False, False),
+        ("5.16.0", "2.7.1", False, False, False),
+        ("5.16.1rc1", "2.7.1", False, False, False),
+        ("5.16.1", "2.7.1", True, True, True),
+        ("5.16.1+vendor", "2.7.1+vendor", True, True, True),
+        ("5.17.0", "2.7.1", True, True, True),
+        ("5.19.0", "2.7.1", True, True, True),
+        ("5.20.0", "2.7.1", False, False, False),
+        ("5.16.1", "2.7.0", False, False, False),
+        ("5.16.1", "2.7.2", False, True, True),
+        ("5.16.1", "2.8.0", False, True, False),
+        ("5.16.1", "2.9.0.post1", False, True, True),
+        ("5.16.1", "2.9.1", False, True, False),
+        ("5.16.1", "2.10.0", False, False, False),
     ],
 )
 def test_double_fallback_gate_boundaries(
@@ -147,6 +164,7 @@ def test_double_fallback_gate_boundaries(
     musa_version,
     allowed_exact,
     allowed_range,
+    allowed_reviewed,
 ):
     allowed = (
         allowed_range
@@ -157,6 +175,14 @@ def test_double_fallback_gate_boundaries(
         }
         else allowed_exact
     )
+    if patch_id in {
+        "transformers.bark.flash.cache-head-layout",
+        "transformers.ibert.quant.fixed-point-double-round",
+        "transformers.ibert.quant.residual-gradient-slot",
+        "transformers.qwen4-exp.eager.masked-rows",
+        "transformers.oneformer.loss.double-exp",
+    }:
+        allowed = allowed_reviewed
     versions = {"transformers": transformers_version, "torch-musa": musa_version}
     monkeypatch.setattr(_compat, "distribution_version", lambda name: versions[name])
     original, replacement = object(), object()

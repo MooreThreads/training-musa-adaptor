@@ -93,6 +93,19 @@ def test_capture_rejected_before_conversion(runtime, decode):
     original.assert_not_called()
 
 
+def test_ordinary_fp32_conversion_is_fullgraph_traceable():
+    import torch
+
+    wrapped = patch.replace_to_fp32(torch.Tensor.to)
+
+    def convert(value):
+        return wrapped(value, torch.float32) + 1
+
+    value = torch.arange(4, dtype=torch.float16)
+    compiled = torch.compile(convert, backend="eager", fullgraph=True)
+    torch.testing.assert_close(compiled(value), value.float() + 1)
+
+
 def test_copy_alias_and_float_keyword_contract(runtime):
     original = Mock(return_value=object())
     src = runtime.Tensor()
@@ -293,6 +306,39 @@ def test_join_delegates(runtime, case):
         patch.replace_join(original)(inputs, dim=dim, out=out) is original.return_value
     )
     original.assert_called_once_with(inputs, dim=dim, out=out)
+
+
+@pytest.mark.parametrize("operation", ["cat", "stack"])
+def test_join_native_aliases_and_errors(operation):
+    import torch
+
+    original = getattr(torch, operation)
+    joined = patch.replace_join(original)
+    inputs = [torch.arange(4).reshape(2, 2)] * 2
+    out = torch.empty_like(original(inputs, dim=1))
+    for args, kwargs in [
+        ((inputs,), {"axis": 1}),
+        ((), {"tensors": inputs, "axis": -1}),
+        ((inputs,), {"axis": 1, "out": out}),
+    ]:
+        expected = original(*args, **kwargs)
+        actual = joined(*args, **kwargs)
+        torch.testing.assert_close(actual, expected)
+        if "out" in kwargs:
+            assert actual is out
+    for args, kwargs in [
+        ((inputs,), {"axis": 1, "dim": 0}),
+        ((inputs, 0), {"axis": 1}),
+        ((inputs,), {"tensors": inputs}),
+        ((inputs, 0, out), {}),
+        ((inputs,), {"unexpected": 1}),
+        ((), {}),
+    ]:
+        with pytest.raises(TypeError) as expected:
+            original(*args, **kwargs)
+        with pytest.raises(TypeError) as actual:
+            joined(*args, **kwargs)
+        assert str(actual.value) == str(expected.value)
 
 
 @pytest.mark.skip(

@@ -21,9 +21,10 @@
 默认 8 卡、TP=1、PP=8、CP=1、DP=1，每个 stage 放 8 层，micro batch=1、global batch=8。
 采用 BF16、逐层 full recompute、50% optimizer CPU offload、`mcore-bridge`。
 本例默认不启用 TP；CPU offload 需要主机内存和锁页内存，DPO 还要加载 reference 权重。
-该配置是基于当前脚本和模型结构的起始配置，尚无本模型实跑显存或吞吐数据。
+2026-10-20 的视频 full SFT 已完成 4 步并保存 checkpoint，日志峰值显存为 59.97 GiB；
+文本 CPT/DPO 也已各完成默认 32 步并保存、正常退出，见下方当前记录。
 
-三个脚本均设置 `TORCHDYNAMO_DISABLE=1`，与当前 torch_musa 2.7.1 的 eager 范围一致，
+三个脚本均保留 `TORCHDYNAMO_DISABLE=1` 的既有 eager 配置，
 不关闭独立的 Triton/TileLang kernel JIT。Megatron 语言 attention 使用 `flash`，视觉使用
 `sdpa`，沿用既有 fusion/overlap 关闭配置。
 
@@ -91,10 +92,17 @@ MAX_STEPS=1 DATA_LIMIT=256 bash examples/ms_swift/nextvideo/run_qwen3_8_27b_dpo.
 两个 checkpoint，后续使用 `--mcore_model` 读取，不可直接当作 HF 权重目录。
 模型原始权重约 55.6 GB，完整优化器状态和保存峰值需额外空间。
 
-## 本轮验证（2026-10-19）
+## 当前验证（2026-10-20/21，已完成）
+
+Torch/Torch-MUSA 2.9.0.post1、Transformers 5.16.1、MT-TE 2.13.0+213a232e 下，
+原视频 full SFT 完成 4 步，CPT、DPO 各完成 32 步，均保存并正常退出；日志指标、checkpoint 全量有限值、
+SFT 语言/视觉/merger 更新和文本任务语言更新/视觉冻结均有抽查证据。[本轮修复记录](../../../docs/archive/SWIFT_NEXTVIDEO_FIX_2026-10-20.md)
+包含完整证据路径和限制。
+
+## 历史检查（2026-10-19）
 
 - 本地 18 个权重分片齐全；核对了模型配置、ms-swift 模型注册和 `qwen3_8` 模板。
 - 三脚本 Shell / 内嵌 Python 语法、独立 dry-run、真实 Megatron CLI 参数解析通过。
 - SFT 32 个视频文件存在且真实解码通过；CPT 256 条、DPO 256 对经本地 processor/template
   编码通过，最长分别为 453 / 2208 tokens，均存在监督 token。
-- 尚未启动 Qwen3.8-27B 的模型训练、参数更新或 checkpoint 保存恢复；以上不等于训练验收通过。
+- 当时完成了数据、配置和入口检查，未据此宣称完整训练通过；后续训练结果见上方当前验证。长程收敛与完整状态恢复仍不在本轮范围。

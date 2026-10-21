@@ -1,123 +1,134 @@
-"""Pinned constructor scope and real constant-buffer validation."""
+"""RoPE source rewrite preserves its surrounding native decorator closures."""
 
+import ast
+import functools
+import hashlib
+import inspect
+import textwrap
 from dataclasses import replace
+from types import FunctionType, SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+import torch
 
-from tests.conftest import integration_env
-from training_musa_adaptor._engine import compat as _compat
-from training_musa_adaptor.patches.transformers import position_embeddings as patch
+from training_musa_adaptor._engine import compat
+from training_musa_adaptor.patches.transformers import diffusion_rope as patch
 
-#: The two patches stop at different lines: the fp32 outer-product repair is
-#: obsolete once 5.19.0 computes the frequencies without a matmul, while the
-#: linear-constant repair still targets the 5.19.0 constructor.
-COMMON_VERSIONS = [
-    ("transformers", "5.16.0", False),
-    ("transformers", "5.16.1rc1", False),
-    ("transformers", "5.16.1", True),
-    ("transformers", "5.16.1+vendor", True),
-    ("transformers", "5.18.0", True),
-    ("torch-musa", "2.7.0", False),
-    ("torch-musa", "2.7.1.post1", True),
-    ("torch-musa", "2.7.2", False),
-]
-PATCH_VERSIONS = {
-    "transformers.diffusion-gemma.rope.linear-constants": [
-        ("transformers", "5.19.0", True),
-        ("transformers", "5.20.0", False),
-    ],
-    "transformers.diffusion-gemma.rope.fp32-outer-product": [
+
+def raw_forward(self, x, position_ids, layer_type):
+    self.events.append("body")
+    return x @ position_ids
+
+
+def dynamic_wrapper(raw):
+    @functools.wraps(raw)
+    def wrapper(self, x, position_ids, layer_type):
+        self.events.append("dynamic")
+        return raw(self, x, position_ids, layer_type)
+
+    result = FunctionType(
+        wrapper.__code__,
+        {**wrapper.__globals__, "__name__": "transformers.modeling_rope_utils"},
+        wrapper.__name__,
+        wrapper.__defaults__,
+        wrapper.__closure__,
+    )
+    return functools.update_wrapper(result, raw)
+
+
+def test_source_rewrite_and_decorators(monkeypatch):
+    namespace = {
+        **raw_forward.__globals__,
+        "__name__": patch._MODEL,
+        "DiffusionGemmaTextRotaryEmbedding": SimpleNamespace,
+    }
+    raw = FunctionType(raw_forward.__code__, namespace)
+    original = torch.no_grad()(dynamic_wrapper(raw))
+    digest = hashlib.sha256(
+        ast.dump(ast.parse(textwrap.dedent(inspect.getsource(raw))).body[0]).encode()
+    ).hexdigest()
+    monkeypatch.setattr(patch, "_SOURCE_SHAS", {digest})
+    fixed = patch.replace_rope(original)
+    assert fixed is not None
+    assert inspect.signature(fixed, follow_wrapped=False) == inspect.signature(original)
+    rewritten = inspect.getclosurevars(fixed).nonlocals["wrapped"]
+    base = rewritten.__wrapped__.__wrapped__
+    assert base.__globals__ is raw.__globals__ and base.__code__ is not raw.__code__
+    x = torch.tensor([[1.0], [2.0]], requires_grad=True)
+    y = torch.tensor([[3.0, 4.0]], requires_grad=True)
+    owner = SimpleNamespace(events=[])
+    out = rewritten(owner, x, y, "default")
+    assert not out.requires_grad
+    torch.testing.assert_close(out, x.detach() * y.detach())
+    assert owner.events == ["dynamic", "body"]
+    calls = []
+
+    class Special(torch.Tensor):
+        @classmethod
+        def __torch_function__(cls, func, types, args=(), kwargs=None):
+            calls.append(func.__name__)
+            return super().__torch_function__(func, types, args, kwargs or {})
+
+    special = x.detach().as_subclass(Special)
+    rewritten(owner, special, y, "default")
+    assert "matmul" in calls and "mul" not in calls
+    owner.events.clear()
+    torch.testing.assert_close(
+        fixed(owner, x, y, "default"), original(owner, x, y, "default")
+    )
+    assert owner.events == ["dynamic", "body", "dynamic", "body"]
+    with pytest.raises(TypeError):
+        fixed(owner, x, y)
+    # No function/closure or global in the original chain was replaced.
+    assert original.__wrapped__.__wrapped__ is raw
+    assert raw.__code__ is raw_forward.__code__
+    assert patch.replace_rope(torch.no_grad()(original)) is None
+    raw.__code__ = raw.__code__.replace(co_consts=(*raw.__code__.co_consts, "foreign"))
+    assert patch.replace_rope(original) is None
+
+
+def test_unknown_provider_declines():
+    assert patch.replace_rope(raw_forward) is None
+    assert patch.replace_rope(object()) is None
+
+
+@pytest.mark.parametrize(
+    "package,version,allowed",
+    [
+        ("transformers", "5.16.0", False),
+        ("transformers", "5.16.1", True),
+        ("transformers", "5.18.0", True),
         ("transformers", "5.19.0", False),
+        ("torch", "2.8.0", False),
+        ("torch", "2.9.0.post1", True),
+        ("torch", "2.9.1", False),
+        ("torch-musa", "2.8.0", False),
+        ("torch-musa", "2.9.0.post1", True),
+        ("torch-musa", "2.9.1", False),
     ],
-}
-
-
-def _version_rows():
-    rows = []
-    for patch_id, extra in PATCH_VERSIONS.items():
-        for package, version, allowed in COMMON_VERSIONS + extra:
-            rows.append(
-                pytest.param(
-                    package,
-                    version,
-                    allowed,
-                    patch_id,
-                    id=f"{patch_id.rsplit('.', 2)[-2]}-{package}-{version}",
-                )
-            )
-    return rows
-
-
-@pytest.mark.parametrize("package,version,allowed,patch_id", _version_rows())
-def test_gate(engine, stub_module, monkeypatch, package, version, allowed, patch_id):
-    versions = {"transformers": "5.16.1", "torch-musa": "2.7.1"}
+)
+def test_gates(engine, stub_module, monkeypatch, package, version, allowed):
+    versions = {
+        "transformers": "5.16.1",
+        "torch": "2.9.0.post1",
+        "torch-musa": "2.9.0.post1",
+    }
     versions[package] = version
-    monkeypatch.setattr(_compat, "distribution_version", lambda name: versions[name])
-    target = stub_module("diffusion_rope_gate", value=object())
-    old, new = target.value, object()
-    factory = Mock(return_value=new)
-    spec = next(p for p in patch.PATCHES if p.id == patch_id)
+    monkeypatch.setattr(compat, "distribution_version", versions.get)
+    before, after = object(), object()
+    target = stub_module("rope_gate", forward=before)
+    factory = Mock(return_value=after)
     engine.register(
-        [replace(spec, target="diffusion_rope_gate:value", replace=factory)]
+        [replace(patch.PATCHES[0], target="rope_gate:forward", replace=factory)]
     )
     engine.install()
     record = engine.report()["patches"][0]
     if allowed:
-        assert record["status"] == "applied" and target.value is new
-        factory.assert_called_once_with(old)
+        assert record["status"] == "applied" and target.forward is after
+        engine.uninstall()
+        assert target.forward is before
     else:
         assert record["status"] == "skipped" and "does not match" in record["detail"]
-        assert target.value is old
+        assert target.forward is before
         factory.assert_not_called()
-
-
-@pytest.mark.musa
-def test_real_mixed_rope_constants():
-    import importlib.util
-    import subprocess
-    import sys
-    from pathlib import Path
-
-    if importlib.util.find_spec("torch_musa") is None:
-        pytest.skip("torch_musa unavailable")
-    script = Path(__file__).with_name("diffusion_rope_smoke.py")
-    env = integration_env()
-    result = subprocess.run(
-        [sys.executable, str(script)],
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=180,
-    )
-    if result.returncode == 77:
-        pytest.skip("no visible MUSA device")
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert '"status": "passed"' in result.stdout
-
-
-def test_outer_product_cpu_and_errors_remain_original():
-    import torch
-    from torch.overrides import _get_current_function_mode_stack
-
-    def original(self, x, position_ids, layer_type):
-        return x @ position_ids
-
-    a, b = torch.randn(2, 3, 1), torch.randn(2, 1, 4)
-    wrapped = patch.replace_diffusion_rope_outer_product(original)
-    torch.testing.assert_close(
-        wrapped(None, a, b, "full_attention"),
-        original(None, a, b, "full_attention"),
-        rtol=0,
-        atol=0,
-    )
-    state = _get_current_function_mode_stack()
-    error = RuntimeError("upstream failure")
-
-    def broken(self, x, position_ids, layer_type):
-        raise error
-
-    with pytest.raises(RuntimeError) as caught:
-        patch.replace_diffusion_rope_outer_product(broken)(None, a, b, "full_attention")
-    assert caught.value is error
-    assert _get_current_function_mode_stack() == state

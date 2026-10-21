@@ -34,6 +34,9 @@ export TRAINING_MUSA_ADAPTOR_AUTOLOAD=1
 adaptor through the installed `torch.backends` entry point. Run your existing training
 command in that environment; each worker activates independently. Use identical software
 and configuration across workers. `PYTHONPATH` alone does not install the entry point.
+Declared attribute patches also complete when a standard framework module first imports
+PyTorch from its own module body. For custom import specs or before-exec hooks whose
+boundary was missed, install before importing the target; see the [lifecycle guide](docs/design.md).
 
 For a small no-download forward/backward check, use an applicable Transformers version
 containing Qwen3-VL and run in a fresh process:
@@ -91,6 +94,10 @@ enabled. Prefer DISABLE for a narrow exclusion. Suites group adaptation responsi
 not target-library prefixes. `torch_ops` remains the stable selector for Torch runtime
 repairs in `patches/torch/`; early sort hooks remain in `platform`. Existing suite membership
 and registration order are preserved.
+The `ms_swift` suite owns Swift host-control synchronization; `flash_attn` owns
+the audited MUSA dense GQA gradient repair. These selectors do not change model
+parameters or attention masks. Version and hardware evidence is recorded in the
+[patch ledger](docs/PATCH_LEDGER.md).
 
 ```bash
 python3 -m training_musa_adaptor list --suite torch_ops
@@ -104,6 +111,75 @@ See the [complete configuration reference](docs/configuration.md) and
 [commented TOML sample](examples/configs/training-musa-adaptor.toml).
 
 ## Diagnostics and limitations
+
+The Zaya Q/K norm variant for the current 2.9 stack preserves output dtype/layout
+and uses FP64 intermediates for small-norm gradient accuracy. Fused device kernels
+handle ordinary first-order training; differentiable device rules retain higher
+derivatives and function transforms. Operator-level MUSA eager and Inductor checks pass; upstream whole-model
+compilation/static-cache restrictions remain.
+The debug `torch.compile(..., backend="eager")` backend executes vendor FP64 ATen
+CPU fallbacks, so it is not a device-only path. Other compiler backends are not covered.
+
+On the audited MUSA-only 2.9 build, `torch.compiler.cudagraph_mark_step_begin()`
+advances the native MUSA graph iteration counter, allowing multiple compiled
+calls in one logical iteration to share state. Native iteration-boundary semantics
+remain in effect; outputs are not automatically retained across iterations.
+Enable the adaptor before creating compiled functions. CUDA/HIP builds and
+third-party public markers retain their original entry point.
+
+For the audited torch_musa 2.9.0 FusedAdamW initializer, new step counters are
+explicitly allocated on CPU even under local/global MUSA device defaults.
+Moments follow the parameters. The patch verifies source, bytecode and signatures,
+and rejects counters that are not CPU float32 strided singletons before each group's
+update kernel. The independent `cpu-step-restore` variant keeps the native legacy
+conversion on CPU under MUSA defaults, preserving `super()`, hooks and subclass behavior.
+Installed files and ambient defaults stay unchanged. Tensor-format checkpoints are
+not automatically migrated; cross-optimizer interchange and optimizer graph capture
+remain outside the supported scope. Unknown source is declined.
+
+For the audited MUSA `flash-attn 2.8.3.post1`, unequal dense Q/K adaptation retains
+native flash kernels. Single-token causal decoding uses packed noncausal attention;
+other causal calls align Q to preserve bottom-right masking. For Q shorter than K,
+this adds computation that can approach K-squared work; no throughput gain is claimed.
+Only verified dtypes/head widths and ordinary full-window requests are selected.
+Softcap, dropout and auxiliary returns are not newly supported. Warmed-up native
+graph capture of these dense unequal routes is validated, including values and
+Q/K/V gradients after inputs and incoming gradients change. This does not establish
+arbitrary packed, compiled or KV-cache capture support.
+See the [validation record](docs/archive/HF29_PATCH_IMPLEMENTATION_2026-10-19.md).
+
+The independent `transformers.flash-attention.fa2-features.musa` patch adds dense
+softcap/window and packed causal/softcap/window for the audited native provider.
+MTGPU Triton tiled online softmax and non-atomic GQA backward avoid a full attention
+matrix. Unknown providers, unsupported devices/dtypes, dropout, auxiliary returns,
+ALiBi and paged block tables delegate to the original entry point. Packed offsets
+and maximum lengths must satisfy the native FA2 contract. HF must be able to load
+local FA2; ONLY this ID does not bootstrap CUDA-to-MUSA interfaces or enable other patches.
+
+On Torch/MUSA 2.9, `triton.fla.fp32-chunk-ieee.torch29` applies IEEE compile options
+to eight audited FLA GDN/common FP32 kernels with BT=64 when `mudnn.allow_tf32=False`.
+This fixes Qwen3-Next cached single-token/chunk precision differences. Explicit
+Triton precision choices remain authoritative; the older 2.7 and KDA-specific
+scopes are unchanged. Initial forward/backward JIT compilation can take minutes.
+
+
+
+For the audited Torch 2.9.0.post1 (`0fabc3ba`) / torch_musa 2.9.0.post1 build,
+the graph-tree TLS repair compiles and caches a small host-only C++ extension
+at the first relevant import. A C++ compiler and Ninja must already be available.
+The wheel includes its source; installed Torch files are not modified. Enable
+the adaptor before importing graph modules. See the
+[implementation evidence](docs/archive/HF29_PATCH_IMPLEMENTATION_2026-10-19.md)
+for the remaining model-level acceptance gaps.
+
+For the codec-less `torchvision 0.22.1+6b25dcc` build, a scoped HF image and
+annotation fallback uses installed Pillow JPEG/zlib support. 16-bit color or
+gray-alpha PNG additionally requires installed OpenCV, imported only on that
+path. Dependencies are never installed or upgraded automatically. RGB and
+UNCHANGED PNG/JPEG retain bit depth and explicit EXIF policy; other formats,
+modes, and Pillow's relaxed truncation policy use the original entry point.
+Public torchvision functions remain unchanged. See the implementation evidence
+above for the exact validation scope.
 
 The CLI reports its own process. Query the actual training worker with `tma.report()`.
 Applied means the binding or Hook was installed, not that every input used an accelerated

@@ -3,11 +3,12 @@ requires = ["setuptools>=64"]
 build-backend = "setuptools.build_meta"
 
 [project]
-# training-musa-adaptor versions independently of any upstream framework
-# Upstream version ranges live in each patch's
-# version_gates and in the validation matrix.
+# The distribution version is this package's own release version, not a
+# derivative of the TrainingSuite version; the suite <-> adaptor mapping
+# and bump rules live in docs/versioning.md.  Upstream framework version
+# ranges are declared per patch in version_gates, not here.
 name = "training-musa-adaptor"
-version = "0.1.0.dev0"
+version = "2.2.0"
 description = "Scoped runtime adaptations for training frameworks on Moore Threads MUSA GPUs"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -51,7 +52,7 @@ package-dir = { "" = "src" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-training_musa_adaptor = ["py.typed"]
+training_musa_adaptor = ["py.typed", "_native/*.cpp"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

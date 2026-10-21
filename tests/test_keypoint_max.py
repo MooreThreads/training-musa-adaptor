@@ -93,3 +93,49 @@ def test_cpu_and_subclass_inputs_delegate_unchanged():
     for value in (torch.ones(1), torch.nn.Parameter(torch.ones(1)), object()):
         assert wrapped(scores=value, threshold=3) is value
         assert calls[-1][0] is value and calls[-1][1] == 3
+
+
+@pytest.mark.parametrize("model", ["lightglue", "superglue"])
+@pytest.mark.parametrize(
+    "package,version,allowed",
+    [
+        ("transformers", "5.16.0", False),
+        ("transformers", "5.16.1", True),
+        ("transformers", "5.19.0", True),
+        ("transformers", "5.20.0", False),
+        ("torch", "2.7.1", False),
+        ("torch", "2.9.0.post1", True),
+        ("torch", "2.9.1", False),
+        ("torch-musa", "2.8.0", False),
+        ("torch-musa", "2.9.0.post1", True),
+        ("torch-musa", "2.9.1", False),
+    ],
+)
+def test_torch29_gate(
+    engine, stub_module, monkeypatch, model, package, version, allowed
+):
+    versions = {
+        "transformers": "5.16.1",
+        "torch": "2.9.0.post1",
+        "torch-musa": "2.9.0.post1",
+    }
+    versions[package] = version
+    monkeypatch.setattr(_compat, "distribution_version", versions.get)
+    target = stub_module("matching29_gate", value=object())
+    before, after = target.value, object()
+    factory = Mock(return_value=after)
+    spec = next(
+        p
+        for p in patch.PATCHES
+        if p.id == f"transformers.{model}.matching.max-layout.torch29"
+    )
+    engine.register([replace(spec, target="matching29_gate:value", replace=factory)])
+    engine.install()
+    record = engine.report()["patches"][0]
+    if allowed:
+        assert record["status"] == "applied" and target.value is after
+        factory.assert_called_once_with(before)
+    else:
+        assert record["status"] == "skipped" and "does not match" in record["detail"]
+        assert target.value is before
+        factory.assert_not_called()

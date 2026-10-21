@@ -37,6 +37,20 @@ def test_cpu_call_preserves_arguments(spec):
     old.assert_called_once_with(*args, **kwargs)
 
 
+def test_ordinary_reductions_keep_fullgraph_contract():
+    mean = torch_double.replace_tensor_mean(torch.Tensor.mean)
+    softmax = torch_double.replace_softmax(torch.softmax)
+    where = torch_double.replace_where(torch.where)
+
+    def forward(value):
+        probabilities = softmax(value, dim=-1)
+        return mean(where(value > 0, probabilities, 0.0), dim=-1)
+
+    value = torch.arange(12, dtype=torch.float32).reshape(3, 4) - 5
+    compiled = torch.compile(forward, backend="eager", fullgraph=True)
+    torch.testing.assert_close(compiled(value), forward(value))
+
+
 @pytest.mark.parametrize("spec", torch_double.PATCHES, ids=lambda p: p.id)
 @pytest.mark.parametrize(
     "torch_version,musa_version,allowed",
@@ -44,14 +58,13 @@ def test_cpu_call_preserves_arguments(spec):
         ("2.7.1", "2.7.1", True),
         ("2.7.1+vendor", "2.7.1+vendor", True),
         ("2.7.0", "2.7.1", False),
-        ("2.7.2", "2.7.1", True),
+        ("2.9.1", "2.7.1", False),
         ("2.7.1rc1", "2.7.1", False),
         ("2.7.1", "2.7.0", False),
-        ("2.7.1", "2.7.2", True),
-        ("2.8.0", "2.8.0", True),
         ("2.9.0.post1", "2.9.0.post1", True),
-        ("2.10.0", "2.9.0", False),
-        ("2.9.0", "2.10.0", False),
+        ("2.9.0.post1", "2.9.1", False),
+        ("2.9.0.post1", "2.10.0", False),
+        ("2.8.0", "2.9.0.post1", False),
     ],
 )
 def test_gates(

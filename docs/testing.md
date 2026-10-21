@@ -20,7 +20,7 @@ bash scripts/ci/quick-check.sh
 | `bash scripts/ci/quick-check.sh` | ruff + black 检查 + isort 检查 + 文档检查 |
 | `bash scripts/ci/lint.sh` | 上述检查 + mypy |
 | `python3 scripts/ci/check_docs.py` | 离线检查 Markdown 本地链接 / 锚点及现行 Python / TOML 示例语法 |
-| `bash scripts/ci/unit-tests.sh` | 当前实际执行 `python3 -m pytest tests -q` |
+| `bash scripts/ci/unit-tests.sh` | `python3 -m pytest tests -q`，每进程线程预算受限且降低 nice |
 | `bash scripts/ci/pre-push.sh` | lint + unit-tests，CI 复用 |
 | `bash scripts/setup-dev-hooks.sh` | 可选：安装当前仓库的 pre-commit/pre-push hooks |
 
@@ -98,6 +98,24 @@ RC5 曾有以下 **7 个失败节点**。按用户要求暂时直接 `pytest.mar
 原始失败、调用栈和历史全量结果见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。
 确定方案后移除对应 skip，在目标设备与软件栈上保留原断言重跑；不能仅凭 skip 后检查通过
 把表中状态改为已解决。原来的 23 个 FP8 硬件 skip 策略独立保留。
+
+### unit-tests.sh 的旧参数
+
+**并行度。** pytest 本身串行执行（没有引入 xdist）；把机器占满的是每个测试进程及其
+子进程里 torch / OpenMP / BLAS 默认按物理核数开线程（128 核机器上 torch 默认 64 线程）。
+共享资源限制先设置默认线程数为 1；`unit-tests.sh` 的后续旧参数层在未设置 OMP 时给每个进程 `min(8, max(2, CPU/4))` 个线程（128 核为 8；调用者已设置的
+`OMP_NUM_THREADS` 会被沿用），并以 `nice +10` 降低调度优先级，避免 pre-push 期间挤占
+登录会话导致 SSH 断开。需要调整时：
+
+```bash
+TMA_UT_THREADS=4 bash scripts/ci/unit-tests.sh   # 每进程线程预算
+TMA_UT_THREADS=0 bash scripts/ci/unit-tests.sh   # 不注入线程限制（旧行为）
+TMA_UT_NICE=0    bash scripts/ci/unit-tests.sh   # 不降低调度优先级
+```
+
+`TMA_UT_THREADS=0` 仅关闭后续预算层，不撤销共享资源限制。旧 `TMA_UT_NICE` 在共享 nice 基础上叠加。
+
+直接运行 `python3 -m pytest tests -q` 不经过这层保护。
 
 ### 单元测试实现原则：精简且覆盖关键契约
 
@@ -218,3 +236,28 @@ Core / Bridge 源码做 editable 安装，再在无 `PYTHONPATH` 的新进程验
 安装命令、Python 声明版本例外以及仍开放的 graph / MATE 依赖问题见
 [本轮 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。
 不可将补丁按版本拒绝、用户要求的 FP8 skip 或已有训练记录计作全量 UT 通过。
+
+导入时序的核心回归见 `tests/test_inflight_imports.py`：惰性 bootstrap、from-import、失败重试、
+取消、多引擎、外部 profiler、第三方 spec/module 所有权以及其他线程等待提交。设备入口
+`tests/patchtst_activation_smoke.py framework` 与 `torch` 分别验证两种自动导入顺序；
+都必须在新进程设置 `TRAINING_MUSA_ADAPTOR_AUTOLOAD=1`，不能用直接调用 replacement
+工厂代替激活验收。
+
+Trainer fused AdamW 的两 rank ZeRO 验收入口为
+[`trainer_adamw_distributed_smoke.py`](../tests/trainer_adamw_distributed_smoke.py)。
+在已确认空闲的两张卡上，分别运行 save/resume 两个新 torchrun 进程；例如：
+
+```bash
+export TRAINING_MUSA_ADAPTOR_AUTOLOAD=1 TORCH_DEVICE_BACKEND_AUTOLOAD=1
+export MUSA_VISIBLE_DEVICES=6,7 OMP_NUM_THREADS=2 MKL_NUM_THREADS=2
+TMA_ADAMW_RUN=$(mktemp -d /tmp/tma-adamw-two-rank.XXXXXX)
+torchrun --standalone --nproc_per_node=2 tests/trainer_adamw_distributed_smoke.py \
+  save --stage 2 --dtype bf16 --path "$TMA_ADAMW_RUN" && \
+torchrun --standalone --nproc_per_node=2 tests/trainer_adamw_distributed_smoke.py \
+  resume --stage 2 --dtype bf16 --path "$TMA_ADAMW_RUN"
+```
+
+完整验收分别使用独立目录覆盖 stage 2/3 与 fp16/bf16。脚本经真实 Trainer 选择器和
+DeepSpeed engine 创建 vendor optimizer，以 2 次梯度累积执行 4 步训练，从 step 2
+checkpoint 在新进程恢复到 step 4；逐 rank 零容差比较完整权重、底层优化器状态、FP32 主权重、loss scaler、
+scheduler 状态和 engine step。此入口不自动纳入普通单卡 pytest；实际通过组合见台账。

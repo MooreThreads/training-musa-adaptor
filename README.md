@@ -26,7 +26,9 @@ RC5 的选定非 FP8 补丁使用经过核查的版本范围；独立 Core/Bridg
 安装后，PyTorch 可以通过 `torch.backends` entry point 激活适配器。
 **自动加载默认关闭**，需设置 `TRAINING_MUSA_ADAPTOR_AUTOLOAD=1`。
 激活后，引擎监听相关模块的真实导入边界：导入前运行准备 Hook，导入后替换目标属性。
-仅 `import training_musa_adaptor` 不会安装补丁。详见[架构与生命周期](docs/design.md)。
+普通框架模块若在自身导入过程中首次加载 torch，已声明的属性补丁也会在该导入完成前交付。
+自定义导入 spec 和已错过的导入前 Hook 仍需提前显式安装。仅 `import training_musa_adaptor`
+不会安装补丁。详见[架构与生命周期](docs/design.md)。
 
 ## 快速上手
 
@@ -116,6 +118,8 @@ python3 -m training_musa_adaptor list --suite torch_ops
 ```
 
 完整字段、suite 边界、attention 策略和优先级示例见[配置参考](docs/configuration.md)。
+`ms_swift` 管理 Swift 的 host 控制同步，`flash_attn` 管理已核实 vendor 版本的 dense GQA
+梯度修复；它们与框架训练功能分开选择。逐版本与设备验收见[补丁台账](docs/PATCH_LEDGER.md)。
 可直接复制[带注释的 TOML 样例](examples/configs/training-musa-adaptor.toml)。
 
 ## 诊断与验证
@@ -141,6 +145,58 @@ print(json.dumps(tma.report(), indent=2, default=str))
 [诊断与排障](docs/troubleshooting.md)。
 
 ## 开发与验证范围
+
+当前 Zaya Q/K norm 的 2.9 变体保留输出 dtype/布局，以 FP64 中间计算修复小范数梯度
+误差。普通一阶训练使用融合设备 kernel，高阶梯度与函数变换使用设备端可微规则。
+算子级已验证 MUSA eager 和 Inductor；整模型仍遵循上游编译/静态缓存限制。调试用 `torch.compile(..., backend="eager")` 会执行
+vendor FP64 ATen 的 CPU 回退，不属于全设备路径。其他 compiler backend 未作同等承诺。
+
+在已审查的 MUSA-only 2.9 构建上，`torch.compiler.cudagraph_mark_step_begin()` 会推进
+原生 MUSA graph 的迭代计数器，使同一逻辑迭代内的多个 compiled 调用可以共享状态。
+它保留原生迭代边界语义，不自动保留跨迭代输出；请在创建 compiled 函数前启用 adaptor。
+CUDA/HIP 构建和第三方公共 marker 保留原入口。
+
+已审查的 torch_musa 2.9.0 FusedAdamW 变体会将新建的 step 标量明确分配在 CPU，
+因此 local/global MUSA 默认设备不会改变其主机计数器位置；动量仍跟随参数。
+补丁核对源码、字节码与调用契约；每组更新内核前检查计数器必须为 CPU float32
+单元素 strided tensor，不合约状态明确报错。独立 `cpu-step-restore` 变体使原生旧格式
+计数器转换在 MUSA 默认设备下仍创建 CPU tensor，保留 `super()`、hooks 和子类行为。
+不修改安装文件或默认设备，不为 tensor 格式 checkpoint 自动迁移设备；跨优化器
+状态互换和优化器图捕获仍未承诺支持。源码未知时不应用。
+
+针对已审查的 MUSA `flash-attn 2.8.3.post1`，FA2 不等长 dense Q/K 适配保持原生 flash
+kernel：单 token causal 解码使用 packed noncausal，多 query causal 通过对齐 Q 恢复
+右下 causal 语义。后者在 Q 短于 K 时会增加计算，可能接近 K² 工作量；没有吞吐提升承诺。
+该变体只覆盖明确验证的 dtype/head width 和普通全窗口请求，不扩展 softcap、dropout、
+辅助返回值。已验证这些 dense unequal 路线预热后的原生图捕获及输入/上游梯度变化后的
+输出与 Q/K/V 梯度重放；不代表任意 packed、编译或 KV-cache 捕获支持。精确门控与验证范围见[实施记录](docs/archive/HF29_PATCH_IMPLEMENTATION_2026-10-19.md)。
+
+独立的 `transformers.flash-attention.fa2-features.musa` 为已核对的 native FA2 provider
+补充 dense softcap/window 和 packed causal/softcap/window。它使用 MTGPU Triton
+分块在线 softmax 与无 atomic 的 GQA 后向，不物化完整注意力矩阵；未知 provider、
+非目标设备/dtype、dropout、辅助返回值、ALiBi 和 paged block table 仍交原入口。
+packed offsets 与最大长度须满足原生 FA2 数据契约。HF 必须能够加载本地 FA2；
+单独 ONLY 此 ID 不会自动启用通用 CUDA-to-MUSA 接口兼容，也不隐式启用其他 patch。
+
+Torch/MUSA 2.9 的 `triton.fla.fp32-chunk-ieee.torch29` 仅在 `mudnn.allow_tf32=False`
+时，为已审计的八个 FLA GDN/common FP32、BT=64 kernel 使用 IEEE 编译选项，
+修复 Qwen3-Next 单 token 与 chunk 缓存续算的精度差异。显式 Triton 精度选择保留，
+旧2.7变体和 KDA 专用范围不变；首次前后向可能需要数分钟 JIT 编译。
+
+
+
+在已审查的 Torch 2.9.0.post1（`0fabc3ba`）/torch_musa 2.9.0.post1 构建上，
+graph tree 的 TLS 修复会在首次相关导入时编译并缓存一个小型主机 C++ 扩展，
+需要可用的 C++ 编译器和 Ninja，不安装或升级这些工具。扩展源文件随 wheel 提供，
+不修改已安装的 Torch；必须在 graph 模块导入前启用。其验证边界见
+[2.9 实施记录](docs/archive/HF29_PATCH_IMPLEMENTATION_2026-10-19.md)。
+
+针对缺少 PNG/JPEG codec 的 `torchvision 0.22.1+6b25dcc` 构建，HF 图片及检测标注
+别名可使用受限 CPU 解码兼容：需要已有 Pillow 的 JPEG/zlib 支持；16-bit 彩色或
+灰度-alpha PNG 还需要已有 OpenCV，且仅该分支导入它。不会安装/升级这些依赖。
+支持 JPEG/PNG 的 RGB、UNCHANGED 模式，保留位深和显式 EXIF 策略；其他格式/模式
+及 Pillow 宽松截断策略交回原入口。torchvision 的公开函数不替换。验证边界见
+[2.9 实施记录](docs/archive/HF29_PATCH_IMPLEMENTATION_2026-10-19.md)。
 
 从[贡献指南](CONTRIBUTING.md)了解代码布局、补丁作者接口和检查入口。
 commit / push 的 CI 子进程在 Linux 上默认预留 4 个物理核及其超线程，使用其余允许的 CPU、单线程数学库和

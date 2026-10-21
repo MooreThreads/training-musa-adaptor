@@ -32,3 +32,15 @@ torch_musa Multinomial.cpp; provider kernels remain in their distributions.
 The optional offload fallback calls Accelerate's existing infer_auto_device_map
 with fallback_allocation after matching Transformers sizing and tied groups.
 The planner implementation remains in the installed Accelerate distribution.
+
+The optional TLS ownership repair contains an independently maintained small
+host binding to the installed PyTorch ThreadLocalPythonObjects, SafePyObject
+and getPyInterpreter APIs. It follows their documented owning-reference
+contract; PyTorch libraries and headers remain supplied by the runtime
+distribution. The adaptor does not redistribute a modified PyTorch binary.
+
+The optional HF image/annotation codec fallback calls separately installed
+Pillow and, for 16-bit color PNG, OpenCV through their CPU decoding APIs.
+Their codec implementations, binaries and licenses remain in their respective
+distributions. Reference contracts are torchvision/io/image.py and its PNG/JPEG
+implementations; no native codec source or binary is vendored by this package.

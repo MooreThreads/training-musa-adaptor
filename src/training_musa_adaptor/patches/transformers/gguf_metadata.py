@@ -7,6 +7,10 @@ from typing import Any
 
 from ..._engine import AttrPatch
 
+# HF targets/callers match v5.16.1; public Torch operations and unchanged
+# DeepSpeed partitioner re-audited on the 2.9.0.post1 image. <2.9.1 remains
+# a conservative review boundary; see IMAGE_VERSION_GATE_AUDIT_2026-10-19.md.
+
 
 def replace_package_probe(original: Any) -> Any:
     """Recover GGUF's distribution version while the probe maps names only.
@@ -51,7 +55,7 @@ PATCHES = (
         version_gates=(
             "transformers >=5.16.1,<5.17",
             "gguf ==0.19.0",
-            "torch_musa >=2.7.1,<2.7.2",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         ),
         rationale="GGUF is installed with version 0.19.0 but absent from packages_distributions; on the 5.16 line the probe maps distribution names only, and without a module __version__ it returns N/A, making its version comparison raise during collection and loading.",
         strategy="After the original probe reports importable GGUF with N/A version, recover the actual distribution version only when a recorded distribution file resolves to the imported module's origin. Preserve other packages, valid versions, missing/unowned modules and all non-metadata exceptions; no fake version, import alias or test skip.",

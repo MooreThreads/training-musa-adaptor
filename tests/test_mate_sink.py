@@ -52,9 +52,9 @@ def test_cpu_signature_and_delegation():
         ("mate", "0.3.0", False),
         ("mate", "0.2.2rc1", False),
         ("torch", "2.7.0", False),
-        ("torch", "2.7.2", False),
+        ("torch", "2.9.1", False),
         ("torch-musa", "2.7.0", False),
-        ("torch-musa", "2.7.2", False),
+        ("torch-musa", "2.9.1", False),
         ("torch-musa", "2.7.1rc1", False),
     ],
 )

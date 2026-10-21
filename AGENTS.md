@@ -176,6 +176,9 @@ bash scripts/ci/pre-push.sh
 有设备时部分测试会用硬件，部分子进程还会主动开启自动加载。先读所选测试的环境条件，
 不要仅凭文件名或 musa/integration marker 推断成本与覆盖。
 
+`unit-tests.sh` 默认限制每个测试进程（含子进程）的线程预算，并用 `nice` 降低调度优先级，
+避免本地 pre-push 挤占登录会话；`TMA_UT_THREADS` / `TMA_UT_NICE` 可覆盖，`0` 表示关闭。
+
 | 变更 | 必要验证范围 |
 |---|---|
 | 文档 | 本地链接、命令/API/ID/路径、示例语法及配置解析、当前实现与台账一致 |
@@ -300,11 +303,17 @@ version_gates 源码核查范围、上下界理由与证据位置：
 尚未完成的验收与原因：
 ```
 
-## 9. 本项目 torch.compile/inductor 范围说明（2026-09-29）
+## 9. torch.compile/inductor 按软件栈区分范围（2026-10-21）
 
-当前适配目标为 torch_musa 2.7.1。torch.compile/inductor 在 torch_musa >=2.9 才进入支持范围，因此本仓库针对 torch_musa 2.7.1 的全量 Transformers 适配不修复 compile、inductor、Dynamo fullgraph 或 Inductor codegen 失败用例，也不通过修改 compile 图、放宽 compile 断言或伪造后端能力把它们计为通过。报告和验证必须将这些节点单独标记为 deferred_compile；eager Triton/TileLang JIT、普通 eager 前向/反向、checkpoint 和多 rank 训练仍属于本项目范围。
+torch_musa 2.7.1 的历史适配仍不覆盖 compile、inductor、Dynamo fullgraph 或
+Inductor codegen；该栈的相关失败单列 `deferred_compile`，保留原始结果。
+Torch/MUSA 2.9.0 的 compile 修复已进入独立补丁与定向验收范围，见
+[2.9 实施记录](docs/archive/HF29_PATCH_IMPLEMENTATION_2026-10-19.md)。不得沿用 2.7.1
+的延期分类跳过这些用例，也不得据少量图通过宣称所有模型或后续 2.9.x 已兼容。
+具体启用范围由逐项 gate、源码审计和验收证据决定，不放宽上游断言或伪造后端能力。
+eager Triton/TileLang JIT、普通 eager 前向/反向、checkpoint 和多 rank 训练仍按各自边界验收。
 
 Continuous batching / graph 用例需按解析后的 compile 配置与真实调用链分类，不能凭名称延期。
 `use_cuda_graph=True` 的预热后 eager 图捕获不等于 torch.compile；它仍在适配范围。
-若实际路径创建并执行 torch.compile（例如SDPA与default_compile_level=1），单独记为
-`deferred_compile`，保留原JUnit outcome，不把延期写成通过。
+若实际路径创建并执行 torch.compile（例如 SDPA 与 default_compile_level=1），按上述
+软件栈边界处理，保留原 JUnit outcome，不把延期写成通过。

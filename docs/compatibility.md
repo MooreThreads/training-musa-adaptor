@@ -37,6 +37,15 @@ RC5（Torch / torch_musa 2.9.0.post1、TE 2.13.0+213a232e）的指定 Qwen 训�
 `kernels` 缺失、mate / flash-attn-3 为 0.2.3）和未完成验收见
 [版本门控扩展记录](archive/TRANSFORMERS_MUSA_VERSION_GATE_EXTENSION_2026-10-14.md)。
 
+2026-10-19 镜像为 torch / torch_musa 2.9.0.post1、TE 2.13.0、MATE/FA3 0.2.4、
+torchada 0.1.97，Transformers 经用户更新为 5.16.1。按逐目标核查扩展 151 个补丁，
+另新增 SGLang 厂商快照变体；旧 TE2.0、DeviceMesh 等门控没有整体放宽。
+[新镜像核查记录](archive/IMAGE_VERSION_GATE_AUDIT_2026-10-19.md)列明门控决策、
+已执行的两 rank ZeRO 恢复与局部设备验证，以及 MATE/TVM 后向问题和未验证范围。
+
+本包自身版本与 TrainingSuite 版本相互独立；镜像与 adaptor 的对应关系及版本变更规则见
+[版本契约核查](versioning.md#本包版本与-trainingsuite-的对应关系)。
+
 | 证据层级 | 能证明什么 |
 |---|---|
 | 源码契约核查 | 指定上游版本中的目标、签名和调用关系符合补丁要求 |
@@ -50,9 +59,10 @@ RC5（Torch / torch_musa 2.9.0.post1、TE 2.13.0+213a232e）的指定 Qwen 训�
 
 ## 已知边界
 
-- 当前维护目标 torch_musa 2.7.1 的 compile / inductor / Dynamo fullgraph 路径不作为本项目
+- 历史 torch_musa 2.7.1 的 compile / inductor / Dynamo fullgraph 路径不作为本项目
   已支持能力。包含 compile 的上游测试按实际调用链单独记录，不能改写为通过。
   eager Triton / TileLang JIT 和预热后的 eager graph 捕获需要分别判断与验证。
+  2.9 镜像的版本门控核查未执行 compile / Inductor 验收，不能继承旧栈的延期分类或声明通过。
 - 原生 TE DPA、部分框架先导入顺序、完整 ms-swift / mcore-bridge 训练与恢复仍有台账所列缺口。
 - graph 支持取决于具体 provider、分配与同步行为。单个 SiLU / FP8 replay 通过不能证明整个
   训练图适用，旧 TE 图接口的限制也不能推广为所有 eager graph 都不可用。

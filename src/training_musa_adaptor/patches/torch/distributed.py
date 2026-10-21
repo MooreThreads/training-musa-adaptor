@@ -1,6 +1,7 @@
 """MUSA process-group requests, including c10d aliases used by DeviceMesh.
 
-Only the vendor torch 2.7.1 build is enabled. A CPU world mesh must retain
+Group constructors cover the audited 2.7.1/2.9.0 builds; the mesh shim stays
+on 2.7.1 because 2.9 changes its signature and group storage. A CPU mesh must retain
 Gloo; it must not create an accelerator group because CUDA availability was
 bridged to MUSA. Unknown backend strings are delegated unchanged.
 """
@@ -79,14 +80,21 @@ def replace_mesh_init(original: Any) -> Any:
     return init
 
 
-_GATES = ("torch >=2.7.1,<2.7.2", "torch_musa >=2.7.1,<2.7.2")
+# Bind each captured c10d signature; 2.9 adds no incompatible mapping semantics.
+# DeviceMesh._init_process_groups adds backend_override and _dim_group_names,
+# so the old mesh replacement must NOT inherit this extension.
+# Evidence: IMAGE_VERSION_GATE_AUDIT_2026-10-19.md.
+_GROUP_GATES = (
+    "torch >=2.7.1,<2.9.1,!=2.8.*",
+    "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
+)
 PATCHES = tuple(
     AttrPatch(
         id=f"torch.distributed.{name}.musa-backend",
         target=f"torch.distributed.distributed_c10d:{name}",
         replace=replace_group_creation,
         rebind_prefixes=("torch.distributed.device_mesh", "torch.distributed"),
-        version_gates=_GATES,
+        version_gates=_GROUP_GATES,
         rationale="DeviceMesh binds c10d group constructors by value and requests composite CUDA/NCCL backends that bypass the public torchada wrappers.",
         strategy="In a MUSA-only build translate explicit NCCL and CUDA/NCCL composite components to MCCL/MUSA, preserve CPU Gloo and unknown components, and repair same-name distributed aliases. Delegate all other arguments and exceptions.",
         upstream=f"pytorch torch/distributed/distributed_c10d.py:{name}; device_mesh.py (vendor torch 2.7.1); source audit in round report",
@@ -98,7 +106,7 @@ PATCHES = tuple(
         id="torch.distributed.device-mesh.cpu-gloo",
         target="torch.distributed.device_mesh:DeviceMesh._init_process_groups",
         replace=replace_mesh_init,
-        version_gates=_GATES,
+        version_gates=("torch >=2.7.1,<2.7.2", "torch_musa >=2.7.1,<2.7.2"),
         rationale="The torch 2.7 world-mesh branch creates CUDA/NCCL groups even for CPU meshes when MUSA compatibility makes cuda.is_available true.",
         strategy="Reuse the existing world Gloo group for a full one-dimensional CPU mesh on the MUSA build. Preserve its tag, ranks and name; other meshes delegate without changing global device probes.",
         upstream="pytorch torch/distributed/device_mesh.py:DeviceMesh._init_process_groups; vendor 2.7.1 world mesh branch",

@@ -13,6 +13,9 @@ from typing import Any
 
 from ..._engine import AttrPatch
 
+# Only the explicitly extended targets below were re-audited for the 2.9 image.
+# Kernel-specific holdbacks and evidence: IMAGE_VERSION_GATE_AUDIT_2026-10-19.md.
+
 
 def replace_scale_plan(original: Any) -> Any:
     import torch
@@ -85,7 +88,10 @@ PATCHES = (
         id="transformers.inkling.scale-plan.cpu-context",
         target="transformers.models.inkling.modeling_inkling:plan_out_scales",
         replace=replace_scale_plan,
-        version_gates=_GATES,
+        version_gates=(
+            "transformers >=5.16.1,<5.20",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
+        ),
         rationale="Inkling plans layer widths with CPU tensors while an outer meta context redirects implicit factories, causing CPU/meta stack failures before parameters are created.",
         strategy="For the original CPU planning destination in a MUSA process, execute only the captured scalar-configuration planner under an explicit CPU context. Do not materialize model parameters or change explicitly requested other devices.",
         upstream="transformers/models/inkling/modeling_inkling.py:plan_out_scales and InklingVisionModel.__init__; unchanged v5.15.1-v5.17.0 source audit",
@@ -96,7 +102,10 @@ PATCHES = (
         id=f"transformers.{model}.projector.window-batch",
         target=f"transformers.models.{model}.modeling_{model}:{cls}.forward",
         replace=replace_projector,
-        version_gates=_GATES,
+        version_gates=(
+            "transformers >=5.16.1,<5.20",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
+        ),
         rationale="The speech projector supplies one query batch to multiple audio windows and computes the output token count by flooring after multiplying the window count.",
         strategy="On plain nonempty MUSA input expand the shared queries to batch times windows, run the original QFormer/linear modules, and reshape by windows times queries per window. Preserve padding, dtype, gradients and non-MUSA behavior.",
         upstream=f"transformers/models/{model}/modeling_{model}.py:{cls}.forward; original reshape failure and independent per-window reference",
@@ -139,7 +148,10 @@ PATCHES += (
         id="transformers.vit-mae.masking.fp64-noise-sort",
         target="transformers.models.vit_mae.modeling_vit_mae:ViTMAEEmbeddings.random_masking",
         replace=replace_mae_noise_sort,
-        version_gates=_GATES,
+        version_gates=(
+            "transformers >=5.16.1,<5.20",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
+        ),
         rationale="Explicit fp64 masking noise reaches an unsupported MUSA argsort kernel; downcasting can change token selection for near-tied values.",
         strategy="Only for explicit plain MUSA fp64 noise, transfer that ranking input to CPU and delegate the entire original masking function; upstream moves integer indices back to the feature device. Preserve feature dtype, RNG and gather gradients; reject capture.",
         upstream="ViTMAEEmbeddings.random_masking and forward are identical across v5.15.1/v5.16.0/v5.16.1/v5.17.0; gate remains the device-tested 5.16.1/musa2.7.1 combination, source hashes in the local-kernel audit.",
@@ -375,7 +387,10 @@ PATCHES += (
         id="transformers.qwen4-exp.eager.masked-rows",
         target="transformers.models.qwen4_exp.modeling_qwen4_exp:eager_attention_forward",
         replace=replace_qwen4_eager_masked_rows,
-        version_gates=_GATES,
+        version_gates=(
+            "transformers >=5.16.1,<5.20",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
+        ),
         rationale="QSA adds causal and selected-token masks; fully blocked padded query rows can become all -inf. Native eager softmax then returns NaNs even for finite Q/K/V, contaminating later linear-attention states.",
         strategy="Within captured Qwen4 eager attention on MUSA fp32/fp16/bf16, derive blocked rows from an all-negative-infinity additive mask, use zero logits only for those rows before softmax and zero their resulting probabilities. Preserve nonblocked logits, dtype, gradients, scaling, original dropout/RNG and returned weights; CPU/subclass/other masks delegate. No host synchronization or global softmax patch.",
         upstream="Qwen4ExpTextAttention.forward, Qwen4ExpTextQSAIndexer.forward and eager_attention_forward in the 5.16.1 source; first-failure capture records finite Q/K/V with two fully blocked rows. See 2026-10-08 Qwen mask audit.",
@@ -433,6 +448,19 @@ PATCHES += (
         upstream="PatchTSTBatchNorm class identical across v5.15.1/v5.16.0/v5.16.1/v5.17.0; actual vendor error says BatchNormRunBwd only support contiguous tensor. See 2026-10-08 PatchTST BN audit.",
         remove_when="Remove when native MUSA BatchNorm backward accepts the original transposed layout; compare output, input/affine gradients, train/eval statistics and original training nodes without the patch.",
     ),
+    AttrPatch(
+        id="transformers.patchtst.batchnorm.contiguous-input.torch29",
+        target="transformers.models.patchtst.modeling_patchtst:PatchTSTBatchNorm.forward",
+        replace=replace_patchtst_batchnorm_layout,
+        version_gates=(
+            "transformers >=5.16.1,<5.20",
+            "torch_musa >=2.9.0,<2.9.1",
+        ),
+        rationale="The 2.9.0.post1 muDNN BatchNorm backward still fails on PatchTST's transposed BDL input; the independent CPU statistics/gradient reference passes with a contiguous operand.",
+        strategy="Use the same bounded FP32 BatchNorm operand repair on the audited 2.9 line. Keep the original 2.7 gate and leave 2.8 and later unaudited builds excluded; preserve running statistics, module hooks and affine/input gradients.",
+        upstream="PatchTSTBatchNorm is AST-identical in HF v5.15.1 through v5.19.0; the EncoderLayer caller is identical v5.16.0 through v5.19.0. MUSA 08d66e7 BatchNorm.cpp NativeBatchNormBwd and native/fixed device probes recorded in HF29_PATCH_IMPLEMENTATION_2026-10-19.md.",
+        remove_when="Remove this variant after native Torch/MUSA 2.9 BatchNorm passes the recorded transposed forward/backward/statistics and original PatchTST retain-grad nodes without materialization.",
+    ),
 )
 
 
@@ -447,6 +475,36 @@ def replace_deepseek_router_topk(original: Any) -> Any:
     topk = torch.topk
     sort = torch.sort
 
+    class RouterTopk(TorchFunctionMode):
+        def __init__(self, top_k, num_experts):
+            super().__init__()
+            self.top_k = top_k
+            self.num_experts = num_experts
+
+        def __torch_function__(mode, func, types, args=(), kwargs=None):
+            kwargs = kwargs or {}
+            if (
+                func is topk
+                and len(args) == 1
+                and kwargs == {"k": mode.top_k, "dim": -1, "sorted": False}
+                and type(args[0]) is torch.Tensor
+                and args[0].device.type == "musa"
+                and args[0].dtype == torch.float32
+                and args[0].ndim == 2
+                and args[0].shape[-1] == mode.num_experts
+                and 0 < mode.top_k <= mode.num_experts
+            ):
+                # Native small-row topk uses 255 as the index for -inf
+                # selections. Sort retains real indices, including ties.
+                values, indices = sort(args[0], dim=-1, descending=True)
+                return torch.return_types.topk(
+                    (
+                        values[:, : mode.top_k].contiguous(),
+                        indices[:, : mode.top_k].contiguous(),
+                    )
+                )
+            return func(*args, **kwargs)
+
     @functools.wraps(original)
     def forward(self, hidden_states):
         if (
@@ -456,32 +514,7 @@ def replace_deepseek_router_topk(original: Any) -> Any:
         ):
             return original(self, hidden_states)
 
-        class RouterTopk(TorchFunctionMode):
-            def __torch_function__(mode, func, types, args=(), kwargs=None):
-                kwargs = kwargs or {}
-                if (
-                    func is topk
-                    and len(args) == 1
-                    and kwargs == {"k": self.top_k, "dim": -1, "sorted": False}
-                    and type(args[0]) is torch.Tensor
-                    and args[0].device.type == "musa"
-                    and args[0].dtype == torch.float32
-                    and args[0].ndim == 2
-                    and args[0].shape[-1] == self.num_experts
-                    and 0 < self.top_k <= self.num_experts
-                ):
-                    # Native small-row topk uses 255 as the index for -inf
-                    # selections. Sort retains real indices, including ties.
-                    values, indices = sort(args[0], dim=-1, descending=True)
-                    return torch.return_types.topk(
-                        (
-                            values[:, : self.top_k].contiguous(),
-                            indices[:, : self.top_k].contiguous(),
-                        )
-                    )
-                return func(*args, **kwargs)
-
-        with RouterTopk():
+        with RouterTopk(self.top_k, self.num_experts):
             return original(self, hidden_states)
 
     return forward
@@ -497,6 +530,20 @@ PATCHES += (
         strategy="Within the captured router only, replace its final plain MUSA fp32 topk over up to 256 experts by descending device sort and contiguous slicing. Keep original logits, group mask, gather, normalization and scaling; preserve CPU/subclass/other calls and do not retry errors.",
         upstream="DeepseekV3TopkRouter and MoE caller audited at v5.15.1/v5.16.0/v5.16.1/v5.17.0; runtime pins tested 5.16.1. See TRANSFORMERS_MUSA_ROUTER_TOPK_2026-10-08.md for the primitive reproducer and source boundary.",
         remove_when="Remove when native MUSA topk yields in-range unique indices for partially/all masked rows; rerun independent router gradient and original DeepSeek/Kimi generation checks without this patch.",
+    ),
+)
+
+
+PATCHES += (
+    AttrPatch(
+        id="transformers.deepseek-v3.router.valid-topk-indices.torch29",
+        target="transformers.models.deepseek_v3.modeling_deepseek_v3:DeepseekV3TopkRouter.forward",
+        replace=replace_deepseek_router_topk,
+        version_gates=("transformers>=5.16.1,<5.20", "torch_musa>=2.9.0,<2.9.1"),
+        rationale="MUSA 2.9 still returns repeated sentinel index 255 for selected negative-infinity entries in small group-masked router rows, corrupting expert gathers.",
+        strategy="Reuse the independently validated bounded router-only descending sort/slice repair. Keep the old 2.7 gate, original scores/group selection/normalization/scaling and autograd, and preserve CPU/subclass/large-expert/other calls.",
+        upstream="DeepseekV3TopkRouter and DeepseekV3MoE match in HF v5.15.1/v5.16.1/v5.19.0 after ignoring argument annotations. Native 2.9.0.post1 probes reproduce invalid/duplicate indices for 8 and 64 experts; fixed 8/64/256 expert FP32/FP16/BF16 weights and gradients pass.",
+        remove_when="Native masked topk returns valid unique indices and corresponding values, and DeepSeek/Kimi determinism, continuation, save/load and gradients pass without the 2.9 variant.",
     ),
 )
 
@@ -629,8 +676,9 @@ def replace_eomt_sdpa_mask_dtype(original: Any) -> Any:
                     # Math SDPA already uses FP32 intermediates for half inputs.
                     # Retain the exact FP32 finite bias instead of overflowing
                     # -1e9 to half -inf, or changing it into a boolean mask.
-                    values.update(query=q.float(), key=k.float(), value=v.float())
-                    return func(**values).to(q.dtype)
+                    with torch.autocast("musa", enabled=False):
+                        values.update(query=q.float(), key=k.float(), value=v.float())
+                        return func(**values).to(q.dtype)
             return func(*args, **kwargs)
 
     @functools.wraps(original)
@@ -660,6 +708,20 @@ PATCHES += (
         strategy="Only inside EomtAttention, promote matching half self-attention Q/K/V to FP32 when math SDPA is enabled and the no-dropout noncausal FP32 mask contract matches, then restore output dtype. Preserve mask values, scale, gradients, layout and explicit Flash-only requests; no execution retry or global backend changes.",
         upstream="EomtAttention and finite additive-mask producer audited across v5.15.1/v5.16.0/v5.16.1/v5.17.0; runtime pins tested vendor stack. See TRANSFORMERS_MUSA_EOMT_MASK_2026-10-08.md.",
         remove_when="Remove when native half math SDPA supports EOMT's original FP32 mask with independent value/gradient equivalence; rerun original fp16/bf16 math inference nodes without the patch.",
+    ),
+)
+
+
+PATCHES += (
+    AttrPatch(
+        id="transformers.eomt.sdpa.fp32-additive-mask.torch29",
+        target="transformers.models.eomt.modeling_eomt:EomtAttention.forward",
+        replace=replace_eomt_sdpa_mask_dtype,
+        version_gates=("transformers>=5.16.1,<5.20", "torch_musa>=2.9.0,<2.9.1"),
+        rationale="MUSA 2.9 math SDPA still rejects HALF/BFLOAT16 scores plus EOMT's finite FP32 mask; autocast can instead overflow the mask to half infinity.",
+        strategy="Use the existing bounded EomtAttention FP32 opmath repair only when Math is enabled and the exact self-attention/mask contract matches. Disable autocast around the promoted operation, preserve the FP32 mask and restore the output dtype. Keep Flash-only and unsupported requests unchanged.",
+        upstream="EomtAttention.forward and the mask-producing EomtForUniversalSegmentation.forward are AST-identical in HF v5.15.1/v5.16.1/v5.19.0; native 2.9.0.post1 probes reproduce unsupported ADD of HALF/BFLOAT16 and FLOAT.",
+        remove_when="Native half SDPA preserves the finite FP32 mask under eager/autocast with correct values and gradients, and all original EOMT half inference nodes pass without this variant.",
     ),
 )
 
@@ -731,7 +793,10 @@ PATCHES += (
         id="transformers.bark.flash.cache-head-layout",
         target="transformers.models.bark.modeling_bark:BarkSelfFlashAttention2.forward",
         replace=replace_bark_flash_cache_layout,
-        version_gates=_GATES,
+        version_gates=(
+            "transformers >=5.16.1,<5.20",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
+        ),
         rationale="Bark FlashAttention passes BSHD K/V to the standard BHSD cache, so continuation concatenates heads and fails when prompt and decode lengths differ.",
         strategy="For plain MUSA hidden states and a real Cache, pass a call-local cache view to the captured Bark flash forward. Transpose K/V into BHSD before the original cache update and back to BSHD after it. Preserve the external cache object, update arguments, state mutation, gradients and attention implementation; do not patch global cache behavior.",
         upstream="BarkSelfFlashAttention2.forward and DynamicLayer.update audited in HF v5.15.1/v5.16.0/v5.16.1/v5.17.0; scope remains the verified HF5.16.1/MUSA2.7.1 stack.",
@@ -826,7 +891,10 @@ PATCHES += (
         id="transformers.moshi.eager.missing-causal-mask",
         target="transformers.models.moshi.modeling_moshi:MoshiModel.forward",
         replace=replace_moshi_eager_missing_mask,
-        version_gates=("transformers >=5.16.1,<5.18", "torch_musa >=2.7.1,<2.10"),
+        version_gates=(
+            "transformers >=5.16.1,<5.18",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
+        ),
         rationale="Moshi skips mask creation when attention_mask is None; eager attention then attends across future tokens and packed sequence boundaries despite position_ids resets.",
         strategy="For plain MUSA inputs on Moshi's eager path with no supplied mask, compute embeddings once and call the original causal mask builder with the original optional position IDs/cache and a None mask. Pass the resulting 4D mask and embeddings into the captured forward before its cache creation. Preserve explicit masks, other backends/devices, gradients and model outputs; never substitute an all-ones mask or another attention backend.",
         upstream="MoshiModel.forward and causal-mask preprocessing audited in HF v5.15.1/v5.16.0/v5.16.1/v5.17.0/v5.18.0/v5.19.0; 5.18.0 removes the attention_mask-is-not-None guard and calls create_causal_mask unconditionally (which accepts a None mask), so the patch is excluded from >=5.18.",
@@ -880,7 +948,7 @@ PATCHES += (
         id="transformers.gemma4.ple.scalar-opmath",
         target="transformers.models.gemma4.modeling_gemma4:Gemma4TextModel.project_per_layer_inputs",
         replace=replace_gemma4_ple_scalar_opmath,
-        version_gates=("transformers ==5.16.1", "torch_musa >=2.7.1,<2.10"),
+        version_gates=("transformers >=5.16.1,<5.20", "torch_musa >=2.7.1,<2.10"),
         rationale="MUSA BF16 PLE scaling can round the Python coefficient to BF16 before multiplication. A saved Gemma4 padded/packed counterexample differs by this exact rounding fingerprint and is observation-sensitive; CPU agrees bitwise.",
         strategy="Only within Gemma4 PLE projection, multiply plain MUSA BF16 tensors by the two model scalar coefficients in local FP32 opmath, then restore BF16. Preserve original linear/norm/addition, weights, scale values, gradients and non-MUSA/other-dtype calls. No global precision flag, retained-tensor cache or synchronization workaround.",
         upstream="Gemma4TextModel.project_per_layer_inputs audited unchanged in HF v5.15.1/v5.16.0/v5.16.1/v5.17.0; vendor BinaryNew MulImpl and UnaryAlphaCall audited across three local releases. Runtime pins HF5.16.1/MUSA2.7.1.",
@@ -951,6 +1019,34 @@ PATCHES += tuple(
         strategy="Scope a TorchFunctionMode to the original matching function. Materialize plain MUSA fp32/fp16/bf16 rank-three singleton-batch row-gapped inputs only for Tensor.max on the matching dimensions; delegate all other operations and keep native autograd and return types.",
         upstream="HF LightGlue get_matches_from_scores and SuperGlue _match_image_pair are source-identical across 5.15.1-5.17.0; vendor MaxDim/ReduceIndicesCall receives the strided slice. See the 2026-10-09 keypoint audit.",
         remove_when="Remove when native max values, first indices and gradients match CPU for singleton-batch sliced matrices, and both original model batching tests pass without the patch.",
+    )
+    for model, target in (
+        (
+            "lightglue",
+            "transformers.models.lightglue.modeling_lightglue:get_matches_from_scores",
+        ),
+        (
+            "superglue",
+            "transformers.models.superglue.modeling_superglue:SuperGlueForKeypointMatching._match_image_pair",
+        ),
+    )
+)
+
+
+PATCHES += tuple(
+    AttrPatch(
+        id=f"transformers.{model}.matching.max-layout.torch29",
+        target=target,
+        replace=replace_keypoint_matching_max_layout,
+        version_gates=(
+            "transformers>=5.16.1,<5.20",
+            "torch>=2.9.0,<2.9.1",
+            "torch_musa>=2.9.0,<2.9.1",
+        ),
+        rationale="MUSA 2.9 still returns wrong max values/indices for singleton-batch row-gapped matching score slices, affecting matching and batching parity.",
+        strategy="Reuse the bounded matching-local contiguous operand repair for max reductions. Preserve original values/first-index tie semantics, autograd, return types and nonmatching paths; keep the old 2.7 declarations independent.",
+        upstream="LightGlue get_matches_from_scores and SuperGlue _match_image_pair are AST-identical in HF v5.15.1/v5.16.1/v5.19.0. Native 2.9.0.post1 failure and 36 fixed dtype/layout/gradient checks recorded in the HF29 implementation report.",
+        remove_when="Native singleton sliced max matches CPU values, first indices and gradients, and both original model/pipeline nodes pass with this variant disabled.",
     )
     for model, target in (
         (

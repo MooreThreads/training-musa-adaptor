@@ -111,3 +111,46 @@ print("QWEN_TINY_TRAINING_OK")
         pytest.skip("no visible MUSA device")
     assert result.returncode == 0, result.stdout + result.stderr
     assert "QWEN_TINY_TRAINING_OK" in result.stdout
+
+
+@pytest.mark.musa
+def test_ms_swift_sft_import_with_torchada():
+    """The real Trainer entry compiles the ring-attention helper through TE."""
+    if importlib.util.find_spec("torch_musa") is None:
+        pytest.skip("torch_musa unavailable")
+    script = """
+import train_sft
+import torch
+import torchada
+from swift.sequence_parallel.zigzag_ring_attn import get_half_lse
+from training_musa_adaptor import report
+assert torchada.is_patched()
+assert isinstance(get_half_lse, torch.jit.ScriptFunction)
+assert "aten::empty" in str(get_half_lse.graph)
+rows = {r["id"]: r for r in report()["patches"]}
+assert rows["megatron.te.factory-shim.torchscript-compat"]["status"] == "applied"
+lse = torch.arange(24, device="musa", dtype=torch.float32).reshape(2, 12).requires_grad_()
+cu = torch.tensor([0, 4, 12], device="musa", dtype=torch.int32)
+for front, selected in [(True, [0, 1, 4, 5, 6, 7]), (False, [2, 3, 8, 9, 10, 11])]:
+    indices = torch.tensor(selected, device="musa")
+    out = get_half_lse(lse, cu, front=front)
+    torch.testing.assert_close(out, lse.index_select(1, indices), rtol=0, atol=0)
+    gradient, = torch.autograd.grad(out.sum(), lse)
+    expected = torch.zeros_like(lse)
+    expected[:, indices] = 1
+    torch.testing.assert_close(gradient, expected, rtol=0, atol=0)
+assert torch.empty(1, device="cuda").device.type == "musa"
+print("MS_SWIFT_SFT_TORCHSCRIPT_OK")
+"""
+    env = _musa_env()
+    env.update(OMP_NUM_THREADS="2", MKL_NUM_THREADS="2")
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        env=env,
+        cwd=ROOT / "examples/ms_swift/nextvideo",
+        capture_output=True,
+        text=True,
+        timeout=90,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "MS_SWIFT_SFT_TORCHSCRIPT_OK" in result.stdout

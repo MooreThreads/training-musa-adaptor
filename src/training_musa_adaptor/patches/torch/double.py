@@ -7,6 +7,10 @@ from typing import Any
 
 from ..._engine import AttrPatch
 
+# 2.7.1 and 2.9.0.post1 targets/callers audited; no torch_musa 2.8 line.
+# <2.9.1 is an unaudited-release boundary, not a known incompatibility.
+# Evidence: docs/archive/IMAGE_VERSION_GATE_AUDIT_2026-10-19.md.
+
 
 # C++ reductions/where expose overloaded function and Tensor-method APIs,
 # including scalar/dimension/out forms. Keep native overload resolution rather
@@ -73,6 +77,21 @@ def _make_reduction(original: Any, *, operation: str, method: bool) -> Any:
 
     @functools.wraps(original)
     def call(*args, **kwargs):
+        value: Any = args[0] if args else kwargs.get("input")
+        dtype = (
+            args[2] if operation == "softmax" and len(args) > 2 else kwargs.get("dtype")
+        )
+        # Metadata rejects ordinary reductions before eager-only overload and
+        # host-dispatch handling, keeping the common path traceable by Dynamo.
+        if not (
+            _plain(torch, value)
+            and value.device.type == "musa"
+            and (
+                dtype == torch.float64
+                or (dtype is None and value.dtype == torch.float64)
+            )
+        ):
+            return original(*args, **kwargs)
         if (
             (method and not args)
             or len(args) > 3
@@ -80,18 +99,7 @@ def _make_reduction(original: Any, *, operation: str, method: bool) -> Any:
             or set(names[: len(args)]) & set(kwargs)
         ):
             return original(*args, **kwargs)
-        values = {**dict(zip(names, args, strict=False)), **kwargs}
-        value: Any = values.get("input")
-        dtype = values.get("dtype")
-        if (
-            _plain(torch, value)
-            and value.device.type == "musa"
-            and (
-                dtype == torch.float64
-                or (dtype is None and value.dtype == torch.float64)
-            )
-            and _same_device(torch, args, kwargs, value.device)
-        ):
+        if _same_device(torch, args, kwargs, value.device):
             return _cpu_call(torch, original, args, kwargs, value.device)
         return original(*args, **kwargs)
 
@@ -126,6 +134,34 @@ def _make_where(original: Any, *, method: bool) -> Any:
 
     @functools.wraps(original)
     def call(*args, **kwargs):
+        condition_index = 1 if method else 0
+        condition: Any = (
+            args[condition_index]
+            if len(args) > condition_index
+            else kwargs.get("condition")
+        )
+        if not (
+            _plain(torch, condition)
+            and condition.device.type == "musa"
+            and condition.dtype == torch.bool
+        ):
+            return original(*args, **kwargs)
+        input_index = 0 if method else 1
+        left = args[input_index] if len(args) > input_index else kwargs.get("input")
+        right = args[2] if len(args) > 2 else kwargs.get("other")
+        # result_type(Tensor, scalar) returns a Python dtype and is not a
+        # traceable torch op. Only ask it for potential FP64 operands. Keep
+        # scalar/default-dtype and zero-dimensional promotion to the native
+        # result_type check below rather than approximating its rules.
+        if not (
+            (isinstance(left, torch.Tensor) and left.dtype == torch.float64)
+            or (isinstance(right, torch.Tensor) and right.dtype == torch.float64)
+            or (
+                (type(left) is float or type(right) is float)
+                and torch.get_default_dtype() == torch.float64
+            )
+        ):
+            return original(*args, **kwargs)
         if (
             (method and not args)
             or len(args) > 3
@@ -134,15 +170,11 @@ def _make_where(original: Any, *, method: bool) -> Any:
         ):
             return original(*args, **kwargs)
         values = {**dict(zip(names, args, strict=False)), **kwargs}
-        condition: Any = values.get("condition")
         if not all(name in values for name in names):
             return original(*args, **kwargs)
         left, right = values["input"], values["other"]
         if (
-            _plain(torch, condition)
-            and condition.device.type == "musa"
-            and condition.dtype == torch.bool
-            and all(
+            all(
                 _plain(torch, value) or type(value) in (float, int, bool)
                 for value in (left, right)
             )
@@ -168,7 +200,7 @@ def replace_tensor_where(original: Any) -> Any:
 # Both audited Torch2.7.1 and2.9 export VariableFunctions after _tensor,
 # then execute _meta_registrations before backend autoload. Its torch alias
 # is ready in both explicit-before-torch and backend-autoload activation.
-_GATES = ("torch >=2.7.1,<2.10", "torch_musa >=2.7.1,<2.10")
+_GATES = ("torch >=2.7.1,<2.9.1,!=2.8.*", "torch_musa >=2.7.1,<2.9.1,!=2.8.*")
 
 
 def _patch(patch_id, target, factory, rationale):

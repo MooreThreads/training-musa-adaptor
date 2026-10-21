@@ -49,9 +49,77 @@ verification boundary.
 from __future__ import annotations
 
 import functools
-from typing import Any
+from typing import Any, cast
 
 from .._engine import AttrPatch
+
+
+def replace_gathered_parameter_depth(original: Any) -> Any:
+    """Publish actual outer ownership for the existing HF gather filters."""
+    import torch
+
+    from .._engine.compat import module_source_contains
+
+    if (
+        not hasattr(torch, "musa")
+        or not isinstance(original, type)
+        or original.__module__ != "deepspeed.runtime.zero.partition_parameters"
+        or getattr(original, "_tma_depth_tracking", False)
+    ):
+        return None
+    missing = object()
+    marker = "_ds_z3_gathered_param_context_depth"
+    if module_source_contains(original.__module__, marker) is not False:
+        return None
+
+    class GatheredParameters(original):
+        _tma_depth_tracking = True
+
+        def __enter__(self):
+            result = super().__enter__()
+            marked = []
+            if self.enabled:
+                for parameter in self.params:
+                    if (
+                        type(parameter) not in (torch.Tensor, torch.nn.Parameter)
+                        or parameter.device.type != "musa"
+                    ):
+                        continue
+                    old: Any = getattr(parameter, marker, missing)
+                    if old is not missing and type(old) is not int:
+                        continue
+                    depth = 1 if old is missing else cast(int, old) + 1
+                    setattr(parameter, marker, depth)
+                    marked.append((parameter, old, depth))
+            if not hasattr(self, "_tma_depth_scopes"):
+                self._tma_depth_scopes = []
+            self._tma_depth_scopes.append(marked)
+            return result
+
+        def __exit__(self, *exc):
+            try:
+                return super().__exit__(*exc)
+            finally:
+                scopes = getattr(self, "_tma_depth_scopes", [])
+                marked = scopes.pop() if scopes else ()
+                for parameter, old, depth in reversed(marked):
+                    current = getattr(parameter, marker, missing)
+                    if type(current) is int and current == depth:
+                        if old is missing:
+                            delattr(parameter, marker)
+                        else:
+                            setattr(parameter, marker, old)
+
+    GatheredParameters.__module__ = original.__module__
+    GatheredParameters.__qualname__ = original.__qualname__
+    GatheredParameters.__doc__ = original.__doc__
+    return GatheredParameters
+
+
+# 2.7.1 and 2.9.0.post1 targets/callers audited; no torch_musa 2.8 line.
+# <2.9.1 is an unaudited-release boundary, not a known incompatibility.
+# Evidence: docs/archive/IMAGE_VERSION_GATE_AUDIT_2026-10-19.md.
+
 
 __all__ = ["PATCHES"]
 
@@ -149,8 +217,6 @@ def replace_warmup_lr_init(original: Any) -> Any:
             return original(self, optimizer, **options)
         # Let the original validate optimizer/groups and establish all fields.
         # Keep last_batch_iteration verbatim, including explicit resume values.
-        if warmup_max_lr is None and hasattr(optimizer, "param_groups"):
-            options["warmup_max_lr"] = [group["lr"] for group in optimizer.param_groups]
         options["warmup_num_steps"] = 1
         result = original(self, optimizer, **options)
         self.warmup_num_steps = 0
@@ -223,10 +289,24 @@ def replace_cpu_adam_jit_load(original: Any) -> Any:
 
 PATCHES: tuple[AttrPatch, ...] = (
     AttrPatch(
+        id="deepspeed.zero3.gather-ownership-depth",
+        target="deepspeed.runtime.zero.partition_parameters:GatheredParameters",
+        replace=replace_gathered_parameter_depth,
+        rebind_prefixes=("deepspeed.runtime.zero",),
+        version_gates=(
+            "deepspeed ==0.19.3+d9080f7f",
+            "torch_musa >=2.9.0,<2.9.1",
+        ),
+        rationale="HF initialization filters inspect outer-gather depth, but the installed DS fork never publishes it. A nested initializer repartitions a logically nonempty parameter, and the outer broadcast returns None for its now-empty shard.",
+        strategy="Subclass the native context without changing its constructor, gather, broadcast or partition operations. Mark plain MUSA parameters only after a successful enter so existing audited HF initializer filters avoid overlapping gathers; restore owned depth on exit, including exceptions. Preserve CPU/subclass inputs and third-party marker writes. This does not suppress None handles or make arbitrary nested native contexts safe.",
+        upstream="DS vendor 3791c4da and d9080f7f GatheredParameters init/enter/exit are AST-identical and omit _ds_z3_gathered_param_context_depth; HF zero_init and zero_init_shapes already read that marker. ColPali diagnostic: logical ds_numel=32, ds_shape=(1,1,32), but data is shape(0) at outer exit.",
+        remove_when="Remove after the vendor context supplies compatible outer ownership and all recorded initialization/resize nodes pass with correct two-rank gathered values and repartitioning without this marker bridge.",
+    ),
+    AttrPatch(
         id="deepspeed.cpu-adam.musa-cpu-jit",
         target="deepspeed.ops.op_builder.cpu_adam:CPUAdamBuilder.jit_load",
         replace=replace_cpu_adam_jit_load,
-        version_gates=("deepspeed >=0.19.3,<0.20", "torch_musa >=2.7.1,<2.7.2"),
+        version_gates=("deepspeed >=0.19.3,<0.20", "torch_musa >=2.7.1,<2.9.1,!=2.8.*"),
         rationale="CPUAdam inherits CUDA JIT selection and requests nvcc when torchada exposes CUDA availability on MUSA, preventing native CPU optimizer offload.",
         strategy="Only on MUSA, compile the original CPUAdam C++ sources with their CPU architecture/SIMD/OpenMP flags and with_cuda=False. Retain prebuilt/cache precedence in load(), publish the successful module to the native cache, and propagate build failures without optimizer substitution.",
         upstream="CPUAdamBuilder, OpBuilder.load/jit_load, TorchCPUOpBuilder flags and DeepSpeedCPUAdam audited in hash-verified 0.19.3/0.19.4/0.19.5/0.19.6/0.19.7 sdists plus the installed MUSA fork 0.19.3+3791c4da (OpBuilder.load and jit_load are byte-identical across all of them). See TRANSFORMERS_MUSA_CPU_ADAM_2026-10-10.md.",
@@ -236,7 +316,7 @@ PATCHES: tuple[AttrPatch, ...] = (
         id="deepspeed.lr-scheduler.zero-warmup-initial-lr",
         target="deepspeed.runtime.lr_schedules:WarmupLR.get_lr",
         replace=replace_zero_warmup_get_lr,
-        version_gates=("deepspeed >=0.19.3,<0.20", "torch_musa >=2.7.1,<2.10"),
+        version_gates=("deepspeed >=0.19.3,<0.20", "torch_musa >=2.7.1,<2.9.1,!=2.8.*"),
         rationale="WarmupLR.get_lr returns min_lrs before step zero, which contradicts immediate max_lr for an explicitly requested zero-warmup schedule.",
         strategy="Only in a MUSA process with warmup_num_steps=0 and a negative last_batch_iteration, return a fresh list of max_lrs. Delegate all active, positive-warmup and non-MUSA cases to the captured method, retaining WarmupDecayLR's original decay formula.",
         upstream="WarmupLR.get_lr is byte-identical in 0.19.3-0.19.7 and the installed MUSA fork 0.19.3+3791c4da; the __init__ differences are limited to _format_param binding and the default max-LR list, which the delegating wrapper does not touch. See 2026-10-08 scheduler audit.",
@@ -246,7 +326,7 @@ PATCHES: tuple[AttrPatch, ...] = (
         id="deepspeed.lr-scheduler.zero-warmup",
         target="deepspeed.runtime.lr_schedules:WarmupLR.__init__",
         replace=replace_warmup_lr_init,
-        version_gates=("deepspeed >=0.19.3,<0.20", "torch_musa >=2.7.1,<2.10"),
+        version_gates=("deepspeed >=0.19.3,<0.20", "torch_musa >=2.7.1,<2.9.1,!=2.8.*"),
         requires=("deepspeed.lr-scheduler.zero-warmup-initial-lr",),
         rationale="DeepSpeed 0.19.3-0.19.7 (and the installed MUSA fork) reject warmup_num_steps=0 although its scheduler formulas naturally define zero warmup as immediate max_lr on the first step; Transformers resume tests use this explicit configuration.",
         strategy="Only in a MUSA process and for exact integer zero, construct through original validation with a temporary positive value, then restore zero warmup. Preserve last_batch_iteration: -1 starts with max_lr, first step is 0, and explicit resumed counters retain the optimizer LR and native get_last_lr precondition. Requires the initial-LR repair; positive warmup, other validation and non-MUSA calls delegate.",
@@ -257,7 +337,7 @@ PATCHES: tuple[AttrPatch, ...] = (
         id="deepspeed.accelerator.musa-fp16-capability",
         target="deepspeed.accelerator.cuda_accelerator:CUDA_Accelerator.is_fp16_supported",
         replace=replace_fp16_supported,
-        version_gates=("deepspeed >=0.19.3,<0.20", "torch_musa >=2.7.1,<2.7.2"),
+        version_gates=("deepspeed >=0.19.3,<0.20", "torch_musa >=2.7.1,<2.9.1,!=2.8.*"),
         rationale="DeepSpeed's CUDA capability probe rejects tested MUSA mp_31 devices as compute capability 3.x even though torch_musa supports the fp16 tensor and kernel paths used by the distributed suite.",
         strategy="Only when the accelerator current device resolves to MUSA and the CUDA compatibility interface is available, return the device-tested fp16 capability; preserve the original CUDA/CPU probe and all arguments elsewhere. This changes capability discovery only and does not claim fused Adam, loss scaling or checkpoint support.",
         upstream="deepspeed.runtime.accelerator.cuda_accelerator.CUDA_Accelerator.is_fp16_supported is byte-identical in 0.19.3-0.19.7 and the installed MUSA fork; torch_musa 2.7.1 fp16 runtime and distributed test failure signature.",
@@ -461,9 +541,9 @@ PATCHES += (
         target="deepspeed.ops.op_builder.fused_adam:FusedAdamBuilder.load",
         replace=replace_fused_adam_load,
         version_gates=(
-            "torch >=2.7.1,<2.10",
+            "torch >=2.7.1,<2.9.1,!=2.8.*",
             "deepspeed >=0.19.3,<0.20",
-            "torch_musa >=2.7.1,<2.10",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
             "apex ==0.1",
         ),
         rationale="DeepSpeed's CUDA FusedAdamBuilder JIT requests unavailable CUDA architecture/toolchain support on MUSA, while the installed MUSA Apex amp_C exposes the same multi_tensor_adam ABI.",
@@ -476,9 +556,9 @@ PATCHES += (
         target="deepspeed.ops.op_builder.musa.fused_adam:FusedAdamBuilder.load",
         replace=replace_fused_adam_load,
         version_gates=(
-            "torch >=2.7.1,<2.7.2",
+            "torch >=2.7.1,<2.9.1,!=2.8.*",
             "deepspeed >=0.19.3,<0.20",
-            "torch_musa >=2.7.1,<2.7.2",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
             "apex ==0.1",
         ),
         rationale="The installed MUSA DeepSpeed fork dispatches op builders through get_accelerator().create_op_builder, so the effective FusedAdamBuilder is deepspeed.ops.op_builder.musa.fused_adam, whose load() returns a torch.ops.torch_musa.fused_adam provider this torch_musa build does not export; the platform-neutral class the base patch targets is never selected.",
@@ -495,9 +575,9 @@ PATCHES += (
         target="deepspeed.ops.op_builder.musa.fused_adam:FusedAdamBuilder.load",
         replace=replace_fused_adam_load,
         version_gates=(
-            "torch >=2.7.1,<2.10",
+            "torch >=2.7.1,<2.9.1,!=2.8.*",
             "deepspeed >=0.19.3,<0.20",
-            "torch_musa >=2.7.1,<2.10",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
             "apex ==0.1",
         ),
         rationale="The 0.19.3 MUSA fork overrides the standard builder and returns a torch_musa.fused_adam provider absent from the image, bypassing the base load adapter.",

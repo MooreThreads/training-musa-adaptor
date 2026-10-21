@@ -14,7 +14,7 @@
 | 判断补丁是否应用、定位错误 | [诊断与排障](troubleshooting.md) |
 | 开发一个补丁或修改公共机制 | [贡献指南](../CONTRIBUTING.md) |
 | 选择正确的测试层级 | [测试与验证](testing.md) |
-| 确定上游版本范围 | [版本契约核查](versioning.md) |
+| 包版本策略与上游版本范围 | [版本契约核查](versioning.md) |
 | 构建 wheel 并验证发布入口 | [构建与发布验收](releasing.md) |
 | 查询某个补丁的真实验证范围 | [逐 ID 台账](PATCH_LEDGER.md) |
 | 追溯特定实验、review 或源码审计 | [证据归档](archive/README.md) |

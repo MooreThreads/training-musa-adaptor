@@ -8,6 +8,10 @@ from typing import Any
 
 from ..._engine import AttrPatch
 
+# HF targets/callers match v5.16.1; public Torch operations and unchanged
+# DeepSpeed partitioner re-audited on the 2.9.0.post1 image. <2.9.1 remains
+# a conservative review boundary; see IMAGE_VERSION_GATE_AUDIT_2026-10-19.md.
+
 
 def replace_preprocess(original: Any) -> Any:
     if (
@@ -40,7 +44,10 @@ PATCHES = (
         id="transformers.asr.preserve-input-dict",
         target="transformers.pipelines.automatic_speech_recognition:AutomaticSpeechRecognitionPipeline.preprocess",
         replace=replace_preprocess,
-        version_gates=("transformers >=5.16.1,<5.20", "torch_musa >=2.7.1,<2.10"),
+        version_gates=(
+            "transformers >=5.16.1,<5.20",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
+        ),
         rationale="ASR preprocess pops audio, sampling_rate and stride from the caller's dictionary; reusing the same input fails before the second model invocation.",
         strategy="Shallow-copy only plain dictionaries at the original generator's iteration boundary, then yield from the captured native preprocess. Preserve audio/metadata references, laziness, arguments, generator return/close and original errors. Non-dict inputs, dictionary subclasses and preexisting custom preprocess implementations retain ownership.",
         upstream="HF5.15.1/5.16.1/5.17.0 ASR preprocess source/signature and dictionary pop sites audited; original assisted-generation input reuse and native feature-extractor contracts reproduced on HF5.16.1/MUSA2.7.1.",

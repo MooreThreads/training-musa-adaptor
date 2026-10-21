@@ -18,6 +18,72 @@ from training_musa_adaptor.patches.transformers import rms_norm
 
 # Transformers v5.16.1, DeepSpeed 0.19.7, Torch/MUSA 2.7.1, TE vendor 2.0.
 CONTRACTS = [
+    ("megatron.pipeline_control", "replace_initializer.init", "self, pp_group, config"),
+    (
+        "megatron.pipeline_control",
+        "replace_shape_exchange.communicate_shapes",
+        "self, tensor_send_next, tensor_send_prev, recv_prev, recv_next",
+    ),
+    (
+        "flash_attn",
+        "replace_causal_varlen_window.flash_attn_varlen_func",
+        "q, k, v, cu_seqlens_q, cu_seqlens_k, max_seqlen_q, max_seqlen_k, dropout_p=0.0, softmax_scale=None, causal=False, window_size=(-1, -1), softcap=0.0, alibi_slopes=None, deterministic=False, return_attn_probs=False, block_table=None",
+    ),
+    (
+        "flash_attn",
+        "replace_dense_gqa.flash_attn_func",
+        "q, k, v, dropout_p=0.0, softmax_scale=None, causal=False, window_size=(-1, -1), softcap=0.0, alibi_slopes=None, deterministic=False, return_attn_probs=False",
+    ),
+    (
+        "torch.optimizer",
+        "replace_adamw_load_policy.load_policy",
+        "param, value, param_id, param_groups, key=None",
+    ),
+    (
+        "ms_swift.control_collectives",
+        "replace_safe_context.safe_ddp_context",
+        "hash_id, use_barrier=True",
+    ),
+    (
+        "te_normalization",
+        "replace_rmsnorm_forward.rmsnorm_fwd",
+        "input, weight, eps, ln_out, quantizer, otype, sm_margin, zero_centered_gamma",
+    ),
+    (
+        "te_normalization",
+        "replace_rmsnorm_backward.rmsnorm_bwd",
+        "dz, x, rsigma, gamma, sm_margin, zero_centered_gamma, /",
+    ),
+    (
+        "transformers.fa2_unequal",
+        "replace_feature_imports.load",
+        "implementation, attention_wrapper=None, allow_all_kernels=False",
+    ),
+    (
+        "transformers.fa2_unequal",
+        "replace_imports.load",
+        "implementation, attention_wrapper=None, allow_all_kernels=False",
+    ),
+    (
+        "transformers.fa2_unequal",
+        "replace_dense.flash_attn_func",
+        "q, k, v, dropout_p=0.0, softmax_scale=None, causal=False, window_size=(-1, -1), softcap=0.0, alibi_slopes=None, deterministic=False, return_attn_probs=False",
+    ),
+    (
+        "transformers.fa2_unequal",
+        "replace_feature_dense.flash_attn_func",
+        "q, k, v, dropout_p=0.0, softmax_scale=None, causal=False, window_size=(-1, -1), softcap=0.0, alibi_slopes=None, deterministic=False, return_attn_probs=False",
+    ),
+    (
+        "transformers.fa2_unequal",
+        "replace_feature_varlen.flash_attn_varlen_func",
+        "q, k, v, cu_seqlens_q, cu_seqlens_k, max_seqlen_q, max_seqlen_k, dropout_p=0.0, softmax_scale=None, causal=False, window_size=(-1, -1), softcap=0.0, alibi_slopes=None, deterministic=False, return_attn_probs=False, block_table=None",
+    ),
+    (
+        "transformers.trainer_optimizer",
+        "replace_optimizer_selection.get_optimizer_cls_and_kwargs",
+        "args, model=None",
+    ),
     ("transformers.fp8_offload", "replace_reader.load", "weight_file, weight_info"),
     (
         "transformers.fp8_offload",
@@ -84,7 +150,6 @@ CONTRACTS = [
         "replace_preprocess.preprocess",
         "self, inputs, chunk_length_s=0, stride_length_s=None",
     ),
-    ("torch.ue8m0", "replace_join.join", "tensors, dim=0, *, out=None"),
     (
         "torch.ue8m0",
         "replace_contiguous.contiguous",
@@ -570,6 +635,46 @@ def test_validation_defaults_and_errors_precede_mutation(monkeypatch, factory_na
 # Every remaining variadic definition has an audited upstream/generic role.
 AUDITED_VARIADIC = {
     (
+        "mate_tilelang.py",
+        "_MateLanguage.copy",
+    ): "MATE-local DSL proxy accepts the audited legacy barrier keyword and forwards every other keyword to native copy/tma_copy for validation; global TileLang signatures are unchanged",
+    (
+        "ms_swift/control_collectives.py",
+        "_DistributedProxy.barrier",
+    ): "namespace proxy binds the actual native barrier signature before routing only original argument-free safe_ddp_context calls; all other call forms are forwarded untouched",
+    (
+        "transformers/cache_offload.py",
+        "replace_bart_cross_cache.forward",
+    ): "native BartAttention.forward has model-specific backend **kwargs; preserve all arguments and original invocation",
+    (
+        "transformers/generation_outputs.py",
+        "replace_compiled_call.get_compiled_call.call",
+    ): "native compiled Module.__call__ accepts model-specific positional and keyword arguments; preserve forwarding and return structures",
+    (
+        "torch/bmm.py",
+        "replace_bmm.bmm",
+    ): "native bmm C overloads and torchada out_dtype wrapper require untouched variadic forwarding, including invalid duplicate/unknown calls",
+    (
+        "torch/bmm.py",
+        "replace_baddbmm.baddbmm",
+    ): "native baddbmm C overloads include legacy positional scalar forms; normalize only canonical tensor calls and forward legacy, duplicate and unknown calls untouched",
+    (
+        "transformers/query_offload.py",
+        "replace_eomt_query_read.forward",
+    ): "native EOMT forward accepts backend **kwargs; preserve its explicit arguments and forwarding",
+    (
+        "transformers/query_offload.py",
+        "replace_videomt_query_read.forward",
+    ): "native VideoMT forward accepts backend **kwargs; preserve its explicit arguments and forwarding",
+    (
+        "transformers/pooling_query.py",
+        "replace_videoprism_pool_query.forward",
+    ): "upstream VideoPrism pooling forward accepts attention backend **kwargs; preserve forwarding",
+    (
+        "deepspeed.py",
+        "replace_gathered_parameter_depth.GatheredParameters.__exit__",
+    ): "native GatheredParameters.__exit__(self, *exc) contract; forward all exception information unchanged",
+    (
         "transformers/mamba2.py",
         "replace_mamba2_init.initialize",
     ): "Mamba2Mixer.__init__ is a kernel decorator with version-dependent variadic constructor arguments",
@@ -662,6 +767,10 @@ AUDITED_VARIADIC = {
         "torch/ue8m0.py",
         "_replace_to.to",
     ): "native Tensor.to dtype/device/other-Tensor overloads; only synchronous dtype-only UE8M0 adapts, all other calls retain native parsing",
+    (
+        "torch/ue8m0.py",
+        "replace_join.join",
+    ): "native cat/stack accept axis alias, duplicate-argument and named-dimension overloads; only validated UE8M0 byte joins normalize arguments, other calls preserve native parsing",
     (
         "torch/double.py",
         "_DoubleBuiltin.__call__",

@@ -92,7 +92,16 @@ def main():
         for a, b in zip(restored, actual, strict=True):
             torch.testing.assert_close(a, b, rtol=0, atol=0)
     records = {row["id"]: row["status"] for row in adaptor.report()["patches"]}
-    assert records["triton.fla.fp32-chunk-ieee"] == "applied"
+    assert (
+        sum(
+            records[patch_id] == "applied"
+            for patch_id in (
+                "triton.fla.fp32-chunk-ieee",
+                "triton.fla.fp32-chunk-ieee.torch29",
+            )
+        )
+        == 1
+    )
     print(
         json.dumps(
             {

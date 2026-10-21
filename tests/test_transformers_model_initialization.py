@@ -272,7 +272,7 @@ def test_half_constant_buffer_cast_contract(monkeypatch, value, dtype):
 
 
 def test_half_constant_scope_does_not_swallow_errors(monkeypatch):
-    from torch.overrides import _get_current_function_mode_stack
+    from torch.overrides import TorchFunctionMode, _get_current_function_mode_stack
 
     monkeypatch.setattr(
         torch, "musa", SimpleNamespace(is_available=lambda: True), raising=False
@@ -286,32 +286,39 @@ def test_half_constant_scope_does_not_swallow_errors(monkeypatch):
         torch.nn.init.constant_(module.constant, 1e10)
         torch.empty((), dtype=torch.float16).fill_(1e10)
 
-    stack = _get_current_function_mode_stack()
-    try:
-        torch.empty((), dtype=torch.float16).fill_(1e10)
-    except RuntimeError as exc:
-        assert "overflow" in str(exc)
-        native_rejects = True
-    else:
-        native_rejects = False
-    wrapped = patch.replace_half_constant_buffers(original, names=("constant",))
-    for persistent in (False, True):
-        if persistent:
-            module._non_persistent_buffers_set.clear()
-        if native_rejects:
-            with pytest.raises(RuntimeError, match="overflow"):
-                wrapped(None, module)
-        else:
-            wrapped(None, module)
+    # Model the old scalar-overflow parser explicitly: torch 2.9 accepts it.
+    # The unrelated fill must still fail, proving that only named buffers change.
+    class LegacyHalfFill(TorchFunctionMode):
+        def __torch_function__(self, func, types, args=(), kwargs=None):
+            if (
+                func in (torch.Tensor.fill_, torch.nn.init.constant_)
+                and len(args) == 2
+                and args[0].dtype == torch.float16
+                and type(args[1]) in (int, float)
+                and abs(args[1]) > 65504
+            ):
+                raise RuntimeError("value cannot be converted to Half without overflow")
+            return func(*args, **(kwargs or {}))
+
+    with LegacyHalfFill():
+        stack = _get_current_function_mode_stack()
+        with pytest.raises(RuntimeError, match="overflow"):
+            patch.replace_half_constant_buffers(original, names=("constant",))(
+                None, module
+            )
         assert _get_current_function_mode_stack() == stack
         assert torch.isposinf(module.constant)
+        module._non_persistent_buffers_set.clear()
+        with pytest.raises(RuntimeError, match="overflow"):
+            patch.replace_half_constant_buffers(original, names=("constant",))(
+                None, module
+            )
 
     def fails(owner, module):
         raise ValueError("initializer failed")
 
     with pytest.raises(ValueError, match="initializer failed"):
         patch.replace_half_constant_buffers(fails, names=("constant",))(None, module)
-    assert _get_current_function_mode_stack() == stack
 
 
 @pytest.mark.musa

@@ -8,6 +8,10 @@ from typing import Any
 
 from ..._engine import AttrPatch
 
+# HF targets/callers match v5.16.1; public Torch operations and unchanged
+# DeepSpeed partitioner re-audited on the 2.9.0.post1 image. <2.9.1 remains
+# a conservative review boundary; see IMAGE_VERSION_GATE_AUDIT_2026-10-19.md.
+
 
 def _native_loader(loader: Any) -> bool:
     """Recognize the audited plain loader before capturing provider ownership."""
@@ -234,8 +238,9 @@ def _replace_linear(original: Any, *, static: bool, tensor_wide: bool = False) -
             activation_scale,
             output_dtype,
         ):
-            # The 5.16 line already ignored the deprecated argument; forwarding it
-            # keeps the captured decorator's own warning and binding behavior.
+            # Supported 5.16.1 already ignores this argument and suppresses its
+            # post-5.16 deprecation notice. Positional forwarding retains that
+            # supported contract, not keyword provenance for older warning policies.
             return original(
                 input,
                 weight,
@@ -322,8 +327,8 @@ PATCHES: tuple[AttrPatch, ...] = (
         replace=replace_linear,
         version_gates=(
             "transformers >=5.16.1,<5.20",
-            "torch >=2.7.1,<2.7.2",
-            "torch_musa >=2.7.1,<2.7.2",
+            "torch >=2.7.1,<2.9.1,!=2.8.*",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
             "kernels ==0.16.2",
         ),
         rationale="The current Hub v4 has no MUSA build for block FP8 linear, although MUSA supports the constituent E4M3 casts and FP32 matrix operations.",
@@ -341,8 +346,8 @@ PATCHES += (
         replace=replace_static_linear,
         version_gates=(
             "transformers >=5.16.1,<5.20",
-            "torch >=2.7.1,<2.7.2",
-            "torch_musa >=2.7.1,<2.7.2",
+            "torch >=2.7.1,<2.9.1,!=2.8.*",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
             "kernels ==0.16.2",
         ),
         rationale="The missing MUSA Hub build also blocks calibrated static-activation FP8 linears; static quantization differs from the dynamic block formula.",
@@ -364,8 +369,8 @@ PATCHES += (
         replace=replace_tensor_linear,
         version_gates=(
             "transformers >=5.16.1,<5.20",
-            "torch >=2.7.1,<2.7.2",
-            "torch_musa >=2.7.1,<2.7.2",
+            "torch >=2.7.1,<2.9.1,!=2.8.*",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
             "kernels ==0.16.2",
         ),
         rationale="The unavailable MUSA Hub build also blocks E4M3 linear layers with a single weight scale and per-token activation quantization.",
@@ -621,8 +626,8 @@ PATCHES += (
         replace=replace_expert_lookup,
         version_gates=(
             "transformers >=5.16.1,<5.20",
-            "torch >=2.7.1,<2.7.2",
-            "torch_musa >=2.7.1,<2.7.2",
+            "torch >=2.7.1,<2.9.1,!=2.8.*",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
             "kernels ==0.16.2",
         ),
         rationale="Native FP8 grouped/batched model dispatch has no matching MUSA Hub provider. Module functions are retained by the expert registry, so patching their names alone misses model execution.",

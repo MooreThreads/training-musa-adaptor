@@ -7,6 +7,10 @@ from typing import Any
 
 from ..._engine import AttrPatch
 
+# 2.7.1 and 2.9.0.post1 targets/callers audited; no torch_musa 2.8 line.
+# <2.9.1 is an unaudited-release boundary, not a known incompatibility.
+# Evidence: docs/archive/IMAGE_VERSION_GATE_AUDIT_2026-10-19.md.
+
 
 def _eligible(torch, tensor):
     return (
@@ -38,7 +42,13 @@ def _replace_to(original: Any, *, decode: bool = False) -> Any:
     @functools.wraps(original)
     def to(self, *args, **kwargs):
         target = args[0] if args else kwargs.get("dtype")
-        if target is not target_dtype:
+        # Ordinary dtype conversions must not trace the eager-only UE8M0
+        # overload parser (Dynamo cannot reconstruct its dict_keys operations).
+        if (
+            target is not target_dtype
+            or not _eligible(torch, self)
+            or (self.dtype != dtype if decode else self.dtype == dtype)
+        ):
             return original(self, *args, **kwargs)
         names = ("dtype", "non_blocking", "copy")
         if (
@@ -56,8 +66,6 @@ def _replace_to(original: Any, *, decode: bool = False) -> Any:
             values.get("dtype") is not target_dtype
             or values.get("non_blocking", False) is not False
             or type(values.get("copy", False)) is not bool
-            or not _eligible(torch, self)
-            or (self.dtype != dtype if decode else self.dtype == dtype)
         ):
             return original(self, *args, **kwargs)
         _require_eager(torch)
@@ -112,7 +120,10 @@ PATCHES: tuple[AttrPatch, ...] = (
         id="torch.ops.ue8m0.to-cpu-conversion",
         target="torch._tensor:Tensor.to",
         replace=replace_to,
-        version_gates=("torch >=2.7.1,<2.7.2", "torch_musa >=2.7.1,<2.7.2"),
+        version_gates=(
+            "torch >=2.7.1,<2.9.1,!=2.8.*",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
+        ),
         rationale="The vendor exposes UE8M0 dtype and raw storage but its MuDNN dtype map rejects numerical conversion to it, blocking quantization scale preparation.",
         strategy="For non-grad plain dense MUSA tensors using synchronous dtype-only to(UE8M0), use the captured CPU conversion, transfer uint8 payload bytes back and restore the real UE8M0 view. Preserve CPU rounding, layout and dtype; delegate other overloads/dtypes/devices, subclass, grad and asynchronous requests. Reject capture; no retry.",
         upstream="Tensor.to native overload contract; vendor Utils.cpp SetMUTensorDType lacks UE8M0 in kuae-release-v2.1.4/v2.1.5/v2.1.6-rc1. CPU conversion and all 256 MUSA byte encodings verified on 2.7.1; see UE8M0 record.",
@@ -122,7 +133,10 @@ PATCHES: tuple[AttrPatch, ...] = (
         id="torch.ops.ue8m0.float-cpu-conversion",
         target="torch._tensor:Tensor.float",
         replace=replace_float,
-        version_gates=("torch >=2.7.1,<2.7.2", "torch_musa >=2.7.1,<2.7.2"),
+        version_gates=(
+            "torch >=2.7.1,<2.9.1,!=2.8.*",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
+        ),
         rationale="UE8M0 scale decoding through Tensor.float also reaches the unsupported MuDNN dtype map.",
         strategy="For non-grad plain dense MUSA UE8M0 only, transfer raw uint8 storage to CPU, decode through captured float and return FP32 on the original device. Preserve memory_format and native errors; reject capture and retain all other paths.",
         upstream="Tensor.float keyword-only memory_format contract and vendor SetMUTensorDType; same source audit as the paired UE8M0 conversion.",
@@ -163,7 +177,10 @@ PATCHES += (
         id="torch.ops.ue8m0.copy-fp32-conversion",
         target="torch._tensor:Tensor.copy_",
         replace=replace_copy,
-        version_gates=("torch >=2.7.1,<2.7.2", "torch_musa >=2.7.1,<2.7.2"),
+        version_gates=(
+            "torch >=2.7.1,<2.9.1,!=2.8.*",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
+        ),
         rationale="Copying UE8M0 scales into an FP32 staging buffer also enters the missing vendor dtype conversion.",
         strategy="For synchronous non-grad plain dense MUSA UE8M0 source to FP32 destination with distinct storage, decode raw bytes on CPU, move FP32 to the destination device and delegate the captured copy_. Preserve destination identity/storage/version and native broadcasting/errors. Aliased, grad, asynchronous and all other paths delegate; reject capture.",
         upstream="Tensor.copy_ src/non_blocking overload and CPU UE8M0 decoding; vendor Utils.cpp lacks UE8M0. This is numerical conversion, never raw-byte copy into FP32 storage.",
@@ -177,7 +194,10 @@ PATCHES += (
         id="torch.ops.ue8m0.to-fp32-conversion",
         target="torch._tensor:Tensor.to",
         replace=replace_to_fp32,
-        version_gates=("torch >=2.7.1,<2.7.2", "torch_musa >=2.7.1,<2.7.2"),
+        version_gates=(
+            "torch >=2.7.1,<2.9.1,!=2.8.*",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
+        ),
         rationale="Quantization paths decode UE8M0 via Tensor.to(float32), which bypasses Tensor.float and still reaches the unsupported MuDNN dtype map.",
         strategy="For plain dense no-grad MUSA UE8M0 with the synchronous dtype-only FP32 overload, transport uint8 bytes to CPU, use captured native decoding with the original dtype/copy/memory_format arguments, and return FP32 on the source device. Device/other-Tensor/async/grad/subclass and invalid overloads delegate; capture retains the explicit eager-only boundary. No arithmetic approximation or retry.",
         upstream="Same Tensor.to overload and MUSA dtype support audit as UE8M0 encoding; HF Fp8Quantize._quantize_one calls inv_scales.to(float32). Separate ID with independent device validation.",
@@ -220,7 +240,10 @@ PATCHES += (
         id="torch.ops.ue8m0.contiguous-bytes",
         target="torch._tensor:Tensor.contiguous",
         replace=replace_contiguous,
-        version_gates=("torch >=2.7.1,<2.7.2", "torch_musa >=2.7.1,<2.7.2"),
+        version_gates=(
+            "torch >=2.7.1,<2.9.1,!=2.8.*",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
+        ),
         rationale="Saving FP8 checkpoints splits UE8M0 scale grids into noncontiguous views; native MUSA contiguous cannot clone this dtype.",
         strategy="For plain dense no-grad MUSA UE8M0 tensors, call captured contiguous on a uint8 view and restore the dtype. Return the original tensor when no copy is needed; preserve memory-format validation, payload bits and native errors without CPU transfer or retry. Other inputs delegate.",
         upstream="PyTorch v2.6.0/v2.7.1/v2.8.0 TensorProperties.cpp contiguous and native schema retain the same keyword-only memory_format, identity fast path and clone/error behavior; exact MUSA2.7.1 dtype gap and HF Chunk.convert checkpoint caller verified.",
@@ -237,7 +260,22 @@ def replace_join(original: Any) -> Any:
         return None
 
     @functools.wraps(original)
-    def join(tensors, dim=0, *, out=None):
+    def join(*args, **kwargs):
+        # The native parser accepts axis as an alias for dim (including on
+        # ordinary tensors). A Python dim-only signature rejects valid calls
+        # before we can delegate. Parse only the byte-join candidate; preserve
+        # the complete native call for other overloads and duplicate arguments.
+        if (
+            len(args) > 2
+            or any(name not in ("tensors", "dim", "axis", "out") for name in kwargs)
+            or (args and "tensors" in kwargs)
+            or (len(args) == 2 and ("dim" in kwargs or "axis" in kwargs))
+            or ("dim" in kwargs and "axis" in kwargs)
+        ):
+            return original(*args, **kwargs)
+        tensors = args[0] if args else kwargs.get("tensors")
+        dim = args[1] if len(args) == 2 else kwargs.get("dim", kwargs.get("axis", 0))
+        out = kwargs.get("out")
         if (
             type(tensors) not in (list, tuple)
             or not tensors
@@ -249,7 +287,7 @@ def replace_join(original: Any) -> Any:
                 for tensor in tensors
             )
         ):
-            return original(tensors, dim=dim, out=out)
+            return original(*args, **kwargs)
         payloads = [tensor.view(torch.uint8) for tensor in tensors]
         return original(payloads, dim=dim, out=None).view(dtype)
 
@@ -261,7 +299,10 @@ PATCHES += tuple(
         id=f"torch.ops.ue8m0.{operation}-bytes",
         target=f"torch._torch_docs:torch.{operation}",
         replace=replace_join,
-        version_gates=("torch >=2.7.1,<2.7.2", "torch_musa >=2.7.1,<2.7.2"),
+        version_gates=(
+            "torch >=2.7.1,<2.9.1,!=2.8.*",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
+        ),
         rationale=f"Reloading FP8 expert checkpoints uses {operation} on UE8M0 scale tensors, which the native MUSA dtype map rejects.",
         strategy="For nonempty plain list/tuple inputs of dense no-grad UE8M0 tensors on one MUSA device, call captured operation on uint8 views and restore UE8M0. Preserve dimension/shape errors and payload bits without host transfers or retry. Bind through the completed torch._torch_docs torch alias so backend autoload does not miss the still-initializing root module. Mixed dtypes/devices, subclasses, named dimensions, out buffers and other requests delegate.",
         upstream="PyTorch v2.6.0/v2.7.1/v2.8.0 stack/cat schemas and TensorShape.cpp audited; HF5.16.1 MergeModulelist/Concatenate checkpoint consumers and actual MUSA2.7.1 failure verified.",

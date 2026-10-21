@@ -7,6 +7,10 @@ from typing import Any
 
 from .._engine import AttrPatch
 
+# 2.7.1 and 2.9.0.post1 targets/callers audited; no torch_musa 2.8 line.
+# <2.9.1 is an unaudited-release boundary, not a known incompatibility.
+# Evidence: docs/archive/IMAGE_VERSION_GATE_AUDIT_2026-10-19.md.
+
 
 def replace_sink_gradient(original: Any) -> Any:
     """Attach the missing sink derivative while retaining native Q/K/V backward."""
@@ -149,8 +153,8 @@ PATCHES = (
         replace=replace_sink_gradient,
         version_gates=(
             "mate >=0.2.3,<0.3",
-            "torch >=2.7.1,<2.7.2",
-            "torch_musa >=2.7.1,<2.7.2",
+            "torch >=2.7.1,<2.9.1,!=2.8.*",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         ),
         rationale="MATE accepts a learnable sink in forward but its autograd backward returns None for that argument; sink-only training also lacks saved Q/K/V context. The installed 0.2.3 build reproduces both: FlashAttnVarlenFunc.backward returns only dq/dk/dv and saves tensors only when Q/K/V require grad.",
         strategy="For single-rank BF16 MUSA dense/packed attention with a trainable per-head sink and the default tensor-only return, request native LSE and attach ds=-sum(dO*O)*exp(s-LSE), using FP32 last-axis reductions. Keep the native forward and Q/K/V backward, avoid its empty-context path for sink-only training, and preserve other calls and errors without retry.",

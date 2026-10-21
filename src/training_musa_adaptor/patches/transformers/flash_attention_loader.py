@@ -13,6 +13,11 @@ from typing import Any
 
 from ..._engine import AttrPatch
 
+# HF targets/callers match v5.16.1; public Torch operations and unchanged
+# DeepSpeed partitioner re-audited on the 2.9.0.post1 image. <2.9.1 remains
+# a conservative review boundary; see IMAGE_VERSION_GATE_AUDIT_2026-10-19.md.
+
+
 STATE_NAMES = (
     "_loaded_implementation",
     "_flash_fn",
@@ -62,7 +67,7 @@ PATCHES = (
         id="transformers.flash-attention.loader.failure-atomic",
         target="transformers.modeling_flash_attention_utils:lazy_import_flash_attention",
         replace=replace_lazy_loader,
-        version_gates=("transformers >=5.4,<5.20", "torch_musa >=2.7.1,<2.7.2"),
+        version_gates=("transformers >=5.4,<5.20", "torch_musa >=2.7.1,<2.9.1,!=2.8.*"),
         rationale="Upstream publishes the implementation name before imports and kwargs processing succeed, poisoning later calls after a hub or ABI exception.",
         strategy="Serialize loader calls on MUSA and restore the audited Python cache fields -- plus the v5.19.0 paged-cache kwargs builder when the running module defines it -- on failure, then rethrow the original exception. Successful sparse/varlen/FA2/FA3 behavior and all arguments delegate. External kernel registrations remain irreversible.",
         upstream="transformers/modeling_flash_attention_utils.py:lazy_import_flash_attention and _lazy_imports; v5.4.0 through v5.19.0 (5.19.0 publishes _process_with_kvcache_kwargs_fn alongside the seven audited fields and returns the two kwargs builders as a second tuple element); v5.3 lacks the kvcache cache field source audit in round report",

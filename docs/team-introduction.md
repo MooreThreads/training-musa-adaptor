@@ -737,7 +737,7 @@ implementations = ["te_unfused"]
 | black / isort | 格式和导入顺序检查 | 减少无意义 diff，统一阅读习惯 |
 | mypy | 对 src 进行配置范围内的类型检查 | 捕获部分类型不一致；动态适配有局部豁免 |
 | pre-commit | `quick-check.sh`：ruff、black、isort、文档检查 | 提交前快速检查，不运行全量 pytest |
-| pre-push | lint（含 mypy、文档）+ `unit-tests.sh` | 运行 `python3 -m pytest tests -q` |
+| pre-push | lint（含 mypy、文档）+ `unit-tests.sh` | 运行 `python3 -m pytest tests -q`（限制每进程线程数并降低 nice） |
 | GitHub quality workflow | CPU 环境复用 `pre-push.sh` | 服务器端执行相同检查入口 |
 
 本地 hooks 需要主动安装：
@@ -750,7 +750,7 @@ bash scripts/ci/pre-push.sh
 
 工具需在环境中预先准备。本地 hook 不会自动把工具版本对齐到 CI，也可以被绕过；当前 CPU CI 不构成完整的上游版本矩阵和 MUSA 训练验收。
 
-`unit-tests.sh` 实际收集整个 `tests`，没有 marker 过滤，有 MUSA 环境时部分设备和子进程测试也会执行。不能只看“unit-tests”的名字就假定其成本和范围。
+`unit-tests.sh` 实际收集整个 `tests`，没有 marker 过滤，有 MUSA 环境时部分设备和子进程测试也会执行；脚本默认把每个测试进程的线程预算限制在约 1/4 核且不超过 8，并降低调度优先级（`TMA_UT_THREADS` / `TMA_UT_NICE` 可覆盖），避免本地全量测试占满机器。不能只看“unit-tests”的名字就假定其成本和范围。
 
 ### 11.4 用分层证据证明不同事情
 

@@ -7,6 +7,11 @@ from typing import Any
 
 from ..._engine import AttrPatch
 
+# HF targets/callers match v5.16.1; public Torch operations and unchanged
+# DeepSpeed partitioner re-audited on the 2.9.0.post1 image. <2.9.1 remains
+# a conservative review boundary; see IMAGE_VERSION_GATE_AUDIT_2026-10-19.md.
+
+
 _MISSING = object()
 
 
@@ -179,8 +184,8 @@ PATCHES: tuple[AttrPatch, ...] = (
         replace=replace_wide_value_head,
         version_gates=(
             "transformers >=5.16.1,<5.20",
-            "torch >=2.7.1,<2.7.2",
-            "torch_musa >=2.7.1,<2.7.2",
+            "torch >=2.7.1,<2.9.1,!=2.8.*",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         ),
         rationale="HF negatively pads and crops V when its head is wider than Q/K, losing channels and breaking MiMo's output projection.",
         strategy="For plain compatible MUSA 4D FP32/half/BF16 inputs with wider V, zero-pad Q/K to V width and preserve the original QK scale before the captured integration function. Preserve V, mask, sinks, kwargs, backend, dtype and gradients; forward the 5.19.0 paged-cache argument only when the captured target declares it, and delegate other calls.",
@@ -193,8 +198,8 @@ PATCHES: tuple[AttrPatch, ...] = (
         replace=prefer_mimo_local_fa3,
         version_gates=(
             "transformers >=5.16.1,<5.20",
-            "torch >=2.7.1,<2.7.2",
-            "torch_musa >=2.7.1,<2.7.2",
+            "torch >=2.7.1,<2.9.1,!=2.8.*",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
             "mate >=0.2.3,<0.3",
             "flash-attn-3 >=0.2.3,<0.3",
         ),

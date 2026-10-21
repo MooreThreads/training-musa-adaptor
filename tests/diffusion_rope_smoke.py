@@ -1,151 +1,73 @@
-"""Linear-only constant correction in a mixed linear/proportional RoPE module."""
-
-import copy
-import inspect
-import json
-import warnings
-from unittest.mock import patch
+"""RoPE device/dtype/autocast and dynamic update values with CPU FP64 oracle."""
 
 import torch
-import torch_musa  # noqa: F401
-from transformers import modeling_rope_utils as rope
-from transformers.models.diffusion_gemma.modeling_diffusion_gemma import (
-    DiffusionGemmaTextConfig,
-    DiffusionGemmaTextRotaryEmbedding,
-)
-
-if not torch.musa.is_available():
-    raise SystemExit(77)
-Owner = DiffusionGemmaTextRotaryEmbedding
-config = DiffusionGemmaTextConfig(
-    hidden_size=32,
-    intermediate_size=64,
-    num_hidden_layers=2,
-    num_attention_heads=4,
-    num_key_value_heads=2,
-    head_dim=256,
-    global_head_dim=512,
-    layer_types=["sliding_attention", "full_attention"],
-    max_position_embeddings=128,
-    rope_parameters={
-        "sliding_attention": {
-            "rope_type": "linear",
-            "factor": 10.0,
-            "rope_theta": 10000.0,
-        },
-        "full_attention": {
-            "rope_type": "proportional",
-            "partial_rotary_factor": 0.25,
-            "rope_theta": 1000000.0,
-        },
-    },
-)
-before_config = copy.deepcopy(config.to_dict())
-raw = inspect.unwrap(Owner.__init__)
-baseline = Owner.__new__(Owner)
-raw(baseline, config, device="musa")
-reference = Owner(config, device="cpu")
-registered = {}
 
 
-def observe(module, name, value):
-    if type(module) is Owner and name.startswith("sliding_attention"):
-        registered[name] = (id(value), value.data_ptr())
+def main():
+    from transformers import DiffusionGemmaTextConfig
+    from transformers.models.diffusion_gemma.modeling_diffusion_gemma import (
+        DiffusionGemmaTextRotaryEmbedding,
+    )
 
+    import training_musa_adaptor as adaptor
 
-handle = torch.nn.modules.module.register_module_buffer_registration_hook(observe)
-state = torch.musa.get_rng_state()
-try:
-    actual = Owner(config, device="musa")
-finally:
-    handle.remove()
-assert torch.equal(state, torch.musa.get_rng_state())
-assert config.to_dict() == before_config
-for name, value in actual.named_buffers():
-    assert value.device.type == "musa" and value.dtype == torch.float32
-    assert name in actual._non_persistent_buffers_set
-    if name.startswith("sliding_attention"):
-        assert (id(value), value.data_ptr()) == registered[name]
-        torch.testing.assert_close(
-            value.cpu(), getattr(reference, name), rtol=0, atol=0
+    assert adaptor.is_applied(
+        "transformers.diffusion-gemma.rope.fp32-outer-product.torch29"
+    )
+    for mode in ("default", "linear", "dynamic"):
+        parameters = {"rope_type": mode, "rope_theta": 10000.0}
+        if mode != "default":
+            parameters["factor"] = 2.0
+        cfg = DiffusionGemmaTextConfig(
+            hidden_size=32,
+            num_hidden_layers=2,
+            num_attention_heads=2,
+            num_key_value_heads=2,
+            head_dim=16,
+            global_head_dim=16,
+            max_position_embeddings=16,
+            layer_types=["sliding_attention", "full_attention"],
+            rope_parameters={
+                key: dict(parameters) for key in ("sliding_attention", "full_attention")
+            },
         )
-    else:
-        torch.testing.assert_close(value, getattr(baseline, name), rtol=0, atol=0)
-tf32 = torch.backends.mudnn.allow_tf32
-torch.backends.mudnn.allow_tf32 = True
-positions = torch.tensor([[0, 1, 7, 19, 127, 191]], device="musa")
-cos, sin = actual(
-    torch.ones(1, device="musa"), positions, layer_type="sliding_attention"
-)
-freq = reference.sliding_attention_inv_freq.double()
-angles = positions.cpu().double().unsqueeze(-1) * freq
-angles = torch.cat((angles, angles), dim=-1)
-torch.testing.assert_close(cos.cpu(), angles.cos().float())
-torch.testing.assert_close(sin.cpu(), angles.sin().float())
-assert torch.backends.mudnn.allow_tf32 is True
-torch.backends.mudnn.allow_tf32 = tf32
-with warnings.catch_warnings(record=True) as caught:
-    warnings.simplefilter("always")
-    with torch.device("meta"):
-        meta = Owner(config)
-assert not any("`device` is deprecated" in str(w.message) for w in caught)
-assert all(value.device.type == "meta" for value in meta.buffers())
-# Registry owners and subclasses keep their own constructor behavior.
-canonical = rope.ROPE_INIT_FUNCTIONS["linear"]
-called = []
-
-
-def custom(config, device=None, **kwargs):
-    called.append(torch.device(device).type)
-    return canonical(config, device=device, **kwargs)
-
-
-with patch.dict(rope.ROPE_INIT_FUNCTIONS, {"linear": custom}):
-    custom_model = Owner(config, device="musa")
-assert called == ["musa"]
-torch.testing.assert_close(
-    custom_model.sliding_attention_inv_freq,
-    baseline.sliding_attention_inv_freq,
-    rtol=0,
-    atol=0,
-)
-
-
-class Child(Owner):
-    pass
-
-
-child = Child(config, device="musa")
-torch.testing.assert_close(
-    child.sliding_attention_inv_freq,
-    baseline.sliding_attention_inv_freq,
-    rtol=0,
-    atol=0,
-)
-indexed = Owner(config, device=0)
-torch.testing.assert_close(
-    indexed.sliding_attention_inv_freq,
-    actual.sliding_attention_inv_freq,
-    rtol=0,
-    atol=0,
-)
-with patch.object(torch.musa, "is_current_stream_capturing", return_value=True):
-    try:
-        Owner(config, device="musa")
-    except RuntimeError as exc:
-        assert "before graph capture" in str(exc)
-    else:
-        raise AssertionError("CPU constants were constructed during capture")
-print(
-    json.dumps(
-        dict(
-            status="passed",
-            cpu_constants_exact=True,
-            proportional_unchanged=True,
-            buffer_identity=True,
-            meta_preserved=True,
-            trig_reference=True,
+        model = DiffusionGemmaTextRotaryEmbedding(cfg).to("musa")
+        for dtype in (torch.float32, torch.float16, torch.bfloat16):
+            for length in (5, 33, 4):
+                x = torch.ones(
+                    2, length, 32, device="musa", dtype=dtype, requires_grad=True
+                )
+                positions = torch.arange(length, device="musa").expand(2, -1)
+                for layer in model.layer_types:
+                    with torch.autocast("musa", dtype=torch.bfloat16):
+                        actual = model(x, positions, layer)
+                    if mode == "dynamic":
+                        cached = getattr(model, f"{layer}_max_seq_len_cached", 16)
+                        assert int(cached) == (length if length > 16 else 16)
+                        if length < 16:
+                            torch.testing.assert_close(
+                                getattr(model, f"{layer}_inv_freq"),
+                                getattr(model, f"{layer}_original_inv_freq"),
+                                rtol=0,
+                                atol=0,
+                            )
+                    inv = getattr(model, f"{layer}_inv_freq").detach().cpu().double()
+                    scale = getattr(model, f"{layer}_attention_scaling")
+                    phases = positions.cpu().double()[..., None] * inv
+                    phases = torch.cat((phases, phases), dim=-1)
+                    expected = (
+                        (phases.cos() * scale).to(dtype),
+                        (phases.sin() * scale).to(dtype),
+                    )
+                    for value, reference in zip(actual, expected, strict=True):
+                        assert value.dtype == dtype and value.device.type == "musa"
+                        assert not value.requires_grad
+                        torch.testing.assert_close(value.cpu(), reference)
+        print(
+            f"PASS {mode}: two layer types, three dtypes, grow/reset lengths and autocast",
+            flush=True,
         )
-    ),
-    flush=True,
-)
+
+
+if __name__ == "__main__":
+    main()

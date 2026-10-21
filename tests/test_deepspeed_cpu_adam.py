@@ -79,7 +79,7 @@ def test_cpu_adam_jit_contract(monkeypatch):
         ("0.20.0", "2.7.1", False),
         ("0.19.3rc1", "2.7.1", False),
         ("0.19.7", "2.7.0", False),
-        ("0.19.7", "2.7.2", False),
+        ("0.19.7", "2.9.1", False),
         ("0.19.7", "2.7.1rc1", False),
     ],
 )

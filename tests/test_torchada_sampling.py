@@ -128,8 +128,8 @@ def test_double_api_delegation_and_declared_pins():
             "torch.ops.multinomial.double-tensor-selection",
         }:
             assert item.version_gates == (
-                "torch >=2.7.1,<2.10",
-                "torch_musa >=2.7.1,<2.10",
+                "torch >=2.7.1,<2.9.1,!=2.8.*",
+                "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
             )
 
 

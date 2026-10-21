@@ -7,6 +7,8 @@ from typing import Any
 
 from ..._engine import AttrPatch
 
+# Accelerate remains 1.12.0; byte views and offload callers also audited on
+# torch/MUSA 2.9.0.post1 (IMAGE_VERSION_GATE_AUDIT_2026-10-19.md).
 _NAMES = (
     "float8_e4m3fn",
     "float8_e5m2",
@@ -74,8 +76,8 @@ PATCHES = (
         rebind_prefixes=("accelerate.utils",),
         version_gates=(
             "accelerate ==1.12.0",
-            "torch >=2.7.1,<2.7.2",
-            "torch_musa >=2.7.1,<2.7.2",
+            "torch >=2.7.1,<2.9.1,!=2.8.*",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         ),
         rationale="NumPy cannot map FP8 dtype names, preventing Accelerate from restoring byte-backed FP8 .dat weights.",
         strategy="For a plain FP8 metadata dict, call the captured reader with a copied uint8 dtype descriptor and reinterpret its result as the real FP8 dtype. Preserve scalar shape, payload bits, caller metadata and I/O errors. Other metadata/dtypes delegate.",
@@ -90,8 +92,8 @@ PATCHES = (
         rebind_prefixes=("accelerate.utils",),
         version_gates=(
             "accelerate ==1.12.0",
-            "torch >=2.7.1,<2.7.2",
-            "torch_musa >=2.7.1,<2.7.2",
+            "torch >=2.7.1,<2.9.1,!=2.8.*",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         ),
         rationale="Accelerate offload_weight calls Tensor.numpy(), which rejects FP8 weights even before file writing.",
         strategy="For plain nonempty dense no-grad FP8 tensors and a plain dict/None index, serialize a uint8 view through the native writer and retain the true FP8 dtype tag. Commit metadata only after successful I/O. Reader is an explicit same-module prerequisite; unsupported inputs and errors are not retried.",

@@ -8,6 +8,10 @@ from typing import Any
 
 from ..._engine import AttrPatch
 
+# HF targets/callers match v5.16.1; public Torch operations and unchanged
+# DeepSpeed partitioner re-audited on the 2.9.0.post1 image. <2.9.1 remains
+# a conservative review boundary; see IMAGE_VERSION_GATE_AUDIT_2026-10-19.md.
+
 
 def _complete_queue(model: Any, result: Any) -> Any:
     import torch
@@ -164,8 +168,8 @@ PATCHES: tuple[AttrPatch, ...] = (
         version_gates=(
             "transformers >=5.16.1,<5.20",
             "accelerate ==1.12.0",
-            "torch >=2.7.1,<2.10",
-            "torch_musa >=2.7.1,<2.10",
+            "torch >=2.7.1,<2.9.1,!=2.8.*",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         ),
         rationale="Native auto placement loses direct buffers when splitting nested modules and can exceed explicit memory budgets.",
         strategy="For ordinary unquantized module trees, expand splittable queue entries into parameters, children and buffers before native planning; retain no-split modules and all original metadata. Reject a nonpersistent buffer larger than every normalized execution-device budget. Shared buffers/modules, custom enumeration, existing dispatch hooks and no-placement policies retain the original path. No model/tensor copies or mutation and no budget increases.",
@@ -178,8 +182,8 @@ PATCHES: tuple[AttrPatch, ...] = (
         replace=replace_accelerate_init,
         version_gates=(
             "accelerate ==1.12.0",
-            "torch >=2.7.1,<2.10",
-            "torch_musa >=2.7.1,<2.10",
+            "torch >=2.7.1,<2.9.1,!=2.8.*",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         ),
         rationale="Accelerate's planner used by the existing BFS fallback has the same nested-buffer omission.",
         strategy="Apply the same stateless queue completion at Accelerate's own initializer; preserve dtype/special_dtypes sizing, native tie groups, fallback allocation and original errors. Independently selectable; no hidden dependency on the HF patch.",
@@ -215,8 +219,8 @@ PATCHES += (
         rebind_prefixes=("accelerate.utils",),
         version_gates=(
             "accelerate ==1.12.0",
-            "torch >=2.7.1,<2.10",
-            "torch_musa >=2.7.1,<2.10",
+            "torch >=2.7.1,<2.9.1,!=2.8.*",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         ),
         rationale="Accelerate estimates torch.bool as one eighth of a byte although Torch bool tensors occupy one byte per element, undercounting causal-mask buffers.",
         strategy="Return the real byte size for the exact torch.bool dtype; delegate every other dtype and error to the captured function. Do not change packed INT2/INT4 or FP8 accounting.",

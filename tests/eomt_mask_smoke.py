@@ -29,7 +29,7 @@ def original(self, hidden_states, attention_mask=None, **kwargs):
 wrapped = replace_eomt_sdpa_mask_dtype(original)
 
 
-def numerical(dtype, length, width, scale):
+def numerical(dtype, length, width, scale, amp=False, fully_masked=False):
     torch.manual_seed(147)
     host = [
         torch.randn(2, 2, length, width).to(dtype).double().requires_grad_()
@@ -47,21 +47,33 @@ def numerical(dtype, length, width, scale):
     mask = torch.randint(2, (2, 2, length, length)).bool()
     mask.diagonal(dim1=-2, dim2=-1).fill_(True)
     mask = mask.float().masked_fill(~mask, -1e9)
+    if fully_masked:
+        mask[0, 0, 0].fill_(-1e9)
     dm = mask.to("musa")
     before = torch.musa.get_rng_state()
-    with sdpa_kernel(SDPBackend.MATH):
+    with sdpa_kernel(SDPBackend.MATH), torch.autocast("musa", enabled=amp, dtype=dtype):
         actual = wrapped(
             SimpleNamespace(key=dev[1], value=dev[2]), dev[0], dm, scale=scale
         )
-    expected = F.scaled_dot_product_attention(
-        *host, attn_mask=mask.double(), scale=scale
-    )
+    if fully_masked:
+        # Retain FP32 addition/softmax rounding for the large finite bias;
+        # FP64 cancellation would describe different intermediate arithmetic.
+        q, k, v = (t.float() for t in host)
+        scores = (q @ k.transpose(-1, -2)) * (
+            scale if scale is not None else width**-0.5
+        )
+        expected = (scores + mask).softmax(-1) @ v
+    else:
+        expected = F.scaled_dot_product_attention(
+            *host, attn_mask=mask.double(), scale=scale
+        )
+    torch.testing.assert_close(dm.cpu(), mask, rtol=0, atol=0)
     torch.testing.assert_close(actual.cpu(), expected.to(dtype))
     assert actual.shape == dev[0].shape and actual.dtype == dtype
     assert torch.equal(before, torch.musa.get_rng_state())
     grad = torch.randn_like(actual)
     actual.backward(grad)
-    expected.backward(grad.cpu().double())
+    expected.backward(grad.cpu().to(expected.dtype))
     for d, h in zip(dev, host, strict=True):
         torch.testing.assert_close(d.grad.cpu(), h.grad.to(dtype))
     print(
@@ -71,6 +83,8 @@ def numerical(dtype, length, width, scale):
                 length=length,
                 width=width,
                 scale=scale,
+                autocast=amp,
+                fully_masked=fully_masked,
                 status="passed",
             )
         ),
@@ -116,4 +130,7 @@ if __name__ == "__main__":
     ownership()
     for dtype in (torch.float16, torch.bfloat16):
         for length, width, scale in ((7, 4, None), (7, 32, 0.27), (425, 4, 0.5)):
-            numerical(dtype, length, width, scale)
+            for amp in (False, True):
+                numerical(dtype, length, width, scale, amp=amp)
+        for amp in (False, True):
+            numerical(dtype, 7, 4, None, amp=amp, fully_masked=True)

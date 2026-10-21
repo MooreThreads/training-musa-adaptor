@@ -110,6 +110,10 @@ def _uninstall_quantized_model_init() -> None:
 _jit_script_owned: tuple[Any, Any, Any] | None = None
 _jit_compile_lock = RLock()
 _FACTORY_NAMES = ("tensor", "zeros", "ones", "empty", "rand", "arange", "empty_like")
+# The vendor moved identical factory closures from musa/__init__.py (2.0,
+# 651a47b7) to the root __init__.py (2.13, 213a232e). The legacy mem-monitor
+# directory probe does not describe this independent TorchScript workaround.
+_FACTORY_MODULES = ("transformer_engine.musa", "transformer_engine")
 
 #: Upper bound on wrapper layers the alias guard walks through. The real MUSA
 #: stack stacks two device-translation shims on one factory (torchada below
@@ -189,11 +193,9 @@ def _script_factory_aliases(torch_module):
         try:
             for name in _FACTORY_NAMES:
                 wrapper = getattr(torch_module, name, None)
-                if type(
-                    wrapper
-                ) is not types.FunctionType or wrapper.__module__ not in (
-                    "transformer_engine.musa",
-                    "transformer_engine",
+                if (
+                    type(wrapper) is not types.FunctionType
+                    or wrapper.__module__ not in _FACTORY_MODULES
                 ):
                     continue
                 # A function without cells has no closure at all: keep the
@@ -234,16 +236,26 @@ def _install_jit_script_compat() -> bool:
     global _jit_script_owned
     if _jit_script_owned is not None:
         return False
-    shimmed = _compat.module_source_contains(
-        "transformer_engine.musa", "torch.arange = patched_arange"
-    )
-    # TE 2.13 moved the same closure-based MUSA factories to its root module.
-    root_shimmed = _compat.module_source_contains(
-        "transformer_engine", "torch.arange = patched_arange"
-    )
-    if shimmed is not True and root_shimmed is not True:
-        if not (_te_fork_needs_mem_monitor() and shimmed is None):
-            return False
+    if not any(
+        _compat.module_source_contains(
+            module,
+            "original_arange = torch.arange",
+            "torch.arange = patched_arange",
+            "original_empty = torch.empty",
+            "torch.empty = patched_empty",
+        )
+        is True
+        for module in _FACTORY_MODULES
+    ):
+        # Require a known source layout before owning torch.jit.script. The
+        # live closure/ATen identity checks below still apply at each compile.
+        logger.info(
+            "factory-shim skipped: no verified TE factory wrapper source "
+            "(te=%s torch_musa=%s)",
+            _compat.distribution_version("transformer-engine"),
+            _compat.distribution_version("torch-musa"),
+        )
+        return False
     import inspect
 
     import torch
@@ -531,7 +543,7 @@ def _uninstall_mem_monitor_shim() -> None:
             del sys.modules[name]
 
 
-PATCHES = (
+PATCHES: tuple[AttrPatch | HookPatch, ...] = (
     HookPatch(
         id="megatron.te.quantized-model-init.delayed-compat",
         trigger="megatron.core.parallel_state",
@@ -699,7 +711,7 @@ PATCHES = (
             "translation. Declines when the installed TE no longer wraps "
             "factory functions (source probe)."
         ),
-        upstream="transformer_engine/musa/__init__.py:patch_after_import_torch",
+        upstream="MUSA TE 2.0 (651a47b7) transformer_engine/musa/__init__.py and TE 2.13 (213a232e) transformer_engine/__init__.py:patch_after_import_torch; all seven patched factory bodies are AST-identical, including original_<name> closure capture. Torch 2.9 / torchada 0.1.97 / ms-swift 4.5.3 Trainer import regression.",
         remove_when=(
             "Remove when MT-TE stops rebinding torch factory functions with "
             "untyped wrappers or ships scriptable typed wrappers: disable this "
@@ -741,5 +753,122 @@ PATCHES = (
             "swift.megatron import probe with transformers 5.x; delete only "
             "if it passes without it."
         ),
+    ),
+)
+
+
+_runtime_probe_owned: tuple[Any, Any, Any, dict] | None = None
+_runtime_probe_lock = RLock()
+
+
+def _install_runtime_state_probes() -> bool:
+    """Wrap the vendor patcher before the root package invokes it."""
+    global _runtime_probe_owned
+    import sys
+    import types
+
+    with _runtime_probe_lock:
+        if _runtime_probe_owned is not None:
+            return False
+        root = sys.modules.get("transformer_engine")
+        torch = sys.modules.get("torch")
+        original = getattr(root, "patch_after_import_torch", None)
+        if (
+            not isinstance(original, types.FunctionType)
+            or original.__globals__ is not vars(root)
+            or torch is None
+            or _compat.module_source_contains(
+                "transformer_engine",
+                "torch.cuda.is_current_stream_capturing = lambda: False",
+                "torch.get_default_device = get_default_device",
+                "torch.is_autocast_enabled = is_autocast_enabled",
+            )
+            is not True
+        ):
+            return False
+        codes = {
+            code.co_name: code
+            for code in original.__code__.co_consts
+            if isinstance(code, types.CodeType)
+        }
+        names = ("get_default_device", "is_autocast_enabled", "<lambda>")
+        if any(name not in codes for name in names):
+            return False
+        capture = getattr(
+            getattr(torch, "musa", None), "is_current_stream_capturing", None
+        )
+        if not callable(capture):
+            return False
+        targets = (
+            (torch, "get_default_device", codes["get_default_device"]),
+            (torch, "is_autocast_enabled", codes["is_autocast_enabled"]),
+            (torch.cuda, "is_current_stream_capturing", codes["<lambda>"]),
+        )
+        # A late install cannot recover the originals that TE discarded.
+        if any(
+            getattr(getattr(owner, name), "__code__", None) is code
+            for owner, name, code in targets
+        ):
+            return False
+        # Freeze native device-injectable factory identities before TE wraps
+        # them. Otherwise a first DeviceContext after TE can cache only the
+        # wrappers and fail to recognize the builtins they actually call.
+        from torch.utils._device import _device_constructors
+
+        _device_constructors()
+        changed = {}
+
+        @functools.wraps(original)
+        def patch_after_import_torch():
+            with _runtime_probe_lock:
+                before = [getattr(owner, name) for owner, name, _ in targets]
+                try:
+                    return original()
+                finally:
+                    for index, (owner, name, code) in enumerate(targets):
+                        current = getattr(owner, name)
+                        if (
+                            isinstance(current, types.FunctionType)
+                            and current.__code__ is code
+                            and current.__globals__ is vars(root)
+                        ):
+                            replacement = capture if index == 2 else before[index]
+                            setattr(owner, name, replacement)
+                            changed[name] = (owner, current, replacement)
+
+        root.patch_after_import_torch = patch_after_import_torch
+        _runtime_probe_owned = (root, original, patch_after_import_torch, changed)
+        return True
+
+
+def _uninstall_runtime_state_probes() -> None:
+    global _runtime_probe_owned
+    with _runtime_probe_lock:
+        if _runtime_probe_owned is None:
+            return
+        root, original, replacement, changed = _runtime_probe_owned
+        for name, (owner, before, after) in changed.items():
+            if getattr(owner, name) is after:
+                setattr(owner, name, before)
+        if root.patch_after_import_torch is replacement:
+            root.patch_after_import_torch = original
+        _runtime_probe_owned = None
+
+
+PATCHES += (
+    HookPatch(
+        id="te.musa.runtime-state-probes",
+        trigger="transformer_engine.pytorch",
+        run=_install_runtime_state_probes,
+        undo=_uninstall_runtime_state_probes,
+        version_gates=(
+            "transformer-engine==2.13.0+213a232e",
+            "torch>=2.9.0,<2.9.1",
+            "torch_musa>=2.9.0,<2.9.1",
+        ),
+        rationale="MUSA TE replaces default-device, autocast and capture queries with constant answers, breaking meta/default-device detection, mixed precision and graph state checks.",
+        strategy="At the child-module exec boundary before the root vendor patcher runs, wrap that patcher. Restore captured live default-device/autocast callables and the native MUSA capture API only when the assigned function has the exact nested vendor code/globals identity. Preserve all other CUDA-to-MUSA shims, original exceptions, and third-party replacements. Undo only owned identities; refuse late installs or unknown source.",
+        upstream="MUSA TE 651a47b7 musa/__init__.py and 213a232e root __init__.py contain the three same query shims. Only the latter's audited root-to-pytorch import ordering is enabled. Torch/MUSA 2.9 query implementations are retained by identity.",
+        remove_when="Native TE preserves true default-device/autocast/capture state and import-order, context, AMP, graph and HF loading regressions pass with this hook disabled.",
     ),
 )

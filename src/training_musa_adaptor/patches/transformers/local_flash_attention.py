@@ -22,6 +22,10 @@ from typing import Any
 from ..._engine import AttrPatch
 from ..._engine.compat import module_source_contains
 
+# HF targets/callers match v5.16.1; public Torch operations and unchanged
+# DeepSpeed partitioner re-audited on the 2.9.0.post1 image. <2.9.1 remains
+# a conservative review boundary; see IMAGE_VERSION_GATE_AUDIT_2026-10-19.md.
+
 
 def _validate(q, k, v, *, packed, dropout_p, return_attn_probs, s_aux, paged=False):
     import torch
@@ -377,7 +381,7 @@ PATCHES: tuple[AttrPatch, ...] = (
         replace=replace_local_fa2_imports,
         version_gates=(
             "transformers >=5.16.1,<5.20",
-            "torch_musa >=2.7.1,<2.10",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
             "mate >=0.2.4,<0.2.7",
         ),
         rationale="The installed mate-flash-attention shim shadows flash_attn, lacks dense FA2 and passes an incompatible keyword; the Hub FA2 repository has no MUSA build.",
@@ -421,8 +425,8 @@ def prefer_local_fa3(original: Any) -> Any:
 
 _LOCAL_FA3_GATES = (
     "transformers >=5.16.1,<5.20",
-    "torch >=2.7.1,<2.7.2",
-    "torch_musa >=2.7.1,<2.7.2",
+    "torch >=2.7.1,<2.9.1,!=2.8.*",
+    "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
     "mate >=0.2.3,<0.3",
     "flash-attn-3 >=0.2.3,<0.3",
 )

@@ -62,12 +62,17 @@ def test_fp64_musa_input_uses_reference_path(monkeypatch):
     pytest.importorskip("torch_musa")
     if not torch.musa.is_available():
         pytest.skip("no visible MUSA device")
-    scores = torch.rand(8, 6, dtype=torch.float64, device="musa")
+    scores = torch.rand(8, 6, dtype=torch.float64, device="musa", requires_grad=True)
+    reference = scores.detach().cpu().requires_grad_()
     values, indices = _proxy().topk(scores, 2, dim=1)
-    expected = torch.topk(scores.cpu(), k=2, dim=1)
+    expected = torch.topk(reference, k=2, dim=1)
     torch.testing.assert_close(values.cpu(), expected.values)
     assert values.device.type == "musa"
     assert indices.device == scores.device
+    weights = torch.arange(16, dtype=torch.float64).reshape(8, 2) / 8 + 1e-12
+    values.backward(weights.to("musa"))
+    expected.values.backward(weights)
+    torch.testing.assert_close(scores.grad.cpu(), reference.grad, atol=0, rtol=0)
 
 
 def test_topk_patch_targets_moe_utils_namespace():
@@ -400,46 +405,68 @@ def test_moe_permutation_gates_tile_core_0_11_through_0_19():
         assert len(hits) == 1, (version, hits)
 
 
-def test_moe_topk_declines_when_fp64_topk_works(monkeypatch):
-    from training_musa_adaptor.patches.megatron import moe as _moe
+def test_topk_factory_does_not_probe_device_or_consume_rng(monkeypatch):
+    def forbidden(*args, **kwargs):
+        raise AssertionError("patch application executed a device probe")
 
-    monkeypatch.setattr(_moe, "_musa_live", lambda: True)
-    monkeypatch.setattr(_moe, "_fp64_topk_works_on_musa", lambda: True)
-    original = object()
-    # Decline = replace() returns None; the engine then keeps the original.
-    assert _moe._moe_torch_namespace(original) is None
-
-
-def test_moe_topk_probe_failure_keeps_fallback(monkeypatch):
-    from training_musa_adaptor.patches.megatron import moe as _moe
-
-    monkeypatch.setattr(_moe, "_musa_live", lambda: True)
-    monkeypatch.setattr(_moe, "_fp64_topk_works_on_musa", lambda: False)
-    original = object()
-    assert isinstance(_moe._moe_torch_namespace(original), _moe._MoeTorchProxy)
-
-
-@pytest.mark.parametrize("broken", [False, True])
-def test_topk_capability_probe_preserves_rng(monkeypatch, broken):
-    from training_musa_adaptor.patches.megatron import moe as _moe
-
-    # Route the probe's allocation to CPU; this checks probe side effects,
-    # independent of whether the installed MUSA kernel supports float64.
-    original_arange = torch.arange
-    monkeypatch.setattr(
-        torch,
-        "arange",
-        lambda *args, **kwargs: original_arange(*args, **dict(kwargs, device="cpu")),
-    )
-    if broken:
-
-        def fail(*args, **kwargs):
-            raise RuntimeError("unsupported")
-
-        monkeypatch.setattr(torch, "topk", fail)
+    monkeypatch.setattr(_moe, "_musa_live", forbidden)
+    monkeypatch.setattr(torch, "arange", forbidden)
+    monkeypatch.setattr(torch, "topk", forbidden)
+    monkeypatch.setattr(_moe._compat, "distribution_version", lambda _: "2.9.0.post1")
     state = torch.get_rng_state().clone()
-    assert _moe._fp64_topk_works_on_musa() is (not broken)
+    result = _moe._moe_torch_namespace(torch)
+    assert isinstance(result, _moe._MoeTorchProxy)
+    assert result._torch is torch
     assert torch.equal(torch.get_rng_state(), state)
+
+
+@pytest.mark.parametrize(
+    "version,expected",
+    [
+        (None, []),
+        ("2.7.0", []),
+        ("2.7.1", ["megatron.moe.topk.fp64-reference"]),
+        ("2.7.1.post1", ["megatron.moe.topk.fp64-reference"]),
+        ("2.8.0", []),
+        ("2.9.0rc1", []),
+        ("2.9.0.post1", ["megatron.moe.topk.fp64-reference.torch29"]),
+        ("2.9.1", []),
+    ],
+)
+def test_topk_vendor_ranges_are_disjoint(
+    engine, stub_module, monkeypatch, version, expected
+):
+    from dataclasses import replace
+
+    from training_musa_adaptor._engine import compat
+
+    versions = {
+        "megatron-core": "0.16.1",
+        "torch-musa": version,
+        "torch": "2.9.0.post1",
+    }
+    monkeypatch.setattr(compat, "distribution_version", versions.get)
+    stub_module("torch_musa")
+    original = object()
+    target = stub_module("moe_topk_gate", torch=original)
+    candidates = [
+        replace(p, target="moe_topk_gate:torch", rebind_prefixes=())
+        for p in _moe.PATCHES
+        if p.id.startswith("megatron.moe.topk.fp64-reference")
+    ]
+    engine.register(candidates)
+    engine.install()
+    records = engine.report()["patches"]
+    applied = [r["id"] for r in records if r["status"] == "applied"]
+    assert applied == expected
+    if not expected:
+        assert target.torch is original
+    for record in records:
+        if record["id"] not in expected:
+            assert record["status"] == "skipped"
+            assert ("does not match" if version is not None else "declined") in record[
+                "detail"
+            ]
 
 
 def test_fp64_topk_preserves_named_result():

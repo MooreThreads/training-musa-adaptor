@@ -1102,7 +1102,7 @@ def test_platform_hook_metadata(engine):
         == deepspeed_late.version_gates
         == (
             "deepspeed >=0.19.3,<0.20",
-            "torch_musa >=2.7.1,<2.7.2",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         )
     )
     for hook in platform.PATCHES:

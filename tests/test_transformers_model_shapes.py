@@ -197,24 +197,29 @@ def test_qwen_cpu_scatter_scope_preserves_indices_and_global_error(
         assert hidden_states is mask
         return mask.scatter(-1, indices, True)[..., :3]
 
-    expected = torch.tensor([[[True, False, True], [False, True, False]]])
-    try:
-        native_result = original(None, mask, None, None, None)
-    except RuntimeError as exc:
-        assert "int64" in str(exc)
-        native_result = None
-    actual = patch.replace_qwen4_cpu_scatter(original)(None, mask, None, None, None)
-    torch.testing.assert_close(actual, expected, rtol=0, atol=0)
-    assert indices.dtype == torch.int32 and not mask.any()
-    if native_result is None:
+    from torch.overrides import TorchFunctionMode
+
+    class LegacyScatter(TorchFunctionMode):
+        def __torch_function__(self, func, types, args=(), kwargs=None):
+            if (
+                func in (native, torch.Tensor.scatter)
+                and len(args) >= 3
+                and args[2].dtype == torch.int32
+            ):
+                raise RuntimeError("scatter(): Expected dtype int64 for index")
+            return func(*args, **(kwargs or {}))
+
+    with LegacyScatter():
+        expected = torch.tensor([[[True, False, True], [False, True, False]]])
         with pytest.raises(RuntimeError, match="int64"):
             original(None, mask, None, None, None)
-    else:
-        torch.testing.assert_close(
-            original(None, mask, None, None, None), native_result
-        )
-    monkeypatch.setattr(torch.musa, "is_available", lambda: False)
-    assert patch.replace_qwen4_cpu_scatter(original) is None
+        actual = patch.replace_qwen4_cpu_scatter(original)(None, mask, None, None, None)
+        torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+        assert indices.dtype == torch.int32 and not mask.any()
+        with pytest.raises(RuntimeError, match="int64"):
+            original(None, mask, None, None, None)
+        monkeypatch.setattr(torch.musa, "is_available", lambda: False)
+        assert patch.replace_qwen4_cpu_scatter(original) is None
 
 
 def test_qwen_eager_cpu_passthrough_and_factory_decline(monkeypatch):
@@ -280,6 +285,30 @@ def test_patchtst_bn_cpu_delegates_and_factory_declines(monkeypatch):
     original.assert_called_once_with(owner, value)
     monkeypatch.setattr(torch.musa, "is_available", lambda: False)
     assert patch.replace_patchtst_batchnorm_layout(original) is None
+
+
+@pytest.mark.parametrize(
+    "version,expected",
+    [
+        ("2.7.1", "transformers.patchtst.batchnorm.contiguous-input"),
+        ("2.7.2", None),
+        ("2.8.0", None),
+        ("2.9.0.post1", "transformers.patchtst.batchnorm.contiguous-input.torch29"),
+        ("2.9.1", None),
+    ],
+)
+def test_patchtst_layout_variants_are_disjoint(monkeypatch, version, expected):
+    from training_musa_adaptor._engine import compat
+
+    versions = {"transformers": "5.16.1", "torch-musa": version}
+    monkeypatch.setattr(compat, "distribution_version", versions.get)
+    enabled = [
+        spec.id
+        for spec in patch.PATCHES
+        if spec.id.startswith("transformers.patchtst.batchnorm.contiguous-input")
+        and not any(compat.check_version_gate(gate)[0] for gate in spec.version_gates)
+    ]
+    assert enabled == ([] if expected is None else [expected])
 
 
 @pytest.mark.musa
@@ -444,7 +473,7 @@ def test_eomt_sdpa_device_values_gradients_and_backend_ownership():
     if result.returncode == 77:
         pytest.skip("no visible MUSA device")
     assert result.returncode == 0, result.stdout + result.stderr
-    assert result.stdout.count('"status": "passed"') == 6
+    assert result.stdout.count('"status": "passed"') == 16
     assert "OWNERSHIP:" in result.stdout
 
 
@@ -497,3 +526,88 @@ def test_bark_cache_real_layout_and_gradients():
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout.count('"status": "passed"') == 3
     assert "STATIC:" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "version,expected",
+    [
+        ("2.7.1", "transformers.deepseek-v3.router.valid-topk-indices"),
+        ("2.7.2", None),
+        ("2.8.0", None),
+        ("2.9.0.post1", "transformers.deepseek-v3.router.valid-topk-indices.torch29"),
+        ("2.9.1", None),
+    ],
+)
+def test_router_variants_are_disjoint(monkeypatch, version, expected):
+    from training_musa_adaptor._engine import compat
+
+    versions = {"transformers": "5.16.1", "torch-musa": version}
+    monkeypatch.setattr(compat, "distribution_version", versions.get)
+    enabled = [
+        spec.id
+        for spec in patch.PATCHES
+        if spec.id.startswith("transformers.deepseek-v3.router.valid-topk-indices")
+        and not any(compat.check_version_gate(gate)[0] for gate in spec.version_gates)
+    ]
+    assert enabled == ([] if expected is None else [expected])
+
+
+@pytest.mark.parametrize(
+    "version,allowed",
+    [("5.16.0", False), ("5.16.1", True), ("5.19.0", True), ("5.20.0", False)],
+)
+@pytest.mark.parametrize(
+    "patch_id",
+    [
+        "transformers.deepseek-v3.router.valid-topk-indices.torch29",
+        "transformers.eomt.sdpa.fp32-additive-mask.torch29",
+    ],
+)
+def test_model_shape_torch29_hf_gate(
+    engine, stub_module, monkeypatch, version, allowed, patch_id
+):
+    from dataclasses import replace
+    from unittest.mock import Mock
+
+    from training_musa_adaptor._engine import compat
+
+    versions = {"transformers": version, "torch-musa": "2.9.0.post1"}
+    monkeypatch.setattr(compat, "distribution_version", versions.get)
+    before, after = object(), object()
+    target = stub_module("router29_gate", forward=before)
+    factory = Mock(return_value=after)
+    spec = next(p for p in patch.PATCHES if p.id == patch_id)
+    engine.register([replace(spec, target="router29_gate:forward", replace=factory)])
+    engine.install()
+    record = engine.report()["patches"][0]
+    if allowed:
+        assert record["status"] == "applied" and target.forward is after
+        factory.assert_called_once_with(before)
+    else:
+        assert record["status"] == "skipped" and "does not match" in record["detail"]
+        assert target.forward is before
+        factory.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "version,expected",
+    [
+        ("2.7.1", "transformers.eomt.sdpa.fp32-additive-mask"),
+        ("2.7.2", None),
+        ("2.8.0", None),
+        ("2.9.0.post1", "transformers.eomt.sdpa.fp32-additive-mask.torch29"),
+        ("2.9.1", None),
+    ],
+)
+def test_eomt_variants_are_disjoint(monkeypatch, version, expected):
+    from training_musa_adaptor._engine import compat
+
+    versions = {"transformers": "5.16.1", "torch-musa": version}
+    monkeypatch.setattr(compat, "distribution_version", versions.get)
+    enabled = [
+        spec.id
+        for spec in patch.PATCHES
+        if spec.id.startswith("transformers.eomt.sdpa.fp32-additive-mask")
+        and not any(compat.check_version_gate(gate)[0] for gate in spec.version_gates)
+    ]
+    assert enabled == ([] if expected is None else [expected])

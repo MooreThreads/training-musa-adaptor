@@ -10,6 +10,10 @@ from typing import Any
 from ..._engine import AttrPatch
 from ..._engine.compat import module_source_contains
 
+# 2.7.1 and 2.9.0.post1 targets/callers audited; no torch_musa 2.8 line.
+# <2.9.1 is an unaudited-release boundary, not a known incompatibility.
+# Evidence: docs/archive/IMAGE_VERSION_GATE_AUDIT_2026-10-19.md.
+
 
 def replace_sdpa(original: Any) -> Any:
     import torch
@@ -170,8 +174,8 @@ PATCHES = (
         target="torch.nn.functional:scaled_dot_product_attention",
         replace=replace_sdpa,
         version_gates=(
-            "torch >=2.7.1,<2.10",
-            "torch_musa >=2.7.1,<2.10",
+            "torch >=2.7.1,<2.9.1,!=2.8.*",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
             "flash-attn-3 >=0.2.4,<0.2.7",
             "mate >=0.2.4,<0.2.7",
         ),

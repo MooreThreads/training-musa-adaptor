@@ -12,6 +12,10 @@ from typing import Any
 
 from ..._engine import AttrPatch, HookPatch
 
+# HF targets/callers match v5.16.1; public Torch operations and unchanged
+# DeepSpeed partitioner re-audited on the 2.9.0.post1 image. <2.9.1 remains
+# a conservative review boundary; see IMAGE_VERSION_GATE_AUDIT_2026-10-19.md.
+
 
 def _needs_recursive_zero_gather(self: Any, module: Any) -> bool:
     """Identify parametrized Conv1d modules whose originals are nested."""
@@ -74,7 +78,7 @@ PATCHES: tuple[AttrPatch | HookPatch, ...] = (
         version_gates=(
             "transformers >=5.16.1,<5.20",
             "deepspeed >=0.19.3,<0.20",
-            "torch_musa >=2.7.1,<2.7.2",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         ),
         rationale="HF initializes embedding padding rows after ZeRO has partitioned their storage, indexing a zero-length local weight instead of the full parameter.",
         strategy="Gather direct ZeRO parameters for every visited module on every rank, using recursive parameters only for the audited parametrized SEW/SEW-D/HuBERT Conv1d modules whose originals are nested, excluding parameters already owned by an outer GatheredParameters context; audited model-owned initializer wrappers filter their nested GatheredParameters call to parameters not already gathered, then execute the captured HF initializer and broadcast rank-zero modifications through DeepSpeed. Preserve initialization flags, shared parameters, non-ZeRO behavior and original exceptions.",
@@ -130,7 +134,7 @@ PATCHES += (
         version_gates=(
             "transformers >=5.16.1,<5.20",
             "deepspeed >=0.19.3,<0.20",
-            "torch_musa >=2.7.1,<2.7.2",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         ),
         rationale="Framework-first pytest imports can miss modeling_utils AttrPatch execution; the initialized HF class must be prepared before DeepSpeed starts partitioning it.",
         strategy="At the real partitioner pre-exec boundary inspect only an already-complete modeling_utils module, install the same initializer once if absent, and undo only the owned class binding. No eager framework import or registry scan.",
@@ -312,7 +316,7 @@ def replace_child_initializer(original: Any) -> Any:
 _ZERO_GATES = (
     "transformers >=5.16.1,<5.20",
     "deepspeed >=0.19.3,<0.20",
-    "torch_musa >=2.7.1,<2.7.2",
+    "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
 )
 
 PATCHES += (
@@ -469,7 +473,7 @@ PATCHES += tuple(
         version_gates=(
             "transformers >=5.16.1,<5.20",
             "deepspeed >=0.19.3,<0.20",
-            "torch_musa >=2.7.1,<2.7.2",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         ),
         rationale="Detection backbones freeze BatchNorm inside their constructors after ZeRO has partitioned its affine parameters. The converter copies empty local shards into full-size buffers before the normal HF initializer boundary.",
         strategy="Gather only direct BatchNorm2d children's ZeRO affine parameters on every rank, excluding parameters already owned by an outer gather, then execute the original recursive conversion under a read-only context. Preserve buffer values, original replacement traversal, non-ZeRO behavior, exceptions and repartitioning; never gather the whole backbone.",

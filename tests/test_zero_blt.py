@@ -29,7 +29,7 @@ from training_musa_adaptor.patches.transformers import zero_init as patch
         ("deepspeed", "0.19.2", False),
         ("deepspeed", "0.20.0", False),
         ("torch-musa", "2.7.0", False),
-        ("torch-musa", "2.7.2", False),
+        ("torch-musa", "2.9.1", False),
     ],
 )
 def test_gate(engine, stub_module, monkeypatch, package, version, allowed, patch_id):

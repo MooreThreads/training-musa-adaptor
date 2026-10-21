@@ -2,6 +2,31 @@
 
 [文档导航](README.md) · [贡献指南](../CONTRIBUTING.md) · [台账](PATCH_LEDGER.md)
 
+## 本包版本与 TrainingSuite 的对应关系
+
+`training-musa-adaptor` 使用**独立**的语义化版本，不随 TrainingSuite 发版自动同号。
+TrainingSuite 的版本由镜像、驱动和厂商栈决定；本包只随自身 API、补丁行为或配置语义
+变化发版。两个数字相等不构成兼容声明，也不能用来推断未登记的版本组合。
+
+发布时维护下表，记录“某个 TrainingSuite 版本实际包含或验证过的 adaptor 发行版本”。
+未登记的组合同样不代表不兼容，只表示尚未核对；对外说明必须写“未登记”，不按版本号猜测。
+TrainingSuite 发版、镜像升级或本包发版后都要更新对应行。
+
+| TrainingSuite | training-musa-adaptor | 本仓库记录的验证栈 | 证据与说明 |
+|---|---|---|---|
+| 2.2.0（即将发布） | 2.2.0 | 2026-10-19 镜像：torch / torch_musa 2.9.0.post1、TE 2.13.0、Transformers 5.16.1、torchada 0.1.97、MATE/FA3 0.2.4 | [2.9 镜像核查](archive/IMAGE_VERSION_GATE_AUDIT_2026-10-19.md)；发版前按镜像清单核对 |
+| 2.2.0-rc3（历史镜像） | 未登记 | 归档未登记镜像内组件版本；sweep 时按需补装 torchada 0.1.86 等 | [上游 sweep 记录](archive/UPSTREAM_SWEEP_2026-09-30.md)；不据此推断映射 |
+| 2.1.7（历史镜像） | 未登记 | 同上 | 同上 |
+
+版本变更规则：
+
+- `MAJOR`：公开 API、配置语义或默认行为不兼容；由本包自身变化决定，不跟随 suite 主版本。
+- `MINOR`：新增补丁、配置项或向后兼容的行为扩展。
+- `PATCH`：兼容修复、门控修正及文档/元数据修正；suite 内热修可用 `postN` 表达。
+- 尚未发布的中间构建使用 PEP 440 预发布标记（`rcN` / `devN`），避免被当作正式版。
+- 本表不替代上游 `version_gates` 核查、补丁台账或硬件验证，那些证据仍需单独给出。
+
+## 上游 version_gates 核查
 
 **新建补丁、修改其目标/调用契约或调整门控范围时，必须检查所适配开源仓库不同版本的
 实际源码，再确定 `version_gates`。** 本机安装版本、release notes、语义化版本号或邻近

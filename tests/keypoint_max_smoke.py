@@ -47,6 +47,24 @@ for dtype in (torch.float32, torch.float16, torch.bfloat16):
             checks += 1
 
 
+# Every value tied: native max must choose the first logical index, even
+# though the original score view has gaps between rows.
+for dtype in (torch.float32, torch.float16, torch.bfloat16):
+    for dim, keepdim in ((1, False), (2, True), (-1, False), (-2, True)):
+        cpu = torch.ones(1, 19, 25, dtype=dtype, requires_grad=True)
+        musa = cpu.detach().to("musa").requires_grad_()
+        expected = reduction(cpu, dim, keepdim)
+        actual = wrapped(musa, dim, keepdim)
+        torch.testing.assert_close(actual.values.cpu(), expected.values, rtol=0, atol=0)
+        torch.testing.assert_close(
+            actual.indices.cpu(), expected.indices, rtol=0, atol=0
+        )
+        expected.values.sum().backward()
+        actual.values.sum().backward()
+        torch.testing.assert_close(musa.grad.cpu(), cpu.grad, rtol=0, atol=0)
+        checks += 1
+
+
 class SentinelError(Exception):
     pass
 

@@ -32,6 +32,11 @@ from typing import Any
 from ..._engine import HookPatch
 from ...backends import musa_available
 
+# 2.7.1 and 2.9.0.post1 targets/callers audited; no torch_musa 2.8 line.
+# <2.9.1 is an unaudited-release boundary, not a known incompatibility.
+# Evidence: docs/archive/IMAGE_VERSION_GATE_AUDIT_2026-10-19.md.
+
+
 __all__ = ["PATCHES"]
 
 
@@ -201,7 +206,10 @@ PATCHES = (
         # from core_v0.17.0 through core_v0.19.0 (core_v0.16.1 sorts int8).
         # The kernel gap itself is gated on the torch_musa line whose dtype
         # matrix was measured (2.7.1); re-measure before widening.
-        version_gates=("megatron-core >=0.17.0rc0,<0.20", "torch-musa >=2.7,<2.8"),
+        version_gates=(
+            "megatron-core >=0.17.0rc0,<0.20",
+            "torch-musa >=2.7,<2.9.1,!=2.8.*",
+        ),
         run=_install_bool_sort,
         undo=_uninstall_bool_sort,
         rationale=_RATIONALE,
@@ -214,7 +222,10 @@ PATCHES = (
     HookPatch(
         id="torch.sort.bool-keys.megatron-late-boundary",
         trigger="megatron.core.parallel_state",
-        version_gates=("megatron-core >=0.17.0rc0,<0.20", "torch-musa >=2.7,<2.8"),
+        version_gates=(
+            "megatron-core >=0.17.0rc0,<0.20",
+            "torch-musa >=2.7,<2.9.1,!=2.8.*",
+        ),
         run=_install_bool_sort,
         undo=_uninstall_bool_sort,
         rationale=_RATIONALE,

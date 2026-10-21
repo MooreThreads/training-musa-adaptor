@@ -132,8 +132,8 @@ PATCHES += (
         replace=replace_shard_tensor,
         version_gates=(
             "transformers >=5.14,<5.20",
-            "torch >=2.7.1,<2.7.2",
-            "torch_musa >=2.7.1,<2.7.2",
+            "torch >=2.7.1,<2.9.1,!=2.8.*",
+            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         ),
         rationale="After exposing the size/offset APIs, three loader tests reveal that torch 2.7 classifies _StridedShard as plain Shard and HF consequently reads contiguous instead of interleaved slices.",
         strategy="Decline before importing DTensor when torch.distributed is unavailable; keep real dependency errors visible. Delegate the HF shard-on-read algorithm using a shallow operation view whose strided placements report non-plain shard semantics. Preserve the original operation and torch placement behavior, with no tensor copy, global class rewrite or collective.",

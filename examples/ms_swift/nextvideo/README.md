@@ -16,6 +16,8 @@ Qwen3-VL-32B-Instruct 和 Qwen3.5-35B-A3B 走 Megatron**。三个脚本均为 `t
 | [run_qwen3_5_35b_a3b_full_sft.sh](run_qwen3_5_35b_a3b_full_sft.sh) | Qwen3.5-35B-A3B MoE，TP=1 / PP=8 / EP=1 |
 | [train_sft.py](train_sft.py) | 9B 的 ms-swift Trainer 入口；正常训练返回后同步设备并销毁通信组 |
 | [prepare_dataset.py](prepare_dataset.py) | 转换本地标注、检查视频路径，可执行 CPU 解码检查 |
+| [check_video_pipeline.py](check_video_pipeline.py) | 在真实 Trainer 导入上下文验证视频模板编码，不加载模型权重 |
+| [VIDEO_DEPENDENCIES.md](VIDEO_DEPENDENCIES.md) | 当前 Torch 2.9 镜像的 TorchCodec/FFmpeg 手动安装与验证 |
 | [run_*_continued_pretrain.sh](run_qwen3_5_9b_continued_pretrain.sh) | 三个模型的文本 continued-pretrain |
 | [run_*_dpo.sh](run_qwen3_5_9b_dpo.sh) | 三个模型的文本 DPO |
 | [prepare_text_data.py](prepare_text_data.py) | 固定 revision 数据集切片与 DPO 格式转换 |
@@ -42,31 +44,32 @@ Qwen3-VL-32B-Instruct 和 Qwen3.5-35B-A3B 走 Megatron**。三个脚本均为 `t
 
 训练解释器需已安装本项目、ms-swift 和匹配的 torch/torch_musa。Trainer 后端需要 DeepSpeed；
 Megatron 后端需要 Megatron-Core、厂商 TransformerEngine、mcore-bridge 和 TensorBoard。
-本机对应版本为 ms-swift 4.5.3、Megatron-Core 0.16.1、MT-TE 2.0.0+b260a55d、
+2026-10-15/16 历史验收对应 ms-swift 4.5.3、Megatron-Core 0.16.1、MT-TE 2.0.0+b260a55d、
 mcore-bridge 1.6.5。此处使用 `bridge_backend=mcore-bridge`，不是 `megatron-bridge`；
 当前 ms-swift 的后者入口明确不支持多模态训练。
 自动加载需要安装本项目的 `torch.backends` entry point，仅添加源码到 `PYTHONPATH` 不够。
 
-当前镜像的 torch 为 `2.7.1.post1`，示例选用 CPU 版 `torchcodec==0.3.0` 和 FFmpeg 4–7。
-版本对应关系及 CPU 安装方式见
-[TorchCodec 官方说明](https://github.com/meta-pytorch/torchcodec/blob/v0.4.0/README.md#installing-torchcodec)。
-上游版本对应关系不保证厂商 torch 构建的二进制 ABI，安装后须运行下面的解码检查。
+当前 torch/torch_musa **2.9.0.post1** 镜像选用 **CPU 版 TorchCodec 0.8.1**，
+系统 FFmpeg 4.4.2 已通过共享库加载和视频解码验证。此前 torch 2.7.1.post1 环境使用的
+0.3.0 保留为历史记录，不作为当前安装版本。
 
-在有系统安装权限和足够根文件系统空间的 Debian/Ubuntu 镜像内：
+在 Debian/Ubuntu 镜像内安装（已有正常 FFmpeg 可跳过系统安装）：
 
 ```bash
 apt-get update
 apt-get install -y --no-install-recommends ffmpeg
-python3 -m pip install --no-cache-dir --no-deps \
-  --index-url https://pypi.org/simple 'torchcodec==0.3.0'
+python3 -m pip install --force-reinstall --no-cache-dir --no-deps \
+  --only-binary=:all: --index-url https://pypi.org/simple 'torchcodec==0.8.1'
 ```
 
-0.3.0 的 PyPI 包为 CPU 解码版本；使用 `--no-deps` 保留当前厂商 torch。
-FFmpeg 需要包含 `libavcodec`、`libavformat`、`libavutil` 等共享库，仅放置静态 `ffmpeg`
-可执行文件不能满足 TorchCodec。也可在现有 conda 环境用
-`conda install -c conda-forge 'ffmpeg>=4,<8'` 安装，确保训练进程能找到它的共享库。
-本镜像已有 `qwen-vl-utils==0.0.14`；其他环境需在相同解释器准备该版本及其依赖。
-脚本固定 `FORCE_QWENVL_VIDEO_READER=torchcodec`，视频在 CPU 解码。
+`--no-deps` 保留厂商 Torch；FFmpeg 需有 libavcodec/libavformat/libavutil 等共享库，
+只有静态可执行文件不足以满足 TorchCodec。详细步骤、官方兼容表、校验和与验证命令见
+[视频依赖手动安装指导](VIDEO_DEPENDENCIES.md)。
+
+本镜像使用 `qwen-vl-utils==0.0.14`，脚本固定 `FORCE_QWENVL_VIDEO_READER=torchcodec`。
+TorchCodec 0.9 起默认跟随设备；TE 将默认设备报告为 MUSA，而当前 Qwen reader 没有
+显式传入 decoder device。这会先触发 `Unsupported device: musa:<rank>`，回退后又报
+`KeyError: video_fps`。0.8.1 默认 CPU，已验证在实际 Trainer 导入上下文中正常编码。
 
 训练输出和 HF/ModelScope 缓存默认放在挂载盘；`TMPDIR` 默认使用本地
 `/tmp/training-musa-adaptor-${UID}`，避免 multiprocessing 退出时出现 NFS `.nfs* resource busy`。
@@ -92,6 +95,14 @@ DRY_RUN=1 bash examples/ms_swift/nextvideo/run_qwen3_5_35b_a3b_full_sft.sh
 ```bash
 CHECK_ONLY=1 bash examples/ms_swift/nextvideo/run_qwen3_5_9b_full_sft.sh
 ```
+
+随后在与 worker 相同的导入上下文检查模板编码；显式 CPU 首帧检查不能代替这一步：
+
+```bash
+OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 python3 examples/ms_swift/nextvideo/check_video_pipeline.py
+```
+
+该命令只加载 tokenizer/processor；当前 32 个样本均已通过，未在此步骤加载 9B 权重。
 
 文本 continued-pretrain 和 DPO 使用独立脚本，默认取 256 条本地切片：
 
@@ -119,12 +130,12 @@ flash attention 实现，并提供足够大的数据切片。
 
 ### 35B DPO 的 Dynamo 重编译与异步超时
 
-`run_qwen3_5_35b_dpo.sh` 针对当前 torch_musa 2.7.1 栈，在启动 worker 前设置
-`TORCHDYNAMO_DISABLE=1`。Megatron-Core 0.16.1 的 `jit_fuser` 默认绑定 `torch.compile`，
+历史 2.7.1 验证曾在 `run_qwen3_5_35b_dpo.sh` 启动 worker 前设置
+`TORCHDYNAMO_DISABLE=1`；当前脚本中这一 export 已被注释，不再默认关闭 Dynamo。Megatron-Core 0.16.1 的 `jit_fuser` 默认绑定 `torch.compile`，
 即使没有传入编译训练参数，GDN 的 `_apply_gated_norm` 仍会进入 Dynamo。DPO 的 policy / reference
 参数具有不同的 `requires_grad`，checkpoint 重算也会切换梯度模式，导致 guard 失配和重复编译。
-当前脚本使用原函数的 eager 计算，保留 Triton / TileLang 算子 JIT、reference model、TP=1、PP=8
-及 CPU optimizer offload；这不是 compile 支持声明，也没有增加 recompile limit。
+当前 2.9 验证保留脚本现有开关、reference model、TP=1、PP=8 和 CPU optimizer offload。
+脚本完成训练也不表示任意模型的完整 compile 支持；验收范围见下方本轮记录。
 
 `recompile_limit` 是编译缓存上限警告，不能单独解释后续的设备错误。
 `MUSA error: the launch timed out and was terminated` 在 `synchronize()` 报出时，
@@ -217,9 +228,19 @@ Megatron DP = NPROC_PER_NODE / TP / PP，累积步数 = GLOBAL_BATCH_SIZE / MICR
 默认权重 checkpoint 可供继续微调，
 不能作为精确断点恢复的验收证据。
 
-## 验证记录（2026-10-15 / 16）
+## 2.9 环境验证（2026-10-20/21，已完成）
 
-本机为 8 × MTT S5000（每卡约 80 GiB），torch / torch_musa 2.7.1.post1、
+本轮使用 Torch/Torch-MUSA 2.9.0.post1、Transformers 5.16.1、MT-TE 2.13.0+213a232e、
+MATE 0.2.4、TileLang MUSA 0.1.12+musa.2，在 8 × MTT S5000 上逐一执行这 12 个脚本。
+12 个默认脚本均已完成实际训练、保存、有限值和参数更新检查。256 维 dense attention 使用原生 MATE，128 维保留原生 SDK；32B DPO 另完成一次独立默认异步复跑。
+原脚本的训练参数和
+开关保持任务开始时的内容；9B 文本任务按默认 3 epochs 执行，分别为 96 / 93 步。
+源码修复、失败尝试、逐项 checkpoint/参数更新证据见
+[本轮实施记录](../../../docs/archive/SWIFT_NEXTVIDEO_FIX_2026-10-20.md)。
+
+## 历史验证记录（2026-10-15 / 16）
+
+当时使用 8 × MTT S5000（每卡约 80 GiB），torch / torch_musa 2.7.1.post1、
 Transformers 5.19.0、ms-swift 4.5.3；Megatron-Core 0.16.1、mcore-bridge 1.6.5、
 MT-TE 2.0.0+b260a55d、DeepSpeed 0.19.3+3791c4da，未安装 torchada。
 本轮安装 CPU TorchCodec 0.3.0、FFmpeg 4.4.2，全部 32 个视频首帧/中间帧解码通过。
@@ -276,4 +297,4 @@ CPU/MUSA 混合优化器单步分别与预期更新值比较通过。
 
 ### Qwen3.5-35B-A3B 验收
 
-实测记录将在本模型的训练、保存及权重更新检查完成后补充；前两个模型的记录不能替代 MoE 验收。
+当前 2.9 环境已完成视频 SFT、文本 CPT/DPO 及最终组合回归；逐脚本证据见上方本轮记录。

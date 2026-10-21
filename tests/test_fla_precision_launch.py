@@ -216,3 +216,69 @@ def test_kda_missing_query_uses_key_precision(launch_runtime):
         owner, q=None, k=runtime.Tensor(), grid=(1,), warmup=False, BT=64
     )
     assert original.call_args.kwargs["default_dot_input_precision"] == "ieee"
+
+
+def test_torch29_routes_only_gdn_and_shared_kernels(launch_runtime):
+    runtime, owner = launch_runtime
+    tensor = runtime.Tensor()
+    original = Mock(return_value=object())
+    wrapped = patch.replace_fla29_fp32_dot_launch(original)
+    kwargs = dict(grid=(1,), warmup=False, q=tensor, BT=64)
+    assert wrapped(owner, **kwargs) is original.return_value
+    assert original.call_args.kwargs["allowed_dot_input_precisions"] == ("ieee",)
+    owner.fn = SimpleNamespace(
+        __module__="fla.ops.kda.wy_fast", __name__="recompute_w_u_fwd_kda_kernel"
+    )
+    original.reset_mock()
+    wrapped(owner, **kwargs)
+    original.assert_called_once_with(owner, **kwargs)
+
+
+@pytest.mark.parametrize(
+    "torch_version,musa_version,active",
+    [
+        ("2.7.1", "2.7.1.post1", "triton.fla.fp32-chunk-ieee"),
+        ("2.8.0", "2.8.0", None),
+        ("2.9.0.post1", "2.9.0.post1", "triton.fla.fp32-chunk-ieee.torch29"),
+        ("2.9.0", "2.7.2", None),
+        ("2.9.1", "2.9.0", None),
+        ("2.9.0", "2.9.1", None),
+    ],
+)
+def test_precision_variants_do_not_overlap(
+    engine, stub_module, monkeypatch, torch_version, musa_version, active
+):
+    from dataclasses import replace
+
+    versions = {
+        "triton": "3.2.0",
+        "fla-core": "0.5.2",
+        "torch": torch_version,
+        "torch-musa": musa_version,
+    }
+    monkeypatch.setattr(_compat, "distribution_version", versions.get)
+    before = object()
+    target = stub_module("fla_variant_target", run=before)
+    factories = {}
+    specs = []
+    for spec in patch.PATCHES:
+        if spec.id.startswith("triton.fla.fp32-chunk-ieee"):
+            factory = Mock(return_value=object())
+            factories[spec.id] = factory
+            specs.append(
+                replace(spec, target="fla_variant_target:run", replace=factory)
+            )
+    engine.register(specs)
+    engine.install()
+    records = {row["id"]: row for row in engine.report()["patches"]}
+    for name, factory in factories.items():
+        if name == active:
+            assert records[name]["status"] == "applied"
+            factory.assert_called_once_with(before)
+            assert target.run is factory.return_value
+        else:
+            assert records[name]["status"] == "skipped"
+            assert "does not match" in records[name]["detail"]
+            factory.assert_not_called()
+    if active is None:
+        assert target.run is before

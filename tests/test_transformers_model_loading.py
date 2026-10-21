@@ -70,7 +70,7 @@ def test_finalizer_keeps_failure_and_declines_without_device(monkeypatch):
 
 @pytest.mark.parametrize(
     "package,version",
-    [("transformers", "5.16.0"), ("transformers", "5.20.0"), ("torch-musa", "2.10.0")],
+    [("transformers", "5.16.0"), ("transformers", "5.20.0"), ("torch-musa", "2.9.1")],
 )
 @pytest.mark.parametrize(
     "patch_id",
@@ -264,9 +264,10 @@ def test_present_no_split_and_errors_preserved(monkeypatch, classes):
         ("transformers", "5.20.0", False),
         ("torch-musa", "2.7.0", False),
         ("torch-musa", "2.7.2", True),
-        ("torch-musa", "2.8.0", True),
+        ("torch-musa", "2.8.0", False),
         ("torch-musa", "2.9.0.post1", True),
         ("torch-musa", "2.10.0", False),
+        ("torch-musa", "2.9.1", False),
     ],
 )
 def test_empty_no_split_gate(

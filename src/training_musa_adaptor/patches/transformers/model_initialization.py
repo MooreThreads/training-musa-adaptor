@@ -12,6 +12,9 @@ from typing import Any
 
 from ..._engine import AttrPatch
 
+# Only the explicitly extended targets below were re-audited for the 2.9 image.
+# Kernel-specific holdbacks and evidence: IMAGE_VERSION_GATE_AUDIT_2026-10-19.md.
+
 
 def replace_log_arange_scope(original: Any) -> Any:
     import inspect
@@ -261,7 +264,9 @@ def replace_silog_target(original: Any) -> Any:
     return forward
 
 
-_GATES = ("transformers >=5.16.1,<5.20", "torch_musa >=2.7.1,<2.7.2")
+# Native 2.9 integer log works, but torchada 0.1.97 still registers log_musa_impl
+# with a floating-only TORCH_CHECK. Keep promotion at the HF consumer boundary.
+_GATES = ("transformers >=5.16.1,<5.20", "torch_musa >=2.7.1,<2.9.1,!=2.8.*")
 
 PATCHES = (
     (
@@ -269,7 +274,10 @@ PATCHES = (
             id="transformers.ibert.quant.fixed-point-double-round",
             target="transformers.models.ibert.quant_modules:FixedPointMul.forward",
             replace=replace_fixed_point_double_round,
-            version_gates=_GATES,
+            version_gates=(
+                "transformers >=5.16.1,<5.20",
+                "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
+            ),
             rationale="IBERT FixedPointMul performs its final fixed-point quantization with torch.round on a MUSA float64 intermediate; torch_musa 2.7.1 rejects that UnaryCall while the preceding float32 operations are supported.",
             strategy="Within the captured FixedPointMul.forward call only, intercept plain MUSA float64 torch.round and execute the original rounding on CPU in float64 and copy back to the original device, with synchronous transfer overhead and explicit graph-capture rejection. Preserve STE backward, identity branch, scaling factors, CPU/non-MUSA paths and explicit out variants.",
             upstream="FixedPointMul.forward/backward, batch_frexp and QuantAct.forward audited v5.15.1-v5.17.0; MUSA 2.7.1 UnaryCall(Round) failure at quant_modules.py:795/808.",
@@ -279,7 +287,10 @@ PATCHES = (
             id="transformers.ibert.quant.residual-gradient-slot",
             target="transformers.models.ibert.quant_modules:FixedPointMul.backward",
             replace=replace_fixed_point_residual_backward,
-            version_gates=_GATES,
+            version_gates=(
+                "transformers >=5.16.1,<5.20",
+                "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
+            ),
             rationale="FixedPointMul.forward has six tensor/scalar inputs, but its backward returns seven entries with identity_grad at index 5, silently dropping the residual gradient and potentially assigning it to identity_scaling_factor.",
             strategy="For plain MUSA grad_output with an identity branch, call the captured backward and move its existing identity gradient from slot 5 to slot 4, returning six entries. Preserve the original STE arithmetic, scale non-gradients, CPU/subclass/no-identity paths and staticmethod descriptor. No host transfer or new kernel.",
             upstream="FixedPointMul.forward/backward and QuantAct.forward are identical in v5.15.1, v5.16.0, v5.16.1 and v5.17.0; original CPU and MUSA actual apply both lose identity.grad. See 2026-10-08 residual acceptance.",
@@ -289,7 +300,7 @@ PATCHES = (
             id="transformers.oneformer.loss.contiguous-cross-entropy",
             target="transformers.models.oneformer.modeling_oneformer:OneFormerLoss.loss_contrastive",
             replace=replace_contrastive_cross_entropy_scope,
-            version_gates=_GATES,
+            version_gates=("transformers >=5.16.1,<5.20", "torch_musa >=2.7.1,<2.7.2"),
             rationale="MUSA 2.7.1 fused cross_entropy returns incorrect input gradients for the transposed float32 contrastive logits despite matching the CPU forward loss.",
             strategy="Within loss_contrastive only, materialize noncontiguous plain 2D MUSA float32 cross_entropy input on the same device. Preserve all other arguments, gradient flow, original logits storage, CPU and other dtypes. Adds one batch-by-batch float32 copy for the image loss.",
             upstream="OneFormerLoss.loss_contrastive uses logits_per_text.t() for image CE; identical v5.15.1, v5.16.0, v5.16.1, v5.17.0. CPU/MUSA contiguous and transposed gradient diagnostics recorded in the 2026-10-08 precision report.",
@@ -299,7 +310,10 @@ PATCHES = (
             id="transformers.oneformer.loss.double-exp",
             target="transformers.models.oneformer.modeling_oneformer:OneFormerLoss.loss_contrastive",
             replace=replace_double_exp_scope,
-            version_gates=_GATES,
+            version_gates=(
+                "transformers >=5.16.1,<5.20",
+                "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
+            ),
             rationale="OneFormer initializes its learnable contrastive logit scale as float64; MUSA 2.7.1 rejects UnaryCall(Exp) and Clamp for double although the surrounding loss supports the dtype.",
             strategy="Within loss_contrastive only, execute only scalar double MUSA exp and scalar-bound clamp on CPU in float64 with differentiable device copies. Preserve the parameter, autograd, logits, CPU and non-double paths; reject graph capture before host transfer.",
             upstream="OneFormerLoss.loss_contrastive audited v5.15.1-v5.17.0; MUSA 2.7.1 UnaryCall(Exp) failure at modeling_oneformer.py:448.",

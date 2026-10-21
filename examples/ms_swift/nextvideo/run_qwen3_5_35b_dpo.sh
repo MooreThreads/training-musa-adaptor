@@ -15,7 +15,7 @@ export TORCH_DEVICE_BACKEND_AUTOLOAD=1 TRAINING_MUSA_ADAPTOR_ENABLED=1 TRAINING_
 # Megatron 0.16 jit_fuser decorates GDN gated norm with torch.compile.
 # The torch_musa 2.7.1 example runs eager: policy/reference/recompute have
 # different gradient guards. This does not disable Triton/TileLang kernel JIT.
-export TORCHDYNAMO_DISABLE=1
+# export TORCHDYNAMO_DISABLE=1
 export MUSA_VISIBLE_DEVICES="${MUSA_VISIBLE_DEVICES:-0,1,2,3,4,5,6,7}"; IFS="," read -r -a DEVICES <<< "$MUSA_VISIBLE_DEVICES"; export NPROC_PER_NODE="${NPROC_PER_NODE:-${#DEVICES[@]}}" MASTER_PORT="${MASTER_PORT:-29561}"
 export HF_HOME="${HF_HOME:-$RUN_ROOT/cache/huggingface}" HF_DATASETS_CACHE="${HF_DATASETS_CACHE:-$RUN_ROOT/cache/huggingface/datasets}" TMPDIR="${TMPDIR:-/tmp/training-musa-adaptor-${UID}}"
 mkdir -p "$HF_HOME" "$HF_DATASETS_CACHE" "$TMPDIR"; cd "$EXAMPLE_DIR"

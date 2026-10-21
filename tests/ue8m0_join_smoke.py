@@ -35,6 +35,8 @@ def main():
                 assert output.device == inputs[0].device
                 assert torch.equal(output.view(torch.uint8).cpu(), expected)
                 assert output.stride() == expected.stride()
+                alias_output = fn(tensors=inputs, axis=dim)
+                assert torch.equal(alias_output.view(torch.uint8).cpu(), expected)
                 if output.numel():
                     assert all(output.data_ptr() != x.data_ptr() for x in inputs)
                 cases += 1

@@ -50,7 +50,7 @@ def test_only_owned_stale_native_device_is_reclassified(monkeypatch):
         ("torch", "2.7.1+vendor", True),
         ("torch", "2.8.0", False),
         ("torch-musa", "2.7.0", False),
-        ("torch-musa", "2.7.2", False),
+        ("torch-musa", "2.9.1", False),
     ],
 )
 def test_fx_gate(engine, stub_module, monkeypatch, package, version, allowed):

@@ -78,7 +78,7 @@ def test_registration_and_suite():
         (SDPA_ID, ("torch_musa >=2.7,<2.8",)),
         (SCATTER_ID, ("torch_musa >=2.7,<2.8",)),
         (SCATTER_I_ID, ("torch_musa >=2.7,<2.8",)),
-        (SAMPLER_ID, ("torch_musa >=2.7,<2.8",)),
+        (SAMPLER_ID, ("torch_musa >=2.7,<2.9.1,!=2.8.*",)),
     ],
 )
 def test_gates_are_scoped_to_verified_build(patch_id, gate):
@@ -539,10 +539,10 @@ def test_broadcast_mask_cpu_preserves_call_and_exception():
         ("2.7.1", "2.7.1", True),
         ("2.7.1+vendor", "2.7.1+vendor", True),
         ("2.7.0", "2.7.1", False),
-        ("2.7.2", "2.7.1", False),
+        ("2.9.1", "2.7.1", False),
         ("2.7.1rc1", "2.7.1", False),
         ("2.7.1", "2.7.0", False),
-        ("2.7.1", "2.7.2", False),
+        ("2.7.1", "2.9.1", False),
     ],
 )
 @pytest.mark.parametrize(
@@ -625,6 +625,20 @@ def test_sdpa_layout_cpu_delegates(factory):
     original.assert_called_once_with(
         q, q, q, None, 0.2, False, scale=None, enable_gqa=False
     )
+
+
+def test_sdpa_layout_does_not_probe_backends_for_unaffected_inputs(monkeypatch):
+    from unittest.mock import Mock
+
+    probe = Mock(side_effect=AssertionError("irrelevant backend probe"))
+    monkeypatch.setattr(torch.backends.cuda, "math_sdp_enabled", probe)
+    original = Mock(return_value=object())
+    q = torch.ones(1, 2, 3, 8)
+    assert (
+        _torch_ops.replace_sdpa_last_dim_layout(original)(q, q, q)
+        is original.return_value
+    )
+    probe.assert_not_called()
 
 
 @pytest.mark.musa

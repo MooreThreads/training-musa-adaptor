@@ -75,38 +75,10 @@ class _MoeTorchProxy:
         return self._torch.topk(input, k, dim=dim, largest=largest, sorted=sorted)
 
 
-def _fp64_topk_works_on_musa() -> bool:
-    """Capability probe: does this torch_musa build serve fp64 topk?
-
-    The patch exists because MuDNN topk rejects float64; a torch_musa build
-    that runs the probe no longer needs the CPU-reference detour. Probed at each patch application (megatron is imported by then, so the
-    device layer is active).
-    """
-    import torch
-
-    try:
-        values, indices = torch.topk(
-            torch.arange(8, device="musa", dtype=torch.float64), 2
-        )
-        if values.cpu().tolist() != [7.0, 6.0] or indices.cpu().tolist() != [7, 6]:
-            return False
-    except Exception as exc:  # noqa: BLE001 - any failure means still broken
-        logger.info(
-            "moe topk fp64 probe failed, keeping the reference path (%s: %s)",
-            type(exc).__name__,
-            exc,
-        )
-        return False
-    logger.info(
-        "moe topk fp64-reference declined: fp64 topk works on this "
-        "torch_musa build (%s)",
-        _compat.distribution_version("torch-musa"),
-    )
-    return True
-
-
 def _moe_torch_namespace(original: Any) -> Any:
-    if _musa_live() and _fp64_topk_works_on_musa():
+    # Version metadata decides applicability. Import-time kernel probes can
+    # initialize the wrong rank's device and leave asynchronous errors behind.
+    if _compat.distribution_version("torch-musa") is None:
         return None
     return _MoeTorchProxy(original)
 
@@ -360,7 +332,10 @@ PATCHES = (
         # with a free-form moe_router_dtype) exists from core_v0.13.0;
         # moe_router_dtype keeps its 'fp64' choice through core_v0.19.0, the
         # newest release line in the checkout.
-        version_gates=("megatron-core >=0.13,<0.20",),
+        version_gates=(
+            "megatron-core >=0.13,<0.20",
+            "torch_musa >=2.7.1,<2.7.2",
+        ),
         replace=_moe_torch_namespace,
         rationale=(
             "MoE routing calls torch.topk on router scores. With "
@@ -381,8 +356,8 @@ PATCHES = (
             "are preserved, out= is delegated, and every other torch attribute "
             "forwards untouched. Non-float64 inputs and non-MUSA runtimes use "
             "the native kernel. "
-            "Declines when an fp64-topk capability probe passes "
-            "on this torch_musa build; this small probe is not a full kernel test."
+            "Enable only the audited 2.7.1 vendor line; applying the patch "
+            "never allocates tensors, initializes devices or runs a kernel probe."
         ),
         upstream=(
             "NVIDIA/Megatron-LM megatron/core/transformer/moe/moe_utils.py "
@@ -394,6 +369,21 @@ PATCHES = (
             "transformer/moe/test_moe_layer_discrepancy.py, test_aux_loss.py and "
             "the fp64 routing cases; delete only if the native path passes."
         ),
+    ),
+    AttrPatch(
+        id="megatron.moe.topk.fp64-reference.torch29",
+        target="megatron.core.transformer.moe.moe_utils:torch",
+        rebind_prefixes=("megatron",),
+        replace=_moe_torch_namespace,
+        version_gates=(
+            "megatron-core >=0.13,<0.20",
+            "torch >=2.9.0,<2.9.1",
+            "torch_musa >=2.9.0,<2.9.1",
+        ),
+        rationale="The 2.9.0.post1 vendor FP64 topk still rejects DOUBLE; probing it while importing Megatron launches device work before rank initialization.",
+        strategy="Install the module-local FP64 reference proxy from version metadata alone. Keep FP64 CPU index selection and gather gradients, forwarding all other operations; no runtime capability trial or swallowed kernel error.",
+        upstream="The core_v0.13.0 through core_v0.19.0 moe_utils torch namespace and FP64 router callers retain the audited contract. The ms-swift 4.5.3/MUSA 2.9 report records TopkOut MUDNN failure in the old import probe; 2.9.1 is a conservative unvalidated hardware boundary.",
+        remove_when="Disable the patch and verify native FP64 topk values, indices and router gradients in a separate diagnostic process on a fixed vendor build before extending support or retiring the reference.",
     ),
     AttrPatch(
         id="megatron.moe.permutation.unfused-musa",
