@@ -12,6 +12,23 @@
 [10-16 Qwen3.5 SOP](MEGATRON_BRIDGE_QWEN35_EXAMPLE_2026-10-16.md) 与
 [09-30 上游 UT SOP](UPSTREAM_SWEEP_2026-09-30.md)。旧镜像的安装命令不能原样套到 RC5。
 
+## 0. 从 RC5 基础镜像到拉起：完整顺序
+
+从未改动的 RC5 镜像开始，按下列顺序执行；每步的命令与核对标准在链接处，本表只给顺序与当前要点。
+
+| # | 步骤 | 要点 | 详见 |
+|---|---|---|---|
+| 0 | 进入容器、确认占卡 | 新镜像在 tmux session 2；与旧容器共用 8 卡，每轮前 `mthreads-gmi` 确认 8 卡显存为 0、无残留进程 | 本文开头 |
+| 1 | 核对基础栈 | 记录 Python、MUSA SDK、torch / torch_musa、TE、MATE 等版本，保留厂商构建 | [§1](#1-先核对基础栈) |
+| 2 | 补齐依赖 | 安装前留快照；缺失包按历史 pin `--no-deps` 补装，transformers / tokenizers / huggingface-hub 更新；接受已列出的声明冲突 | [§2 安装命令](#安装前后留证与安装命令)、[冲突范围](#依赖声明冲突的范围) |
+| 3 | 换装 flash-attention | 2026-10-20 起使用 `https://sh-code.mthreads.com/ai/flash-attention.git` 分支 `kuae-release-2.8.3-post1`（`c9a2e2c`）源码安装的 egg（经 `easy-install.pth` 加载）；镜像自带的同版本号 `flash_attn` wheel 会遮蔽它，需 `pip uninstall -y flash_attn` 移除，再确认 `python3 -c "import flash_attn; print(flash_attn.__file__)"` 指向 `...-py3.10-linux-x86_64.egg/`。构建命令待补 | — |
+| 4 | 准备源码 | Core `core_v0.19.0`、Bridge `v0.4.2` 用官方归档下载并校验 SHA256；适配器不早于 `52b9588`；`TORCH_KERNELS_PATH` 指向 §3 的固定副本 | [10-16 下载方法](MEGATRON_BRIDGE_QWEN35_EXAMPLE_2026-10-16.md#3-准备三份源码)、[§3 版本与路径](#3-固定源码与路径)、[适配器版本要求](../../examples/megatron_bridge/qwen35_vl/README.md#前提) |
+| 5 | 输入与单进程检查 | 校验模型 / 数据，新进程导入检查，FLA / GDN 单进程预热 | [§4](#4-输入与单进程检查)、[10-16 预热](MEGATRON_BRIDGE_QWEN35_EXAMPLE_2026-10-16.md#6-新进程导入检查与单进程预热) |
+| 6 | 拉起训练 | Qwen3-VL-32B；Qwen3.5-4B、Qwen3.8-27B、Qwen3.5-35B-A3B 的并行与 offload；从头预训练加 `--load-hf-weights false` 和显式 lr | [Qwen3-VL](../../examples/megatron_bridge/qwen3_vl/README.md#运行)、[Qwen3.5-4B](../../examples/megatron_bridge/qwen35_vl/README.md#运行-qwen35-4b)、[27B](../../examples/megatron_bridge/qwen35_vl/README.md#qwen38-27b)、[35B-A3B](../../examples/megatron_bridge/qwen35_vl/README.md#qwen35-35b-a3b-moe)、[从头预训练](../../examples/megatron_bridge/qwen35_vl/README.md#从头预训练随机初始化)、[§5](#5-使用现有入口拉起) |
+| 7 | 启动后核对 | `transformer_engine.rmsnorm.zero-centered-gamma` 为 applied；首步 loss 合理（加载权重时 4B 约 4.3，随机初始化不能恰为 12.422）；冷缓存首步 5–8 分钟 | [Qwen3.5 检查](../../examples/megatron_bridge/qwen35_vl/README.md#后台运行与检查)、[Qwen3-VL 检查](../../examples/megatron_bridge/qwen3_vl/README.md#检查结果)、[§9](#9-2026-10-21-补充) |
+| 8 | 上游 UT 环境（需要跑 UT 时） | Core / Bridge `pip install --no-deps -e`，pytest-mock / pytest-timeout，kernels 依赖 | [10-20 UT 记录](RC5_UT_INTERFACE_REPAIRS_2026-10-20.md#环境和独立导入) |
+| 9 | 上游 UT sweep | 冻结适配器快照、pilot、Bridge 与 Core 全量、源码哈希核对；判读已知不稳定文件与无报错挂死 | [标准流程](../../scripts/ut_sweep/README.md#完整一轮的标准流程)、[不稳定文件](../../scripts/ut_sweep/README.md#已知的不稳定文件)、[挂死定位](../../scripts/ut_sweep/README.md#定位无报错的挂死) |
+
 ## 1. 先核对基础栈
 
 流程：记录镜像与依赖 → 只补缺项及必要 HF 更新 → 固定源码 → 校验输入 →
