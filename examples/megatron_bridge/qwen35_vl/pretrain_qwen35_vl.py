@@ -136,6 +136,13 @@ def parse_args() -> tuple[argparse.Namespace, list[str]]:
         help="local HF checkpoint (default: MODEL_PATH or /ipfs/models/Qwen3.5-4B)",
     )
     p.add_argument(
+        "--load-hf-weights",
+        type=str2bool,
+        default=True,
+        help="load the HF checkpoint weights (default); false builds the same "
+        "architecture with random initialization to pretrain from scratch",
+    )
+    p.add_argument(
         "--train-data-path",
         required=True,
         help="LLaVA JSON (blip_laion_cc_sbu_558k.json)",
@@ -207,9 +214,10 @@ def parse_args() -> tuple[argparse.Namespace, list[str]]:
 def build_config(args: argparse.Namespace):
     cfg = _sft_common_vlm()
 
-    # ---- model: architecture from the local HF config, weights loaded from HF before DDP wrap ----
+    # ---- model: architecture from the local HF config; HF weights are loaded before the DDP
+    # wrap unless --load-hf-weights=false (random initialization, pretraining from scratch) ----
     bridge = AutoBridge.from_hf_pretrained(args.model_path)
-    model = bridge.to_megatron_provider(load_weights=True)
+    model = bridge.to_megatron_provider(load_weights=args.load_hf_weights)
     model.seq_length = args.seq_length
     model.tensor_model_parallel_size = args.tp
     model.pipeline_model_parallel_size = args.pp
@@ -297,7 +305,7 @@ def build_config(args: argparse.Namespace):
     ckpt_dir = f"{args.output_path}/checkpoints"
     cfg.checkpoint.save = ckpt_dir
     cfg.checkpoint.load = (
-        ckpt_dir  # resumes if a checkpoint exists, else starts from the HF weights
+        ckpt_dir  # resumes if a checkpoint exists, else from HF weights or random init
     )
     cfg.checkpoint.pretrained_checkpoint = None
     cfg.checkpoint.save_interval = args.save_interval

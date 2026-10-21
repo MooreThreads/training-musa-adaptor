@@ -47,8 +47,9 @@ export MODEL_PATH=/ipfs/models/Qwen3.5-4B
 export DATASET_ROOT=/mnt/his_test/datasets/LLaVA-Pretrain
 export OUT="$WORKDIR/runs/qwen35_4b_$(date +%Y%m%d_%H%M%S)"
 
-# 本集群的可选 GDN TileLang 源码；不使用此源码时 unset TORCH_KERNELS_PATH。
-export TORCH_KERNELS_PATH=/ipfs/jingyuan/torch_kernels
+# 可选的 GDN TileLang 源码：须含 torch_kernels/attention/gated_delta_net.py，否则 bash 直接退出；
+# 不使用时 unset TORCH_KERNELS_PATH。原 /ipfs/jingyuan/torch_kernels 已不存在，下面是 RC5 验证所用 checkout。
+export TORCH_KERNELS_PATH="$WORKDIR/runs/new_base_rc5_20261019_63cd24a2/code/torch_kernels"
 
 mthreads-gmi
 TRAIN_ITERS=5 GLOBAL_BATCH_SIZE=64 bash \
@@ -127,6 +128,20 @@ TRAIN_ITERS=1000 GLOBAL_BATCH_SIZE=64 bash \
 对应 TP=1 / PP=1 / EP=8 / ETP=1 / DP=8。历史试跑在 offload=0.4 时，
 第 2 步 MTP 的 FP32 logits / cross entropy 分配发生 OOM，因此沿用通过压测的 offload=0.6。
 仅更换 `MODEL_PATH` 不会自动选择大模型所需的并行与显存配置。
+
+## 从头预训练（随机初始化）
+
+默认会在 DDP 包装前加载 `MODEL_PATH` 中的 HF 权重，相当于在已有权重上继续训练。
+追加 `--load-hf-weights false` 时，只按 HF 配置构造同样的结构，权重由 Megatron 随机初始化
+（Bridge `to_megatron_provider(load_weights=False)`）；输出目录中已有 checkpoint 时仍会续训，
+从头预训练请使用新的 `OUT`。默认学习率沿用 SFT 设置（`1e-6`），从头预训练通常需要通过
+`--lr` / `--min-lr` 显式设置。
+
+随机初始化时首步 LM loss 约为 ln(V) + σ²/2，σ ≈ √hidden × `init_method_std` 是初始 logit 标准差。
+2026-10-21 RC5 实测（lr 1e-4、warmup 10、GBS 64）：4B 首步 13.05（ln V = 12.42，σ ≈ 1.01），第 80 步 7.33；
+加载 HF 权重时首步为 4.28。首步 loss **恰好等于** ln V（12.422）且 grad norm 约 0.1，说明 logits 恒为 0：
+先确认训练日志的 patch 状态中 `transformer_engine.rmsnorm.zero-centered-gamma` 已 applied
+（厂商 TE 2.13 的 RMSNorm 会丢弃 zero-centered gamma，Qwen3.5 系列的所有 norm 因此输出 0）。
 
 ## 后台运行与检查
 

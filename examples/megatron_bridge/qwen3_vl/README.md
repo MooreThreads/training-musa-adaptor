@@ -65,6 +65,19 @@ bash examples/megatron_bridge/qwen3_vl/run_qwen3_vl_bridge.sh train.global_batch
 **本例不保存 checkpoint，不能用它证明恢复能力**。若要改变并行规模、保存策略或运行时参数，
 先核对入口和目标框架契约，再进行对应验收。
 
+## 从头预训练（随机初始化）
+
+默认会在 DDP 包装前加载 `MODEL_PATH` 中的 HF 权重，相当于在已有权重上继续训练。
+追加 `--load-hf-weights false` 时，只按 HF 配置构造同样的结构，权重由 Megatron 随机初始化
+（Bridge `to_megatron_provider(load_weights=False)`）；输出目录中已有 checkpoint 时仍会续训，
+从头预训练请使用新的 `OUT`。默认学习率沿用 SFT 设置（`1e-6`），从头预训练通常需要通过
+`--lr` / `--min-lr` 显式设置。
+
+随机初始化时首步 LM loss 约为 ln(V) + σ²/2，σ ≈ √hidden × `init_method_std` 是初始 logit 标准差。
+2026-10-21 RC5 实测 Qwen3-VL-32B（TP1/PP8、lr 1e-4、warmup 10、GBS 64）：首步 13.06
+（ln V = 11.93，σ ≈ √5120 × 0.02 ≈ 1.43），warmup 期间升到 23.5，第 20 步 10.31，第 100 步 7.91，
+无 skipped / NaN 步；加载 HF 权重时首步约 6。
+
 ## 检查结果
 
 输出目录中的 `train.log` 包含实际 Core 源码版本、训练前 patch 状态和各步 loss。
