@@ -17,6 +17,7 @@ import pytest
 from training_musa_adaptor.patches import PATCH_SUITES, PATCHES, SUITES
 from training_musa_adaptor.patches.transformers import flash_attention_probes as _probes
 
+NATIVE_ID = "transformers.flash-attn-2.probe.native-musa"
 FA2_ID = "transformers.flash-attn-2.probe.rebind-integration"
 _API = ("flash_attn_func", "flash_attn_varlen_func", "flash_attn_with_kvcache")
 _PADDING = ("pad_input", "unpad_input")
@@ -36,7 +37,7 @@ def _fake_module(with_api: bool) -> types.ModuleType:
 
 
 def test_registration_and_suite():
-    assert [p.id for p in _probes.PATCHES] == [FA2_ID]
+    assert [p.id for p in _probes.PATCHES] == [NATIVE_ID, NATIVE_ID + "-public", FA2_ID]
     assert _probes.PATCHES[0] in PATCHES
     assert _probes in SUITES["transformers"]
     assert PATCH_SUITES[FA2_ID] == "transformers"
@@ -133,3 +134,129 @@ def test_version_gate_boundaries():
     assert spec.contains("5.17.0") and spec.contains("5.19.0")
     assert not spec.contains("5.20.0")  # future line: unverified
     assert not spec.contains("4.56.0")
+
+
+@pytest.mark.parametrize(
+    "musa,cuda,mlu,present,distribution,version,expected,delegated",
+    [
+        (True, False, False, True, "flash_attn", "2.8.3.post1", True, False),
+        (True, False, False, True, "flash-attn", "2.3.3", True, False),
+        (True, False, False, True, "flash-attn", "2.3.2", False, False),
+        (True, False, False, True, "flash-attn", "invalid", False, False),
+        (True, False, False, True, "flash-attn-4", "4.0", False, True),
+        (True, False, False, False, "flash-attn", "2.8.3", False, True),
+        (False, False, False, True, "flash-attn", "2.8.3", False, True),
+        (True, True, False, True, "flash-attn", "2.8.3", False, True),
+        (True, False, True, True, "flash-attn", "2.8.3", False, True),
+    ],
+)
+def test_native_musa_package_contract(
+    monkeypatch, musa, cuda, mlu, present, distribution, version, expected, delegated
+):
+    probes = types.ModuleType("transformers.utils.import_utils")
+    probes.is_torch_musa_available = lambda: musa
+    probes.is_torch_cuda_available = lambda: cuda
+    probes.is_torch_mlu_available = lambda: mlu
+    probes._is_package_available = Mock(return_value=(present, version))
+    probes.PACKAGE_DISTRIBUTION_MAPPING = {"flash_attn": [distribution]}
+    monkeypatch.setitem(sys.modules, probes.__name__, probes)
+    original = Mock(return_value=False)
+    original._tma_native_musa_fa2 = False
+    wrapped = _probes.replace_musa_availability(original)
+    assert wrapped() is expected
+    assert wrapped() is expected
+    assert _probes.replace_musa_availability(wrapped) is wrapped
+    assert wrapped._dynamo_marked_constant is True
+    if delegated:
+        original.assert_called_once_with(kernels_fallback_ok=False)
+        original.return_value = True
+        assert wrapped(kernels_fallback_ok=True) is True
+        original.assert_called_with(kernels_fallback_ok=True)
+        error = RuntimeError("original probe failed")
+        original.side_effect = error
+        wrapped.cache_clear()
+        with pytest.raises(RuntimeError) as caught:
+            wrapped()
+        assert caught.value is error
+    else:
+        original.assert_not_called()
+        probes._is_package_available.assert_called_once_with(
+            "flash_attn", return_version=True
+        )
+    with pytest.raises(TypeError):
+        wrapped(unexpected=True)
+
+
+@pytest.mark.parametrize(
+    "version,allowed",
+    [
+        ("5.15.1", False),
+        ("5.16.0", True),
+        ("5.16.1", True),
+        ("5.17.0", True),
+        ("5.18.0", False),
+        ("5.19.0", False),
+    ],
+)
+@pytest.mark.parametrize("patch_id", [NATIVE_ID, NATIVE_ID + "-public"])
+def test_native_musa_gate(version, allowed, patch_id):
+    from training_musa_adaptor._engine import compat
+
+    patch = next(p for p in _probes.PATCHES if p.id == patch_id)
+    assert patch.version_gates == ("transformers >=5.16,<5.18",)
+    distribution, specifier = compat.parse_version_gate(patch.version_gates[0])
+    assert compat._specifier_set(distribution, specifier).contains(version) is allowed
+
+
+@pytest.mark.parametrize(
+    "imports",
+    [
+        "import training_musa_adaptor as tma; tma.install()",
+        "import torch",
+        "import transformers.utils; import training_musa_adaptor as tma; tma.install()",
+    ],
+)
+def test_native_musa_real_import_order(imports):
+    import importlib.metadata
+    import subprocess
+
+    from packaging.version import Version
+
+    from tests.conftest import integration_env
+
+    hf = Version(importlib.metadata.version("transformers"))
+    if not Version("5.16") <= hf < Version("5.18"):
+        pytest.skip("native MUSA backport only applies to HF 5.16/5.17")
+    pytest.importorskip("torch_musa")
+    import torch
+
+    if not torch.musa.is_available():
+        pytest.skip("requires available MUSA device")
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            imports
+            + """
+from transformers.utils import is_flash_attn_2_available
+from transformers.utils import import_utils
+assert import_utils.is_flash_attn_2_available() is True
+available, installed = import_utils._is_package_available('flash_attn', return_version=True)
+from packaging.version import Version
+assert available and Version(installed) >= Version('2.3.3')
+assert is_flash_attn_2_available() is True
+print(True)
+""",
+        ],
+        env=integration_env(
+            {
+                "TRAINING_MUSA_ADAPTOR_AUTOLOAD": "1",
+                "TRAINING_MUSA_ADAPTOR_ONLY": NATIVE_ID + "," + NATIVE_ID + "-public",
+            }
+        ),
+        text=True,
+        capture_output=True,
+        timeout=90,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.strip().splitlines()[-1] == "True"

@@ -349,6 +349,11 @@ CONTRACTS = [
     ("deepspeed", "replace_fp16_supported.is_fp16_supported", "self"),
     (
         "transformers.flash_attention_probes",
+        "replace_musa_availability.is_flash_attn_2_available",
+        "kernels_fallback_ok=False",
+    ),
+    (
+        "transformers.flash_attention_probes",
         "replace_fa2_probe.is_flash_attn_2_available",
         "kernels_fallback_ok=False",
     ),

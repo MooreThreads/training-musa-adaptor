@@ -11,7 +11,11 @@ enters a package branch that cannot satisfy its import contract. A separate
 local MATE bridge now serves bounded ordinary FA2 calls; this probe continues
 to report the installed package API truthfully for all remaining paths.
 
-The patch rebinds the FA2 probe on the integration module with a
+A separate native-MUSA backport targets import_utils for HF 5.16/5.17,
+with the public utils alias rebound when already loaded. It requires adaptor
+activation before the caller captures the probe.
+
+The integration patch rebinds the FA2 probe on the integration module with a
 capability check matching the loader's real contract:
 
 - the original probe runs first (version/metadata semantics preserved);
@@ -44,6 +48,44 @@ from typing import Any
 from ..._engine import AttrPatch
 
 __all__ = ["PATCHES"]
+
+
+def replace_musa_availability(original: Any) -> Any:
+    """Backport the 5.18 native-MUSA package probe without changing CUDA."""
+    if getattr(original, "_tma_native_musa_fa2", False) is True:
+        return original
+
+    import importlib
+
+    from packaging.version import InvalidVersion, Version
+
+    probes = importlib.import_module("transformers.utils.import_utils")
+
+    @functools.lru_cache
+    @functools.wraps(original)
+    def is_flash_attn_2_available(kernels_fallback_ok: bool = False) -> bool:
+        if (
+            probes.is_torch_musa_available()
+            and not probes.is_torch_cuda_available()
+            and not probes.is_torch_mlu_available()
+        ):
+            available, installed_version = probes._is_package_available(
+                "flash_attn", return_version=True
+            )
+            distributions = probes.PACKAGE_DISTRIBUTION_MAPPING.get("flash_attn", [])
+            if available and "flash-attn" in [
+                name.replace("_", "-") for name in distributions
+            ]:
+                try:
+                    return Version(installed_version) >= Version("2.3.3")
+                except InvalidVersion:
+                    return False
+        return original(kernels_fallback_ok=kernels_fallback_ok)
+
+    is_flash_attn_2_available.__dict__["_dynamo_marked_constant"] = True
+    is_flash_attn_2_available.__dict__["_tma_native_musa_fa2"] = True
+    return is_flash_attn_2_available
+
 
 # The symbols _lazy_imports' FA2 branch needs (modeling_flash_attention_utils).
 _FA2_API = ("flash_attn_func", "flash_attn_varlen_func", "flash_attn_with_kvcache")
@@ -93,7 +135,25 @@ def replace_fa2_probe(original: Any) -> Any:
     return is_flash_attn_2_available
 
 
-PATCHES = (
+PATCHES = tuple(
+    AttrPatch(
+        id=patch_id,
+        target=f"{module}:is_flash_attn_2_available",
+        replace=replace_musa_availability,
+        version_gates=("transformers >=5.16,<5.18",),
+        rationale="The native MUSA backend is available but Transformers 5.16/5.17 only accept CUDA or MLU in their FA2 package probe.",
+        strategy="Backport the native MUSA branch with upstream package distribution and minimum-version checks. Preserve CUDA/MLU and Hub fallback through the captured original, caching and compile-constant semantics. Do not import flash_attn or change backend identity.",
+        upstream="Local HF v5.15.1, v5.16.0, v5.16.1 and v5.17.0 omit MUSA; v5.18.0 and v5.19.0 include it. Start at the adaptor's audited 5.16 baseline; retire at the upstream fix in 5.18. utils/__init__.py imports the probe by value after import_utils executes.",
+        remove_when="Remove when the minimum supported Transformers version includes the native MUSA probe from 5.18.",
+    )
+    for patch_id, module in (
+        (
+            "transformers.flash-attn-2.probe.native-musa",
+            "transformers.utils.import_utils",
+        ),
+        ("transformers.flash-attn-2.probe.native-musa-public", "transformers.utils"),
+    )
+) + (
     AttrPatch(
         id="transformers.flash-attn-2.probe.rebind-integration",
         target="transformers.modeling_flash_attention_utils:is_flash_attn_2_available",

@@ -264,6 +264,8 @@ loader 导入通过；Qwen3.5 dense/MoE、Qwen3-VL dense/MoE 的 tiny Transforme
 | `torch.cuda.compat-layer.transformers-late-boundary` | 同上（modeling_utils 边界） | 已实现（边界修正） | ✅ modeling-first 顺序由 configuration_utils 边界接管，本 Hook 拒绝重复安装；⚠️ RMSNorm AttrPatch 仍错过边界 |
 | `torch.sort.bool-keys` | [patches/torch/sort.py](../src/training_musa_adaptor/patches/torch/sort.py)（触发 `megatron.core`） | 已实现（torch_musa 2.7.1 MUDNN 排序缺 `torch.bool` kernel；core≥0.17 MoE `permute` 对布尔 routing map 做 argsort；以 uint8 视图排序，置换与稳定性不变） | ✅单元；✅硬件 0.19 上游单测全量无回归（[0.16.1 / 0.19 验收记录](archive/CORE019_SWEEP_2026-09-25.md)）；⚠️ 本栈（2.7.1.post1）dtype 矩阵待复测  本轮门控及验证见[2.9 镜像核查](archive/IMAGE_VERSION_GATE_AUDIT_2026-10-19.md)。 |
 | `torch.sort.bool-keys.megatron-late-boundary` | 同上（触发 `megatron.core.parallel_state`） | 已实现（megatron-first 导入顺序的同一安装器，先触发者拥有撤销） | ✅单元  本轮门控及验证见[2.9 镜像核查](archive/IMAGE_VERSION_GATE_AUDIT_2026-10-19.md)。 |
+| `transformers.flash-attn-2.probe.native-musa` | [flash_attention_probes.py](../src/training_musa_adaptor/patches/transformers/flash_attention_probes.py)（`import_utils` 探针及 `utils` 按值别名） | 已实现；`transformers >=5.16,<5.18`，回移上游 5.18 的 MUSA 分支；仍要求 FA2 发行包及版本 ≥2.3.3，保留原 Hub fallback 和 CUDA/MLU 行为 | [源码边界、启用顺序及验证](#fa2-native-musa-探针)；这是包可用性检测，不代表所有 FA2 算子已经硬件验收 |
+| `transformers.flash-attn-2.probe.native-musa-public` | 同上（`transformers.utils` 公开按值导出） | 同一版本门控与检测逻辑；独立绑定以覆盖先导入 utils、后显式安装的顺序；不扫描或修改任意缓存包装器 | 与 native-musa 共用契约测试及三种真实启用顺序测试 |
 | `transformers.flash-attn-2.probe.rebind-integration` | [patches/transformers/flash_attention_probes.py](../src/training_musa_adaptor/patches/transformers/flash_attention_probes.py)（`transformers.modeling_flash_attention_utils:is_flash_attn_2_available` 按值绑定） | 已实现 | ✅单元（False 透传/缺 API 报 False/bert_padding 缺失报 False/非可调用符号报 False/ABI 与内部缺依赖异常透传/compile-constant 标记/门控边界）；testing-first 测试流中 testing_utils 在 watcher 安装前 exec、装饰器探测无法修正，rebind 使 `_lazy_imports` 中 is_fa2 如实为 False → 走 transformers 自带 hub-kernel fallback（upstream 设计路径）。范围注记：仅 rebind integration 模块按值绑定；import_utils 探针本身与已执行的测试装饰器不受影响（R5）。kernels hub 当前无 MUSA 构建变体，最终失败点为 `Cannot find a build variant`——vendor 缺口见下方缺口节 |
 | `torch.cuda.compat-layer.transformers-utils-boundary` | 同上（configuration_utils 边界） | 已实现（边界修正） | ✅ subprocess 边界测试：testing-first（`import transformers.testing_utils`）顺序接管；根/modeling 边界在该顺序均不可达（root 先于 torch、无 modeling 模块）。修复 transformers 测试套件与 trainer 进程的「设备层从未安装」家族（torch.Generator('cuda') → "Cannot get CUDA generator without ATen_cuda library"）。audit hook 实测 5.16.1：root/configuration_utils 之前 chat_template_utils 等已加载、configuration_utils 是首个 torch 后加载的 transformers 模块。同轮新增设备层子项：CUDA 内存统计/流入口族（reset_peak_memory_stats、default_stream、current_stream、set_stream、synchronize 等 13 项）路由 torch.musa（torch._C._cuda* 符号缺失：Trainer 内存统计 AttributeError、offloaded-cache `default_stream` 崩溃）、`torch.backends.musa.matmul.allow_tf32` 别名到 `mudnn.allow_tf32`（training_args musa 分支需要）、补注册 inductor 标准 device-op overrides（torch_musa 先注册 musa 使标准惰性注册被跳过，CPU 图 torch.compile 全量 `InductorError: KeyError: 'cpu'`——transformers test_import_utils 144 例根因）；SDPA/scatter/sampler 计算修复独立登记于 torch_ops，下列设备 Hook 不负责安装它们 |
 | `torch.cuda.device-capability.nvidia-scale` | [patches/megatron/device_arch.py](../src/training_musa_adaptor/patches/megatron/device_arch.py) | 已实现 | ✅单元；⚠️ [09-22 修复待复验](archive/REVIEW_2026-09-22.md) |
@@ -885,3 +887,34 @@ TransformerEngine 2.13.0+213a232e、Transformers 5.16.1、ms-swift 4.5.3、MTT S
 | ID | 本轮变化及边界 |
 |---|---|
 | `deepspeed.fused-adam.local-musa-apex.vendor-builder` | 补齐厂商 `deepspeed.ops.op_builder.musa.fused_adam:FusedAdamBuilder.load` 实际覆盖入口；复用原 Apex 绑定，保持 optimizer/state 与错误传播；DS >=0.19.3,<0.20 / Torch、MUSA >=2.7.1,<2.9.1,!=2.8.* / Apex0.1；与 `deepspeed.fused-adam.musa-builder-apex` 保留为同目标兼容 ID，共用已审计 gate 和 factory；原新进程 checkpoint 回归证据见记录。本轮范围/边界见[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
+
+
+### FA2 native MUSA 探针
+
+`transformers.flash-attn-2.probe.native-musa` 仅补齐设备类型判断；不导入 FA2 kernel，
+不改写 CUDA 可用性，也不绕过 integration 层现有的 API 完整性检查。
+源码核查使用相邻 Transformers checkout 的以下发行提交，核对
+`utils/import_utils.py:is_flash_attn_2_available` 和 `utils/__init__.py` 的按值导出：
+
+| 版本 | commit | 判断及范围理由 |
+|---|---|---|
+| 5.15.1 | `550d7b3834670483a4df436541272c055dc364bf` | 同样缺 MUSA；本补丁保守从项目已审计的 5.16 基线开始 |
+| 5.16.0 | `93d1bcfbd2af5798e2f66bf7955e31a537902b64` | 仅 CUDA/MLU；纳入 |
+| 5.16.1 | `93c8b7b485963a10800c91f55304db6be211c2bd` | 同上；当前设备验证版本 |
+| 5.17.0 | `856157a2f3e9594954310df18fdccc31ffddebe9` | 仍缺 MUSA；Hub fallback 的版本选择有变化，保留调用原函数处理 |
+| 5.18.0 | `a906d3c4b65095f2308b6a6a193e934d03b8eb5d` | 上游加入 MUSA；补丁退出 |
+| 5.19.0 | `c4c4605f961877852b89b97478536bb3a26b6fd1` | 保留上游修复；不应用 |
+
+自动加载默认关闭，且首次调用探针才可能导入 Torch。必须在取得探针引用前启用 adaptor：
+
+```bash
+python3 -c "import training_musa_adaptor as tma; tma.install(); from transformers.utils import is_flash_attn_2_available; print(is_flash_attn_2_available())"
+# 或使用已开启的 Torch 自动加载入口，先导入 Torch：
+TRAINING_MUSA_ADAPTOR_AUTOLOAD=1 python3 -c "import torch; from transformers.utils import is_flash_attn_2_available; print(is_flash_attn_2_available())"
+```
+
+仅设置自动加载变量、不提前导入 Torch，不能保证调用方已取得的原函数引用得到替换。
+当前验证栈为 Transformers 5.16.1、Torch/MUSA 2.9.0.post1、flash-attn 2.8.3.post1；
+对应测试见 [test_flash_attention_probes.py](../tests/test_flash_attention_probes.py)，覆盖包缺失、
+FA4 同名空间、旧/非法版本、非 MUSA 透传、fallback、缓存与三种启用顺序。
+本条不新增 FlashAttention 数值或性能验收声明。
