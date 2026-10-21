@@ -33,6 +33,7 @@
 ## Megatron 与 Bridge
 
 - [RC5 新基础镜像：Qwen3-VL / Qwen3.5 依赖与训练 SOP（2026-10-19）](MEGATRON_BRIDGE_RC5_QWEN_EXAMPLE_2026-10-19.md)
+- [RC5：Qwen 从头预训练、RMSNorm / D=256 修复与 UT v2 复测（2026-10-21）](RC5_QWEN_PRETRAIN_AND_UT_2026-10-21.md)
 
 - [2026-09-25 Megatron-Bridge 0.4.2 on Megatron-Core 0.19：验证记录](BRIDGE_0.4.2_2026-09-25.md)
 - [2026-09-23 megatron-core 0.17–0.19 契约核查与变体补丁](CORE019_PORT_2026-09-23.md)

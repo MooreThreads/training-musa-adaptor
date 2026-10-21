@@ -1,6 +1,6 @@
 # Qwen3-VL 训练示例
 
-[项目首页](../../../README.md) · [兼容性](../../../docs/compatibility.md) · [RC5 环境 SOP](../../../docs/archive/MEGATRON_BRIDGE_RC5_QWEN_EXAMPLE_2026-10-19.md)
+[项目首页](../../../README.md) · [兼容性](../../../docs/compatibility.md) · [RC5 环境 SOP](../../../docs/archive/MEGATRON_BRIDGE_RC5_QWEN_EXAMPLE_2026-10-19.md) · [10-21 补充](../../../docs/archive/RC5_QWEN_PRETRAIN_AND_UT_2026-10-21.md)
 
 通过 Megatron-Bridge 0.4.2，在 MUSA 上运行 Qwen3-VL-32B 的 LLaVA-Pretrain 训练。
 本例展示适配器与上游训练入口的接入方式；固定使用 8 个 worker、TP=1、PP=8、BF16，
@@ -23,9 +23,12 @@
 模型目录应包含配置、tokenizer / processor 文件、权重索引和索引引用的全部分片。
 用实际训练解释器安装本仓库，确认相关设备空闲并有足够输出空间。
 
-RC5 的 Torch / torch_musa 2.9 + TE 2.13 组合已用本目录原始入口完成 8 卡 TP1 / PP8、
-5 步 / 320 样本，退出码 0，NaN / 跳步均为 0；见上方 RC5 环境 SOP。
-该镜像的正常 VL attention 形状保留原生选择器，新增兼容分支只处理 dense 等宽 D=256。
+RC5 的 Torch / torch_musa 2.9 + TE 2.13 组合已用本目录原始入口完成 8 卡 TP1 / PP8 的
+5 步 SFT（10-19）和 100 步从头预训练（10-21），退出码 0，NaN / 跳步均为 0；见上方两份记录。
+在该镜像上，适配器只把原生 FA2/MUSA shim 处理不了的 attention 交给 dispatcher（FP32、训练态 dropout、
+q head dim 不在 [64, 192]、需要反向的混合 qk/v head dim、等宽 D=256）；Qwen3-VL-32B 的语言模型
+D=128、视觉塔 D=64，均保留原生 flash。10-21 修复的 TE 2.13 RMSNorm zero-centered 缺陷
+只影响使用 zero-centered norm 的模型（Qwen3.5 系列），Qwen3-VL 不受影响。
 
 ## 运行
 
@@ -39,6 +42,17 @@ export DATASET_ROOT=/path/to/LLaVA-Pretrain
 export OUT=/path/to/runs/qwen3-vl-check
 
 TRAIN_ITERS=5 bash examples/megatron_bridge/qwen3_vl/run_qwen3_vl_bridge.sh
+```
+
+本集群（worker35020，RC5 容器）的实际路径：
+
+```bash
+export WORKDIR=/ipfs/jingyuan/megatron_bridge_training_suit
+export MBRIDGE_PATH="$WORKDIR/Megatron-Bridge-0.4.2"
+export MEGATRON_LM_PATH="$WORKDIR/Megatron-LM-core_v0.19.0"
+export MODEL_PATH=/mnt/his_test/models/Qwen3-VL-32B-Instruct
+export DATASET_ROOT=/mnt/his_test/datasets/LLaVA-Pretrain
+export OUT="$WORKDIR/runs/qwen3_vl_32b_$(date +%Y%m%d_%H%M%S)"
 ```
 
 脚本在创建输出和启动 worker 前检查解释器、目录及必要输入文件，并将输入目录转为绝对路径。
@@ -81,6 +95,8 @@ bash examples/megatron_bridge/qwen3_vl/run_qwen3_vl_bridge.sh train.global_batch
 ## 检查结果
 
 输出目录中的 `train.log` 包含实际 Core 源码版本、训练前 patch 状态和各步 loss。
+冷 TileLang 缓存下首步约 80 s，稳态约 26 s / 步；看门程序以 iteration 编号是否推进判断停滞，
+阈值长于首步耗时。加载 HF 权重时首步 LM loss 约 6，随机初始化约 13。
 先检查 launcher 退出码、失败 ID 和原始异常，再检查 loss / 梯度是否有限以及所需训练行为。
 `pending` 可表示未使用框架；`failed` 必须按目标与触发路径解释，不能沿用历史失败数量作为通过标准。
 

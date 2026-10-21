@@ -236,7 +236,8 @@ Core / Bridge 的原目录为无 `.git` 的官方归档，保留来源 commit，
 ```bash
 export MBRIDGE_PATH="$WORKDIR/Megatron-Bridge-0.4.2"
 export MEGATRON_LM_PATH="$WORKDIR/Megatron-LM-core_v0.19.0"
-export TORCH_KERNELS_PATH=/ipfs/jingyuan/torch_kernels
+# 2026-10-21 更正：原 /ipfs/jingyuan/torch_kernels 已不存在，改用本轮固定副本
+export TORCH_KERNELS_PATH=/ipfs/jingyuan/megatron_bridge_training_suit/runs/new_base_rc5_20261019_63cd24a2/code/torch_kernels
 export DATASET_ROOT=/mnt/his_test/datasets/LLaVA-Pretrain
 export TORCHDYNAMO_DISABLE=1
 unset TORCH_DEVICE_BACKEND_AUTOLOAD
@@ -386,6 +387,8 @@ Qwen3.5 三个模型各记录 8 个 worker 的 GDN TileLang 实际分发；VL �
 | Qwen3.5-35B-A3B | TP1 / PP1 / DP8 / EP8 | 0.6 | 5 / 0 | 11.422410 | 12.711840 |
 
 以上 loss 仅用于追溯本轮输入与栈，不是跨模型、跨版本的数值对齐门槛。
+
+> **2026-10-21 更正**：上表 Qwen3.5 三个模型是在厂商 TE 2.13 RMSNorm 丢弃 zero-centered gamma 的缺陷下运行的（加载 HF 权重首步 LM loss 11.2–11.8，接近 ln V = 12.42）。这些结果只证明配置能执行，数值不可用；适配器 `027a30e` 修复后 4B 首步为 4.28。见第 9 节。Qwen3-VL-32B 不受影响。
 Qwen3.8-27B 的 swish output-gate 语义限制仍存在，结果仅证明当前 Bridge/Core 配置能够执行。
 
 - Bridge 的 5 个相关测试文件：**190 passed**，不是全量 Bridge / Core sweep。
@@ -444,3 +447,19 @@ Qwen3.8-27B 的 `output_gate_type=swish` 仍未被 Bridge/Core 处理，其运�
 以及 MATE0.2.4 的 TileLang 反向源码与当前 tilelang-musa0.1.12+musa.2 不匹配。
 这两项不推翻上面特定训练配置的历史结果，也不能由它们推导所有 graph / MATE 算子可用。
 本轮没有全局切换 relaxed capture，也没有修改厂商安装源码或添加新的非 FP8 skip。
+
+
+## 9. 2026-10-21 补充
+
+同一 RC5 容器与源码上，本轮完成上游 UT v2 全量复测、四个模型 100 步从头预训练，并修复两处影响
+Qwen3.5 训练的问题。详细数据、命令与证据见
+[10-21 记录](RC5_QWEN_PRETRAIN_AND_UT_2026-10-21.md)，摘要：
+
+- **RMSNorm**：`tex.rmsnorm_fwd/_bwd` 静默丢弃 `zero_centered_gamma`，Qwen3.5 系列所有 norm 按 γ 而非 1+γ
+  缩放，随机初始化时 logits 恒为 0。`transformer_engine.rmsnorm.zero-centered-gamma`（`027a30e`）修复；
+  Qwen3.5 训练必须使用包含它的适配器，并在 `train.log` 的 patch 状态中确认其为 applied。
+- **D=256 attention**：FA2/MUSA shim 的 dense D=256 反向静默算错梯度，原适配器因此把 D=256 交给 TE unfused；
+  mate 0.2.4 前反向正确，`b1eb83e` 起改由 mate 承接。4B 端到端 A/B 的 loss 差在噪声内、步时相同。
+- **从头预训练**：Qwen3-VL-32B、Qwen3.5-4B、Qwen3.8-27B、Qwen3.5-35B-A3B 首步 loss 均与 ln V + σ²/2 吻合，
+  100 步降到 7.2–7.9，NaN / skipped 为 0。
+- **路径**：第 3 节的 `TORCH_KERNELS_PATH` 已更正。

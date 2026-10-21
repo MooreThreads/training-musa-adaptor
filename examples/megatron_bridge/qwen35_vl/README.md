@@ -1,6 +1,6 @@
 # Qwen3.5 系列训练示例
 
-[项目首页](../../../README.md) · [兼容性](../../../docs/compatibility.md) · [RC5 环境 SOP](../../../docs/archive/MEGATRON_BRIDGE_RC5_QWEN_EXAMPLE_2026-10-19.md) · [旧环境记录](../../../docs/archive/MEGATRON_BRIDGE_QWEN35_EXAMPLE_2026-10-16.md)
+[项目首页](../../../README.md) · [兼容性](../../../docs/compatibility.md) · [RC5 环境 SOP](../../../docs/archive/MEGATRON_BRIDGE_RC5_QWEN_EXAMPLE_2026-10-19.md) · [10-21 补充](../../../docs/archive/RC5_QWEN_PRETRAIN_AND_UT_2026-10-21.md) · [旧环境记录](../../../docs/archive/MEGATRON_BRIDGE_QWEN35_EXAMPLE_2026-10-16.md)
 
 使用 Megatron-Core `core_v0.19.0`、Megatron-Bridge `0.4.2` 和 training-musa-adaptor，
 在 8 × MTT S5000 上运行 LLaVA-Pretrain 多模态训练。
@@ -16,7 +16,10 @@ AutoBridge 从本地 HF 配置识别模型结构。Qwen3.8-27B 和 Qwen3.5-35B-A
 
 - 8 张卡空闲，具备匹配的 torch / torch_musa、torchada 和 Transformer Engine。
 - RC5 原生 Torch / torch_musa `2.9.0.post1`、TE `2.13.0+213a232e`。需要按上述 RC5 SOP
-  补齐 HF / Bridge 依赖，并使用包含本轮 attention 兼容修复的适配器；仅补包还不够。
+  补齐 HF / Bridge 依赖，并使用不早于 `52b9588` 的适配器；仅补包还不够。其中两项直接决定 Qwen3.5 的数值：
+  - `transformer_engine.rmsnorm.zero-centered-gamma`（`027a30e`）：厂商 TE 2.13 的 RMSNorm 会丢弃
+    zero-centered gamma，缺少它时所有 norm 按 γ 而非 1+γ 缩放，加载权重的首步 loss 约 11–12，随机初始化时 logits 恒为 0；
+  - mate 0.2.4 承接等宽 D=256 attention（`b1eb83e`）：FA2/MUSA shim 的 D=256 反向静默算错梯度，不能走原生路径。
 - 历史验证栈为 torch / torch_musa `2.7.1.post1`、torchada `0.1.97`、
   Transformer Engine `2.0.0+b260a55d`、Transformers `5.16.1`。
 - MATE 系列 `0.2.4`、tilelang-musa `0.1.12+musa.2`、
@@ -31,7 +34,7 @@ AutoBridge 从本地 HF 配置识别模型结构。Qwen3.8-27B 和 Qwen3.5-35B-A
 [RC5 环境 SOP](../../../docs/archive/MEGATRON_BRIDGE_RC5_QWEN_EXAMPLE_2026-10-19.md)；旧栈见
 [10-16 环境记录](../../../docs/archive/MEGATRON_BRIDGE_QWEN35_EXAMPLE_2026-10-16.md)。
 10-16 记录的第 6 节是 FLA 预热；torch-kernels TileLang 的首次调用仍可能需要额外 JIT。
-当前 `torch_musa 2.7.1` 的 `torch.compile/Inductor` 不在验证范围，
+`torch_musa 2.7.1` 与 RC5 `2.9.0.post1` 的 `torch.compile/Inductor` 均不在验证范围，
 专用 bash 和 Python 入口均默认 `TORCHDYNAMO_DISABLE=1`，保留 eager Triton / TileLang JIT。
 
 ## 运行 Qwen3.5-4B
@@ -135,11 +138,28 @@ TRAIN_ITERS=1000 GLOBAL_BATCH_SIZE=64 bash \
 追加 `--load-hf-weights false` 时，只按 HF 配置构造同样的结构，权重由 Megatron 随机初始化
 （Bridge `to_megatron_provider(load_weights=False)`）；输出目录中已有 checkpoint 时仍会续训，
 从头预训练请使用新的 `OUT`。默认学习率沿用 SFT 设置（`1e-6`），从头预训练通常需要通过
-`--lr` / `--min-lr` 显式设置。
+`--lr` / `--min-lr` 显式设置。在上文任一模型的命令末尾追加即可，例如 27B：
+
+```bash
+MODEL_PATH=/mnt/his_test/models/Qwen3.8-27B \
+OUT="$WORKDIR/runs/qwen38_27b_scratch_$(date +%Y%m%d_%H%M%S)" \
+TRAIN_ITERS=100 GLOBAL_BATCH_SIZE=64 bash \
+    "$ADAPTOR/examples/megatron_bridge/qwen35_vl/run_qwen35_vl_bridge.sh" \
+    --tp 1 --pp 8 --first-pp-layers 4 --last-pp-layers 6 \
+    --optimizer-offload-fraction 0.6 \
+    --load-hf-weights false --lr 1e-4 --min-lr 1e-5 --lr-warmup-iters 10
+```
 
 随机初始化时首步 LM loss 约为 ln(V) + σ²/2，σ ≈ √hidden × `init_method_std` 是初始 logit 标准差。
-2026-10-21 RC5 实测（lr 1e-4、warmup 10、GBS 64）：4B 首步 13.05（ln V = 12.42，σ ≈ 1.01），第 80 步 7.33；
-加载 HF 权重时首步为 4.28。首步 loss **恰好等于** ln V（12.422）且 grad norm 约 0.1，说明 logits 恒为 0：
+2026-10-21 RC5 实测（lr 1e-4、min 1e-5、warmup 10、GBS 64、100 步，ln V = 12.42）：
+
+| 模型 | 首步 | ln V + σ²/2 | 第 100 步 | NaN / skipped |
+|---|---:|---:|---:|---|
+| Qwen3.5-4B | 13.05 | ≈ 12.93 | 7.24 | 0 / 0 |
+| Qwen3.8-27B | 13.49 | ≈ 13.4 | 7.47 | 0 / 0 |
+| Qwen3.5-35B-A3B | 12.77 | ≈ 12.83 | 7.35 | 0 / 0 |
+
+warmup 结束前后 loss 可能短暂上冲（27B 第 20 步 15.7），随后下降。加载 HF 权重时 4B 首步为 4.28。首步 loss **恰好等于** ln V（12.422）且 grad norm 约 0.1，说明 logits 恒为 0：
 先确认训练日志的 patch 状态中 `transformer_engine.rmsnorm.zero-centered-gamma` 已 applied
 （厂商 TE 2.13 的 RMSNorm 会丢弃 zero-centered gamma，Qwen3.5 系列的所有 norm 因此输出 0）。
 
@@ -164,6 +184,13 @@ tail -20 "$OUT/launcher.log"
 
 检查 `train.exit_code`、`train.log` 中的实际 step、LM/MTP loss、grad norm，
 以及 NaN / skipped 计数。退出码文件未出现代表尚未完成，不能当成退出 0。
+
+RC5 上每次启动先核对三项，再看后续步：
+
+1. `train.log` 的 patch 状态中 `transformer_engine.rmsnorm.zero-centered-gamma` 为 applied；
+2. 首步 loss 合理：加载 HF 权重时 4B 约 4.3，而不是 11–12；随机初始化约 ln V + σ²/2，**不能恰好等于 12.422**；
+3. 冷 TileLang 缓存下首步需要 5–8 分钟（4B 约 320 s，27B 约 470 s，35B-A3B 约 350 s），
+   看门程序的停滞阈值要比这更长，并以 iteration 编号是否推进判断，而不是只找 Traceback。
 入口显式调用 `tma.install()`；bash 关闭旧引擎自动加载，生成 Core shim 并设置 MUSA / MCCL / TE 参数。
 Core tag `core_v0.19.0` 源码自报版本 `0.19.1`。
 
@@ -176,8 +203,11 @@ Core tag `core_v0.19.0` 源码自报版本 `0.19.1`。
 
 2026-10-19，在 Torch / torch_musa 2.9.0.post1、TE 2.13.0+213a232e 上，
 本目录原始入口完成 4B、27B、35B-A3B 各 5 步 / 320 样本，退出码均为 0，NaN / 跳步均为 0。
+**2026-10-21 更正**：这轮运行时 RMSNorm 缺陷尚未修复（首步 LM loss 11.2–11.8），只证明能执行，数值不可用。
+修复后的复核（4B 加载权重首步 4.28）与三个模型 100 步从头预训练见
+[10-21 记录](../../../docs/archive/RC5_QWEN_PRETRAIN_AND_UT_2026-10-21.md)。以下为 10-19 原记录：
 4B offload=0.4；27B 和 MoE offload=0.6，GDN TileLang、MTP、full recompute 和 wgrad fusion 保留。
-需使用包含 RC5 dense D=256 attention 兼容修复的适配器。
+需使用包含 RC5 dense D=256 attention 兼容修复的适配器；自 `b1eb83e` 起 D=256 由 mate 0.2.4 承接，此前为 TE unfused。
 [RC5 SOP](../../../docs/archive/MEGATRON_BRIDGE_RC5_QWEN_EXAMPLE_2026-10-19.md)
 列出完整依赖差异、失败原因、原始日志和验证范围。此轮不等于在新栈重跑了 1000 步。
 
