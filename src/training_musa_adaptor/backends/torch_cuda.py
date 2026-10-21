@@ -44,7 +44,7 @@ import functools
 import logging
 import sys
 from threading import RLock
-from typing import Any
+from typing import Any, cast
 
 from .._engine import compat as _compat
 
@@ -83,7 +83,8 @@ class _DeviceFactoryMeta(type):
 
 
 class _DeviceFactory(metaclass=_DeviceFactoryMeta):
-    _original = None
+    # Filled with the captured runtime constructor before publishing the proxy.
+    _original: Any = None
 
     def __new__(cls, device=None, index=None, *, type=None):
         original = cls._original
@@ -111,9 +112,9 @@ class _GeneratorFactoryMeta(type):
 
 
 class _GeneratorFactory(metaclass=_GeneratorFactoryMeta):
-    _original = None
-    _original_c = None
-    _original_device = None
+    _original: Any = None
+    _original_c: Any = None
+    _original_device: Any = None
 
     def __new__(cls, device=None):
         if device is not None:
@@ -389,18 +390,26 @@ def _install_native_musa_fallback(torch: Any, musa: Any) -> None:
 
         @functools.wraps(original_to)
         def to(self, *args, **kwargs):
-            args = list(args)
-            if args and isinstance(args[0], (str, original_device)):
-                args[0] = _translate_device(args[0], torch, original_device)
-            elif len(args) > 1 and isinstance(args[1], (str, original_device)):
-                args[1] = _translate_device(args[1], torch, original_device)
+            translated_args = list(args)
+            if translated_args and isinstance(
+                translated_args[0], (str, original_device)
+            ):
+                translated_args[0] = _translate_device(
+                    translated_args[0], torch, original_device
+                )
+            elif len(translated_args) > 1 and isinstance(
+                translated_args[1], (str, original_device)
+            ):
+                translated_args[1] = _translate_device(
+                    translated_args[1], torch, original_device
+                )
             if "device" in kwargs:
                 kwargs["device"] = _translate_device(
                     kwargs["device"], torch, original_device
                 )
-            return original_to(self, *args, **kwargs)
+            return original_to(self, *translated_args, **kwargs)
 
-        to.__tma_native_fallback__ = True
+        cast(Any, to).__tma_native_fallback__ = True
         _set_attr(tensor, "to", to)
 
     original_pin_memory = (
@@ -416,7 +425,7 @@ def _install_native_musa_fallback(torch: Any, musa: Any) -> None:
                 device = _translate_device(device, torch, original_device)
             return original_pin_memory(self, device=device)
 
-        pin_memory.__tma_native_fallback__ = True
+        cast(Any, pin_memory).__tma_native_fallback__ = True
         _set_attr(tensor, "pin_memory", pin_memory)
 
     original_cuda = getattr(tensor, "cuda", None) if tensor is not None else None
@@ -434,7 +443,7 @@ def _install_native_musa_fallback(torch: Any, musa: Any) -> None:
             target = "musa" if device is None else f"musa:{device}"
             return self.to(target, non_blocking=non_blocking)
 
-        cuda.__tma_native_fallback__ = True
+        cast(Any, cuda).__tma_native_fallback__ = True
         _set_attr(tensor, "cuda", cuda)
 
     original_is_cuda = getattr(tensor, "is_cuda", None) if tensor is not None else None
@@ -445,7 +454,7 @@ def _install_native_musa_fallback(torch: Any, musa: Any) -> None:
         def is_cuda(self):
             return self.device.type in ("cuda", "musa")
 
-        is_cuda.__tma_native_fallback__ = True
+        cast(Any, is_cuda).__tma_native_fallback__ = True
         _set_attr(tensor, "is_cuda", property(is_cuda))
 
     nn = getattr(torch, "nn", None)
@@ -461,7 +470,7 @@ def _install_native_musa_fallback(torch: Any, musa: Any) -> None:
                 return self.musa(device=device)
             return self.to("musa" if device is None else f"musa:{device}")
 
-        module_cuda.__tma_native_fallback__ = True
+        cast(Any, module_cuda).__tma_native_fallback__ = True
         _set_attr(module, "cuda", module_cuda)
 
     # Explicit factory device= arguments bypass Tensor.to(), so translate the
@@ -496,7 +505,7 @@ def _install_native_musa_fallback(torch: Any, musa: Any) -> None:
                 )
             return original(*args, **kwargs)
 
-        factory.__tma_native_fallback__ = True
+        cast(Any, factory).__tma_native_fallback__ = True
         return factory
 
     for name in factory_names:
@@ -516,7 +525,7 @@ def _install_native_musa_fallback(torch: Any, musa: Any) -> None:
                 _translate_device(device, torch, original_device)
             )
 
-        set_default_device.__tma_native_fallback__ = True
+        cast(Any, set_default_device).__tma_native_fallback__ = True
         _set_attr(torch, "set_default_device", set_default_device)
 
     # torch.amp.autocast is used by newer Transformers; its device_type is a
@@ -531,7 +540,7 @@ def _install_native_musa_fallback(torch: Any, musa: Any) -> None:
                 device_type = "musa"
             return autocast(device_type, *args, **kwargs)
 
-        autocast_wrapper.__tma_native_fallback__ = True
+        cast(Any, autocast_wrapper).__tma_native_fallback__ = True
         _set_attr(amp, "autocast", autocast_wrapper)
 
 
