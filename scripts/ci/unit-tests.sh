@@ -12,6 +12,13 @@
 #   TMA_UT_THREADS=0  bash scripts/ci/unit-tests.sh   # 不注入线程限制（旧行为）
 #   TMA_UT_NICE=0     bash scripts/ci/unit-tests.sh   # 不降低调度优先级
 set -euo pipefail
+_live=false
+if (( $# == 1 )) && [[ "$1" == --live ]]; then
+    _live=true
+elif (( $# != 0 )); then
+    echo "Usage: $0 [--live]" >&2
+    exit 2
+fi
 cd "$(dirname "$0")/../.."
 source scripts/ci/_resource_limits.sh
 
@@ -60,13 +67,22 @@ if (( _threads > 0 )); then
     export OPENBLAS_NUM_THREADS="${OPENBLAS_NUM_THREADS:-$_threads}"
     export NUMEXPR_NUM_THREADS="${NUMEXPR_NUM_THREADS:-$_threads}"
     export VECLIB_MAXIMUM_THREADS="${VECLIB_MAXIMUM_THREADS:-$_threads}"
-    echo "==> pytest tests -q (${_threads} threads/process, ${_cpus} cpus, nice +${_nice})"
+    echo "==> pytest tests -v (${_threads} threads/process, ${_cpus} cpus, nice +${_nice})"
 else
-    echo "==> pytest tests -q (thread budget unrestricted, ${_cpus} cpus, nice +${_nice})"
+    echo "==> pytest tests -v (thread budget unrestricted, ${_cpus} cpus, nice +${_nice})"
 fi
 
+_pytest=(python3 -u -m pytest tests -v)
 if (( _nice > 0 )) && command -v nice >/dev/null 2>&1; then
-    nice -n "$_nice" python3 -m pytest tests -q
+    _pytest=(nice -n "$_nice" "${_pytest[@]}")
+fi
+
+# pre-commit buffers both ordinary pipes and its color PTY until completion.
+# Mirror to the controlling terminal explicitly; keep stdout for hook reports.
+# Without a controlling terminal (CI), use the normal output stream.
+if [[ "$_live" == true ]] && { exec 3>/dev/tty; } 2>/dev/null; then
+    printf '\n==> Live pytest progress\n' >&3
+    "${_pytest[@]}" 2>&1 | tee /dev/fd/3
 else
-    python3 -m pytest tests -q
+    "${_pytest[@]}"
 fi

@@ -20,7 +20,7 @@ bash scripts/ci/quick-check.sh
 | `bash scripts/ci/quick-check.sh` | ruff + black 检查 + isort 检查 + 文档检查 |
 | `bash scripts/ci/lint.sh` | 上述检查 + mypy |
 | `python3 scripts/ci/check_docs.py` | 离线检查 Markdown 本地链接 / 锚点及现行 Python / TOML 示例语法 |
-| `bash scripts/ci/unit-tests.sh` | `python3 -m pytest tests -q`，每进程线程预算受限且降低 nice |
+| `bash scripts/ci/unit-tests.sh` | `python3 -u -m pytest tests -v`，逐条显示用例与进度，每进程线程预算受限且降低 nice |
 | `bash scripts/ci/pre-push.sh` | lint + unit-tests，CI 复用 |
 | `bash scripts/setup-dev-hooks.sh` | 可选：安装当前仓库的 pre-commit/pre-push hooks |
 
@@ -28,6 +28,19 @@ bash scripts/ci/quick-check.sh
 `TMA_RUN_INTEGRATION` 仅控制显式检查它的用例，不能把这个脚本理解成始终只跑 CPU。
 `*_smoke.py` 是 worker，通常由测试启动，不直接按 pytest 默认文件名收集。
 不要用修改 skip、断言或脚本过滤来隐藏本次失败。
+
+### 实时测试进度
+
+直接运行 `bash scripts/ci/unit-tests.sh` 会显示正在执行的用例，以及完成后的
+PASSED/FAILED/SKIPPED 状态和百分比；长用例未结束时可看到它的名称。
+测试内部 stdout/stderr 仍由 pytest 捕获，失败时按原方式展示。
+
+pre-commit 默认缓存 hook 输出，因此 pre-push 的 unit-tests 入口使用 `--live`：
+有控制终端时实时镜像 pytest 输出，同时保留 hook 的完整日志与失败退出码。
+失败时 pre-commit 可能再打印一次收集的日志。没有控制终端时回退到标准输出；
+CI 要实时显示进度可直接调用测试脚本，pre-commit 自身仍会缓存它捕获的输出。
+
+已安装的 hooks 下次运行会读取新配置，无需重新安装。正在运行的测试不会切换显示模式。
 
 ### CI 资源限制
 

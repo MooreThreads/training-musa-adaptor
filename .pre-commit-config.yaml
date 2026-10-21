@@ -26,10 +26,10 @@ repos:
         pass_filenames: false
         stages: [pre-push]
 
-      # Level 2（push）：CPU/轻量单元测试
+      # Level 2（push）：全量测试；在交互终端实时显示进度。
       - id: unit-tests
         name: unit tests
-        entry: bash scripts/ci/unit-tests.sh
+        entry: bash scripts/ci/unit-tests.sh --live
         language: system
         pass_filenames: false
         stages: [pre-push]
