@@ -457,3 +457,123 @@ def test_te213_unfused_receives_exact_native_cache(monkeypatch, te_unfused_cache
     with pytest.raises(RuntimeError) as caught:
         ops._run_te_unfused(None, call)
     assert caught.value is error
+
+
+class TestMate024HeadDim256:
+    """mate 0.2.4 runs equal head dim 256 forward and backward in TileLang
+    (FlashAttnVarlenFunc.backward: headdim in (128, 256)); only that release
+    was measured, so neighbours are not assumed."""
+
+    @pytest.fixture(autouse=True)
+    def _fresh_cache(self):
+        ops._mate_024_tilelang.cache_clear()
+        yield
+        ops._mate_024_tilelang.cache_clear()
+
+    @pytest.mark.parametrize("backward", [True, False])
+    @pytest.mark.parametrize(
+        "installed,capable",
+        [
+            ("0.2.3", False),
+            ("0.2.4", True),
+            ("0.2.4.post1", True),
+            ("0.2.5", False),
+            ("0.2.7", False),
+            (None, False),
+        ],
+    )
+    def test_only_the_measured_release_serves_256(
+        self, monkeypatch, installed, capable, backward
+    ):
+        from training_musa_adaptor._engine import compat as _compat
+
+        monkeypatch.setattr(_compat, "distribution_version", lambda name: installed)
+        ok, reason = supports(
+            "mate",
+            meta(
+                heads_q=16,
+                heads_kv=4,
+                head_dim_qk=256,
+                head_dim_v=256,
+                may_require_backward=backward,
+            ),
+        )
+        assert ok is capable, reason
+        if not capable:
+            assert "256" in reason
+
+    def test_other_window_rules_still_apply_to_256(self, monkeypatch):
+        from training_musa_adaptor._engine import compat as _compat
+
+        monkeypatch.setattr(_compat, "distribution_version", lambda name: "0.2.4")
+        for override in (
+            dict(dropout_p=0.1),
+            dict(dtype="torch.float32"),
+            dict(mask_kind="padding", has_attention_mask=True),
+            dict(heads_q=16, heads_kv=3),
+        ):
+            ok, _ = supports("mate", meta(head_dim_qk=256, head_dim_v=256, **override))
+            assert not ok, override
+
+    def test_mudnn_still_declines_256(self):
+        ok, _ = supports("mudnn", meta(head_dim_qk=256, head_dim_v=256))
+        assert not ok
+
+
+@pytest.mark.parametrize("needs_varlen", [True, False])
+def test_run_mate_uses_varlen_when_the_release_requires_it(monkeypatch, needs_varlen):
+    seen = {}
+
+    def dense(q, k, v, **kwargs):
+        seen.update(path="dense", kwargs=kwargs)
+        return q
+
+    def as_varlen(fn, q, k, v, **kwargs):
+        seen.update(path="varlen", fn=fn, kwargs=kwargs)
+        return q
+
+    monkeypatch.setattr(ops, "mate_dense_needs_varlen", lambda q, k, v: needs_varlen)
+    monkeypatch.setattr(ops, "run_mate_dense_as_varlen", as_varlen)
+    torch = pytest.importorskip("torch")
+    q = torch.zeros(5, 2, 4, 8)  # sbhd
+    call = SimpleNamespace(
+        module=SimpleNamespace(softmax_scale=0.5, deterministic=True),
+        query=q,
+        key=q,
+        value=q,
+        meta=meta(layout="sbhd", mask_kind="causal"),
+    )
+    out = ops._run_mate(dense, call)
+    assert out.shape == (5, 2, 32)
+    assert seen["path"] == ("varlen" if needs_varlen else "dense")
+    assert seen["kwargs"] == dict(causal=True, softmax_scale=0.5, deterministic=True)
+    if needs_varlen:
+        assert seen["fn"] is dense
+
+
+@pytest.mark.musa
+def test_real_te_attention_with_head_dim_256_runs_on_mate():
+    import importlib.util
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    from tests.conftest import integration_env
+    from training_musa_adaptor._engine.compat import check_version_gate
+
+    for name in ("torch_musa", "transformer_engine", "mate"):
+        if importlib.util.find_spec(name) is None:
+            pytest.skip(f"{name} unavailable")
+    if check_version_gate(f"mate {ops._MATE_024}")[0]:
+        pytest.skip("head dim 256 is measured only on mate 0.2.4")
+    result = subprocess.run(
+        [sys.executable, str(Path(__file__).with_name("mate_d256_smoke.py"))],
+        env=integration_env(),
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
+    if result.returncode == 77:
+        pytest.skip("no MUSA device")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.count('"status": "passed"') == 2

@@ -12,7 +12,8 @@ Candidate implementations (operator-local names, not global IDs):
                   original TE forward (MT-TE hard-codes use_flash_attention)
 - ``mate``        mate's TileLang flash kernels (``flash_attn_varlen_func``);
                   calls needing backward also require mate >= 0.2.5, whose
-                  backward is TileLang for every head dim
+                  backward is TileLang for every head dim -- except equal head
+                  dim 256, which mate 0.2.4 already runs in TileLang
 - ``te_unfused``  TE's own UnfusedDotProductAttention (reference backend)
 - ``flash_attn``  declared slot: measured GQA backward instability (closed)
 - ``torch_sdpa_math`` declared slot: math-path forcing unverified (closed)
@@ -81,6 +82,16 @@ _MATE_MIXED_DIMS = frozenset(((192, 128), (160, 128)))
 #: NOT_SUPPORTED"; its dense call cannot even unpack the LSE).  Releases after
 #: 0.2.7 are unverified, so they are not assumed capable.
 _MATE_TILELANG_BACKWARD = ">=0.2.5,<0.2.8"
+#: Equal head dims mate 0.2.4 already serves end to end in TileLang: its
+#: FlashAttnVarlenFunc.backward takes the TileLang varlen kernel when
+#: ``headdim == v.shape[-1] and headdim in (128, 256)``. 128 is inside the
+#: MuDNN window (the first candidate); 256 is outside it, and the FA2/MUSA
+#: shim's dense D=256 backward returns wrong gradients (relative L2 1.2-5.3
+#: on RC5) while mate 0.2.4 matches an fp32 reference (fwd/dq/dk/dv <= 2.6e-3,
+#: GQA 16/4, causal and not, S 128-4096 incl. 240/272). Only 0.2.4 was
+#: measured for these dims, so other releases are not assumed.
+_MATE_024_TILELANG_DIMS = frozenset((256,))
+_MATE_024 = ">=0.2.4,<0.2.5"
 
 _FLOAT_DTYPES = ("torch.float16", "torch.bfloat16", "torch.float32", "torch.float64")
 
@@ -234,6 +245,9 @@ def _mate_supports(meta: AttentionMeta) -> tuple[bool, str]:
     if meta.fp8 or meta.has_alibi or meta.extra_outputs:
         return False, "fp8/alibi/extra outputs"
     dqk, dv = meta.head_dim_qk, meta.head_dim_v
+    if dqk == dv and dqk in _MATE_024_TILELANG_DIMS:
+        # Forward and backward are both TileLang on the measured release.
+        return _mate_024_tilelang()
     if dqk == dv:
         if dqk not in _MATE_EQUAL_DIMS:
             return False, f"equal head dim {dqk} outside mate's verified set"
@@ -243,6 +257,20 @@ def _mate_supports(meta: AttentionMeta) -> tuple[bool, str]:
         capable, reason = _mate_tilelang_backward()
         if not capable:
             return False, reason
+    return True, ""
+
+
+@lru_cache(maxsize=1)
+def _mate_024_tilelang() -> tuple[bool, str]:
+    """Is the installed mate the release measured for _MATE_024_TILELANG_DIMS?"""
+    from .._engine.compat import check_version_gate, distribution_version
+
+    version = distribution_version("mate")
+    if version is None:
+        return False, "mate metadata missing: head dim 256 capability unknown"
+    blocked, _detail = check_version_gate(f"mate {_MATE_024}")
+    if blocked:
+        return False, f"mate {version}: head dim 256 measured only on {_MATE_024}"
     return True, ""
 
 
@@ -386,14 +414,15 @@ def _run_mate(fn, call) -> Any:
         q, k, v = call.query, call.key, call.value
     else:
         q, k, v = (t.transpose(0, 1) for t in (call.query, call.key, call.value))
-    out = fn(
-        q,
-        k,
-        v,
+    kwargs = dict(
         causal="causal" in call.meta.mask_kind,
         softmax_scale=getattr(module, "softmax_scale", None),
         deterministic=bool(getattr(module, "deterministic", False)),
     )
+    if mate_dense_needs_varlen(q, k, v):
+        out = run_mate_dense_as_varlen(fn, q, k, v, **kwargs)
+    else:
+        out = fn(q, k, v, **kwargs)
     if layout == "bshd":
         return out.reshape(out.shape[0], out.shape[1], -1)
     out = out.transpose(0, 1)
