@@ -26,7 +26,7 @@
 这些记录不是自动选择依赖的安装清单，也不是对门控范围内全部版本的兼容承诺。
 
 RC5（Torch / torch_musa 2.9.0.post1、TE 2.13.0+213a232e）的指定 Qwen 训练配置、
-所需 attention 修复、实测结果与限制见 [RC5 SOP](archive/MEGATRON_BRIDGE_RC5_QWEN_EXAMPLE_2026-10-19.md)。
+所需 attention 修复、实测结果与限制见 [10-19 验证记录](archive/RC5_ENV_VALIDATION_2026-10-19.md) 与 [10-21 记录](archive/RC5_QWEN_PRETRAIN_AND_UT_2026-10-21.md)，拉起步骤见 [RC5 SOP](archive/MEGATRON_BRIDGE_RC5_QWEN_EXAMPLE_2026-10-19.md)。
 该记录只覆盖 eager 路径，不扩展为 TE 2.13 全量接口、原生 FA2 的全部形状或 compile 的验收。
 
 2026-10-14 的历史核查中， transformers 补丁门控为 `>=5.16.1,<5.20`，torch / torch_musa 为
