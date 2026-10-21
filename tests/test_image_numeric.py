@@ -28,7 +28,8 @@ def test_exact_numeric_conversion(value, expected):
 
 
 @pytest.mark.parametrize(
-    "value", [True, [False, 1], [0, "1"], 2**53 + 1, [2**53 + 1], [], [0.0, 1.0], None]
+    "value",
+    [True, [False, 1], [0, "1"], 2**53 + 1, [2**53 + 1], [], [0.0, 1.0], None],
 )
 def test_other_values_preserve_identity(value):
     assert patch._float_values(value) is value

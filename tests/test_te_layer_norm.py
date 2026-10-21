@@ -22,7 +22,6 @@ torch = pytest.importorskip("torch")
 @pytest.mark.parametrize("zero_centered", [False, True])
 @pytest.mark.parametrize("dtype", [torch.float64, torch.bfloat16])
 def test_norm_linear_contract(stub_module, monkeypatch, zero_centered, dtype):
-
     class Linear(torch.nn.Module):
         def __init__(self, input_size, output_size, *, config, **kwargs):
             super().__init__()

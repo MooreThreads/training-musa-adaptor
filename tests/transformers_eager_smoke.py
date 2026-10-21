@@ -120,7 +120,9 @@ def positions_and_pad():
         else:
             raise AssertionError("invalid embed_dim accepted")
         assert tma.is_applied(f"transformers.{model}.position-embedding.cpu-fp64")
-    ids = torch.tensor([[2**40, 2**40 + 1, 2**40 + 2]], dtype=torch.long, device="cpu")
+    ids = torch.tensor(
+        [[2**40, 2**40 + 1, 2**40 + 2]], dtype=torch.long, device="cpu"
+    )
     for padding in (0, 1, 7):
         torch.testing.assert_close(
             F.pad(ids.to("musa"), (0, padding), "replicate").cpu(),

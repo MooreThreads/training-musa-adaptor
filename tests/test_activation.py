@@ -34,7 +34,8 @@ def _run(script, **switches):
 
 
 def test_explicit_import_never_installs_anything():
-    _run("""
+    _run(
+        """
         import sys
         import training_musa_adaptor as m
         assert 'torch' not in sys.modules
@@ -54,13 +55,15 @@ def test_explicit_import_never_installs_anything():
             getattr(f, '__training_musa_adaptor_import_watcher__', False)
             for f in sys.meta_path
         )
-    """)
+    """
+    )
 
 
 def test_autoload_entrypoint_is_off_by_default():
     """With no switch set, the entry point that runs inside every
     ``import torch`` leaves the engine untouched; explicit install() works."""
-    _run("""
+    _run(
+        """
         import sys
         import training_musa_adaptor as m
         from training_musa_adaptor import activation
@@ -75,11 +78,13 @@ def test_autoload_entrypoint_is_off_by_default():
         m.install()  # explicit activation does not depend on the channel
         assert activation.ENGINE._installed
         m.uninstall()
-    """)
+    """
+    )
 
 
 def test_suite_discovery_does_not_load_runtime_dependencies():
-    _run("""
+    _run(
+        """
         import sys
         from training_musa_adaptor.__main__ import main
         from training_musa_adaptor import activation
@@ -89,7 +94,8 @@ def test_suite_discovery_does_not_load_runtime_dependencies():
             assert name not in sys.modules, name
         assert not activation.ENGINE._installed
         assert not activation.ENGINE.config.frozen
-    """)
+    """
+    )
 
 
 def test_autoload_entrypoint_installs_only_the_watcher():

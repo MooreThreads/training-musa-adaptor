@@ -99,7 +99,6 @@ def _assert_grouped_gemm_is_available(original: Any) -> Any:
 
     @functools.wraps(original)
     def assert_grouped_gemm_is_available() -> None:
-
         module = _grouped_gemm_module()
         check = getattr(module, "grouped_gemm_is_available", None)
         if check is not None and not check():

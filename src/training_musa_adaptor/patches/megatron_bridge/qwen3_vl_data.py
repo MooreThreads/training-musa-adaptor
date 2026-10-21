@@ -242,9 +242,9 @@ def wrap_batch(original):
         result = original(self, samples)
         try:
             if "_training_musa_adaptor_vision_start" not in self.__dict__:
-                self.__dict__["_training_musa_adaptor_vision_start"] = (
-                    _vision_start_token_id(self.hf_tokenizer)
-                )
+                self.__dict__[
+                    "_training_musa_adaptor_vision_start"
+                ] = _vision_start_token_id(self.hf_tokenizer)
             position_ids = build_batch_position_ids(
                 result.input_ids.numpy(),
                 result.image_grid_thw,

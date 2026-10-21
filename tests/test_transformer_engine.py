@@ -712,7 +712,9 @@ def test_peft_te_import_uses_safe_utils_subprocess(tmp_path, torch_first):
     ):
         pytest.skip("requires the vendor utils module with the unsafe scan")
 
-    code = ("import torch\n" if torch_first else "") + """
+    code = (
+        ("import torch\n" if torch_first else "")
+        + """
 from peft.import_utils import is_te_pytorch_available
 from peft.tuners.lora.te import dispatch_transformer_engine
 from training_musa_adaptor import report
@@ -723,6 +725,7 @@ patch = next(p for p in report()['patches']
 assert patch['status'] == 'applied', patch
 print('PEFT_TE_IMPORT_OK')
 """
+    )
     result = subprocess.run(
         [sys.executable, "-c", code],
         cwd=tmp_path,

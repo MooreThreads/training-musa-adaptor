@@ -13,7 +13,9 @@ def _float_values(value):
     if type(value) is int and abs(value) <= 2**53:
         return float(value)
     if type(value) in (list, tuple) and any(type(x) is int for x in value):
-        if all(type(x) is float or (type(x) is int and abs(x) <= 2**53) for x in value):
+        if all(
+            type(x) is float or (type(x) is int and abs(x) <= 2**53) for x in value
+        ):
             return type(value)(float(x) for x in value)
     return value
 

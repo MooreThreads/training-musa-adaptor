@@ -143,9 +143,11 @@ def vision_checkpointed_forward(
                 and layer_idx
                 < self.config.recompute_num_layers + recompute_skip_num_layers
             ):
-                hidden_states, layer_deepstack_feature_lists, context = (
-                    checkpoint_handler(custom(layer_idx, layer_idx + 1))
-                )
+                (
+                    hidden_states,
+                    layer_deepstack_feature_lists,
+                    context,
+                ) = checkpoint_handler(custom(layer_idx, layer_idx + 1))
             else:
                 hidden_states, layer_deepstack_feature_lists, context = custom(
                     layer_idx, layer_idx + 1
@@ -515,23 +517,28 @@ def qwen3_vl_forward(
             if cp_size > 1 and self.config.vision_dp_when_cp:
                 if cp_img_num is None:
                     assert images_padded is None
-                    vision_data, vision_grid_thw, cp_img_num, images_padded = (
-                        up.qwen3vl_cp_split(
-                            cp_size,
-                            vision_data,
-                            vision_grid_thw,
-                        )
-                    )
-                vision_data, vision_grid_thw, seqlen_on_cp_ranks = (
-                    up.get_vision_cp_data(
+                    (
                         vision_data,
                         vision_grid_thw,
-                        self.square_merge_size,
                         cp_img_num,
                         images_padded,
-                        cp_rank,
+                    ) = up.qwen3vl_cp_split(
                         cp_size,
+                        vision_data,
+                        vision_grid_thw,
                     )
+                (
+                    vision_data,
+                    vision_grid_thw,
+                    seqlen_on_cp_ranks,
+                ) = up.get_vision_cp_data(
+                    vision_data,
+                    vision_grid_thw,
+                    self.square_merge_size,
+                    cp_img_num,
+                    images_padded,
+                    cp_rank,
+                    cp_size,
                 )
                 vision_grid_thw = up.collapse_thw(vision_grid_thw)
             if vision_data.shape[0] > 0:

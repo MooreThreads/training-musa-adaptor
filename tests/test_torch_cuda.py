@@ -1263,7 +1263,8 @@ def _parse_output(result: subprocess.CompletedProcess) -> tuple[bool, bool, dict
 
 def test_megatron_torch_first_order_uses_megatron_core_boundary():
     pytest.importorskip("torch")
-    result = _run_activation_script("""
+    result = _run_activation_script(
+        """
         import json
         import torch  # watcher installs at the end of this import
         import megatron.core
@@ -1273,7 +1274,8 @@ def test_megatron_torch_first_order_uses_megatron_core_boundary():
         print("APPLIED", int(torch_cuda.is_applied()))
         statuses = {p["id"]: p["status"] for p in tma.report()["patches"]}
         print("STATUSES", json.dumps(statuses))
-        """)
+        """
+    )
     assert result.returncode == 0, result.stdout + result.stderr
     musa, applied, statuses = _parse_output(result)
     assert applied is musa
@@ -1292,7 +1294,8 @@ def test_megatron_first_order_uses_parallel_state_boundary():
     tensor_parallel/cross_entropy.py; megatron.core's own boundary is gone
     before the watcher exists, so the parallel_state hook does the work."""
     pytest.importorskip("torch")
-    result = _run_activation_script("""
+    result = _run_activation_script(
+        """
         import json
         import megatron.core  # deliberately the first heavy import
         from training_musa_adaptor.backends import musa_available, torch_cuda
@@ -1301,7 +1304,8 @@ def test_megatron_first_order_uses_parallel_state_boundary():
         print("APPLIED", int(torch_cuda.is_applied()))
         statuses = {p["id"]: p["status"] for p in tma.report()["patches"]}
         print("STATUSES", json.dumps(statuses))
-        """)
+        """
+    )
     assert result.returncode == 0, result.stdout + result.stderr
     musa, applied, statuses = _parse_output(result)
     assert applied is musa
@@ -1322,7 +1326,8 @@ def test_transformers_utils_first_order_uses_utils_boundary():
     transformers boundary that loads after torch. On MUSA it must carry the
     device layer; on CPU/CUDA it declines like every other hook."""
     pytest.importorskip("torch")
-    result = _run_activation_script("""
+    result = _run_activation_script(
+        """
         import json
         import transformers.testing_utils  # first heavy import (no modeling)
         from training_musa_adaptor.backends import musa_available, torch_cuda
@@ -1331,7 +1336,8 @@ def test_transformers_utils_first_order_uses_utils_boundary():
         print("APPLIED", int(torch_cuda.is_applied()))
         statuses = {p["id"]: p["status"] for p in tma.report()["patches"]}
         print("STATUSES", json.dumps(statuses))
-        """)
+        """
+    )
     assert result.returncode == 0, result.stdout + result.stderr
     musa, applied, statuses = _parse_output(result)
     assert applied is musa
@@ -1353,7 +1359,8 @@ def test_transformers_modeling_first_order_uses_modeling_utils_boundary():
     module's own boundary (and with it the RMSNorm AttrPatch) is missed --
     pinned here as the documented compatibility gap."""
     pytest.importorskip("torch")
-    result = _run_activation_script("""
+    result = _run_activation_script(
+        """
         import json
         import transformers.models.qwen3_vl.modeling_qwen3_vl  # first heavy import
         from training_musa_adaptor.backends import musa_available, torch_cuda
@@ -1362,7 +1369,8 @@ def test_transformers_modeling_first_order_uses_modeling_utils_boundary():
         print("APPLIED", int(torch_cuda.is_applied()))
         statuses = {p["id"]: p["status"] for p in tma.report()["patches"]}
         print("STATUSES", json.dumps(statuses))
-        """)
+        """
+    )
     assert result.returncode == 0, result.stdout + result.stderr
     musa, applied, statuses = _parse_output(result)
     assert applied is musa
