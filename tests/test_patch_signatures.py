@@ -198,6 +198,11 @@ CONTRACTS = [
     ),
     ("transformers.hub_kernels", "replace_api_factory.create", "user_agent=None"),
     (
+        "transformers.qwen35",
+        "replace_small_head_reference.factory",
+        "func_name, package, internal_path=None",
+    ),
+    (
         "transformers.model_initialization",
         "replace_fixed_point_double_round.forward",
         "ctx, pre_act, pre_act_scaling_factor, bit_num, z_scaling_factor, identity=None, identity_scaling_factor=None",
@@ -803,6 +808,14 @@ AUDITED_VARIADIC = {
         "transformers/hub_kernels.py",
         "replace_fla_cpu_fallback.factory.decorate_cpu.cpu_function",
     ): "generic dispatch decorator for two GDN functions and generated Func.forward",
+    (
+        "transformers/qwen35.py",
+        "replace_small_head_reference.factory.decorate_qwen.dispatch",
+    ): "kernels 0.16.2 generates Func.forward(self, *args, **kwargs); retain its signature metadata and validate or delegate through the captured callable",
+    (
+        "transformers/qwen35.py",
+        "replace_small_head_reference.factory.decorate_qwen.dispatch_function",
+    ): "HF 5.16.1 Hub fallback decorator generates wrapped(*args, **kwargs); preserve the captured reference signature and original invalid-call behavior",
     (
         "transformers/local_flash_attention.py",
         "_run_mate",

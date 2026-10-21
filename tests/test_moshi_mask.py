@@ -178,7 +178,7 @@ def test_mask_patch_stops_where_upstream_builds_the_mask(
     )
     assert spec.version_gates == (
         "transformers >=5.16.1,<5.18",
-        "torch_musa >=2.7.1,<2.7.2",
+        "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
     )
     monkeypatch.setattr(_compat, "distribution_version", lambda _: version)
     blocked, detail = _compat.check_version_gate(spec.version_gates[0])

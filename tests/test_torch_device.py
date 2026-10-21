@@ -10,12 +10,43 @@ import torch
 from training_musa_adaptor.patches.torch import device as patch
 
 
-def test_reset_and_nested_contexts_keep_native_semantics(monkeypatch):
-    monkeypatch.setattr(patch.compat, "module_source_contains", lambda *a: True)
-    monkeypatch.setattr(
-        torch, "_GLOBAL_DEVICE_CONTEXT", SimpleNamespace(device_context=None)
+@pytest.fixture
+def native_query(stub_module, monkeypatch):
+    from torch.overrides import _get_current_function_mode_stack
+    from torch.utils._device import DeviceContext
+
+    # A prior TE import can replace the process-wide query. Exercise the
+    # audited native contract independently; real import orders have smokes.
+    runtime = stub_module(
+        "torch",
+        __file__="native_device_contract.py",
+        device=torch.device,
+        _GLOBAL_DEVICE_CONTEXT=SimpleNamespace(),
+        _get_current_function_mode_stack=_get_current_function_mode_stack,
+        DeviceContext=DeviceContext,
     )
-    wrapped = patch.replace_default_device_reset(torch.get_default_device)
+    exec(
+        compile(
+            "def get_default_device():\n"
+            "    for mode in reversed(_get_current_function_mode_stack()):\n"
+            "        if isinstance(mode, DeviceContext): return mode.device\n"
+            "    if hasattr(_GLOBAL_DEVICE_CONTEXT, 'device_context'):\n"
+            "        return _GLOBAL_DEVICE_CONTEXT.device_context.device\n"
+            "    return device('cpu')\n",
+            runtime.__file__,
+            "exec",
+        ),
+        vars(runtime),
+    )
+    monkeypatch.setattr(patch.compat, "module_source_contains", lambda *a: True)
+    return runtime
+
+
+def test_reset_and_nested_contexts_keep_native_semantics(monkeypatch, native_query):
+    monkeypatch.setattr(
+        native_query, "_GLOBAL_DEVICE_CONTEXT", SimpleNamespace(device_context=None)
+    )
+    wrapped = patch.replace_default_device_reset(native_query.get_default_device)
     assert wrapped() == torch.device("cpu")
     with torch.device("meta"):
         assert wrapped() == torch.device("meta")
@@ -39,11 +70,10 @@ def test_reset_and_nested_contexts_keep_native_semantics(monkeypatch):
         ),
     ],
 )
-def test_ordinary_state_delegates(monkeypatch, context, expected):
-    monkeypatch.setattr(patch.compat, "module_source_contains", lambda *a: True)
-    monkeypatch.setattr(torch, "_GLOBAL_DEVICE_CONTEXT", context)
+def test_ordinary_state_delegates(monkeypatch, native_query, context, expected):
+    monkeypatch.setattr(native_query, "_GLOBAL_DEVICE_CONTEXT", context)
     assert patch.replace_default_device_reset(
-        torch.get_default_device
+        native_query.get_default_device
     )() == torch.device(expected)
 
 

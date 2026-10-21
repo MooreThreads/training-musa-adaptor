@@ -30,7 +30,10 @@ from training_musa_adaptor.patches.transformers import resize_embeddings as patc
         ("deepspeed", "0.19.2", False),
         ("deepspeed", "0.20.0", False),
         ("torch-musa", "2.7.0", False),
-        ("torch-musa", "2.7.2", False),
+        ("torch-musa", "2.7.2", True),
+        ("torch-musa", "2.8.0", False),
+        ("torch-musa", "2.9.0.post1", True),
+        ("torch-musa", "2.9.1", False),
     ],
 )
 def test_gate(engine, stub_module, monkeypatch, package, version, allowed, patch_id):

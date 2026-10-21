@@ -149,8 +149,9 @@ def test_unproven_aliases_keep_original_index(setup_index, case):
         ("accelerate", "1.11.0", False),
         ("accelerate", "1.13.0", False),
         ("torch-musa", "2.7.2", True),
-        ("torch-musa", "2.8.0", True),
+        ("torch-musa", "2.8.0", False),
         ("torch-musa", "2.9.0.post1", True),
+        ("torch-musa", "2.9.1", False),
         ("torch-musa", "2.10.0", False),
     ],
 )

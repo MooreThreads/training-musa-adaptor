@@ -85,7 +85,10 @@ from transformers.models.qwen3_vl_moe.modeling_qwen3_vl_moe import Qwen3VLMoeTex
 def run(model, ids):
     model = model.to(device="musa", dtype=torch.bfloat16)
     output = model(input_ids=ids)
+    assert torch.isfinite(output.last_hidden_state).all(), type(model).__name__
     output.last_hidden_state.float().mean().backward()
+    gradients = [p.grad for p in model.parameters() if p.grad is not None]
+    assert gradients and all(torch.isfinite(g).all() for g in gradients), type(model).__name__
 
 ids = torch.randint(0, 128, (1, 8), device="musa")
 run(Qwen3_5TextModel(Qwen3_5TextConfig(vocab_size=128, hidden_size=64, intermediate_size=128, num_hidden_layers=2, num_attention_heads=4, num_key_value_heads=2, head_dim=16, linear_key_head_dim=8, linear_value_head_dim=8, linear_num_key_heads=2, linear_num_value_heads=2, layer_types=["full_attention", "linear_attention"], max_position_embeddings=128)), ids)
@@ -97,7 +100,11 @@ grid = torch.tensor([[2, 2, 2]], device="musa")
 pixels = torch.randn(8, 3 * 2 * 2 * 2, device="musa", dtype=torch.bfloat16)
 for cls, cfg in ((Qwen3_5VisionModel, Qwen3_5VisionConfig), (Qwen3VLVisionModel, Qwen3VLVisionConfig)):
     vision = cls(cfg(depth=2, hidden_size=64, intermediate_size=128, num_heads=4, patch_size=2, temporal_patch_size=2, out_hidden_size=64, num_position_embeddings=64)).to(device="musa", dtype=torch.bfloat16)
-    vision(pixels, grid_thw=grid).last_hidden_state.float().mean().backward()
+    output = vision(pixels, grid_thw=grid).last_hidden_state
+    assert torch.isfinite(output).all(), cls.__name__
+    output.float().mean().backward()
+    gradients = [p.grad for p in vision.parameters() if p.grad is not None]
+    assert gradients and all(torch.isfinite(g).all() for g in gradients), cls.__name__
 print("QWEN_TINY_TRAINING_OK")
 """
     result = subprocess.run(
