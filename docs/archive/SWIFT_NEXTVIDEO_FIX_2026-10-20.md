@@ -25,7 +25,7 @@
 | P02 | [Torch optimizer](../../src/training_musa_adaptor/patches/torch/optimizer.py) | 仅在加载合法 fused、非 capturable MUSA optimizer step 时恢复 CPU 存储 |
 | P03 | [Megatron MoE](../../src/training_musa_adaptor/patches/megatron/moe.py) | 移除导入期 FP64 topk 设备探测，保留版本限定的 FP64 参考路径与梯度 |
 | P04 | [Swift control collectives](../../src/training_musa_adaptor/patches/ms_swift/control_collectives.py) | 仅 Swift safe_ddp_context 的主机排序 barrier 使用 Gloo |
-| RMSNorm 数值 | [TE normalization](../../src/training_musa_adaptor/patches/te_normalization.py) | 修复指定 MUSA TE build 遗漏的 zero-centered gamma 前反向 |
+| RMSNorm 数值 | [TE normalization](../../src/training_musa_adaptor/patches/transformer_engine.py)（2026-10-21 起为 `transformer_engine.rmsnorm.zero-centered-gamma`） | 修复指定 MUSA TE build 遗漏的 zero-centered gamma 前反向 |
 | FlashAttention 路由 | [FlashAttention](../../src/training_musa_adaptor/patches/flash_attn.py) | D256 dense GQA 使用 MATE，D128 保留原生 SDK；D256 packed full-causal window 等价规范化 |
 | MATE 编译兼容 | [MATE TileLang](../../src/training_musa_adaptor/patches/mate_tilelang.py) | 指定版本缺失 tvm.tir 的两个真实构造器兼容；私有 barrier-copy 转 native tma_copy |
 | Pipeline 控制 | [Pipeline control](../../src/training_musa_adaptor/patches/megatron/pipeline_control.py) | 仅同步、PP==WORLD 的 MCCL pipeline 通过 Gloo 传形状；原 tensor payload 保留 MCCL |
@@ -125,6 +125,10 @@ inverse-RMS、TE autograd/重算/参数布局；不修改权重或修剪 nonfini
 对 `transformer_engine_torch` 注册 AttrPatch 的首轮实验保持 pending；正式实现改为
 两个真实 Python 消费者 `transformer_engine.pytorch.cpp_extensions` 与
 `transformer_engine.pytorch.ops.basic.rmsnorm`，不修改引擎或 binary 模块。
+
+> 2026-10-21 更正：LayerNormLinear / LayerNormMLP 的反向直接调用 `transformer_engine_torch.rmsnorm_bwd`，
+> 不经过上述两个消费者，RC5 实测输入梯度相对 fp32 参考误差 0.88 / 0.89。四个 ID 已移除，由
+> `transformer_engine.rmsnorm.zero-centered-gamma` 取代（[逐 ID 台账](../PATCH_LEDGER.md)）。
 
 `te-norm-fixed-v2.log` 已通过 FP32/FP16/BF16 × 128/2048/5120 × 普通/zero-centered
 的独立 CPU FP64 值/梯度对比，零 gamma 与预分配 out 检查，fused LayerNormLinear 前反向。

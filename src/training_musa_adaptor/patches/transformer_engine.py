@@ -585,12 +585,89 @@ def _one_plus(gamma: Any) -> Any:
     return (gamma.float() + 1).to(gamma.dtype)
 
 
+def _torch_dtype(otype: Any) -> Any:
+    """The torch dtype of a TE output dtype, or None outside fp32/fp16/bf16."""
+    import torch
+    from transformer_engine.pytorch.constants import TE_DType
+
+    for dtype in (torch.float32, torch.float16, torch.bfloat16):
+        if TE_DType[dtype] == otype:
+            return dtype
+    return None
+
+
+def _rows(x: Any, gamma: Any) -> bool:
+    """A [tokens, hidden] floating input normalized by a [hidden] gamma."""
+    import torch
+
+    return (
+        isinstance(x, torch.Tensor)
+        and isinstance(gamma, torch.Tensor)
+        and x.ndim == 2
+        and gamma.ndim == 1
+        and x.shape[1] == gamma.numel()
+        and x.device == gamma.device
+        and x.dtype in (torch.float32, torch.float16, torch.bfloat16)
+        and gamma.dtype in (torch.float32, torch.float16, torch.bfloat16)
+    )
+
+
+def _rmsnorm_fwd_fp32(input, weight, eps, ln_out, dtype):
+    # Same [output, mu=None, rsigma(fp32, [tokens])] contract as the kernel.
+    # Called inside TE's autograd Functions, so no second graph is recorded.
+    import torch
+
+    with torch.no_grad():
+        x = input.float()
+        rsigma = torch.rsqrt(x.square().mean(-1) + eps)
+        y = (x * rsigma.unsqueeze(-1) * (weight.float() + 1)).to(dtype)
+        if ln_out is not None:
+            ln_out.copy_(y)
+            y = ln_out
+    return [y, None, rsigma]
+
+
+def _rmsnorm_bwd_fp32(dz, x, rsigma, gamma):
+    import torch
+
+    with torch.no_grad():
+        xf, dy = x.float(), dz.float()
+        inv = rsigma.float().unsqueeze(-1)
+        weighted = dy * (gamma.float() + 1)
+        dx = inv * (
+            weighted - xf * inv.square() * (weighted * xf).mean(-1, keepdim=True)
+        )
+        dgamma = (dy * xf * inv).sum(0)
+    return dx, dgamma
+
+
+def _rmsnorm_bwd_rows(dz, x, rsigma, gamma) -> bool:
+    return (
+        _rows(x, gamma)
+        and dz.shape == x.shape
+        and dz.device == x.device
+        and rsigma.shape == (x.shape[0],)
+    )
+
+
 def _rmsnorm_fwd_zero_centered(original: Any, fwd: Any) -> Any:
     @functools.wraps(original)
     def rmsnorm_fwd(
         input, weight, eps, ln_out, quantizer, otype, sm_margin, zero_centered_gamma
     ):
         if zero_centered_gamma and _rmsnorm_drops_zero_centered(fwd, weight.device):
+            dtype = _torch_dtype(otype) if _rows(input, weight) else None
+            if (
+                quantizer is None
+                and dtype is not None
+                and (
+                    ln_out is None
+                    or (ln_out.shape == input.shape and ln_out.dtype == dtype)
+                )
+            ):
+                return _rmsnorm_fwd_fp32(input, weight, eps, ln_out, dtype)
+            # Quantized or unusual layouts keep the fused kernel, with 1 + gamma
+            # rounded to gamma's dtype.
             weight, zero_centered_gamma = _one_plus(weight), False
         return original(
             input, weight, eps, ln_out, quantizer, otype, sm_margin, zero_centered_gamma
@@ -603,6 +680,9 @@ def _rmsnorm_bwd_zero_centered(original: Any, fwd: Any) -> Any:
     @functools.wraps(original)
     def rmsnorm_bwd(dz, x, rsigma, gamma, sm_margin, zero_centered_gamma, /):
         if zero_centered_gamma and _rmsnorm_drops_zero_centered(fwd, gamma.device):
+            if _rmsnorm_bwd_rows(dz, x, rsigma, gamma):
+                dx, dgamma = _rmsnorm_bwd_fp32(dz, x, rsigma, gamma)
+                return [dx.to(x.dtype), dgamma.to(gamma.dtype)]
             gamma, zero_centered_gamma = _one_plus(gamma), False
         return original(dz, x, rsigma, gamma, sm_margin, zero_centered_gamma)
 
@@ -613,6 +693,9 @@ def _rmsnorm_bwd_add_zero_centered(original: Any, fwd: Any) -> Any:
     @functools.wraps(original)
     def rmsnorm_bwd_add(dz, x, add, rsigma, gamma, sm_margin, zero_centered_gamma, /):
         if zero_centered_gamma and _rmsnorm_drops_zero_centered(fwd, gamma.device):
+            if _rmsnorm_bwd_rows(dz, x, rsigma, gamma) and add.shape == x.shape:
+                dx, dgamma = _rmsnorm_bwd_fp32(dz, x, rsigma, gamma)
+                return [(dx + add.float()).to(x.dtype), dgamma.to(gamma.dtype)]
             gamma, zero_centered_gamma = _one_plus(gamma), False
         return original(dz, x, add, rsigma, gamma, sm_margin, zero_centered_gamma)
 
@@ -922,11 +1005,15 @@ PATCHES: tuple[AttrPatch | HookPatch, ...] = (
         ),
         strategy=(
             "Wrap the three RMSNorm entry points in every transformer_engine "
-            "module that holds them. A zero-centered call is rewritten to the "
-            "equivalent non-centered one, gamma' = 1 + gamma computed in fp32 "
-            "and stored in gamma's dtype (the kernel rejects an fp32 gamma for "
-            "bf16 input), zero_centered_gamma=False; dgamma is unchanged since "
-            "d(1+gamma)/dgamma = 1. Only after a one-time per-device probe "
+            "module that holds them (the fused LayerNormLinear/LayerNormMLP "
+            "backward calls transformer_engine_torch directly). A zero-centered "
+            "[tokens, hidden] call without a quantizer is computed in fp32 with "
+            "gamma + 1, as the CUDA kernel does, keeping the kernel's return "
+            "contract (output dtype, explicit output, fp32 rsigma) and its "
+            "analytic gradients; rmsnorm_bwd_add adds the residual gradient. "
+            "Quantized or other layouts keep the fused kernel with 1 + gamma "
+            "rounded to gamma's dtype and the flag off (the kernel rejects an "
+            "fp32 gamma for bf16 input). Only after a one-time per-device probe "
             "(gamma=0, flag on) shows the kernel drops the flag; a kernel that "
             "honors it, non-centered calls and LayerNorm reach TE untouched. "
             "Declines without a live MUSA device; undo restores only bindings "
@@ -936,7 +1023,11 @@ PATCHES: tuple[AttrPatch | HookPatch, ...] = (
             "TransformerEngine pytorch/module/_common.py:apply_normalization, "
             "module/layernorm_linear.py and layernorm_mlp.py backward, "
             "ops/basic/rmsnorm.py, ops/fused/backward_add_rmsnorm.py "
-            "(vendor 2.13 213a232e)"
+            "(vendor 2.13 213a232e). The fp32 forward/backward formulas follow "
+            "the former te_normalization patch, which bound only cpp_extensions "
+            "and ops.basic.rmsnorm. Native rmsnorm_bwd_add also returns "
+            "non-finite values for non-centered calls on RC5 (not used by "
+            "Megatron or HF Qwen paths; not patched here)."
         ),
         remove_when=(
             "Remove when the vendor RMSNorm kernel honors zero_centered_gamma: "

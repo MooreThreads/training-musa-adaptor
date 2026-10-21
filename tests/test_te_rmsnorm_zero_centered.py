@@ -87,6 +87,77 @@ def test_non_centered_calls_never_probe(drops, factory, head, index):
     probe.assert_not_called()
 
 
+def _rows_inputs(dtype=torch.bfloat16):
+    torch.manual_seed(5)
+    x = torch.randn(6, 16).to(dtype)
+    gamma = (torch.randn(16) * 0.01).to(dtype)
+    return x, gamma
+
+
+def _reference(x, gamma, dz, eps=1e-6):
+    xr = x.double().requires_grad_()
+    gr = gamma.double().requires_grad_()
+    y = xr * torch.rsqrt(xr.square().mean(-1, keepdim=True) + eps) * (gr + 1)
+    y.backward(dz.double())
+    return y.detach(), xr.grad, gr.grad
+
+
+def test_zero_centered_rows_run_in_fp32_without_the_kernel(drops, monkeypatch):
+    drops(True)
+    monkeypatch.setattr(patch, "_torch_dtype", lambda otype: torch.bfloat16)
+    original = Mock()
+    x, gamma = _rows_inputs()
+    y, mu, rsigma = patch._rmsnorm_fwd_zero_centered(original, Mock())(
+        x, gamma, 1e-6, None, None, "bf16", 0, True
+    )
+    original.assert_not_called()
+    assert mu is None and y.dtype is torch.bfloat16
+    assert rsigma.dtype is torch.float32 and rsigma.shape == (6,)
+    dz = torch.randn_like(x)
+    ref_y, ref_dx, ref_dgamma = _reference(x, gamma, dz)
+    torch.testing.assert_close(y.double(), ref_y, rtol=1e-2, atol=1e-2)
+    dx, dgamma = patch._rmsnorm_bwd_zero_centered(original, Mock())(
+        dz, x, rsigma, gamma, 0, True
+    )
+    original.assert_not_called()
+    assert (dx.dtype, dgamma.dtype) == (x.dtype, gamma.dtype)
+    torch.testing.assert_close(dx.double(), ref_dx, rtol=2e-2, atol=2e-2)
+    torch.testing.assert_close(dgamma.double(), ref_dgamma, rtol=2e-2, atol=2e-2)
+    add = torch.randn_like(x)
+    dx_add, dgamma_add = patch._rmsnorm_bwd_add_zero_centered(original, Mock())(
+        dz, x, add, rsigma, gamma, 0, True
+    )
+    original.assert_not_called()
+    torch.testing.assert_close(
+        dx_add.double(), (ref_dx + add.double()), rtol=2e-2, atol=2e-2
+    )
+    assert torch.equal(dgamma_add, dgamma)
+
+
+def test_explicit_output_keeps_its_identity(drops, monkeypatch):
+    drops(True)
+    monkeypatch.setattr(patch, "_torch_dtype", lambda otype: torch.float32)
+    x, gamma = _rows_inputs(torch.float32)
+    out = torch.empty_like(x)
+    y, _, _ = patch._rmsnorm_fwd_zero_centered(Mock(), Mock())(
+        x, gamma, 1e-6, out, None, "fp32", 0, True
+    )
+    assert y is out
+    torch.testing.assert_close(y, _reference(x, gamma, torch.ones_like(x))[0].float())
+
+
+def test_quantized_calls_keep_the_kernel_with_one_plus_gamma(drops, monkeypatch):
+    drops(True)
+    monkeypatch.setattr(patch, "_torch_dtype", lambda otype: torch.bfloat16)
+    original = Mock(return_value="out")
+    x, gamma = _rows_inputs()
+    quantizer = object()
+    fixed = patch._rmsnorm_fwd_zero_centered(original, Mock())
+    assert fixed(x, gamma, 1e-6, None, quantizer, "bf16", 0, True) == "out"
+    passed, flag = _passed_gamma(original, 1)
+    assert flag is False and torch.equal(passed, (gamma.float() + 1).to(gamma.dtype))
+
+
 @pytest.mark.parametrize("output, expected", [(0.0, True), (1.0, False)])
 def test_probe_measures_once_per_device(monkeypatch, output, expected):
     monkeypatch.setattr(patch, "_bf16_otype", lambda: "bf16")

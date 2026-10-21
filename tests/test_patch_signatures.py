@@ -45,16 +45,6 @@ CONTRACTS = [
         "hash_id, use_barrier=True",
     ),
     (
-        "te_normalization",
-        "replace_rmsnorm_forward.rmsnorm_fwd",
-        "input, weight, eps, ln_out, quantizer, otype, sm_margin, zero_centered_gamma",
-    ),
-    (
-        "te_normalization",
-        "replace_rmsnorm_backward.rmsnorm_bwd",
-        "dz, x, rsigma, gamma, sm_margin, zero_centered_gamma, /",
-    ),
-    (
         "transformers.fa2_unequal",
         "replace_feature_imports.load",
         "implementation, attention_wrapper=None, allow_all_kernels=False",

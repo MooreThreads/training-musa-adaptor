@@ -25,7 +25,6 @@ from . import (
     peft,
     platform,
     python_compat,
-    te_normalization,
     transformer_engine,
 )
 from .mcore_bridge import ssm as mcore_bridge_ssm
@@ -129,7 +128,6 @@ MODULES = (
     device_arch,
     distributed,
     transformer_engine,
-    te_normalization,
     cuda_graphs,
     attention,
     layer_norm,
@@ -244,7 +242,7 @@ SUITES = {
         pipeline_control,
         ssm,
     ),
-    "transformer_engine": (transformer_engine, te_normalization),
+    "transformer_engine": (transformer_engine,),
     "transformers": (
         flash_attention_probes,
         flash_attention_loader,

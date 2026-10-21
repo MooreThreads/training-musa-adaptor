@@ -71,6 +71,8 @@ fp32 γ）且 flag 关闭；HookPatch 挂在 `transformer_engine.pytorch.module`
 此时扩展已加载、尚无模块复制这三个名字）。te.RMSNorm / LayerNormLinear 前反向对 FP32 参考
 ≤ 6.3e-3；4B 加载 HF 权重首步 11.81 → **4.28**；pre-push 2954 passed / 32 skipped。
 
+同日 rebase 到上游 `cdde535` 后更正：存回 γ dtype 的 1+γ 每通道最多有 2⁻⁸ 的缩放误差，fused 前向逐元素检查不通过；zero-centered 调用改为整段 fp32 计算，同时移除上游只覆盖 `cpp_extensions` / `ops.basic.rmsnorm` 的 `te_normalization`（LayerNormLinear/MLP 反向 dx 误差 0.88/0.89），见[逐 ID 台账](../PATCH_LEDGER.md)。
+
 ## 3. 等宽 D=256 attention：mate 0.2.4 代替 TE unfused
 
 单卡实测（mate 0.2.4，GQA 16/4，bf16，causal / 非 causal，S 128–4096 含 240、272）：

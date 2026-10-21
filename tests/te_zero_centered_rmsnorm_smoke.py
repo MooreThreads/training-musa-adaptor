@@ -25,14 +25,7 @@ def close(actual, expected, dtype):
 
 
 def main():
-    assert adaptor.is_applied("transformer_engine.rmsnorm.zero-centered-forward.musa")
-    assert adaptor.is_applied("transformer_engine.rmsnorm.zero-centered-backward.musa")
-    assert adaptor.is_applied(
-        "transformer_engine.rmsnorm.zero-centered-forward.musa.standalone"
-    )
-    assert adaptor.is_applied(
-        "transformer_engine.rmsnorm.zero-centered-backward.musa.standalone"
-    )
+    assert adaptor.is_applied("transformer_engine.rmsnorm.zero-centered-gamma")
     torch.manual_seed(41)
     for dtype in (torch.float32, torch.float16, torch.bfloat16):
         for width in (128, 2048, 5120):
@@ -107,11 +100,21 @@ def main():
     normalized = (normalized * (module.layer_norm_weight.float() + 1)).to(x.dtype)
     expected = torch.nn.functional.linear(normalized, module.weight)
     close(actual, expected, x.dtype)
-    actual.float().square().mean().backward()
-    assert (
-        torch.isfinite(x.grad).all()
-        and torch.isfinite(module.layer_norm_weight.grad).all()
+    # The fused module's backward reaches transformer_engine_torch directly;
+    # compare whole gradients with an FP32 reference (bf16 GEMM rounding
+    # rules out elementwise tolerances, a dropped gamma+1 gives ~0.9).
+    xr = x.detach().float().requires_grad_()
+    gr = module.layer_norm_weight.detach().float().requires_grad_()
+    ref = torch.nn.functional.linear(
+        xr * torch.rsqrt(xr.square().mean(-1, keepdim=True) + module.eps) * (gr + 1),
+        module.weight.detach().float(),
     )
+    dy = torch.randn_like(actual)
+    actual.backward(dy)
+    ref.backward(dy.float())
+    for got, want in ((x.grad, xr.grad), (module.layer_norm_weight.grad, gr.grad)):
+        error = ((got.float() - want).norm() / want.norm()).item()
+        assert error < 2e-2, error
     print("PASS fused LayerNormLinear normalization and backward", flush=True)
 
 
