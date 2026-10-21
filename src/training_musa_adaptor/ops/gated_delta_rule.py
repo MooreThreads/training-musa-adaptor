@@ -5,7 +5,7 @@ Shared by two framework call sites:
 - ``patches/megatron/ssm.py``     -- Megatron Core's FLA binding
 - ``patches/mcore_bridge/ssm.py`` -- mcore-bridge's own re-imported binding
 
-The TileLang stack is version-bound (tilelang-musa + torch-kernels must match
+The TileLang stack is version-bound (tilelang-musa + torch-musa-op-extension must match
 the torch_musa/musa_toolkits release) and its kernels JIT-compile on first
 use per head count and specialization (minutes, cached in ~/.tilelang;
 pre-warm once -- concurrent multi-rank compiles into the shared cache have
@@ -35,10 +35,10 @@ _warned: set[str] = set()
 _dispatch_noted = False
 
 #: fla's positional parameters (fla 0.5.x has no ``head_first``; the layout is
-#: fixed at ``[B, T, H, D]``, also torch-kernels' ``head_first=False``).
+#: fixed at ``[B, T, H, D]``, also torch-musa-op-extension' ``head_first=False``).
 _POSITIONAL = ("q", "k", "v", "g", "beta")
 
-#: Keyword arguments the torch-kernels front door understands and this
+#: Keyword arguments the torch-musa-op-extension front door understands and this
 #: dispatcher is allowed to forward.  Everything else (fla-only activations
 #: such as ``use_beta_sigmoid_in_kernel``, CP contexts, ...) stays with FLA.
 _KNOWN_KWARGS = frozenset(
@@ -46,7 +46,7 @@ _KNOWN_KWARGS = frozenset(
     + (
         "scale",
         # Transformers' Qwen3.5 reference binding exposes the chunk size as a
-        # Python argument; torch-kernels owns the actual specialization.
+        # Python argument; torch-musa-op-extension owns the actual specialization.
         "chunk_size",
         "initial_state",
         "output_final_state",
@@ -65,27 +65,29 @@ def _warn_once(key: str, message: str, *args: Any) -> None:
 def _tilelang_stack() -> (
     tuple[Callable[..., Any], Callable[..., bool], Callable[..., bool]] | None
 ):
-    """torch-kernels' GDN front door plus its own shape guards, or ``None``.
+    """torch-musa-op-extension' GDN front door plus its own shape guards, or ``None``.
 
     Called from ``replace`` while the target module is being patched, i.e. in
-    a process that already runs a real MUSA torch.  Importing torch-kernels
+    a process that already runs a real MUSA torch.  Importing torch-musa-op-extension
     here (and the TileLang backend it resolves lazily) keeps the patch
     modules importable on machines without the stack. A missing package
     declines; errors inside an installed backend remain visible.
     """
     try:
-        from torch_kernels.attention import gated_delta_net as front_door
-        from torch_kernels.attention.gated_delta_net import is_backend_available
-        from torch_kernels.attention.tilelang.flash_linear_attention.gdn_shapes import (
+        from torch_musa_op_extension.attention import gated_delta_net as front_door
+        from torch_musa_op_extension.attention.gated_delta_net import (
+            is_backend_available,
+        )
+        from torch_musa_op_extension.attention.tilelang.flash_linear_attention.gdn_shapes import (
             gdn_dense_supported,
             gdn_varlen_supported,
         )
     except ModuleNotFoundError as exc:
-        if exc.name != "torch_kernels":
+        if exc.name != "torch_musa_op_extension":
             raise
         _warn_once(
-            "torch-kernels-missing",
-            "training-musa-adaptor: torch-kernels is unavailable (%s: %s); the "
+            "torch-musa-op-extension-missing",
+            "training-musa-adaptor: torch-musa-op-extension is unavailable (%s: %s); the "
             "gated delta rule keeps running on flash-linear-attention's kernels.",
             type(exc).__name__,
             exc,
@@ -93,12 +95,12 @@ def _tilelang_stack() -> (
         return None
     if not is_backend_available("tilelang"):
         _warn_once(
-            "torch-kernels-no-tilelang",
-            "training-musa-adaptor: torch-kernels has no tilelang gated-delta-rule "
+            "torch-musa-op-extension-no-tilelang",
+            "training-musa-adaptor: torch-musa-op-extension has no tilelang gated-delta-rule "
             "backend registered; keeping flash-linear-attention.",
         )
         return None
-    # torch-kernels reports registration, not whether the lazy backend's
+    # torch-musa-op-extension reports registration, not whether the lazy backend's
     # optional compiler is installed. Check before replacing the binding;
     # execution-time errors must not trigger a fallback/retry.
     try:
@@ -254,7 +256,7 @@ def make_tilelang_dispatcher(original: Any) -> Any:
             q = call["q"]
             logger.info(
                 "training-musa-adaptor: chunked gated delta rule dispatched to "
-                "torch-kernels tilelang (B=%d, S=%d, H=%d, D=%d); "
+                "torch-musa-op-extension tilelang (B=%d, S=%d, H=%d, D=%d); "
                 "TRAINING_MUSA_ADAPTOR_DISABLE restores flash-linear-attention.",
                 q.shape[0],
                 q.shape[1],

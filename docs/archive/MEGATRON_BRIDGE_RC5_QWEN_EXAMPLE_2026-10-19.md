@@ -101,7 +101,7 @@ python3 -c "import flash_attn; print(flash_attn.__file__)"   # 应指向 ...-py3
 | training-musa-adaptor | 当前 `master` | `$ADAPTOR` |
 | Megatron-LM | `core_v0.19.0`（`5be9626`，源码自报 0.19.1） | `$WORKDIR/Megatron-LM-core_v0.19.0` |
 | Megatron-Bridge | `v0.4.2`（`c810129`） | `$WORKDIR/Megatron-Bridge-0.4.2` |
-| torch_kernels（GDN TileLang） | `c624c0f` | `$WORKDIR/runs/new_base_rc5_20261019_63cd24a2/code/torch_kernels` |
+| torch_musa_op_extension（可选，见下文） | `bbc7be6` | `/ipfs/jingyuan/megatron_bridge_training_suite/torch_musa_op_extension` |
 
 换机器时，Core / Bridge 从 GitHub 下载对应 tag 的官方源码归档并记录 SHA256；已有目录先核对来源，不要覆盖。注意 `WORKDIR` 中的 `training_suit`
 与适配器路径中的 `training_suite` 是两个不同目录。
@@ -109,7 +109,6 @@ python3 -c "import flash_attn; print(flash_attn.__file__)"   # 应指向 ...-py3
 ```bash
 export MBRIDGE_PATH="$WORKDIR/Megatron-Bridge-0.4.2"
 export MEGATRON_LM_PATH="$WORKDIR/Megatron-LM-core_v0.19.0"
-export TORCH_KERNELS_PATH="$WORKDIR/runs/new_base_rc5_20261019_63cd24a2/code/torch_kernels"
 export DATASET_ROOT=/mnt/his_test/datasets/LLaVA-Pretrain
 export TILELANG_CACHE_DIR="$WORKDIR/tilelang_cache"   # 持久缓存，避免每次冷编译
 export TORCHDYNAMO_DISABLE=1
@@ -125,6 +124,27 @@ export TOKENIZERS_PARALLELISM=false MAX_JOBS=2
 ```
 
 训练使用 eager 加 Triton / TileLang JIT，不启用 `torch.compile`。
+
+### 可选：Qwen3.5 的 GDN 改走 TileLang（torch_musa_op_extension）
+
+默认不需要 torch_musa_op_extension：Qwen3.5 的 GDN（gated delta rule）走 flash-linear-attention 的 Triton 实现。
+需要 TileLang 实现时，再把 torch_musa_op_extension 源码路径加入环境：
+
+```bash
+export TORCH_MUSA_OP_EXTENSION_PATH="/ipfs/jingyuan/megatron_bridge_training_suite/torch_musa_op_extension"
+```
+
+设置后适配器会把支持的 GDN 调用转给 torch_musa_op_extension 的 TileLang 实现，不支持的形状仍回到 fla。
+该路径要求镜像自带的 tilelang-musa 0.1.12，不能降到 0.1.8。
+两条路径都能完成训练，loss 一致；TileLang 更快，但缓存为空时首步编译更久：
+
+| 模型（GBS 64） | 稳态步时 TileLang | 稳态步时 fla |
+|---|---:|---:|
+| Qwen3.5-4B | 5.8 s | 6.2 s（+8%） |
+| Qwen3.8-27B | 32.0 s | 36.6 s（+15%） |
+| Qwen3.5-35B-A3B | 15.6 s | 16.6 s（+6%） |
+
+Qwen3-VL 没有 GDN 层，不受这个选项影响。
 
 ## 5. 检查输入，做单进程预检
 
@@ -156,7 +176,7 @@ d = p / f"megatron_core-{v}.dist-info"
 d.mkdir()
 (d / "METADATA").write_text(f"Metadata-Version: 2.1\nName: megatron-core\nVersion: {v}\n")
 PYSHIM
-export PYTHONPATH="$MBRIDGE_PATH/src:$MCORE_SHIM:$ADAPTOR/src:$TORCH_KERNELS_PATH"
+export PYTHONPATH="$MBRIDGE_PATH/src:$MCORE_SHIM:$ADAPTOR/src${TORCH_MUSA_OP_EXTENSION_PATH:+:$TORCH_MUSA_OP_EXTENSION_PATH}"
 "$PYTHON_BIN" - <<'PYPROBE'
 import training_musa_adaptor as tma
 tma.install()
@@ -174,7 +194,8 @@ for model in ("/mnt/his_test/models/Qwen3-VL-32B-Instruct", "/ipfs/models/Qwen3.
 PYPROBE
 ```
 
-然后在后台运行 GDN 冒烟测试，退出码为 0 且输出含 `SSM_PASS all` 后再启动训练：
+设置了 `TORCH_MUSA_OP_EXTENSION_PATH` 时，再在后台运行 GDN 冒烟测试，退出码为 0 且输出含 `SSM_PASS all` 后再启动训练
+（该测试检查 TileLang 路径，不使用 torch_musa_op_extension 时跳过）：
 
 ```bash
 nohup bash -c 'python3 -u "$ADAPTOR/tests/gdn_smoke.py"; echo "rc=$?"' \
@@ -229,7 +250,10 @@ tail -f "$OUT/launcher.log"
    Qwen3.5 系列加载权重时如果首步在 11–12，或者从头预训练时恰好是 12.422（= ln 248320），
    说明用的不是当前 `master` 的适配器。
 3. **稳态步时**（GBS 64）：32B 约 26 s，4B 约 6 s，27B 约 29 s，35B-A3B 约 15.5 s。
-4. **结束**：`$OUT/train.exit_code` 为 0，`train.log` 中 loss、grad norm 有限，NaN / skipped 为 0。
+4. **GDN 路径**（Qwen3.5）：设置了 `TORCH_MUSA_OP_EXTENSION_PATH` 时，日志中应出现
+   `chunked gated delta rule dispatched to torch-musa-op-extension tilelang`；未设置时出现
+   `torch-musa-op-extension is unavailable ... keeps running on flash-linear-attention's kernels`，这是预期的提示，不是错误。
+5. **结束**：`$OUT/train.exit_code` 为 0，`train.log` 中 loss、grad norm 有限，NaN / skipped 为 0。
    没有出现退出码文件说明还没结束，不能当成成功。
 
 日志中有两类报错文字可以忽略：启动时 FP64 top-k 探针打印 muDNN 不支持 DOUBLE；

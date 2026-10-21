@@ -232,11 +232,11 @@ bash "$SCRIPT"             # 正式训练；已在脚本内启用 adaptor 自动
 使脚本校验与实际运行一致。DPO 会跳过空、无效或相同的 chosen/rejected 响应，
 `DATA_LIMIT` 统计过滤后保留的有效对，实际取样可能与旧脚本不同。
 
-## 5. 可选：torch-kernels 加速
+## 5. 可选：torch_musa_op_extension 加速
 
 如需提升 Qwen3.5 / 3.8 的训练性能，可尝试**仍在开发中的 [torch_musa_op_extension](https://sh-code.mthreads.com/ai/torch_musa_op_extension)**。
 使用前需将当前环境的两个编译依赖升级到以下 MUSA 版本；从团队获取对应 wheel 和
-torch-kernels 开发版本，按该库说明安装：
+torch_musa_op_extension 开发版本，按该库说明安装：
 
 ```bash
 APACHE_TVM_FFI_VERSION=0.1.11.post1+musa.1

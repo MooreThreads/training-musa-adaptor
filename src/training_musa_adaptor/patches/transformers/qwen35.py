@@ -167,14 +167,14 @@ PATCHES = tuple(
             "Qwen3.5's Transformers implementation binds the chunked gated "
             "delta rule in each model module. On MUSA the FLA fallback is the "
             "correctness path but has no native MUSA kernel; route the same "
-            "audited bf16 shape envelope through torch-kernels TileLang when "
+            "audited bf16 shape envelope through torch-musa-op-extension TileLang when "
             "that optional backend is installed."
         ),
         strategy=(
             "Wrap only the module-local chunk binding. Accept the Transformers "
             "chunk_size keyword as an API-only specialization hint, then use "
             "the shared dispatcher for MUSA bf16 calls; CPU, unsupported "
-            "shapes, unknown FLA keywords and missing torch-kernels delegate "
+            "shapes, unknown FLA keywords and missing torch-musa-op-extension delegate "
             "to the captured function."
         ),
         version_gates=("transformers >=5.19,<5.20", "torch_musa >=2.7.1,<2.7.2"),

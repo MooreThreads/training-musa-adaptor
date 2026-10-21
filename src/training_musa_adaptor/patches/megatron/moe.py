@@ -8,7 +8,7 @@ semantics.
 
 A second family bridges Megatron's TE>=2.7 fused-router symbols (which MT-TE
 2.0 binds to ``None``, so every ``moe_router_fusion=True`` model dies on
-"fused_topk_with_score_function is not available") to torch_kernels' fused
+"fused_topk_with_score_function is not available") to torch_musa_op_extension' fused
 router: same call signatures, FP32 math and write-back casting as
 TransformerEngine's kernels, reference-accurate semantics.
 """
@@ -248,24 +248,27 @@ def _router_fp64_linear(original):
     return linear
 
 
-def _torch_kernels_router_entry_points():
+def _torch_musa_op_extension_router_entry_points():
     """Return optional fused-router entry points, declining an absent component.
 
-    Some torch-kernels builds provide attention/GEMM without a router module.
+    Some torch-musa-op-extension builds provide attention/GEMM without a router module.
     Missing that optional component keeps upstream routing. Import failures
     inside a present router module still propagate with their original cause.
     """
     try:
-        from torch_kernels.router import (
+        from torch_musa_op_extension.router import (
             fused_compute_score_for_moe_aux_loss,
             fused_moe_aux_loss,
             fused_topk_with_score_function,
         )
     except ModuleNotFoundError as exc:
-        if exc.name not in {"torch_kernels", "torch_kernels.router"}:
+        if exc.name not in {
+            "torch_musa_op_extension",
+            "torch_musa_op_extension.router",
+        }:
             raise
         logger.info(
-            "torch_kernels fused router unavailable (%s: %s); Megatron's "
+            "torch_musa_op_extension fused router unavailable (%s: %s); Megatron's "
             "moe_router_fusion keeps upstream's TE>=2.7 requirement error",
             type(exc).__name__,
             exc,
@@ -284,7 +287,7 @@ def _fused_router_bridge(entry_index: int):
     Only ever replaces the ``None`` placeholder MT-TE 2.0 leaves behind: a
     real TransformerEngine implementation (TE>=2.7 stacks) wins, the
     DISABLE list can restore upstream, and a
-    missing torch_kernels declines so Megatron's own error surfaces.
+    missing torch_musa_op_extension declines so Megatron's own error surfaces.
     """
 
     def replace(original: Any) -> Any:
@@ -292,7 +295,7 @@ def _fused_router_bridge(entry_index: int):
             return None
         if not _musa_live():
             return None
-        entry_points = _torch_kernels_router_entry_points()
+        entry_points = _torch_musa_op_extension_router_entry_points()
         if entry_points is None:
             return None
         return entry_points[entry_index]
@@ -537,17 +540,17 @@ PATCHES = (
             "function is not available. Please install TE >= 2.6.0'."
         ),
         strategy=(
-            "Bridge the None placeholder to torch_kernels' fused router "
-            "(torch_kernels.router.fused_topk_with_score_function): identical "
+            "Bridge the None placeholder to torch_musa_op_extension' fused router "
+            "(torch_musa_op_extension.router.fused_topk_with_score_function): identical "
             "keyword signature, TransformerEngine's precision contract (FP32 "
             "math, write-back cast, sigmoid expert_bias steering selection "
             "only, post-softmax over the selected scores, group-limited "
             "routing, 1e-20 sigmoid epsilon) and differentiable probabilities "
-            "through the reference composition; torch_kernels' own tests pin "
+            "through the reference composition; torch_musa_op_extension' own tests pin "
             "it bit-exactly against Megatron's reference math. Only replaces "
             "the None placeholder -- a real TE>=2.7 implementation wins; "
             "disabling these router patches and a missing "
-            "torch_kernels both decline to keep upstream's error."
+            "torch_musa_op_extension both decline to keep upstream's error."
         ),
         upstream=(
             "NVIDIA/Megatron-LM megatron/core/transformer/moe/moe_utils.py:"
@@ -574,7 +577,7 @@ PATCHES = (
             "every moe_router_fusion model with a nonzero moe_aux_loss_coeff."
         ),
         strategy=(
-            "Bridge the None placeholder to torch_kernels' "
+            "Bridge the None placeholder to torch_musa_op_extension' "
             "fused_moe_aux_loss (same keyword signature, FP32 accumulation, "
             "probs-dtype write-back, int or 0-dim-tensor total_num_tokens for "
             "graph-safe replays, differentiable). Same decline rules as the "
@@ -607,7 +610,7 @@ PATCHES = (
             "for sequence-aux-loss routers under moe_router_fusion."
         ),
         strategy=(
-            "Bridge the None placeholder to torch_kernels' "
+            "Bridge the None placeholder to torch_musa_op_extension' "
             "fused_compute_score_for_moe_aux_loss (routing map + FP32 "
             "normalized scores, differentiable scores). Same decline rules as "
             "the topk bridge."

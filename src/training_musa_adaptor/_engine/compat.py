@@ -46,7 +46,7 @@ _IMPORT_NAMES: dict[str, str] = {
     "megatron-lm": "megatron",
     "ms-swift": "swift",
     "mcore-bridge": "mcore_bridge",
-    "torch-kernels": "torch_kernels",
+    "torch-musa-op-extension": "torch_musa_op_extension",
 }
 
 

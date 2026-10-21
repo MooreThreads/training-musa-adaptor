@@ -70,7 +70,7 @@ flowchart TB
         P --> B
     end
     F --> P
-    O --> K["torch_musa / muDNN、MT-TE、MATE、torch-kernels 等实现"]
+    O --> K["torch_musa / muDNN、MT-TE、MATE、torch-musa-op-extension 等实现"]
     B --> C["torchada 与 torch_musa 设备接口"]
     K --> H["MUSA 运行时与 GPU"]
     C --> H
@@ -422,13 +422,13 @@ GDN 是 gated delta rule / GatedDeltaNet 相关的线性注意力计算，状态
 flowchart LR
     M["Megatron 的 chunk_gated_delta_rule 绑定"] --> D["ops/gated_delta_rule.py"]
     B["mcore-bridge 自己导入的同名绑定"] --> D
-    D -->|"调用与后端条件满足"| T["torch-kernels，明确 backend=tilelang"]
+    D -->|"调用与后端条件满足"| T["torch-musa-op-extension，明确 backend=tilelang"]
     D -->|"条件不满足，保留原参数"| F["捕获的 FLA 原实现"]
 ```
 
 这里最能说明“复用实现，但显式适配调用点”：mcore-bridge 在自己的模块里重新导入 FLA 符号，只替换 Megatron 中的绑定无法覆盖它。因此两处各有独立 AttrPatch，都调用 `make_tilelang_dispatcher()`，互不读取对方的补丁状态。
 
-当前分发检查 MUSA 设备、输入 dtype、shape、head 关系、initial state、scale 和变长长度等条件，并使用 torch-kernels 提供的 dense/varlen 能力函数。FLA 专属关键字或不能保持相同语义的调用保留原路径。
+当前分发检查 MUSA 设备、输入 dtype、shape、head 关系、initial state、scale 和变长长度等条件，并使用 torch-musa-op-extension 提供的 dense/varlen 能力函数。FLA 专属关键字或不能保持相同语义的调用保留原路径。
 
 相关成本需要计入实际测量：变长长度检查存在一次主机读取与同步；TileLang 首次使用会 JIT，需考虑预热和多 rank 共享缓存行为。代码中已经有这些约束，不能把“按能力分发”讲成完全无成本。
 
@@ -529,7 +529,7 @@ passed、failed、error、skipped、timeout 和未运行范围都要保留。pyt
 - Qwen3-VL RMSNorm：把适用输入的小算子链接到 torch.rms_norm。
 - Bridge RoPE：在满足频率布局等条件时使用 torch_musa 的融合入口。
 - Bridge vision patch embedding：在单窗口、stride 等于 kernel 等条件下，将等价投影计算走 GEMM，并保留参数与模块调用语义。
-- Megatron / mcore-bridge GDN：将支持范围内的 FLA 调用接到 torch-kernels TileLang。
+- Megatron / mcore-bridge GDN：将支持范围内的 FLA 调用接到 torch-musa-op-extension TileLang。
 
 先测算子前后向与转换成本，再测代表性训练步时、吞吐和峰值显存。JIT、数据加载、通信与同步都可能改变最终收益，不能把某个 kernel 的加速比直接写成训练吞吐提升。
 

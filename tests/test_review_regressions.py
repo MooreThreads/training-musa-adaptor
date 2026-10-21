@@ -399,7 +399,7 @@ def test_attention_report_records_actual_successful_selection(monkeypatch):
 
 
 @pytest.mark.parametrize("backend", ["gdn", "router"])
-@pytest.mark.parametrize("missing", ["torch_kernels", "internal_dependency"])
+@pytest.mark.parametrize("missing", ["torch_musa_op_extension", "internal_dependency"])
 def test_optional_kernel_import_only_declines_missing_package(
     monkeypatch, backend, missing
 ):
@@ -411,7 +411,7 @@ def test_optional_kernel_import_only_declines_missing_package(
     original_import = builtins.__import__
 
     def fail(name, *args, **kwargs):
-        if name.startswith("torch_kernels"):
+        if name.startswith("torch_musa_op_extension"):
             raise ModuleNotFoundError(f"No module named {missing!r}", name=missing)
         return original_import(name, *args, **kwargs)
 
@@ -419,9 +419,9 @@ def test_optional_kernel_import_only_declines_missing_package(
     load = (
         gated_delta_rule._tilelang_stack
         if backend == "gdn"
-        else moe._torch_kernels_router_entry_points
+        else moe._torch_musa_op_extension_router_entry_points
     )
-    if missing == "torch_kernels":
+    if missing == "torch_musa_op_extension":
         assert load() is None
     else:
         with pytest.raises(ModuleNotFoundError, match="internal_dependency"):

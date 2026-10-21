@@ -260,8 +260,8 @@ loader 导入通过；Qwen3.5 dense/MoE、Qwen3-VL dense/MoE 的 tiny Transforme
 | ID | 目标位置 | 状态 | 验证 |
 |---|---|---|---|
 | `transformers.qwen3-vl.text-rms-norm.fused-torch` | [patches/transformers/rms_norm.py](../src/training_musa_adaptor/patches/transformers/rms_norm.py) | 已实现（已验证） | ✅硬件；fp16/bf16 同 dtype 才融合 |
-| `transformers.qwen3_5.gated-delta-rule.tilelang` | [patches/transformers/qwen35.py](../src/training_musa_adaptor/patches/transformers/qwen35.py) | 已实现（可选 TileLang 快路径） | ✅Qwen3.5 tiny Transformers 文本前反向；torch-kernels 缺失时保留 Transformers reference fallback |
-| `transformers.qwen3_5_moe.gated-delta-rule.tilelang` | [patches/transformers/qwen35.py](../src/training_musa_adaptor/patches/transformers/qwen35.py) | 已实现（可选 TileLang 快路径） | ✅Qwen3.5-MoE tiny Transformers 文本前反向；torch-kernels 缺失时保留 Transformers reference fallback |
+| `transformers.qwen3_5.gated-delta-rule.tilelang` | [patches/transformers/qwen35.py](../src/training_musa_adaptor/patches/transformers/qwen35.py) | 已实现（可选 TileLang 快路径） | ✅Qwen3.5 tiny Transformers 文本前反向；torch-musa-op-extension 缺失时保留 Transformers reference fallback |
+| `transformers.qwen3_5_moe.gated-delta-rule.tilelang` | [patches/transformers/qwen35.py](../src/training_musa_adaptor/patches/transformers/qwen35.py) | 已实现（可选 TileLang 快路径） | ✅Qwen3.5-MoE tiny Transformers 文本前反向；torch-musa-op-extension 缺失时保留 Transformers reference fallback |
 | `transformers.qwen35.gdn-head8.torch-reference` | [patches/transformers/qwen35.py](../src/training_musa_adaptor/patches/transformers/qwen35.py)（Hub GDN 装饰器） | 已实现；仅 Transformers `>=5.16.1,<5.17`、Torch/MUSA `>=2.9.0,<2.9.1`、Triton `3.2.0`、fla-core `0.5.2`、kernels `0.16.2`。对等头数、head dim=8、chunk_size=64 的 dense MUSA BF16 Q/K/V/beta、FP32 decay/state，在执行前选择已有 HF Torch 实现，规避 FLA 编译器 abort；其他调用保留原分派 | ✅2026-10-21 定向验收：Torch/MUSA `2.9.0.post1`、Transformers `5.16.1` 上 tiny 模型前反向及独立数值/输入与状态梯度对照；测试见 [head8 契约与设备入口](../tests/test_qwen35_head8.py)、[独立参考验证](../tests/qwen35_head8_smoke.py)、[ms-swift tiny 模型](../tests/test_ms_swift_qwen.py)。5.17 起参考实现的归一化/递推变化，排除该范围；未验证完整训练、优化器更新或性能 |
 | `python.typing.override.backport` | [patches/python_compat.py](../src/training_musa_adaptor/patches/python_compat.py)（触发 `emerging_optimizers`） | 已实现（emerging-optimizers 0.1/0.2 在模块顶层 `from typing import override`；core≥0.17 无保护导入，CPython 3.10 上 `import megatron.core` 失败） | ✅单元；✅硬件 0.16.1/0.19 上游单测全量无回归（[0.16.1 / 0.19 验收记录](archive/CORE019_SWEEP_2026-09-25.md)） |
 | `python.typing.override.backport.megatron-training` | 同上（触发 `megatron.training`） | 已实现（core≥0.18 `training/models/hybrid.py`、0.19 `gpt.py` 顶层导入 `override`；与上一项共用安装器，先触发者拥有撤销） | ✅单元；✅硬件 0.19 上游单测全量无回归（[0.16.1 / 0.19 验收记录](archive/CORE019_SWEEP_2026-09-25.md)）；⚠️ 专项硬件用例待验收 |
@@ -323,7 +323,7 @@ factory 前填充 PyTorch 2.7.1 的 `_device_constructors()` 缓存，保留原 
 2026-10-15 GDN 可选依赖核查：`megatron.ssm.gated-delta-rule.tilelang`、
 `mcore_bridge.ssm.gated-delta-rule.tilelang`、`transformers.qwen3_5.gated-delta-rule.tilelang`
 和 `transformers.qwen3_5_moe.gated-delta-rule.tilelang` 共用的工厂现于绑定前检查 TileLang。
-torch-kernels 的 backend 注册不代表可选编译器已安装；仅 `tilelang` 本身缺失时保留原函数，
+torch-musa-op-extension 的 backend 注册不代表可选编译器已安装；仅 `tilelang` 本身缺失时保留原函数，
 已安装编译器的内部依赖错误照常抛出，不在 kernel 执行失败后重试。相关
 `tests/test_ssm.py` / `tests/test_review_regressions.py`：54 passed、1 个未启用的硬件用例 skipped；
 本轮 full-SFT 实测状态见 [NeXTVideo 示例](../examples/ms_swift/README.md)。

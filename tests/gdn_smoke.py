@@ -2,7 +2,7 @@
 
 Checks the whole chain on real kernels: after the patch set is applied, both
 GDN bindings (Megatron core and, when installed, mcore-bridge) carry the
-dispatcher; a supported call is answered bit-identically by torch-kernels'
+dispatcher; a supported call is answered bit-identically by torch-musa-op-extension'
 TileLang front door (proving the dispatch actually happened), agrees with FLA
 and Megatron's fp32 reference to bf16 tolerance forward and backward, short
 sequences and fla-only keywords are demoted to FLA bit-identically, and
@@ -24,7 +24,7 @@ tma.install()
 import fla.modules.l2norm  # noqa: E402  (after the patch activation, like training)
 from fla.ops.gated_delta_rule import chunk_gated_delta_rule as fla_gdn  # noqa: E402
 from megatron.core.ssm import gated_delta_net as core_gdn  # noqa: E402
-from torch_kernels.attention import gated_delta_net as tk_gdn  # noqa: E402
+from torch_musa_op_extension.attention import gated_delta_net as tk_gdn  # noqa: E402
 
 statuses = {record["id"]: record["status"] for record in tma.report()["patches"]}
 assert statuses["megatron.ssm.gated-delta-rule.tilelang"] == "applied", statuses
@@ -111,7 +111,7 @@ if bridge_status == "applied":
         direct_tk = tk_gdn(q, k, v, g, beta, backend="tilelang", **KW)[0]
     assert torch.equal(
         via_bridge, direct_tk
-    ), "the bridge binding must run torch-kernels too"
+    ), "the bridge binding must run torch-musa-op-extension too"
     print("SSM_PASS bridge-binding")
 else:  # pragma: no cover - wheel-only stacks have no mcore-bridge
     print(f"SSM_SKIP bridge-binding (status {bridge_status!r})")
@@ -124,7 +124,9 @@ for heads in (8, 16):
         fla_out = fla_gdn(q, k, v, g=g, beta=beta, **KW)[0]
     # Bit-identical to the TileLang front door proves the dispatch ran; FLA
     # would differ at the last-bit level even when numerically equivalent.
-    assert torch.equal(patched, direct_tk), "the patched binding must run torch-kernels"
+    assert torch.equal(
+        patched, direct_tk
+    ), "the patched binding must run torch-musa-op-extension"
     assert_close(f"forward-vs-fla-h{heads}", patched, fla_out, atol=0.1, rtol=0.05)
 
 # Forward + backward against FLA and Megatron's fp32 reference.

@@ -1,7 +1,7 @@
-"""Gated delta rule on MUSA: torch-kernels' TileLang dispatch behind the FLA seam.
+"""Gated delta rule on MUSA: torch-musa-op-extension' TileLang dispatch behind the FLA seam.
 
 The unit rounds are torch-free of MUSA hardware: the dispatcher's decisions are
-exercised against stub torch-kernels modules and CPU tensors wearing a fake
+exercised against stub torch-musa-op-extension modules and CPU tensors wearing a fake
 ``musa`` device, so the whole contract runs on any torch build.  The real
 kernels are exercised by ``gdn_smoke.py`` on a MUSA stack.
 """
@@ -21,14 +21,14 @@ BRIDGE_GDN = "mcore_bridge.model.modules.gated_delta_net"
 CORE_ID = "megatron.ssm.gated-delta-rule.tilelang"
 BRIDGE_ID = "mcore_bridge.ssm.gated-delta-rule.tilelang"
 
-#: The clauses of torch-kernels' audited envelope the stubs mirror (the real
+#: The clauses of torch-musa-op-extension' audited envelope the stubs mirror (the real
 #: guards stay the authority; here they only have to behave like a predicate).
 _MIN_SEQ = 128
 _HEAD_DIMS = (64, 128)
 
 
 class Recorder:
-    """Callable stand-in for fla's kernel or the torch-kernels front door."""
+    """Callable stand-in for fla's kernel or the torch-musa-op-extension front door."""
 
     def __init__(self, result="fla-result"):
         self.result = result
@@ -83,7 +83,7 @@ def gdn_inputs(
 
 
 class StubStack:
-    """torch-kernels stand-ins plus a record of every shape-guard consult."""
+    """torch-musa-op-extension stand-ins plus a record of every shape-guard consult."""
 
     def __init__(self, stub_module, *, front_door=None, dense=True, varlen=True):
         self.front_door = front_door or Recorder("tk-result")
@@ -104,21 +104,24 @@ class StubStack:
             )
 
         stub_module("tilelang")
-        stub_module("torch_kernels", __path__=[])
+        stub_module("torch_musa_op_extension", __path__=[])
         self.attention = stub_module(
-            "torch_kernels.attention", gated_delta_net=self.front_door
+            "torch_musa_op_extension.attention", gated_delta_net=self.front_door
         )
         self.gdn_module = stub_module(
-            "torch_kernels.attention.gated_delta_net",
+            "torch_musa_op_extension.attention.gated_delta_net",
             gated_delta_net=self.front_door,
             is_backend_available=lambda name: name == "tilelang",
         )
-        tilelang = stub_module("torch_kernels.attention.tilelang", __path__=[])
+        tilelang = stub_module(
+            "torch_musa_op_extension.attention.tilelang", __path__=[]
+        )
         flash_linear_attention = stub_module(
-            "torch_kernels.attention.tilelang.flash_linear_attention", __path__=[]
+            "torch_musa_op_extension.attention.tilelang.flash_linear_attention",
+            __path__=[],
         )
         flash_linear_attention.gdn_shapes = stub_module(
-            "torch_kernels.attention.tilelang.flash_linear_attention.gdn_shapes",
+            "torch_musa_op_extension.attention.tilelang.flash_linear_attention.gdn_shapes",
             gdn_dense_supported=dense_supported,
             gdn_varlen_supported=varlen_supported,
         )
@@ -134,7 +137,7 @@ def install(
     stack=True,
     **stack_kwargs,
 ):
-    """Stub the two GDN bindings (and optionally torch-kernels) for the engine."""
+    """Stub the two GDN bindings (and optionally torch-musa-op-extension) for the engine."""
     core_original = core_original or Recorder("fla-result")
     bridge_original = bridge_original or Recorder("bridge-fla-result")
     core = stub_module(CORE_GDN, chunk_gated_delta_rule=core_original)
@@ -352,15 +355,17 @@ def test_registered_tilelang_checks_optional_compiler(
     assert not original.calls and not stack.front_door.calls
 
 
-def test_broken_torch_kernels_stack_reports_original_error(engine, stub_module):
-    # A ``torch_kernels.attention`` without the front door (editable installs
+def test_broken_torch_musa_op_extension_stack_reports_original_error(
+    engine, stub_module
+):
+    # A ``torch_musa_op_extension.attention`` without the front door (editable installs
     # bypass the parent's __path__, so break the attribute, not the package):
     # An installed but broken backend must retain the original import error.
     core, bridge, core_original, bridge_original, _ = install(
         engine, stub_module, stack=False
     )
-    stub_module("torch_kernels", __path__=[])
-    stub_module("torch_kernels.attention", flash_attention=object())
+    stub_module("torch_musa_op_extension", __path__=[])
+    stub_module("torch_musa_op_extension.attention", flash_attention=object())
     import pytest
 
     from training_musa_adaptor._engine.errors import TrainingMusaAdaptorError

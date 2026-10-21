@@ -15,7 +15,7 @@ MODEL_PATH="${MODEL_PATH:-/ipfs/models/Qwen3.5-4B}"
 : "${DATASET_ROOT:?Set DATASET_ROOT to the prepared LLaVA-Pretrain directory}"
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 # Optional GDN TileLang source, independent of whether it has been pip-installed.
-TORCH_KERNELS_PATH="${TORCH_KERNELS_PATH:-}"
+TORCH_MUSA_OP_EXTENSION_PATH="${TORCH_MUSA_OP_EXTENSION_PATH:-}"
 
 command -v "${PYTHON_BIN}" >/dev/null || { echo "[ERROR] interpreter not found: ${PYTHON_BIN}" >&2; exit 1; }
 for path_var in MBRIDGE_PATH MEGATRON_LM_PATH MODEL_PATH DATASET_ROOT; do
@@ -29,11 +29,11 @@ for required_file in "${PKG_INFO}" "${MODEL_PATH}/config.json" "${DATASET_ROOT}/
     [[ -f "${required_file}" ]] || { echo "[ERROR] required file not found: ${required_file}" >&2; exit 1; }
 done
 [[ -d "${MBRIDGE_PATH}/src/megatron/bridge" ]] || { echo "[ERROR] not a Megatron-Bridge checkout: ${MBRIDGE_PATH}" >&2; exit 1; }
-if [[ -n "${TORCH_KERNELS_PATH}" ]]; then
-    [[ -f "${TORCH_KERNELS_PATH}/torch_kernels/attention/gated_delta_net.py" ]] || {
-        echo "[ERROR] not a torch_kernels GDN checkout: ${TORCH_KERNELS_PATH}" >&2; exit 1;
+if [[ -n "${TORCH_MUSA_OP_EXTENSION_PATH}" ]]; then
+    [[ -f "${TORCH_MUSA_OP_EXTENSION_PATH}/torch_musa_op_extension/attention/gated_delta_net.py" ]] || {
+        echo "[ERROR] not a torch_musa_op_extension GDN checkout: ${TORCH_MUSA_OP_EXTENSION_PATH}" >&2; exit 1;
     }
-    TORCH_KERNELS_PATH="$(cd "${TORCH_KERNELS_PATH}" && pwd)"
+    TORCH_MUSA_OP_EXTENSION_PATH="$(cd "${TORCH_MUSA_OP_EXTENSION_PATH}" && pwd)"
 fi
 
 TRAIN_ITERS="${TRAIN_ITERS:-20}"
@@ -57,7 +57,7 @@ echo "Megatron-Core ${MCORE_VERSION} from ${MEGATRON_LM_PATH}"
 echo "Model: ${MODEL_PATH}"
 
 # Bridge src + the Megatron-Core shim + this repo.
-export PYTHONPATH="${MBRIDGE_PATH}/src:${MCORE_SHIM}:${REPO}/src${TORCH_KERNELS_PATH:+:$TORCH_KERNELS_PATH}${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONPATH="${MBRIDGE_PATH}/src:${MCORE_SHIM}:${REPO}/src${TORCH_MUSA_OP_EXTENSION_PATH:+:$TORCH_MUSA_OP_EXTENSION_PATH}${PYTHONPATH:+:$PYTHONPATH}"
 export PYTHONDONTWRITEBYTECODE=1
 export TORCHDYNAMO_DISABLE="${TORCHDYNAMO_DISABLE:-1}"
 unset TORCH_DEVICE_BACKEND_AUTOLOAD

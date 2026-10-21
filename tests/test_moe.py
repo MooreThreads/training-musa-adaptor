@@ -495,10 +495,10 @@ def test_fp64_musa_out_is_delegated(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# fused-router bridge (torch_kernels)
+# fused-router bridge (torch_musa_op_extension)
 # ---------------------------------------------------------------------------
 def _bridge_entry_points():
-    from torch_kernels.router import (
+    from torch_musa_op_extension.router import (
         fused_compute_score_for_moe_aux_loss,
         fused_moe_aux_loss,
         fused_topk_with_score_function,
@@ -512,7 +512,8 @@ def _bridge_entry_points():
 
 
 tk_router = pytest.importorskip(
-    "torch_kernels.router", reason="torch_kernels fused router required"
+    "torch_musa_op_extension.router",
+    reason="torch_musa_op_extension fused router required",
 )
 
 
@@ -520,13 +521,13 @@ tk_router = pytest.importorskip(
 def router_bridge_live(monkeypatch):
     monkeypatch.setattr(_moe, "_musa_live", lambda: True)
     monkeypatch.setattr(
-        _moe, "_torch_kernels_router_entry_points", _bridge_entry_points
+        _moe, "_torch_musa_op_extension_router_entry_points", _bridge_entry_points
     )
     return True
 
 
 def test_fused_router_bridge_replaces_none_placeholder(router_bridge_live):
-    """The three None placeholders become torch_kernels' implementations."""
+    """The three None placeholders become torch_musa_op_extension' implementations."""
     assert _moe._TOPK_BRIDGE(None) is _bridge_entry_points()[0]
     assert _moe._AUX_LOSS_BRIDGE(None) is _bridge_entry_points()[1]
     assert _moe._SCORE_BRIDGE(None) is _bridge_entry_points()[2]
@@ -543,14 +544,16 @@ def test_fused_router_bridge_declines_for_real_te_symbol(router_bridge_live):
 def test_fused_router_bridge_declines_without_musa(monkeypatch):
     monkeypatch.setattr(_moe, "_musa_live", lambda: False)
     monkeypatch.setattr(
-        _moe, "_torch_kernels_router_entry_points", _bridge_entry_points
+        _moe, "_torch_musa_op_extension_router_entry_points", _bridge_entry_points
     )
     assert _moe._TOPK_BRIDGE(None) is None
 
 
-def test_fused_router_bridge_declines_without_torch_kernels(monkeypatch):
+def test_fused_router_bridge_declines_without_torch_musa_op_extension(monkeypatch):
     monkeypatch.setattr(_moe, "_musa_live", lambda: True)
-    monkeypatch.setattr(_moe, "_torch_kernels_router_entry_points", lambda: None)
+    monkeypatch.setattr(
+        _moe, "_torch_musa_op_extension_router_entry_points", lambda: None
+    )
     assert _moe._TOPK_BRIDGE(None) is None
     assert _moe._AUX_LOSS_BRIDGE(None) is None
     assert _moe._SCORE_BRIDGE(None) is None

@@ -34,9 +34,9 @@ export MODEL_PATH=/ipfs/models/Qwen3.5-4B
 export DATASET_ROOT=/mnt/his_test/datasets/LLaVA-Pretrain
 export OUT="$WORKDIR/runs/qwen35_4b_$(date +%Y%m%d_%H%M%S)"
 
-# GDN TileLang 源码：须含 torch_kernels/attention/gated_delta_net.py，否则 bash 直接退出；
-# 不使用时 unset TORCH_KERNELS_PATH。
-export TORCH_KERNELS_PATH="$WORKDIR/runs/new_base_rc5_20261019_63cd24a2/code/torch_kernels"
+# 可选：GDN 改走 torch_musa_op_extension 的 TileLang 实现（不设置时走 fla 的 Triton 实现）。
+# 设置时目录须含 torch_musa_op_extension/attention/gated_delta_net.py，否则 bash 直接退出。
+# export TORCH_MUSA_OP_EXTENSION_PATH="/ipfs/jingyuan/megatron_bridge_training_suite/torch_musa_op_extension"
 
 mthreads-gmi
 TRAIN_ITERS=5 GLOBAL_BATCH_SIZE=64 bash \
@@ -63,7 +63,7 @@ bash 会直接执行本目录的 `pretrain_qwen35_vl.py`。不需要再覆盖 TP
 | 学习率 | 最大与最小均为 1e-6；默认 warmup 10 步，短 run 由 Bridge 裁剪 |
 | `PYTHON_BIN` | PATH 中的 `python3` |
 | `TORCHDYNAMO_DISABLE` | `1` |
-| `TORCH_KERNELS_PATH` | 空；非空时检查并加入 GDN 源码路径 |
+| `TORCH_MUSA_OP_EXTENSION_PATH` | 空，GDN 走 fla Triton；非空时检查并加入 torch_musa_op_extension 源码路径，GDN 走 TileLang |
 | `TILELANG_CACHE_DIR` | TileLang 默认缓存；设为持久目录可避免每次冷编译 |
 | `OUT` | 当前目录下 `qwen35_vl_bridge_<TAG>`，`TAG` 默认当前时间戳 |
 | checkpoint | bash 最后强制 `checkpoint.save=null`，不保存 |
@@ -168,8 +168,9 @@ tail -20 "$OUT/launcher.log"
    期间日志不更新。看门程序的停滞阈值要比这更长，并以 iteration 编号是否推进判断，而不是只找 Traceback。
 2. **首步 loss**：加载 HF 权重时 4B 约 4.3；随机初始化见上表。加载权重时首步在 11–12，
    或随机初始化时恰好等于 12.422（ln V）且 grad norm 约 0.1，说明用的不是当前 `master` 的适配器。
-3. **GDN 路径**：日志中应出现 `chunked gated delta rule dispatched to torch-kernels tilelang`。
-   只装了 TileLang 或 import 成功，不代表实际走了这条路径。
+3. **GDN 路径**：设置了 `TORCH_MUSA_OP_EXTENSION_PATH` 时，日志中应出现
+   `chunked gated delta rule dispatched to torch-musa-op-extension tilelang`；只装了 TileLang 或 import 成功，不代表实际走了这条路径。
+   未设置时出现 `torch-musa-op-extension is unavailable ... keeps running on flash-linear-attention's kernels`，是预期提示。
 4. **稳态步时**（GBS 64）：4B 约 6 s，27B 约 29 s，35B-A3B 约 15.5 s。
 5. **结束**：`train.exit_code` 为 0，`train.log` 中 LM / MTP loss、grad norm 有限，NaN / skipped 为 0。
    没有出现退出码文件说明还没结束，不能当成退出 0。
