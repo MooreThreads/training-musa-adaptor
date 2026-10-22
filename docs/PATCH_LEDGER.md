@@ -134,6 +134,18 @@ adaptor 的 CPU 基线也失败，保留 failed。详见实施记录 P20。
 | `ms-swift.safe-ddp.host-barrier-proxy` | Swift 模块局部 dist proxy，仅路由原 safe_ddp_context 无参数 barrier | 双 rank 主机等待 245 秒通过，前后 MCCL tensor all-reduce 正常 |
 | `ms-swift.safe-ddp.host-barrier-context` | 全 rank 上下文入口创建 Gloo group，保留锁/禁用/两阶段顺序与异常语义 | 16 项定向契约、WORLD 重建/异常退出通过；原 embedding 完成 109 步、保存/评估并通过 |
 
+## 2026-10-21 Trainer CLI 进程组清理
+
+实现、版本源码核查与定向验证见 [CLI 清理记录](archive/SWIFT_CLI_CLEANUP_2026-10-21.md)。
+仅处理正常返回、入口前无 WORLD、入口后为 MUSA/MCCL 的官方 CLI；保留外部进程组和普通 Python API。
+不将之前 12 个训练脚本的结果视为本次新补丁的完整训练验收。
+
+| Patch ID | 目标 | 验证范围 |
+|---|---|---|
+| `ms-swift.sft.cli-mccl-cleanup` | `swift.pipelines.train.sft:sft_main`；仅 `swift/cli/sft.py` 的直接主模块调用 | 契约、门控、双 rank CLI 小模型正常退出；完整 9B 训练未重跑 |
+| `ms-swift.pt.cli-mccl-cleanup` | `swift.pipelines.train.pretrain:pretrain_main`；仅 `swift/cli/pt.py` 的直接主模块调用 | 契约、门控、双 rank 外部 WORLD 经 API/CLI 调用后可继续通信 |
+| `ms-swift.rlhf.cli-mccl-cleanup` | `swift.pipelines.train.rlhf:rlhf_main`；仅 `swift/cli/rlhf.py` 的直接主模块调用 | 契约、门控、双 rank pipeline 异常原样传播且不擅自清理 |
+
 ## 调用契约证据
 
 固定目标签名收紧、保留可变参数的逐项理由、逐 ID 工厂映射及本轮验证见
@@ -280,7 +292,7 @@ factory 前填充 PyTorch 2.7.1 的 `_device_constructors()` 缓存，保留原 
 修复 `with torch.device('meta')` 被包装后落到 CPU、导致 ms-swift Megatron 临时模型实际分配
 整份权重的问题；不修改 registry 成员规则，`*_like` 仍继承输入设备。冷缓存的真实子进程
 验证覆盖 meta Linear、嵌套 CPU/meta、显式设备优先、set_default_device、MUSA、TE 二次包装
-和撤销后 meta 行为；相关 4 项测试通过。训练记录见 [NeXTVideo 示例](../examples/ms_swift/nextvideo/README.md)。
+和撤销后 meta 行为；相关 4 项测试通过。训练记录见 [NeXTVideo 示例](../examples/ms_swift/README.md)。
 
 ### megatron attention / norm / RoPE / SSM
 
@@ -314,7 +326,7 @@ factory 前填充 PyTorch 2.7.1 的 `_device_constructors()` 缓存，保留原 
 torch-kernels 的 backend 注册不代表可选编译器已安装；仅 `tilelang` 本身缺失时保留原函数，
 已安装编译器的内部依赖错误照常抛出，不在 kernel 执行失败后重试。相关
 `tests/test_ssm.py` / `tests/test_review_regressions.py`：54 passed、1 个未启用的硬件用例 skipped；
-本轮 full-SFT 实测状态见 [NeXTVideo 示例](../examples/ms_swift/nextvideo/README.md)。
+本轮 full-SFT 实测状态见 [NeXTVideo 示例](../examples/ms_swift/README.md)。
 
 ### megatron MoE / GEMM / softmax
 
@@ -848,7 +860,7 @@ FP8加载与专家路径后续补齐小模型预量化checkpoint的CPU/disk offl
 
 ## 2026-10-19 TE2.13 factory 布局与 Trainer TorchScript 修复
 
-`run_qwen3_5_9b_full_sft.sh` 在 `train_sft.py` 导入 `swift.pipelines` 时，会经
+`run_qwen3_5_9b_full_sft.sh` 的 Trainer 入口导入 `swift.pipelines` 时，会经
 PEFT/TE 与 `swift.sequence_parallel.zigzag_ring_attn` 编译 `get_half_lse`。
 TE2.13 的 `torch.empty` 是含 `*args, **kwargs` 的 Python 包装；补丁原先依赖
 `transformer_engine/musa/` 目录且只接受该模块名，在新布局上错误跳过。
@@ -878,7 +890,8 @@ TransformerEngine 2.13.0+213a232e、Transformers 5.16.1、ms-swift 4.5.3、MTT S
 测试入口：[TE 工厂与生命周期测试](../tests/test_transformer_engine.py)、
 [真实 ms-swift SFT 导入测试](../tests/test_ms_swift_qwen.py)；使用小张量验证，不加载 9B
 模型、不下载数据、不执行完整 SFT。目标回归 **146 passed / 2 deselected**；独立真实 SFT 导入与 helper 设备回归 **1 passed**，
-`python examples/ms_swift/nextvideo/train_sft.py --help` 退出 0。
+当时独立入口 `train_sft.py --help` 退出 0。9B 脚本现已使用官方 Trainer CLI，
+正常退出清理由[入口清理补丁](archive/SWIFT_CLI_CLEANUP_2026-10-21.md)处理。
 相关记录在 `/tmp/tma-te213-*.log`。
 旧 utils 的合成单元测试显式模拟旧源码探针，避免依赖当前 2.13 wheel 已移除的目录。
 

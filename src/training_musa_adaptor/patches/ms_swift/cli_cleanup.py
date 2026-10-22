@@ -1,0 +1,103 @@
+"""Release CLI-owned MCCL groups after a successful Trainer pipeline."""
+
+from __future__ import annotations
+
+import functools
+import sys
+from pathlib import Path
+from types import FunctionType
+from typing import Any
+
+from ..._engine import AttrPatch, compat
+
+_ENTRIES = (
+    ("sft", "sft", "sft_main"),
+    ("pt", "pretrain", "pretrain_main"),
+    ("rlhf", "rlhf", "rlhf_main"),
+)
+
+
+def replace_cli_main(original: Any) -> Any:
+    if any(
+        compat.distribution_version(name) is None
+        for name in ("ms-swift", "torch", "torch-musa")
+    ):
+        return None
+    if type(original) is not FunctionType:
+        return None
+    cli = next(
+        (
+            cli
+            for cli, module, name in _ENTRIES
+            if original.__module__ == f"swift.pipelines.train.{module}"
+            and original.__name__ == name
+        ),
+        None,
+    )
+    namespace = original.__globals__
+    if (
+        cli is None
+        or namespace.get("__name__") != original.__module__
+        or namespace.get("__file__") != original.__code__.co_filename
+    ):
+        return None
+    cli_file = (
+        Path(original.__code__.co_filename).resolve().parents[2] / "cli" / f"{cli}.py"
+    )
+
+    @functools.wraps(original)
+    def main(args=None):
+        caller = sys._getframe(1)
+        is_cli = (
+            caller.f_code.co_name == "<module>"
+            and caller.f_globals.get("__name__") == "__main__"
+            and caller.f_globals
+            is getattr(sys.modules.get("__main__"), "__dict__", None)
+            and Path(caller.f_code.co_filename).resolve() == cli_file
+            and caller.f_globals.get("__file__") == caller.f_code.co_filename
+        )
+        del caller
+        if not is_cli:
+            return original(args)
+
+        import torch
+
+        dist = torch.distributed
+        # A caller-owned world must outlive this pipeline. Do not initialize
+        # anything just to decide whether cleanup is needed.
+        owns_world = dist.is_available() and not dist.is_initialized()
+        result = original(args)
+        if (
+            owns_world
+            and dist.is_initialized()
+            and str(dist.get_backend()).lower() == "mccl"
+            and hasattr(torch, "musa")
+            and torch.musa.is_available()
+        ):
+            # Retain the validated launcher sequence. No barrier, finally or
+            # atexit handler: training and cleanup failures propagate as-is.
+            torch.musa.synchronize()
+            dist.destroy_process_group()
+        return result
+
+    return main
+
+
+PATCHES = tuple(
+    AttrPatch(
+        id=f"ms-swift.{cli}.cli-mccl-cleanup",
+        target=f"swift.pipelines.train.{module}:{name}",
+        replace=replace_cli_main,
+        rebind_prefixes=("swift.pipelines",),
+        version_gates=(
+            "ms-swift >=4.5.0,<4.5.4",
+            "torch >=2.9.0,<2.9.1",
+            "torch_musa >=2.9.0,<2.9.1",
+        ),
+        rationale="Trainer CLI entrypoints return without releasing their MCCL world; leaving teardown to interpreter shutdown can abort an otherwise completed MUSA job.",
+        strategy="Match only the direct module-body call from this installation's CLI running as the process main module. After successful pipeline completion, synchronize MUSA and destroy groups only when no world existed at entry and the resulting backend is MCCL. Preserve API callers, borrowed worlds, other backends, return values and exceptions.",
+        upstream="Audited CLI bodies, launcher routes and pipeline entry functions in ms-swift v4.4.0/v4.4.3 and every v4.5.0-v4.5.3 tag; contracts are identical. Enable the audited 4.5 line and Torch/MUSA 2.9.0 stack only; upper bounds exclude unverified releases. Megatron already cleans up and is not targeted.",
+        remove_when="Remove when upstream Trainer CLI owns successful distributed teardown and raw MUSA CLI normal/error exits pass without this patch; never transfer cleanup to general Python API calls.",
+    )
+    for cli, module, name in _ENTRIES
+)

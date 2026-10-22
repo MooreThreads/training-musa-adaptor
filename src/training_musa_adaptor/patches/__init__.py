@@ -56,6 +56,7 @@ from .megatron_bridge import qwen3_vl_rope as megatron_bridge_qwen3_vl_rope
 from .megatron_bridge import qwen3_vl_step as megatron_bridge_qwen3_vl_step
 from .megatron_bridge import qwen3_vl_vision as megatron_bridge_qwen3_vl_vision
 from .megatron_bridge import training as megatron_bridge_training
+from .ms_swift import cli_cleanup as swift_cli_cleanup
 from .ms_swift import control_collectives as swift_control_collectives
 from .torch import bmm as torch_bmm
 from .torch import checkpoint as torch_checkpoint
@@ -122,6 +123,7 @@ MODULES = (
     platform,
     flash_attn,
     swift_control_collectives,
+    swift_cli_cleanup,
     torch_sort,
     python_compat,
     delayed_wgrad,
@@ -222,7 +224,7 @@ PATCHES = tuple(patch for module in MODULES for patch in module.PATCHES)
 SUITES = {
     "platform": (platform, torch_sort),
     "flash_attn": (flash_attn,),
-    "ms_swift": (swift_control_collectives,),
+    "ms_swift": (swift_control_collectives, swift_cli_cleanup),
     "python_compat": (python_compat,),
     "megatron": (
         delayed_wgrad,

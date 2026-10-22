@@ -2,56 +2,86 @@
 # Qwen3.5-9B full SFT: Trainer + ZeRO-3, no tensor parallelism.
 set -euo pipefail
 
-if [[ "${DRY_RUN:-0}" == 1 && "${CHECK_ONLY:-0}" == 1 ]]; then
-  echo "Use DRY_RUN=1 or CHECK_ONLY=1 separately; CHECK_ONLY includes decoding." >&2
-  exit 2
+DRY_RUN="${DRY_RUN:-0}"
+CHECK_ONLY="${CHECK_ONLY:-0}"
+[[ "$DRY_RUN" =~ ^[01]$ && "$CHECK_ONLY" =~ ^[01]$ ]] || {
+  echo "DRY_RUN and CHECK_ONLY must be 0 or 1" >&2; exit 2;
+}
+if [[ "$DRY_RUN" == 1 && "$CHECK_ONLY" == 1 ]]; then
+  echo "Use DRY_RUN=1 or CHECK_ONLY=1 separately" >&2; exit 2
 fi
-
-EXAMPLE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-PYTHON_BIN="${PYTHON_BIN:-python3}"
-MODEL=qwen3_5
-BACKEND=trainer
-MODEL_DIR="${MODEL_DIR:-/home/mount/sam.chen/models/Qwen3.5-9B}"
 MAX_STEPS="${MAX_STEPS:--1}"
 [[ "$MAX_STEPS" =~ ^(-1|[1-9][0-9]*)$ ]] || {
   echo "MAX_STEPS must be -1 or a positive integer" >&2; exit 2;
 }
-DATASET_ROOT="${DATASET_ROOT:-/home/mount/sam.chen/datasets/NeXTVideo_subset}"
-RUN_ROOT="${RUN_ROOT:-/home/mount/sam.chen/runs/nextvideo-full-sft}"
-RUN_DIR="${RUN_DIR:-$RUN_ROOT/${MODEL}-${BACKEND}-$(date +%Y%m%d-%H%M%S)-$$}"
-MODEL_DIR="$(realpath -e -- "$MODEL_DIR")"
-DATASET_ROOT="$(realpath -e -- "$DATASET_ROOT")"
-[[ -f "$MODEL_DIR/config.json" && -f "$DATASET_ROOT/train.jsonl" ]] || {
-  echo "Missing model config.json or dataset train.jsonl" >&2; exit 2;
+EXAMPLE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+PYTHON_BIN="$(command -v -- "${PYTHON_BIN:-python3}")" || {
+  echo "Python executable not found" >&2; exit 2;
 }
+# Keep the interpreter/venv symlink, but anchor relative paths before cd.
+PYTHON_BIN="$(realpath -s -e -- "$PYTHON_BIN")"
+MODEL=qwen3_5
+BACKEND=trainer
+MODEL_DIR="${MODEL_DIR:-/home/mount/sam.chen/models/Qwen3.5-9B}"
+DATASET_ROOT="${DATASET_ROOT:-${DATA_ROOT:-/home/mount/sam.chen/datasets/NeXTVideo_subset}}"
+RUN_ROOT="${RUN_ROOT:-${RUN_DIR:-/home/mount/sam.chen/runs/nextvideo-full-sft}}"
+RUN_DIR="${RUN_DIR:-$RUN_ROOT/${MODEL}-${BACKEND}-$(date +%Y%m%d-%H%M%S)-$$}"
+
+export MUSA_VISIBLE_DEVICES="${MUSA_VISIBLE_DEVICES:-0,1,2,3,4,5,6,7}"
+IFS=',' read -r -a visible_devices <<< "$MUSA_VISIBLE_DEVICES"
+export NPROC_PER_NODE="${NPROC_PER_NODE:-${#visible_devices[@]}}"
+export MASTER_PORT="${MASTER_PORT:-29551}"
+MICRO_BATCH_SIZE="${MICRO_BATCH_SIZE:-1}"
+MAX_LENGTH="${MAX_LENGTH:-4096}"
+GRADIENT_ACCUMULATION_STEPS="${GRADIENT_ACCUMULATION_STEPS:-1}"
+for name in NPROC_PER_NODE MASTER_PORT MICRO_BATCH_SIZE MAX_LENGTH GRADIENT_ACCUMULATION_STEPS; do
+  [[ "${!name}" =~ ^[1-9][0-9]*$ ]] || {
+    echo "$name must be a positive integer" >&2; exit 2;
+  }
+done
+if (( NPROC_PER_NODE > ${#visible_devices[@]} )); then
+  echo "NPROC_PER_NODE exceeds the number of visible devices" >&2; exit 2
+fi
+if (( ${#MASTER_PORT} > 5 || MASTER_PORT > 65535 )); then
+  echo "MASTER_PORT must be between 1 and 65535" >&2; exit 2
+fi
+
+MODEL_DIR="$(realpath -e -- "$MODEL_DIR")"
+[[ -f "$MODEL_DIR/config.json" ]] || {
+  echo "Missing model config.json: $MODEL_DIR" >&2; exit 2;
+}
+DATASET_ROOT="$(realpath -e -- "$DATASET_ROOT")"
+[[ -f "$DATASET_ROOT/train.jsonl" ]] || {
+  echo "Missing annotations: $DATASET_ROOT/train.jsonl" >&2; exit 2;
+}
+RUN_ROOT="$(realpath -m -- "$RUN_ROOT")"
+RUN_DIR="$(realpath -m -- "$RUN_DIR")"
 mkdir -p -- "$RUN_DIR"
-RUN_DIR="$(realpath -e -- "$RUN_DIR")"
 
 export TORCH_DEVICE_BACKEND_AUTOLOAD=1
 export TRAINING_MUSA_ADAPTOR_ENABLED=1
 export TRAINING_MUSA_ADAPTOR_AUTOLOAD=1
 export MEGATRON_MUSA_PATCH=0
 export MEGATRON_MUSA_PATCH_AUTOLOAD=0
-export MUSA_VISIBLE_DEVICES="${MUSA_VISIBLE_DEVICES:-0,1,2,3,4,5,6,7}"
-IFS=',' read -r -a visible_devices <<< "$MUSA_VISIBLE_DEVICES"
-export NPROC_PER_NODE="${NPROC_PER_NODE:-${#visible_devices[@]}}"
-export MASTER_PORT="${MASTER_PORT:-29551}"
 export OMP_NUM_THREADS="${OMP_NUM_THREADS:-1}"
 export TOKENIZERS_PARALLELISM=false
+export PYTHONUNBUFFERED=1
 export FORCE_QWENVL_VIDEO_READER=torchcodec
 export TORCHCODEC_NUM_THREADS="${TORCHCODEC_NUM_THREADS:-1}"
 export VIDEO_MAX_TOKEN_NUM="${VIDEO_MAX_TOKEN_NUM:-128}"
 export FPS_MAX_FRAMES="${FPS_MAX_FRAMES:-16}"
 export FPS="${FPS:-1}"
-# Keep persistent caches on the data volume; multiprocessing temp files must
-# be local to avoid NFS .nfs-file cleanup failures at worker shutdown.
+# Persistent caches follow RUN_ROOT; temporary files default to local storage.
 export HF_HOME="${HF_HOME:-$RUN_ROOT/cache/huggingface}"
 export HF_DATASETS_CACHE="${HF_DATASETS_CACHE:-$HF_HOME/datasets}"
 export MODELSCOPE_CACHE="${MODELSCOPE_CACHE:-$RUN_ROOT/cache/modelscope}"
 export TMPDIR="${TMPDIR:-/tmp/training-musa-adaptor-${UID}}"
 export TORCH_EXTENSIONS_DIR="${TORCH_EXTENSIONS_DIR:-$RUN_ROOT/cache/torch_extensions}"
-mkdir -p -- "$HF_HOME" "$HF_DATASETS_CACHE" "$MODELSCOPE_CACHE" "$TMPDIR" "$TORCH_EXTENSIONS_DIR"
-# Avoid the workspace root's uninstalled torchada/ namespace shadowing a package.
+for cache_var in HF_HOME HF_DATASETS_CACHE MODELSCOPE_CACHE TMPDIR TORCH_EXTENSIONS_DIR; do
+  printf -v "$cache_var" '%s' "$(realpath -m -- "${!cache_var}")"
+  mkdir -p -- "${!cache_var}"
+done
+# Avoid uninstalled workspace packages shadowing the installed training stack.
 cd -- "$EXAMPLE_DIR"
 
 prepare_args=(--source "$DATASET_ROOT/train.jsonl" --output "$RUN_DIR/train.jsonl")
@@ -66,7 +96,7 @@ fi
 
 cmd=("$PYTHON_BIN" -m torch.distributed.run
   --nproc_per_node "$NPROC_PER_NODE" --master_port "$MASTER_PORT"
-  "$EXAMPLE_DIR/train_sft.py"
+  --module swift.cli.sft
   --model "$MODEL_DIR" --model_type "$MODEL" --template "$MODEL"
   --tuner_type full --freeze_llm false --freeze_vit false --freeze_aligner false
   --dataset "$RUN_DIR/train.jsonl" --split_dataset_ratio 0 --strict true

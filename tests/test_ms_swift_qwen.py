@@ -126,8 +126,8 @@ def test_ms_swift_sft_import_with_torchada():
     if importlib.util.find_spec("torch_musa") is None:
         pytest.skip("torch_musa unavailable")
     script = """
-import train_sft
 import torch
+from swift.pipelines import sft_main
 import torchada
 from swift.sequence_parallel.zigzag_ring_attn import get_half_lse
 from training_musa_adaptor import report
@@ -154,7 +154,7 @@ print("MS_SWIFT_SFT_TORCHSCRIPT_OK")
     result = subprocess.run(
         [sys.executable, "-c", script],
         env=env,
-        cwd=ROOT / "examples/ms_swift/nextvideo",
+        cwd=ROOT / "examples/ms_swift",
         capture_output=True,
         text=True,
         timeout=90,

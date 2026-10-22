@@ -1,6 +1,6 @@
 # ms-swift P01–P04 与 NeXTVideo 训练修复记录
 
-本轮目标是完成 P01–P04，并验证 `examples/ms_swift/nextvideo` 的全部 12 个训练脚本。
+本轮目标是完成 P01–P04，并验证 `examples/ms_swift` 的全部 12 个训练脚本。
 这是本轮最终实施记录。当前 dense attention 路由为 D128 原生 SDK、D256 原生 MATE；
 12 个默认训练脚本及最终组合回归均已完成。
 

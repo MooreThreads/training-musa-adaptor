@@ -21,7 +21,10 @@ def prepare_pt(source: Path, output: Path, limit: int) -> int:
             break
     if not rows:
         raise ValueError(f"No nonempty text rows in {source}")
-    output.write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in rows) + "\n")
+    output.write_text(
+        "\n".join(json.dumps(x, ensure_ascii=False) for x in rows) + "\n",
+        encoding="utf-8",
+    )
     return len(rows)
 
 
@@ -32,28 +35,46 @@ def prepare_dpo(source: Path, output: Path, limit: int) -> int:
             chosen, rejected = row.get("chosen"), row.get("rejected")
             if not isinstance(chosen, list) or not isinstance(rejected, list):
                 continue
-            if not chosen or chosen[:-1] != rejected[:-1]:
+            if not chosen or not rejected or chosen[:-1] != rejected[:-1]:
                 continue
             answer = chosen[-1]
             rejected_answer = rejected[-1]
-            if answer.get("role") != "assistant" or rejected_answer.get("role") != "assistant":
+            if not isinstance(answer, dict) or not isinstance(rejected_answer, dict):
                 continue
-            if not isinstance(answer.get("content"), str) or not answer["content"].strip():
+            if (
+                answer.get("role") != "assistant"
+                or rejected_answer.get("role") != "assistant"
+            ):
                 continue
-            if not isinstance(rejected_answer.get("content"), str) or not rejected_answer["content"].strip():
+            if (
+                not isinstance(answer.get("content"), str)
+                or not answer["content"].strip()
+            ):
+                continue
+            if (
+                not isinstance(rejected_answer.get("content"), str)
+                or not rejected_answer["content"].strip()
+            ):
+                continue
+            if answer["content"] == rejected_answer["content"]:
                 continue
             messages = chosen
-            rows.append({
-                "messages": messages,
-                "rejected_response": rejected_answer.get("content", ""),
-            })
+            rows.append(
+                {
+                    "messages": messages,
+                    "rejected_response": rejected_answer.get("content", ""),
+                }
+            )
             if len(rows) >= limit:
                 break
         if len(rows) >= limit:
             break
     if not rows:
         raise ValueError(f"No compatible preference rows in {source}")
-    output.write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in rows) + "\n")
+    output.write_text(
+        "\n".join(json.dumps(x, ensure_ascii=False) for x in rows) + "\n",
+        encoding="utf-8",
+    )
     return len(rows)
 
 
@@ -67,7 +88,9 @@ def main() -> None:
     if args.limit < 1:
         parser.error("--limit must be positive")
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    count = (prepare_pt if args.kind == "pt" else prepare_dpo)(args.source, args.output, args.limit)
+    count = (prepare_pt if args.kind == "pt" else prepare_dpo)(
+        args.source, args.output, args.limit
+    )
     print(f"Prepared {count} {args.kind} samples: {args.output}")
 
 

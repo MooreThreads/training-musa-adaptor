@@ -1,32 +1,73 @@
 #!/usr/bin/env bash
-# Qwen3.8-27B DPO: Megatron, TP=1 and PP=8 by default.
+# Qwen3.8-27B continued pretraining: Megatron, TP=1 and PP=8 by default.
 set -euo pipefail
 
-if [[ "${DRY_RUN:-0}" == 1 && "${CHECK_ONLY:-0}" == 1 ]]; then
-  echo "Use DRY_RUN=1 or CHECK_ONLY=1 separately." >&2
-  exit 2
+DRY_RUN="${DRY_RUN:-0}"
+CHECK_ONLY="${CHECK_ONLY:-0}"
+[[ "$DRY_RUN" =~ ^[01]$ && "$CHECK_ONLY" =~ ^[01]$ ]] || {
+  echo "DRY_RUN and CHECK_ONLY must be 0 or 1" >&2; exit 2;
+}
+if [[ "$DRY_RUN" == 1 && "$CHECK_ONLY" == 1 ]]; then
+  echo "Use DRY_RUN=1 or CHECK_ONLY=1 separately" >&2; exit 2
 fi
-
-EXAMPLE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-PYTHON_BIN="${PYTHON_BIN:-python3}"
-MODEL=qwen3_5
-BACKEND=megatron
-MODEL_DIR="${MODEL_DIR:-/home/mount/models/Qwen3.8-27B}"
-CLI_MODULE=swift.cli._megatron.main
 MAX_STEPS="${MAX_STEPS:--1}"
 [[ "$MAX_STEPS" =~ ^(-1|[1-9][0-9]*)$ ]] || {
   echo "MAX_STEPS must be -1 or a positive integer" >&2; exit 2;
 }
-DATA_ROOT="${DATA_ROOT:-/home/mount/sam.chen/datasets/ms_swift_preference}"
-DATA_LIMIT="${DATA_LIMIT:-256}"
-SOURCE="${DPO_SOURCE:-$DATA_ROOT/raw_hf2/data/train-00000-of-00001.parquet}"
-RUN_ROOT="${RUN_ROOT:-/home/mount/sam.chen/runs/ms-swift-dpo}"
-RUN_DIR="${RUN_DIR:-$RUN_ROOT/qwen3_8_27b-${BACKEND}-$(date +%Y%m%d-%H%M%S)-$$}"
-MODEL_DIR="$(realpath -e -- "$MODEL_DIR")"
-SOURCE="$(realpath -e -- "$SOURCE")"
-[[ -f "$MODEL_DIR/config.json" && -f "$SOURCE" ]] || {
-  echo "Missing model config.json or source parquet" >&2; exit 2;
+EXAMPLE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+PYTHON_BIN="$(command -v -- "${PYTHON_BIN:-python3}")" || {
+  echo "Python executable not found" >&2; exit 2;
 }
+# Keep the interpreter/venv symlink, but anchor relative paths before cd.
+PYTHON_BIN="$(realpath -s -e -- "$PYTHON_BIN")"
+MODEL=qwen3_5
+BACKEND=megatron
+CLI_MODULE=swift.cli._megatron.main
+MODEL_DIR="${MODEL_DIR:-/home/mount/models/Qwen3.8-27B}"
+DATA_ROOT="${DATA_ROOT:-${DATASET_ROOT:-/home/mount/sam.chen/datasets/ms_swift_preference}}"
+DATA_LIMIT="${DATA_LIMIT:-256}"
+SOURCE="${PT_SOURCE:-$DATA_ROOT/raw/wikitext2-train.parquet}"
+RUN_ROOT="${RUN_ROOT:-${RUN_DIR:-/home/mount/sam.chen/runs/ms-swift-pt}}"
+RUN_DIR="${RUN_DIR:-$RUN_ROOT/qwen3_8_27b-${BACKEND}-$(date +%Y%m%d-%H%M%S)-$$}"
+
+export MUSA_VISIBLE_DEVICES="${MUSA_VISIBLE_DEVICES:-0,1,2,3,4,5,6,7}"
+IFS=',' read -r -a visible_devices <<< "$MUSA_VISIBLE_DEVICES"
+export NPROC_PER_NODE="${NPROC_PER_NODE:-${#visible_devices[@]}}"
+export MASTER_PORT="${MASTER_PORT:-29572}"
+MICRO_BATCH_SIZE="${MICRO_BATCH_SIZE:-1}"
+MAX_LENGTH="${MAX_LENGTH:-4096}"
+TP="${TP:-1}"
+PP="${PP:-8}"
+GLOBAL_BATCH_SIZE="${GLOBAL_BATCH_SIZE:-8}"
+for name in NPROC_PER_NODE MASTER_PORT MICRO_BATCH_SIZE MAX_LENGTH DATA_LIMIT TP PP GLOBAL_BATCH_SIZE; do
+  [[ "${!name}" =~ ^[1-9][0-9]*$ ]] || {
+    echo "$name must be a positive integer" >&2; exit 2;
+  }
+done
+if (( NPROC_PER_NODE > ${#visible_devices[@]} )); then
+  echo "NPROC_PER_NODE exceeds the number of visible devices" >&2; exit 2
+fi
+if (( ${#MASTER_PORT} > 5 || MASTER_PORT > 65535 )); then
+  echo "MASTER_PORT must be between 1 and 65535" >&2; exit 2
+fi
+if (( NPROC_PER_NODE % (TP * PP) != 0 )); then
+  echo "NPROC_PER_NODE must be divisible by TP * PP (CP=1)" >&2; exit 2
+fi
+DP=$((NPROC_PER_NODE / TP / PP))
+if (( GLOBAL_BATCH_SIZE % (MICRO_BATCH_SIZE * DP) != 0 )); then
+  echo "GLOBAL_BATCH_SIZE must be divisible by MICRO_BATCH_SIZE * DP" >&2; exit 2
+fi
+if (( 64 % PP != 0 )); then
+  echo "PP must divide the 64 decoder layers" >&2; exit 2
+fi
+export CUDA_DEVICE_MAX_CONNECTIONS=1
+
+MODEL_DIR="$(realpath -e -- "$MODEL_DIR")"
+[[ -f "$MODEL_DIR/config.json" ]] || {
+  echo "Missing model config.json: $MODEL_DIR" >&2; exit 2;
+}
+SOURCE="$(realpath -e -- "$SOURCE")"
+[[ -f "$SOURCE" ]] || { echo "Missing source parquet: $SOURCE" >&2; exit 2; }
 "$PYTHON_BIN" - "$MODEL_DIR/config.json" <<'PY_CONFIG'
 import json
 import sys
@@ -40,31 +81,29 @@ missing = [name for name in set(index["weight_map"].values()) if not (path.paren
 if missing:
     raise FileNotFoundError(f"Missing checkpoint shards: {missing}")
 PY_CONFIG
+RUN_ROOT="$(realpath -m -- "$RUN_ROOT")"
+RUN_DIR="$(realpath -m -- "$RUN_DIR")"
 mkdir -p -- "$RUN_DIR"
-RUN_DIR="$(realpath -e -- "$RUN_DIR")"
 
-# torch_musa 2.7.1 runs eager; Triton/TileLang kernel JIT remains enabled.
-export TORCHDYNAMO_DISABLE=1
 export TORCH_DEVICE_BACKEND_AUTOLOAD=1
 export TRAINING_MUSA_ADAPTOR_ENABLED=1
 export TRAINING_MUSA_ADAPTOR_AUTOLOAD=1
 export MEGATRON_MUSA_PATCH=0
 export MEGATRON_MUSA_PATCH_AUTOLOAD=0
-export MUSA_VISIBLE_DEVICES="${MUSA_VISIBLE_DEVICES:-0,1,2,3,4,5,6,7}"
-IFS=',' read -r -a visible_devices <<< "$MUSA_VISIBLE_DEVICES"
-export NPROC_PER_NODE="${NPROC_PER_NODE:-${#visible_devices[@]}}"
-export MASTER_PORT="${MASTER_PORT:-29573}"
 export OMP_NUM_THREADS="${OMP_NUM_THREADS:-1}"
 export TOKENIZERS_PARALLELISM=false
-# Keep persistent caches on the data volume; multiprocessing temp files must
-# be local to avoid NFS .nfs-file cleanup failures at worker shutdown.
+export PYTHONUNBUFFERED=1
+# Persistent caches follow RUN_ROOT; temporary files default to local storage.
 export HF_HOME="${HF_HOME:-$RUN_ROOT/cache/huggingface}"
 export HF_DATASETS_CACHE="${HF_DATASETS_CACHE:-$HF_HOME/datasets}"
 export MODELSCOPE_CACHE="${MODELSCOPE_CACHE:-$RUN_ROOT/cache/modelscope}"
 export TMPDIR="${TMPDIR:-/tmp/training-musa-adaptor-${UID}}"
 export TORCH_EXTENSIONS_DIR="${TORCH_EXTENSIONS_DIR:-$RUN_ROOT/cache/torch_extensions}"
-mkdir -p -- "$HF_HOME" "$HF_DATASETS_CACHE" "$MODELSCOPE_CACHE" "$TMPDIR" "$TORCH_EXTENSIONS_DIR"
-# Avoid the workspace root's uninstalled torchada/ namespace shadowing a package.
+for cache_var in HF_HOME HF_DATASETS_CACHE MODELSCOPE_CACHE TMPDIR TORCH_EXTENSIONS_DIR; do
+  printf -v "$cache_var" '%s' "$(realpath -m -- "${!cache_var}")"
+  mkdir -p -- "${!cache_var}"
+done
+# Avoid uninstalled workspace packages shadowing the installed training stack.
 cd -- "$EXAMPLE_DIR"
 
 "$PYTHON_BIN" - "$SOURCE" "$RUN_DIR/train.jsonl" "$DATA_LIMIT" <<'PY_DATA'
@@ -77,20 +116,13 @@ limit = int(sys.argv[3])
 if limit < 1:
     raise ValueError("DATA_LIMIT must be positive")
 rows, skipped = [], 0
-for batch in pq.ParquetFile(source).iter_batches(batch_size=128):
+for batch in pq.ParquetFile(source).iter_batches(batch_size=128, columns=["text"]):
     for row in batch.to_pylist():
-        chosen, rejected = row.get("chosen"), row.get("rejected")
-        if not isinstance(chosen, list) or not isinstance(rejected, list) or not chosen or not rejected:
+        text = row["text"]
+        if not isinstance(text, str) or not text.strip():
             skipped += 1
             continue
-        if chosen[:-1] != rejected[:-1] or chosen[-1].get("role") != "assistant" or rejected[-1].get("role") != "assistant":
-            skipped += 1
-            continue
-        good, bad = chosen[-1].get("content"), rejected[-1].get("content")
-        if not isinstance(good, str) or not isinstance(bad, str) or not good.strip() or not bad.strip() or good == bad:
-            skipped += 1
-            continue
-        rows.append({"messages": chosen, "rejected_response": bad})
+        rows.append({"text": text})
         if len(rows) == limit:
             break
     if len(rows) == limit:
@@ -105,8 +137,9 @@ if [[ "${CHECK_ONLY:-0}" == 1 ]]; then
   exit 0
 fi
 
-cmd=("$PYTHON_BIN" -m "$CLI_MODULE" rlhf
-  --model "$MODEL_DIR" --model_type "$MODEL" --template qwen3_8 --enable_thinking false --add_non_thinking_prefix true
+cmd=("$PYTHON_BIN" -m "$CLI_MODULE" pt
+  --model "$MODEL_DIR" --model_type "$MODEL" --template qwen3_8 --use_chat_template false --loss_scale all
+  --disable_ignore_empty_think true --add_non_thinking_prefix false --enable_thinking false
   --tuner_type full --freeze_llm false --freeze_vit true --freeze_aligner true
   --dataset "$RUN_DIR/train.jsonl" --split_dataset_ratio 0 --strict true
   --torch_dtype bfloat16 --weight_decay 0.01
@@ -117,26 +150,6 @@ cmd=("$PYTHON_BIN" -m "$CLI_MODULE" rlhf
   --save_strategy epoch --logging_steps 1 --seed 42
   --output_dir "$RUN_DIR/checkpoints" --add_version false
 )
-TP="${TP:-1}"
-PP="${PP:-8}"
-MICRO_BATCH_SIZE="${MICRO_BATCH_SIZE:-1}"
-GLOBAL_BATCH_SIZE="${GLOBAL_BATCH_SIZE:-8}"
-for value in "$NPROC_PER_NODE" "$TP" "$PP" "$MICRO_BATCH_SIZE" "$GLOBAL_BATCH_SIZE"; do
-  [[ "$value" =~ ^[1-9][0-9]*$ ]] || {
-    echo "Megatron worker, parallel and batch sizes must be positive integers" >&2; exit 2;
-  }
-done
-if (( NPROC_PER_NODE % (TP * PP) != 0 )); then
-  echo "NPROC_PER_NODE must be divisible by TP * PP (CP=1)" >&2; exit 2
-fi
-if (( 64 % PP != 0 )); then
-  echo "PP must divide the 64 decoder layers" >&2; exit 2
-fi
-DP=$((NPROC_PER_NODE / TP / PP))
-if (( GLOBAL_BATCH_SIZE % (MICRO_BATCH_SIZE * DP) != 0 )); then
-  echo "GLOBAL_BATCH_SIZE must be divisible by MICRO_BATCH_SIZE * DP" >&2; exit 2
-fi
-export CUDA_DEVICE_MAX_CONNECTIONS=1
 # Dense hybrid model: 64 decoder layers, eight per stage at PP=8.
 cmd+=(
   --bridge_backend mcore-bridge --bf16 true --finetune true --check_model false
@@ -165,10 +178,6 @@ else
   cmd+=(--train_iters "$MAX_STEPS" --lr_decay_iters "$MAX_STEPS")
 fi
 echo "Megatron: TP=$TP PP=$PP DP=$DP global_batch=$GLOBAL_BATCH_SIZE"
-REF_MODEL_DIR="$(realpath -e -- "${REF_MODEL_DIR:-$MODEL_DIR}")"
-[[ -f "$REF_MODEL_DIR/config.json" ]] || { echo "Missing reference config" >&2; exit 2; }
-cmd+=(--rlhf_type dpo --ref_model "$REF_MODEL_DIR" --loss_type sigmoid
-  --beta "${BETA:-0.1}" --rpo_alpha "${RPO_ALPHA:-0.1}")
 cmd+=("$@")
 printf 'Command: '; printf '%q ' "${cmd[@]}"; printf '\n'
 if [[ "${DRY_RUN:-0}" == 1 ]]; then

@@ -18,6 +18,7 @@ from training_musa_adaptor.patches.transformers import rms_norm
 
 # Transformers v5.16.1, DeepSpeed 0.19.7, Torch/MUSA 2.7.1, TE vendor 2.0.
 CONTRACTS = [
+    ("ms_swift.cli_cleanup", "replace_cli_main.main", "args=None"),
     ("megatron.pipeline_control", "replace_initializer.init", "self, pp_group, config"),
     (
         "megatron.pipeline_control",
