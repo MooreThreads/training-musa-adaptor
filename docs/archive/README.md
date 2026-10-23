@@ -32,6 +32,8 @@
 
 ## Megatron 与 Bridge
 
+- [冻结线性层单例维梯度 OOM 修复（2026-10-22）](FROZEN_LINEAR_SINGLETON_GRAD_2026-10-22.md)
+
 - [RC5 基础镜像：用 training-musa-adaptor 拉起 Qwen3-VL / Qwen3.5（SOP）](MEGATRON_BRIDGE_RC5_QWEN_EXAMPLE_2026-10-19.md)
 - [RC5 新基础镜像：Qwen3-VL / Qwen3.5 环境验证记录（2026-10-19）](RC5_ENV_VALIDATION_2026-10-19.md)
 - [RC5：Qwen 从头预训练、RMSNorm / D=256 修复与 UT v2 复测（2026-10-21）](RC5_QWEN_PRETRAIN_AND_UT_2026-10-21.md)

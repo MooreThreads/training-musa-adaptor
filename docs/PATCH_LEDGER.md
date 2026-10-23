@@ -17,6 +17,12 @@ core_v0.17/0.18/0.19 分支逐目标校准（接口在边界处明显变化的�
 验证记号：✅硬件 = 真实 MUSA 栈验证；✅单元 = CPU/桩单元测试通过；
 ⚠️ = 已知限制或缺口。
 
+## 2026-10-22 冻结线性层梯度 OOM
+
+| 补丁 ID | 本轮状态 | 边界 |
+|---|---|---|
+| `megatron.tensor-parallel.frozen-linear.singleton-grad-stride` | 22 项定向回归、168 项签名/门控回归、三 dtype 数值/梯度与双卡 MCCL 通过；客户 4 卡 EP=4 配置完成 4 步、保存 checkpoint、退出 0；抽查视觉参数更新及冻结参数不变 | 仅普通 MUSA 非空连续 `[S,1,V]` 梯度的特殊单例 stride；Core >=0.4,<0.19，Torch/MUSA 2.9；不改变 AMP、冻结语义、collective 或返回槽位。见[源码审计与验收](archive/FROZEN_LINEAR_SINGLETON_GRAD_2026-10-22.md) |
+
 ## 2026-10-21 未提交改动 review
 
 [本轮 review 与重构记录](archive/REVIEW_REFACTOR_2026-10-21.md)：148 个 MUSA gate
