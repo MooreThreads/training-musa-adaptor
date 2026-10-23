@@ -7,8 +7,7 @@ Design principles:
   never inside ``find_spec``;
 - ONLY/DISABLE comes from the frozen config;
 - rebind_prefixes defaults to empty -- alias repair is an explicit,
-  scoped alias-repair choice;
-- installing while a known legacy engine is active is refused.
+  scoped alias-repair choice.
 
 Attribute factories compose in PATCHES order: A listed before B yields
 ``B(A(original))``.  A target chain is committed only when every factory
@@ -31,12 +30,7 @@ from typing import Any
 
 from . import config as _config_mod
 from .compat import check_version_gate, require_attr, validate_version_gates
-from .errors import (
-    ConfigError,
-    EngineOverlapError,
-    PatchConflict,
-    TrainingMusaAdaptorError,
-)
+from .errors import ConfigError, PatchConflict, TrainingMusaAdaptorError
 from .imports import ImportWatcher
 from .patch import AppliedPatch, AttrPatch, HookPatch, Patch
 
@@ -250,37 +244,6 @@ class Engine:
     # Installation
     # ------------------------------------------------------------------
 
-    def _check_engine_overlap(self) -> None:
-        """Refuse to run alongside a known legacy patch engine."""
-        for marker, name in (
-            ("__megatron_musa_patch_import_watcher__", "megatron-musa-patch"),
-            ("__musa_adapter_import_watcher__", "musa-adapter"),
-        ):
-            if any(getattr(finder, marker, False) for finder in sys.meta_path):
-                raise EngineOverlapError(
-                    f"{name} import watcher is already installed in this process; "
-                    "two engines writing the same targets is not supported. "
-                    "Disable the other engine's master switch or start a new process."
-                )
-        for module_name, name in (
-            ("megatron_musa_patch", "megatron-musa-patch"),
-            ("musa_adapter", "musa-adapter"),
-        ):
-            module = sys.modules.get(module_name)
-            active = vars(module).get("is_applied") if module is not None else None
-            if callable(active) and active():
-                raise EngineOverlapError(
-                    f"{name} has active patches in this process; start a new process."
-                )
-        internal = sys.modules.get("musa_adapter._internal")
-        runtime = vars(internal).get("_RUNTIME") if internal is not None else None
-        if runtime is not None and (
-            getattr(runtime, "activated", False) or getattr(runtime, "_undo_stack", ())
-        ):
-            raise EngineOverlapError(
-                "musa-adapter has active patches; start a new process"
-            )
-
     def install(self, *, config_path: str | None = None, eager: bool = True) -> None:
         """Watch future imports and patch fully imported targets immediately.
 
@@ -317,7 +280,6 @@ class Engine:
             raise PatchConflict(
                 "patch cleanup is incomplete; retry uninstall() before install()"
             )
-        self._check_engine_overlap()
         self._installed = True
         try:
             sys.meta_path.insert(0, self._watcher)

@@ -1,7 +1,7 @@
 # 要点: Hook 边界在真实 exec_module——find_spec 查询不触发 Hook、已加载模块的
 # Hook 标 phase_missed、namespace trigger 标 failed; ONLY/DISABLE 未知 ID 报
 # ConfigError; 点号 target 写法拒绝; Hook 版本门控在 exec 边界评估;
-# apply(patch_ids) 必填校验; 已知旧引擎重叠拒绝(EngineOverlapError).
+# apply(patch_ids) 必填校验。
 """Tests for the patch engine itself (no GPU, no framework required)."""
 
 from __future__ import annotations
@@ -15,7 +15,6 @@ import pytest
 from training_musa_adaptor._engine import AttrPatch, Engine, HookPatch
 from training_musa_adaptor._engine.errors import (
     ConfigError,
-    EngineOverlapError,
     PatchTargetMissing,
     TrainingMusaAdaptorError,
 )
@@ -472,30 +471,6 @@ def test_apply_requires_explicit_known_ids(engine):
         engine.apply(())
     with pytest.raises(ConfigError, match="unknown patch id"):
         engine.apply(("no.such.patch",))
-
-
-@pytest.mark.parametrize(
-    "marker",
-    ["__megatron_musa_patch_import_watcher__", "__musa_adapter_import_watcher__"],
-)
-def test_install_refuses_marked_legacy_finder(engine, monkeypatch, marker):
-    """installing next to a known legacy import watcher is refused."""
-    finder = type("FakeLegacyFinder", (), {})()
-    setattr(finder, marker, True)
-    monkeypatch.setattr(sys, "meta_path", [finder] + sys.meta_path)
-
-    with pytest.raises(EngineOverlapError, match="import watcher is already installed"):
-        engine.install()
-    assert engine._watcher not in sys.meta_path
-
-
-@pytest.mark.parametrize("module_name", ["megatron_musa_patch", "musa_adapter"])
-def test_install_refuses_legacy_module(engine, stub_module, module_name):
-    """An already-active external patch package is refused too."""
-    stub_module(module_name, is_applied=lambda: True)
-    with pytest.raises(EngineOverlapError, match="active patches"):
-        engine.install()
-    assert engine._watcher not in sys.meta_path
 
 
 @pytest.fixture

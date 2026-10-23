@@ -39,7 +39,6 @@ COUNT_RE = re.compile(
 SUMMARY_RE = re.compile(r"^(FAILED|ERROR|SKIPPED|XFAIL|XPASS)\s+(\S+)(?:\s+-\s+(.*))?$")
 
 NEW_PREFIX = "TRAINING_MUSA_ADAPTOR"
-OLD_PREFIX = "MEGATRON_MUSA_PATCH"
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -131,16 +130,11 @@ def pytest_module(args) -> str:
 
 def set_engine_env(env: dict, engine: str) -> None:
     """new: training-musa-adaptor on; none: no patches at all."""
-    for prefix in (NEW_PREFIX, OLD_PREFIX):
-        for key in list(env):
-            if key.startswith(prefix):
-                env.pop(key)
+    for key in list(env):
+        if key.startswith(NEW_PREFIX):
+            env.pop(key)
     # tma_pytest activates the adaptor explicitly, so no entry point is needed.
     env[f"{NEW_PREFIX}_ENABLED"] = "1" if engine == "new" else "0"
-    # some containers also have the legacy megatron-musa-patch installed with a
-    # torch.backends entry point; keep it inert so it cannot mix into either run
-    env[OLD_PREFIX] = "0"
-    env[f"{OLD_PREFIX}_AUTOLOAD"] = "0"
 
 
 def build_env(args) -> dict:
@@ -295,7 +289,7 @@ def write_manifest(args, tasks) -> None:
         "import importlib.metadata as m,json,sys\n"
         "names=['torch','torch_musa','torchada','transformer_engine','apex','mate',"
         "'flash-attn','emerging-optimizers','nvidia-resiliency-ext','pytest','pytest-mock',"
-        "'megatron-core','training-musa-adaptor','megatron-musa-patch','transformers']\n"
+        "'megatron-core','training-musa-adaptor','transformers']\n"
         "v={}\n"
         "for n in names:\n"
         "    try: v[n]=m.version(n)\n"
@@ -325,7 +319,7 @@ def write_manifest(args, tasks) -> None:
         "files": len(tasks),
         "env_overrides": {
             k: v for k, v in build_env(args).items()
-            if k.startswith((NEW_PREFIX, OLD_PREFIX)) or k in ("PYTHONPATH", "MEGATRON_LM_PATH")
+            if k.startswith(NEW_PREFIX) or k in ("PYTHONPATH", "MEGATRON_LM_PATH")
         },
         **info,
     }

@@ -62,8 +62,6 @@ export PYTHONDONTWRITEBYTECODE=1
 export TORCHDYNAMO_DISABLE="${TORCHDYNAMO_DISABLE:-1}"
 unset TORCH_DEVICE_BACKEND_AUTOLOAD
 
-# The image also carries the legacy megatron-musa-patch, which would auto-load; keep it inert.
-export MEGATRON_MUSA_PATCH=0 MEGATRON_MUSA_PATCH_AUTOLOAD=0
 export TRAINING_MUSA_ADAPTOR_ENABLED=1        # the launcher activates the adaptor explicitly
 
 # MUSA / MCCL runtime and TE flash attention (as in the validated runs).

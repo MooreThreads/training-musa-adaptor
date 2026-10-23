@@ -58,11 +58,9 @@ PEFT 的 `is_te_pytorch_available()` 会真正导入 TE，因此全参数训练�
 
 本库已有 `megatron.te.utils-module.safe-seed`，在 TE 根模块执行前预置其所需工具函数，
 避开这段扫描。该 ID 属于 `transformer_engine` suite，无需等到 Megatron 导入才生效。
-旧脚本中的 `MEGATRON_MUSA_PATCH*` 变量不会启用本库；应在启动所有 worker 前设置：
+应在启动所有 worker 前设置本库的自动加载开关：
 
 ```bash
-export MEGATRON_MUSA_PATCH=0
-export MEGATRON_MUSA_PATCH_AUTOLOAD=0
 export TORCH_DEVICE_BACKEND_AUTOLOAD=1
 export TRAINING_MUSA_ADAPTOR_ENABLED=1
 export TRAINING_MUSA_ADAPTOR_AUTOLOAD=1

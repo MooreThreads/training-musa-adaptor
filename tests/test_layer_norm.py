@@ -129,8 +129,7 @@ def test_constructor_normalization_is_fallback_for_older_config(norm_class):
     assert norm.bias is None
 
 
-def test_block_norm_uses_current_local_class(stub_module, monkeypatch, norm_class):
-    monkeypatch.delenv("MEGATRON_MUSA_PATCH_BLOCK_LAYERNORM", raising=False)
+def test_block_norm_uses_current_local_class(stub_module, norm_class):
     stub_module("megatron.core.fusions.fused_layer_norm", FusedLayerNorm=norm_class)
     assert _layer_norm._block_layer_norm_impl(object()) is norm_class
 

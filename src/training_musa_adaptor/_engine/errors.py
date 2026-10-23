@@ -14,7 +14,6 @@ __all__ = [
     "PatchTargetMissing",
     "PatchConflict",
     "ConfigError",
-    "EngineOverlapError",
     "WatcherInstallError",
     "MusaUnavailable",
 ]
@@ -49,16 +48,6 @@ class ConfigError(TrainingMusaAdaptorError):
 
     Config errors are hard failures at the first relevant import boundary;
     nothing silently falls back to defaults.
-    """
-
-
-class EngineOverlapError(TrainingMusaAdaptorError):
-    """A known legacy patch engine is active in this process.
-
-    Known legacy adaptation engines must not be active simultaneously with
-    training-musa-adaptor: two engines writing the same
-    targets is not a supported scenario. The error message names the
-    detected engine so it can be removed.
     """
 
 

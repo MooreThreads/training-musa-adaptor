@@ -1,4 +1,4 @@
-# 环境隔离: 覆盖 TRAINING_MUSA_ADAPTOR_* 前缀(含遗留 MEGATRON_MUSA_PATCH_*);
+# 环境隔离: 覆盖 TRAINING_MUSA_ADAPTOR_* 前缀;
 # 合成 sys.modules 条目集中登记、autouse 清理; 每个测试后就地清理进程级
 # activation.ENGINE(不替换对象).
 """Shared pytest fixtures."""
@@ -18,22 +18,17 @@ os.environ["TORCH_DEVICE_BACKEND_AUTOLOAD"] = "0"
 
 from training_musa_adaptor._engine import Engine  # noqa: E402
 
-#: Environment prefixes every test sees empty.  The legacy prefix is cleaned
-#: too: the engine refuses to run next to a known legacy engine, and a stray
-#: legacy switch must never change what a test observes.
-_ENV_PREFIXES = ("TRAINING_MUSA_ADAPTOR_", "MEGATRON_MUSA_PATCH")
-
 
 @pytest.fixture(autouse=True)
 def _isolate_env(monkeypatch):
-    """Drop every adaptor/legacy switch before each test.
+    """Drop every adaptor switch before each test.
 
     monkeypatch restores the pre-test environment afterwards, which also
     removes any switch the test itself set.
     """
     for name in list(os.environ):
         # RUN_INTEGRATION is a test-suite switch, not adaptor configuration.
-        if name.startswith(_ENV_PREFIXES) and name != "TMA_RUN_INTEGRATION":
+        if name.startswith("TRAINING_MUSA_ADAPTOR_"):
             monkeypatch.delenv(name, raising=False)
 
 

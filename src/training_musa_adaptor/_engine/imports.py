@@ -34,21 +34,11 @@ __all__ = ["ImportWatcher", "WATCHER_MARKER", "find_spec_without_watchers"]
 #: can skip them: a plain existence query must not run pending actions.
 WATCHER_MARKER = "__training_musa_adaptor_import_watcher__"
 
-#: Exact markers of known external engines, not runtime dependencies.
-#: Delegating find_spec
-#: through each other would recurse; overlapping *writes* to the same
-#: target are separately rejected by the engine.
-_KNOWN_WATCHER_MARKERS = (
-    WATCHER_MARKER,
-    "__megatron_musa_patch_import_watcher__",
-    "__musa_adapter_import_watcher__",
-)
-
 
 def find_spec_without_watchers(fullname: str, path=None, target=None):
     """find_spec delegating to every meta-path finder except import watchers."""
     for finder in sys.meta_path:
-        if any(getattr(finder, marker, False) for marker in _KNOWN_WATCHER_MARKERS):
+        if getattr(finder, WATCHER_MARKER, False):
             continue
         find_spec = getattr(finder, "find_spec", None)
         if find_spec is None:

@@ -51,8 +51,6 @@ echo "Megatron-Core ${MCORE_VERSION} from ${MEGATRON_LM_PATH}"
 export PYTHONPATH="${MBRIDGE_PATH}/src:${MCORE_SHIM}:${REPO}/src${PYTHONPATH:+:$PYTHONPATH}"
 export PYTHONDONTWRITEBYTECODE=1
 
-# The image also carries the legacy megatron-musa-patch, which would auto-load; keep it inert.
-export MEGATRON_MUSA_PATCH=0 MEGATRON_MUSA_PATCH_AUTOLOAD=0
 export TRAINING_MUSA_ADAPTOR_ENABLED=1        # the launcher activates the adaptor explicitly
 
 # MUSA / MCCL runtime and TE flash attention (as in the validated runs).

@@ -18,8 +18,7 @@ def _run(script, **switches):
     env = {
         k: v
         for k, v in os.environ.items()
-        if not k.startswith("MEGATRON_MUSA_PATCH")
-        and not k.startswith("TRAINING_MUSA_ADAPTOR_")
+        if not k.startswith("TRAINING_MUSA_ADAPTOR_")
     }
     env.update(switches)
     env["TORCH_DEVICE_BACKEND_AUTOLOAD"] = "0"

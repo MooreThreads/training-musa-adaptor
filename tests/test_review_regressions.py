@@ -197,12 +197,6 @@ def test_reinstall_keeps_previously_declined_patch_scheduled(engine, fake_packag
     assert module.value == 2
 
 
-@pytest.mark.parametrize("name", ["megatron_musa_patch", "musa_adapter"])
-def test_inactive_legacy_import_does_not_block(engine, stub_module, name):
-    stub_module(name)
-    engine.install()
-
-
 def test_saved_bootstrap_error_cannot_be_consumed(engine):
     engine._saved_error = RuntimeError("broken bootstrap")
     for _ in range(2):

@@ -175,7 +175,7 @@ tail -20 "$OUT/launcher.log"
 5. **结束**：`train.exit_code` 为 0，`train.log` 中 LM / MTP loss、grad norm 有限，NaN / skipped 为 0。
    没有出现退出码文件说明还没结束，不能当成退出 0。
 
-入口显式调用 `tma.install()`；bash 关闭旧引擎自动加载，生成 Core shim 并设置 MUSA / MCCL / TE 参数。
+入口显式调用 `tma.install()`；bash 生成 Core shim 并设置 MUSA / MCCL / TE 参数。
 Core tag `core_v0.19.0` 源码自报版本 `0.19.1`。
 
 几步或 100 步的运行只说明指定配置能执行、loss 正常下降；

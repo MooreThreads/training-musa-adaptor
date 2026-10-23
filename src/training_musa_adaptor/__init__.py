@@ -31,7 +31,6 @@ from __future__ import annotations
 from ._engine import AppliedPatch, AttrPatch, HookPatch
 from ._engine.errors import (
     ConfigError,
-    EngineOverlapError,
     MusaUnavailable,
     PatchConflict,
     PatchTargetMissing,
@@ -81,7 +80,6 @@ __all__ = [
     "PatchTargetMissing",
     "PatchConflict",
     "ConfigError",
-    "EngineOverlapError",
     "WatcherInstallError",
     "MusaUnavailable",
 ]
