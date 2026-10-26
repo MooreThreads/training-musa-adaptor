@@ -76,10 +76,10 @@ def test_provider_digest_and_namespace_boundaries(tmp_path, monkeypatch):
     digest.assert_called_once_with(source)
     # Default installation also wraps the public FA API. Those independently
     # gated wrappers must not disable the HF feature/unequal-length selectors.
-    monkeypatch.setattr(flash_attn, "distribution_version", lambda _: "0.2.4")
+    monkeypatch.setattr(flash_attn, "distribution_version", lambda _: "0.2.8")
     monkeypatch.setattr(flash_attn, "module_source_contains", lambda *args: True)
     public_dense = flash_attn.replace_dense_gqa(dense)
-    public_varlen = flash_attn.replace_causal_varlen_window(varlen)
+    public_varlen = varlen
     for provider in (
         (public_dense, public_varlen),
         (patch.replace_dense(public_dense, public_varlen), public_varlen),
@@ -130,8 +130,9 @@ def test_foreign_wrapper_cannot_claim_public_fa_patch_identity():
         ("torch-musa", "2.9.0.post1", True),
         ("torch-musa", "2.9.1", False),
         ("flash-attn", "2.8.3", False),
-        ("flash-attn", "2.8.3.post1", True),
-        ("flash-attn", "2.8.3.post2", False),
+        ("flash-attn", "2.8.3.post1", False),
+        ("flash-attn", "2.8.3.post2", True),
+        ("flash-attn", "2.8.3.post3", False),
     ],
 )
 @pytest.mark.parametrize("patch_index", (0, 1))
@@ -142,7 +143,7 @@ def test_gate(engine, stub_module, monkeypatch, package, version, allowed, patch
         "transformers": "5.16.1",
         "torch": "2.9.0.post1",
         "torch-musa": "2.9.0.post1",
-        "flash-attn": "2.8.3.post1",
+        "flash-attn": "2.8.3.post2",
         "triton": "3.2.0",
     }
     versions[package] = version
@@ -261,7 +262,7 @@ def test_feature_triton_gate(engine, stub_module, monkeypatch, version, allowed)
         "transformers": "5.16.1",
         "torch": "2.9.0.post1",
         "torch-musa": "2.9.0.post1",
-        "flash-attn": "2.8.3.post1",
+        "flash-attn": "2.8.3.post2",
         "triton": version,
     }
     monkeypatch.setattr(compat, "distribution_version", versions.get)

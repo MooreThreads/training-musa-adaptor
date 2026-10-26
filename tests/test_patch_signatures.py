@@ -28,11 +28,6 @@ CONTRACTS = [
     ),
     (
         "flash_attn",
-        "replace_causal_varlen_window.flash_attn_varlen_func",
-        "q, k, v, cu_seqlens_q, cu_seqlens_k, max_seqlen_q, max_seqlen_k, dropout_p=0.0, softmax_scale=None, causal=False, window_size=(-1, -1), softcap=0.0, alibi_slopes=None, deterministic=False, return_attn_probs=False, block_table=None",
-    ),
-    (
-        "flash_attn",
         "replace_dense_gqa.flash_attn_func",
         "q, k, v, dropout_p=0.0, softmax_scale=None, causal=False, window_size=(-1, -1), softcap=0.0, alibi_slopes=None, deterministic=False, return_attn_probs=False",
     ),

@@ -164,7 +164,8 @@ CUDA/HIP 构建和第三方公共 marker 保留原入口。
 不修改安装文件或默认设备，不为 tensor 格式 checkpoint 自动迁移设备；跨优化器
 状态互换和优化器图捕获仍未承诺支持。源码未知时不应用。
 
-针对已审查的 MUSA `flash-attn 2.8.3.post1`，FA2 不等长 dense Q/K 适配保持原生 flash
+针对已审查的 MUSA `flash-attn 2.8.3.post2`（该版本已原生支持宽度为 8 的倍数的不等长 dense
+causal，但仍拒绝 4/12 等其他宽度），FA2 不等长 dense Q/K 适配保持原生 flash
 kernel：单 token causal 解码使用 packed noncausal，多 query causal 通过对齐 Q 恢复
 右下 causal 语义。后者在 Q 短于 K 时会增加计算，可能接近 K² 工作量；没有吞吐提升承诺。
 该变体只覆盖明确验证的 dtype/head width 和普通全窗口请求，不扩展 softcap、dropout、

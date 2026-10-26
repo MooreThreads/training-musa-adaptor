@@ -30,7 +30,7 @@ def fake_call(stub_module, monkeypatch):
         "torch", Tensor=Tensor, strided="strided", bfloat16="bf16", float16="fp16"
     )
     monkeypatch.setattr(patch, "module_source_contains", lambda *args: True)
-    monkeypatch.setattr(patch, "distribution_version", lambda _: "0.2.4")
+    monkeypatch.setattr(patch, "distribution_version", lambda _: "0.2.8")
     original = Mock(return_value=object())
     original.mate_backend = Mock(return_value=object())
     stub_module("mate.mha_interface", flash_attn_varlen_func=original.mate_backend)
@@ -65,7 +65,12 @@ def test_native_mate_preserves_heads_and_semantics(stub_module, monkeypatch, win
     assert original.mate_backend.call_args.args == (q, k, v)
     assert k.shape[2] == v.shape[2] == 2
     assert original.mate_backend.call_args.kwargs == dict(
-        softmax_scale=0.2, causal=True, window_size=(-1, -1), deterministic=True
+        softmax_scale=0.2,
+        causal=True,
+        window_size=(-1, -1),
+        deterministic=True,
+        backend="mutlass",
+        bwd_backend="tilelang",
     )
 
 
@@ -115,7 +120,7 @@ def test_original_error_is_not_retried(stub_module, monkeypatch):
 
 
 def test_unknown_vendor_source_declines(monkeypatch):
-    monkeypatch.setattr(patch, "distribution_version", lambda _: "0.2.4")
+    monkeypatch.setattr(patch, "distribution_version", lambda _: "0.2.8")
     monkeypatch.setattr(patch, "module_source_contains", lambda *args: None)
     assert patch.replace_dense_gqa(object()) is None
 
@@ -125,24 +130,28 @@ def test_missing_mate_metadata_declines(monkeypatch):
     assert patch.replace_dense_gqa(object()) is None
 
 
-def test_unknown_mate_source_declines(monkeypatch):
-    monkeypatch.setattr(patch, "distribution_version", lambda _: "0.2.4")
+@pytest.mark.parametrize(
+    "unknown", ["mate.mha_interface", "mate.flash_attention.backward"]
+)
+@pytest.mark.parametrize("result", [False, None])
+def test_unknown_mate_source_declines(monkeypatch, unknown, result):
+    monkeypatch.setattr(patch, "distribution_version", lambda _: "0.2.8")
     monkeypatch.setattr(
         patch,
         "module_source_contains",
-        lambda module, *args: module != "mate.mha_interface",
+        lambda module, *args: result if module == unknown else True,
     )
     assert patch.replace_dense_gqa(object()) is None
 
 
-@pytest.mark.parametrize("mate_version", ["0.2.3", "0.2.4rc1", "0.2.5", "0.2.6"])
+@pytest.mark.parametrize("mate_version", ["0.2.4", "0.2.7", "0.2.8rc1", "0.2.9"])
 def test_dense_mate_gate_rejects_unaudited_runtime(
     engine, stub_module, monkeypatch, mate_version
 ):
     from training_musa_adaptor._engine import compat
 
     versions = {
-        "flash-attn": "2.8.3.post1",
+        "flash-attn": "2.8.3.post2",
         "torch": "2.9.0.post1",
         "torch-musa": "2.9.0.post1",
         "mate": mate_version,
@@ -170,17 +179,22 @@ def test_dense_mate_gate_rejects_unaudited_runtime(
 
 @pytest.mark.parametrize(
     "version,allowed",
-    [("2.7.4.post1", False), ("2.8.3", False), ("2.8.3.post1", True), ("2.8.4", False)],
+    [
+        ("2.8.3", False),
+        ("2.8.3.post1", False),
+        ("2.8.3.post2", True),
+        ("2.8.3.post3", False),
+        ("2.8.4", False),
+    ],
 )
-@pytest.mark.parametrize("patch_index", (0, 1))
-def test_gate(engine, stub_module, monkeypatch, version, allowed, patch_index):
+def test_gate(engine, stub_module, monkeypatch, version, allowed):
     from training_musa_adaptor._engine import compat
 
     versions = {
         "flash-attn": version,
         "torch": "2.9.0.post1",
         "torch-musa": "2.9.0.post1",
-        "mate": "0.2.4",
+        "mate": "0.2.8",
     }
     monkeypatch.setattr(compat, "distribution_version", versions.get)
     old = object()
@@ -189,7 +203,7 @@ def test_gate(engine, stub_module, monkeypatch, version, allowed, patch_index):
     engine.register(
         [
             replace(
-                patch.PATCHES[patch_index],
+                patch.PATCHES[0],
                 target="flash_gqa_gate:func",
                 replace=factory,
                 rebind_prefixes=(),
@@ -204,45 +218,3 @@ def test_gate(engine, stub_module, monkeypatch, version, allowed, patch_index):
         factory.assert_not_called()
     engine.uninstall()
     assert module.func is old
-
-
-@pytest.mark.parametrize(
-    "change", [None, "cpu", "noncausal", "window", "dropout", "aux", "dim"]
-)
-def test_varlen_window_normalizes_only_equivalent_native_mate_calls(
-    stub_module, monkeypatch, change
-):
-    source, original, _ = fake_call(stub_module, monkeypatch)
-    for tensor in source:
-        tensor.ndim = 3
-        tensor.shape = (3, 8, 128 if change == "dim" else 256)
-        if change == "cpu":
-            tensor.device = SimpleNamespace(type="cpu")
-    monkeypatch.setattr(patch, "distribution_version", lambda _: "0.2.4")
-    fixed = patch.replace_causal_varlen_window(original)
-    options = dict(
-        causal=change != "noncausal",
-        window_size=(32, 0) if change == "window" else (-1, 0),
-        dropout_p=0.1 if change == "dropout" else 0.0,
-        return_attn_probs=change == "aux",
-        deterministic=True,
-        softmax_scale=0.25,
-    )
-    cu = object()
-    assert fixed(*source, cu, cu, 3, 3, **options) is original.return_value
-    assert original.call_args.args == (*source, cu, cu, 3, 3)
-    expected = dict(options, softcap=0.0, alibi_slopes=None, block_table=None)
-    if change is None:
-        expected["window_size"] = (-1, -1)
-    assert original.call_args.kwargs == expected
-    original.side_effect = RuntimeError("native MATE failed")
-    with pytest.raises(RuntimeError, match="native MATE failed"):
-        fixed(*source, cu, cu, 3, 3, **options)
-    assert original.call_count == 2
-    with pytest.raises(TypeError):
-        fixed(*source, cu, cu, 3, 3, unknown=True)
-
-
-def test_varlen_window_unknown_metadata_declines(monkeypatch):
-    monkeypatch.setattr(patch, "distribution_version", lambda _: None)
-    assert patch.replace_causal_varlen_window(object()) is None

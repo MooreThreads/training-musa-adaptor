@@ -137,8 +137,9 @@ Installed files and ambient defaults stay unchanged. Tensor-format checkpoints a
 not automatically migrated; cross-optimizer interchange and optimizer graph capture
 remain outside the supported scope. Unknown source is declined.
 
-For the audited MUSA `flash-attn 2.8.3.post1`, unequal dense Q/K adaptation retains
-native flash kernels. Single-token causal decoding uses packed noncausal attention;
+For the audited MUSA `flash-attn 2.8.3.post2` (which natively serves unequal dense causal
+attention for widths that are multiples of 8 but still rejects others such as 4/12),
+unequal dense Q/K adaptation retains native flash kernels. Single-token causal decoding uses packed noncausal attention;
 other causal calls align Q to preserve bottom-right masking. For Q shorter than K,
 this adds computation that can approach K-squared work; no throughput gain is claimed.
 Only verified dtypes/head widths and ordinary full-window requests are selected.

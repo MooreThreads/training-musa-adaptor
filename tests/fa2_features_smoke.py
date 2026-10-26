@@ -39,7 +39,7 @@ def main():
     installed, _ = fa.lazy_import_flash_attention("flash_attention_2")
 
     # Public FA functions may already carry the independently selectable
-    # dense/window patches. Verify composition as well as each loader order.
+    # dense GQA patch. Verify composition as well as each loader order.
     entries = (
         native.flash_attn_func,
         native.flash_attn_varlen_func,
