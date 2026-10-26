@@ -1,6 +1,6 @@
 # Qwen3.5 系列训练示例
 
-[项目首页](../../../README.md) · [兼容性](../../../docs/compatibility.md) · [RC5 拉起 SOP](../../../docs/archive/MEGATRON_BRIDGE_RC5_QWEN_EXAMPLE_2026-10-19.md)
+[项目首页](../../../README.md) · [兼容性](../../../docs/compatibility.md) · [环境 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md)
 
 使用 Megatron-Core `core_v0.19.0`、Megatron-Bridge `0.4.2` 和 training-musa-adaptor，
 在 8 × MTT S5000 上运行 LLaVA-Pretrain 多模态训练。
@@ -14,8 +14,8 @@ AutoBridge 从本地 HF 配置识别模型结构。Qwen3.8-27B 和 Qwen3.5-35B-A
 
 ## 前提
 
-- RC5 镜像已按 [RC5 拉起 SOP](../../../docs/archive/MEGATRON_BRIDGE_RC5_QWEN_EXAMPLE_2026-10-19.md)
-  第 1–5 节补齐依赖、准备源码并通过预检；适配器使用当前 `master`。
+- 环境已按 [环境 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md)
+  第 1–4 节补齐依赖、准备源码并通过预检；适配器须包含 2026-10-26 的 MATE 0.2.8 / flash-attn 2.8.3.post2 适配。
 - 8 张卡空闲。
 - 本地有完整的 HF 权重、tokenizer / processor、LLaVA JSON 和解压后的图片。脚本不下载模型、数据，也不安装依赖。
 
@@ -164,14 +164,14 @@ tail -20 "$OUT/launcher.log"
 
 每次启动按下面几项核对：
 
-1. **首步耗时**：TileLang 缓存为空时首步需要 5–8 分钟（4B 约 320 s，27B 约 470 s，35B-A3B 约 350 s），
+1. **首步耗时**：TileLang 缓存为空时首步需要数分钟（RC5 更新版 4B 约 240–300 s；RC5 旧版上 27B 约 470 s，35B-A3B 约 350 s），
    期间日志不更新。看门程序的停滞阈值要比这更长，并以 iteration 编号是否推进判断，而不是只找 Traceback。
 2. **首步 loss**：加载 HF 权重时 4B 约 4.3；随机初始化见上表。加载权重时首步在 11–12，
-   或随机初始化时恰好等于 12.422（ln V）且 grad norm 约 0.1，说明用的不是当前 `master` 的适配器。
+   或随机初始化时恰好等于 12.422（ln V）且 grad norm 约 0.1，说明适配器缺少 TE 2.13 zero-centered RMSNorm 修复。
 3. **GDN 路径**：设置了 `TORCH_MUSA_OP_EXTENSION_PATH` 时，日志中应出现
    `chunked gated delta rule dispatched to torch-musa-op-extension tilelang`；只装了 TileLang 或 import 成功，不代表实际走了这条路径。
    未设置时出现 `torch-musa-op-extension is unavailable ... keeps running on flash-linear-attention's kernels`，是预期提示。
-4. **稳态步时**（GBS 64）：4B 约 6 s，27B 约 29 s，35B-A3B 约 15.5 s。
+4. **稳态步时**（GBS 64）：4B 约 5.8 s（fla）/ 5.1 s（TileLang）；27B 约 29 s、35B-A3B 约 15.5 s（RC5 旧版值）。
 5. **结束**：`train.exit_code` 为 0，`train.log` 中 LM / MTP loss、grad norm 有限，NaN / skipped 为 0。
    没有出现退出码文件说明还没结束，不能当成退出 0。
 

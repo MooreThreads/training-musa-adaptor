@@ -1,6 +1,6 @@
 # Qwen3-VL 训练示例
 
-[项目首页](../../../README.md) · [兼容性](../../../docs/compatibility.md) · [RC5 环境 SOP](../../../docs/archive/MEGATRON_BRIDGE_RC5_QWEN_EXAMPLE_2026-10-19.md) · [10-21 补充](../../../docs/archive/RC5_QWEN_PRETRAIN_AND_UT_2026-10-21.md)
+[项目首页](../../../README.md) · [兼容性](../../../docs/compatibility.md) · [环境 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md) · [10-21 补充](../../../docs/archive/RC5_QWEN_PRETRAIN_AND_UT_2026-10-21.md)
 
 通过 Megatron-Bridge 0.4.2，在 MUSA 上运行 Qwen3-VL-32B 的 LLaVA-Pretrain 训练。
 本例展示适配器与上游训练入口的接入方式；固定使用 8 个 worker、TP=1、PP=8、BF16，
@@ -23,7 +23,9 @@
 模型目录应包含配置、tokenizer / processor 文件、权重索引和索引引用的全部分片。
 用实际训练解释器安装本仓库，确认相关设备空闲并有足够输出空间。
 
-RC5 的 Torch / torch_musa 2.9 + TE 2.13 组合已用本目录原始入口完成 8 卡 TP1 / PP8 的
+RC5 更新版镜像（2026-10-26；MATE 0.2.8、flash-attn 2.8.3.post2、TE 2.13.0+4d33acc2）按 [环境 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md)
+完成 20 步训练（加载 HF 权重，首步 loss 6.06，稳态约 26 s / 步，退出码 0）。
+此前 RC5 旧版的 Torch / torch_musa 2.9 + TE 2.13 组合已用本目录原始入口完成 8 卡 TP1 / PP8 的
 5 步 SFT（10-19）和 100 步从头预训练（10-21），退出码 0，NaN / 跳步均为 0；见上方两份记录。
 在该镜像上，适配器只把原生 FA2/MUSA shim 处理不了的 attention 交给 dispatcher（FP32、训练态 dropout、
 q head dim 不在 [64, 192]、需要反向的混合 qk/v head dim、等宽 D=256）；Qwen3-VL-32B 的语言模型
@@ -44,7 +46,7 @@ export OUT=/path/to/runs/qwen3-vl-check
 TRAIN_ITERS=5 bash examples/megatron_bridge/qwen3_vl/run_qwen3_vl_bridge.sh
 ```
 
-本集群（worker35020，RC5 容器）的实际路径：
+本集群（worker35020，tmux 2，RC5 更新版镜像）的实际路径：
 
 ```bash
 export WORKDIR=/ipfs/jingyuan/megatron_bridge_training_suit

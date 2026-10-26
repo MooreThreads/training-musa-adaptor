@@ -4,7 +4,8 @@
 
 > **2026-10-26 起本文对应的 RC5 旧版镜像（`v2.2.0-rc5-20261016`）不再受支持。** 本 SOP 依赖的 `flash-attn.varlen-causal-window.musa` 与
 > `mate.tilelang.*` 已从本包删除，按本文在 RC5 旧版镜像上训练 Qwen3.5 会在 D=256 attention 处失败。
-> 本文保留为历史记录，见 [新镜像 MATE/FA 核查](MATE028_FA_POST2_RECHECK_2026-10-26.md)。
+> 本文保留为历史记录，见 [新镜像 MATE/FA 核查](MATE028_FA_POST2_RECHECK_2026-10-26.md)；
+> RC5 更新版的拉起步骤见 [2026-10-26 SOP](MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md)。
 
 适用镜像 `sh-harbor.mthreads.com/mcctest/training-suite:v2.2.0-rc5-20261016`，8 × MTT S5000（80 GB）。
 本文从未改动的镜像开始，到拉起 Qwen3-VL-32B、Qwen3.5-4B、Qwen3.8-27B、Qwen3.5-35B-A3B 的训练为止：

@@ -49,7 +49,7 @@ tilelang-musa 0.1.12+musa.4、TE 2.13.0+4d33acc2，同时 RC5 旧版（2026-10-1
 `flash-attn.varlen-causal-window.musa` 与 7 个 `mate.tilelang.*` 已删除（新栈已原生修复），
 其余 FA/MATE 门控按新版本源码与设备核对后调整。在 RC5 旧版镜像上继续使用本包时，D=256 THD
 会进入 muDNN 报错、MATE 0.2.4 backward 会编译失败。决策与证据见
-[新镜像 MATE/FA 核查](archive/MATE028_FA_POST2_RECHECK_2026-10-26.md)。
+[新镜像 MATE/FA 核查](archive/MATE028_FA_POST2_RECHECK_2026-10-26.md)，拉起步骤见 [2026-10-26 SOP](archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md)。
 
 本包自身版本与 TrainingSuite 版本相互独立；镜像与 adaptor 的对应关系及版本变更规则见
 [版本契约核查](versioning.md#本包版本与-trainingsuite-的对应关系)。
