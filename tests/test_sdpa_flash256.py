@@ -134,8 +134,10 @@ def test_real_flash256():
         ("torch-musa", "2.10.0"),
         ("flash-attn-3", "0.2.3+musa"),
         ("flash-attn-3", "0.2.7+musa"),
+        ("flash-attn-3", "0.2.9+musa"),
         ("mate", "0.2.3"),
         ("mate", "0.2.7"),
+        ("mate", "0.2.9"),
     ],
 )
 def test_gate_rejection(engine, stub_module, monkeypatch, package, version):
@@ -162,6 +164,41 @@ def test_gate_rejection(engine, stub_module, monkeypatch, package, version):
     assert record["status"] == "skipped" and "does not match" in record["detail"]
     assert target.sdpa is before
     factory.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "stack",
+    [
+        ("2.7.1", "0.2.4+musa", "0.2.4"),
+        ("2.7.1", "0.2.6+musa", "0.2.6"),
+        ("2.9.0.post1", "0.2.8+musa", "0.2.8"),
+    ],
+)
+def test_gate_accepts_audited_stacks(engine, stub_module, monkeypatch, stack):
+    from dataclasses import replace
+
+    from training_musa_adaptor._engine import compat
+
+    torch_version, fa3, mate = stack
+    versions = {
+        "torch": torch_version,
+        "torch-musa": torch_version,
+        "flash-attn-3": fa3,
+        "mate": mate,
+    }
+    monkeypatch.setattr(compat, "distribution_version", lambda name: versions[name])
+    target = stub_module("flash256_gate_ok", sdpa=object())
+    before, after = target.sdpa, object()
+    factory = Mock(return_value=after)
+    engine.register(
+        [replace(patch.PATCHES[0], target="flash256_gate_ok:sdpa", replace=factory)]
+    )
+    engine.install()
+    assert engine.report()["patches"][0]["status"] == "applied"
+    assert target.sdpa is after
+    factory.assert_called_once_with(before)
+    engine.uninstall()
+    assert target.sdpa is before
 
 
 @pytest.fixture

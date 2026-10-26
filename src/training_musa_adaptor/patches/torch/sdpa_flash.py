@@ -176,12 +176,12 @@ PATCHES = (
         version_gates=(
             "torch >=2.7.1,<2.9.1,!=2.8.*",
             "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
-            "flash-attn-3 >=0.2.4,<0.2.7",
-            "mate >=0.2.4,<0.2.7",
+            "flash-attn-3 >=0.2.4,<0.2.9,!=0.2.7",
+            "mate >=0.2.4,<0.2.9,!=0.2.7",
         ),
         rationale="Native MUSA Flash-only SDPA rejects 256-wide GQA although the installed local FA3 provider can execute its forward and backward.",
         strategy="Preflight plain same-device 4D tensors, width256, FP16/BF16 effective autocast dtype, integral GQA, no mask/dropout, noncausal or square causal, and exclusively enabled Flash backend. Convert BHLD to BLHD and call the lazily imported native FA3 provider; preserve scale, gradients and autocast output dtype. Unsupported requests, deterministic mode and preexisting/replaced provider functions delegate. Verify provider identity before reusing its cached handle. No math fallback or retry; graph capture requires prior provider/kernel warmup.",
-        upstream="PyTorch v2.6.0/v2.7.1/v2.8.0 SDPA schemas are identical; flash_attn_3 0.2.3-0.2.6+musa and MATE 0.2.3-0.2.6 source/independent FP64 forward-backward probes audited (installed 0.2.3 exposes flash_attn_func(q,k,v,softmax_scale=,causal=)). Vendor gates cover the audited 0.2.3-0.2.6 line.",
+        upstream="PyTorch v2.6.0/v2.7.1/v2.8.0 SDPA schemas are identical; flash_attn_3 0.2.3-0.2.6+musa and MATE 0.2.3-0.2.6 source/independent FP64 forward-backward probes audited (installed 0.2.3 exposes flash_attn_func(q,k,v,softmax_scale=,causal=)). flash_attn_3 0.2.8+musa / MATE 0.2.8 re-audited on Torch/MUSA 2.9.0.post1: interface markers unchanged, independent FP64 256-wide GQA forward/backward correct, native Flash-only SDPA still rejects width 256. 0.2.7 was never audited and stays excluded.",
         remove_when="Remove when native MUSA Flash-only head256 SDPA passes original GQA, independent forward/backward, autocast, layout and graph regressions without local FA3 dispatch.",
     ),
 )
