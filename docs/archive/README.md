@@ -13,6 +13,8 @@
 
 - [未提交改动 review 与重构（2026-10-21）](REVIEW_REFACTOR_2026-10-21.md)
 
+- [新镜像 MATE 0.2.8 / flash-attn 2.8.3.post2 补丁核查（2026-10-26）](MATE028_FA_POST2_RECHECK_2026-10-26.md)
+
 - [新镜像 torch/MUSA 2.9 与厂商依赖版本门控核查（2026-10-19）](IMAGE_VERSION_GATE_AUDIT_2026-10-19.md)
 
 - [Transformers 5.19.0 版本门控扩展与契约核查（2026-10-14）](TRANSFORMERS_MUSA_VERSION_GATE_EXTENSION_2026-10-14.md)

@@ -43,6 +43,14 @@ torchada 0.1.97，Transformers 经用户更新为 5.16.1。按逐目标核查扩
 [新镜像核查记录](archive/IMAGE_VERSION_GATE_AUDIT_2026-10-19.md)列明门控决策、
 已执行的两 rank ZeRO 恢复与局部设备验证，以及 MATE/TVM 后向问题和未验证范围。
 
+2026-10-26 的 RC5 更新版镜像为 Python 3.12、MATE 0.2.8、flash-attn 2.8.3.post2、flash-attn-3 0.2.8+musa、
+tilelang-musa 0.1.12+musa.4、TE 2.13.0+4d33acc2，同时 RC5 旧版（2026-10-16 镜像）不再支持：只为该栈
+（flash-attn 2.8.3.post1 / MATE 0.2.4 / tilelang-musa 0.1.12+musa.2）存在的
+`flash-attn.varlen-causal-window.musa` 与 7 个 `mate.tilelang.*` 已删除（新栈已原生修复），
+其余 FA/MATE 门控按新版本源码与设备核对后调整。在 RC5 旧版镜像上继续使用本包时，D=256 THD
+会进入 muDNN 报错、MATE 0.2.4 backward 会编译失败。决策与证据见
+[新镜像 MATE/FA 核查](archive/MATE028_FA_POST2_RECHECK_2026-10-26.md)。
+
 本包自身版本与 TrainingSuite 版本相互独立；镜像与 adaptor 的对应关系及版本变更规则见
 [版本契约核查](versioning.md#本包版本与-trainingsuite-的对应关系)。
 
