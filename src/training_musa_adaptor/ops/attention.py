@@ -13,12 +13,13 @@ Candidate implementations (operator-local names, not global IDs):
 - ``mate``        mate's TileLang flash kernels (``flash_attn_varlen_func``);
                   calls needing backward also require mate >= 0.2.5, whose
                   backward is TileLang for every head dim -- except equal head
-                  dim 256, which mate 0.2.4 already runs in TileLang
+                  dim 256, measured on mate 0.2.4 and 0.2.8
 - ``te_unfused``  TE's own UnfusedDotProductAttention (reference backend)
 - ``flash_attn``  declared slot: measured GQA backward instability (closed)
 - ``torch_sdpa_math`` declared slot: math-path forcing unverified (closed)
 
-Measured windows (muDNN v3107 / MT-TE 2.0.0 / torch_musa 2.7.1 / mate 0.2.6)
+Measured windows (muDNN v3107 / MT-TE 2.0.0 / torch_musa 2.7.1 / mate 0.2.6;
+head dim 256 and the mate windows re-measured on torch_musa 2.9.0 / mate 0.2.8)
 are documented in docs/PATCH_LEDGER.md; they are stack-specific
 evidence, not a universal MUSA ranking.
 """
@@ -79,19 +80,27 @@ _MATE_MIXED_DIMS = frozenset(((192, 128), (160, 128)))
 #: dim.  Source-checked: 0.2.5, 0.2.6 and 0.2.7 share one backward; 0.2.3 and
 #: 0.2.4 send head dims outside {128, 256} to the muDNN varlen backward, which
 #: rejects the 144-192 window above (hardware, mate 0.2.3: "muDNN Error:
-#: NOT_SUPPORTED"; its dense call cannot even unpack the LSE).  Releases after
-#: 0.2.7 are unverified, so they are not assumed capable.
-_MATE_TILELANG_BACKWARD = ">=0.2.5,<0.2.8"
-#: Equal head dims mate 0.2.4 already serves end to end in TileLang: its
-#: FlashAttnVarlenFunc.backward takes the TileLang varlen kernel when
-#: ``headdim == v.shape[-1] and headdim in (128, 256)``. 128 is inside the
-#: MuDNN window (the first candidate); 256 is outside it, and the FA2/MUSA
-#: shim's dense D=256 backward returns wrong gradients (relative L2 1.2-5.3
-#: on RC5) while mate 0.2.4 matches an fp32 reference (fwd/dq/dk/dv <= 2.6e-3,
-#: GQA 16/4, causal and not, S 128-4096 incl. 240/272). Only 0.2.4 was
-#: measured for these dims, so other releases are not assumed.
-_MATE_024_TILELANG_DIMS = frozenset((256,))
-_MATE_024 = ">=0.2.4,<0.2.5"
+#: NOT_SUPPORTED"; its dense call cannot even unpack the LSE).  0.2.8 keeps the
+#: TileLang backward behind ``bwd_backend="tilelang"`` (see
+#: _MATE_EXPLICIT_BACKENDS); every equal and mixed dim above matched an FP64
+#: reference on hardware.  Releases after 0.2.8 are unverified.
+_MATE_TILELANG_BACKWARD = ">=0.2.5,<0.2.9"
+#: Equal head dims mate serves end to end in TileLang on the measured releases.
+#: 0.2.4's FlashAttnVarlenFunc.backward takes the TileLang varlen kernel when
+#: ``headdim == v.shape[-1] and headdim in (128, 256)``; 0.2.8 reaches it
+#: through ``bwd_backend="tilelang"``. 128 is inside the MuDNN window (the
+#: first candidate); 256 is outside it, and the FA2/MUSA shim's dense D=256
+#: backward returns wrong gradients (relative L2 1.04-40 on 2.8.3.post1 and
+#: post2) while mate matches an FP64 reference (0.2.4: fwd/dq/dk/dv <= 2.6e-3,
+#: GQA 16/4, causal and not, S 128-4096 incl. 240/272; 0.2.8: dense BSHD GQA
+#: 16/2 causal <= 3.9e-3). 0.2.5-0.2.7 were never measured for these dims.
+_MATE_D256_TILELANG_DIMS = frozenset((256,))
+_MATE_D256 = ">=0.2.4,<0.2.9,!=0.2.5,!=0.2.6,!=0.2.7"
+#: mate 0.2.8's ``backend="auto"`` picks downloadable MUBIN kernels for equal
+#: dims <= 128 and QK192/V128 (forward and backward); their pinned kernel map
+#: is not published (HTTP 404), and those kernels were not validated here.
+#: Request the measured mutlass forward and TileLang backward explicitly.
+_MATE_EXPLICIT_BACKENDS = ">=0.2.8,<0.2.9"
 
 _FLOAT_DTYPES = ("torch.float16", "torch.bfloat16", "torch.float32", "torch.float64")
 
@@ -245,9 +254,9 @@ def _mate_supports(meta: AttentionMeta) -> tuple[bool, str]:
     if meta.fp8 or meta.has_alibi or meta.extra_outputs:
         return False, "fp8/alibi/extra outputs"
     dqk, dv = meta.head_dim_qk, meta.head_dim_v
-    if dqk == dv and dqk in _MATE_024_TILELANG_DIMS:
-        # Forward and backward are both TileLang on the measured release.
-        return _mate_024_tilelang()
+    if dqk == dv and dqk in _MATE_D256_TILELANG_DIMS:
+        # Forward and backward are both TileLang on the measured releases.
+        return _mate_d256_tilelang()
     if dqk == dv:
         if dqk not in _MATE_EQUAL_DIMS:
             return False, f"equal head dim {dqk} outside mate's verified set"
@@ -261,16 +270,16 @@ def _mate_supports(meta: AttentionMeta) -> tuple[bool, str]:
 
 
 @lru_cache(maxsize=1)
-def _mate_024_tilelang() -> tuple[bool, str]:
-    """Is the installed mate the release measured for _MATE_024_TILELANG_DIMS?"""
+def _mate_d256_tilelang() -> tuple[bool, str]:
+    """Is the installed mate a release measured for _MATE_D256_TILELANG_DIMS?"""
     from .._engine.compat import check_version_gate, distribution_version
 
     version = distribution_version("mate")
     if version is None:
         return False, "mate metadata missing: head dim 256 capability unknown"
-    blocked, _detail = check_version_gate(f"mate {_MATE_024}")
+    blocked, _detail = check_version_gate(f"mate {_MATE_D256}")
     if blocked:
-        return False, f"mate {version}: head dim 256 measured only on {_MATE_024}"
+        return False, f"mate {version}: head dim 256 measured only on {_MATE_D256}"
     return True, ""
 
 
@@ -405,6 +414,17 @@ def run_mate_dense_as_varlen(fn, q, k, v, **kwargs):
     return out.reshape(batch, sq, *out.shape[1:])
 
 
+@lru_cache(maxsize=1)
+def _mate_explicit_backends() -> dict[str, str]:
+    """Backend keywords for releases whose "auto" may select MUBIN (metadata only)."""
+    from .._engine.compat import check_version_gate, distribution_version
+
+    if distribution_version("mate") is None:
+        return {}
+    blocked, _ = check_version_gate(f"mate {_MATE_EXPLICIT_BACKENDS}")
+    return {} if blocked else dict(backend="mutlass", bwd_backend="tilelang")
+
+
 def _run_mate(fn, call) -> Any:
     """mate consumes/produces [batch, seq, heads, dim]; sbhd is transposed
     in and the output flattened back to TE's dense contract."""
@@ -418,6 +438,7 @@ def _run_mate(fn, call) -> Any:
         causal="causal" in call.meta.mask_kind,
         softmax_scale=getattr(module, "softmax_scale", None),
         deterministic=bool(getattr(module, "deterministic", False)),
+        **_mate_explicit_backends(),
     )
     if mate_dense_needs_varlen(q, k, v):
         out = run_mate_dense_as_varlen(fn, q, k, v, **kwargs)

@@ -361,7 +361,9 @@ class TestMateBackwardCapability:
             ("0.2.5", True),
             ("0.2.6", True),
             ("0.2.7", True),
-            ("0.2.8", False),
+            ("0.2.8", True),
+            ("0.2.8+musa", True),
+            ("0.2.9", False),
             (None, False),
         ],
     )
@@ -459,16 +461,15 @@ def test_te213_unfused_receives_exact_native_cache(monkeypatch, te_unfused_cache
     assert caught.value is error
 
 
-class TestMate024HeadDim256:
-    """mate 0.2.4 runs equal head dim 256 forward and backward in TileLang
-    (FlashAttnVarlenFunc.backward: headdim in (128, 256)); only that release
-    was measured, so neighbours are not assumed."""
+class TestMateHeadDim256:
+    """mate 0.2.4 and 0.2.8 run equal head dim 256 forward and backward in
+    TileLang; only those releases were measured, so neighbours are not assumed."""
 
     @pytest.fixture(autouse=True)
     def _fresh_cache(self):
-        ops._mate_024_tilelang.cache_clear()
+        ops._mate_d256_tilelang.cache_clear()
         yield
-        ops._mate_024_tilelang.cache_clear()
+        ops._mate_d256_tilelang.cache_clear()
 
     @pytest.mark.parametrize("backward", [True, False])
     @pytest.mark.parametrize(
@@ -478,11 +479,15 @@ class TestMate024HeadDim256:
             ("0.2.4", True),
             ("0.2.4.post1", True),
             ("0.2.5", False),
+            ("0.2.6", False),
             ("0.2.7", False),
+            ("0.2.8", True),
+            ("0.2.8+musa", True),
+            ("0.2.9", False),
             (None, False),
         ],
     )
-    def test_only_the_measured_release_serves_256(
+    def test_only_the_measured_releases_serve_256(
         self, monkeypatch, installed, capable, backward
     ):
         from training_musa_adaptor._engine import compat as _compat
@@ -534,6 +539,7 @@ def test_run_mate_uses_varlen_when_the_release_requires_it(monkeypatch, needs_va
 
     monkeypatch.setattr(ops, "mate_dense_needs_varlen", lambda q, k, v: needs_varlen)
     monkeypatch.setattr(ops, "run_mate_dense_as_varlen", as_varlen)
+    monkeypatch.setattr(ops, "_mate_explicit_backends", lambda: {})
     torch = pytest.importorskip("torch")
     q = torch.zeros(5, 2, 4, 8)  # sbhd
     call = SimpleNamespace(
@@ -551,6 +557,49 @@ def test_run_mate_uses_varlen_when_the_release_requires_it(monkeypatch, needs_va
         assert seen["fn"] is dense
 
 
+@pytest.mark.parametrize(
+    "installed,expected",
+    [
+        ("0.2.7", {}),
+        ("0.2.8", dict(backend="mutlass", bwd_backend="tilelang")),
+        ("0.2.8+musa", dict(backend="mutlass", bwd_backend="tilelang")),
+        ("0.2.9", {}),
+        (None, {}),
+    ],
+)
+def test_run_mate_requests_measured_backends_on_mate_028(
+    monkeypatch, installed, expected
+):
+    from training_musa_adaptor._engine import compat as _compat
+
+    monkeypatch.setattr(_compat, "distribution_version", lambda name: installed)
+    ops._mate_explicit_backends.cache_clear()
+    try:
+        assert ops._mate_explicit_backends() == expected
+        seen = {}
+
+        def dense(q, k, v, **kwargs):
+            seen.update(kwargs)
+            return q
+
+        monkeypatch.setattr(ops, "mate_dense_needs_varlen", lambda q, k, v: False)
+        torch = pytest.importorskip("torch")
+        q = torch.zeros(2, 5, 4, 8)  # bshd
+        call = SimpleNamespace(
+            module=SimpleNamespace(softmax_scale=None),
+            query=q,
+            key=q,
+            value=q,
+            meta=meta(layout="bshd", mask_kind="no_mask"),
+        )
+        ops._run_mate(dense, call)
+        assert seen == dict(
+            causal=False, softmax_scale=None, deterministic=False, **expected
+        )
+    finally:
+        ops._mate_explicit_backends.cache_clear()
+
+
 @pytest.mark.musa
 def test_real_te_attention_with_head_dim_256_runs_on_mate():
     import importlib.util
@@ -564,8 +613,8 @@ def test_real_te_attention_with_head_dim_256_runs_on_mate():
     for name in ("torch_musa", "transformer_engine", "mate"):
         if importlib.util.find_spec(name) is None:
             pytest.skip(f"{name} unavailable")
-    if check_version_gate(f"mate {ops._MATE_024}")[0]:
-        pytest.skip("head dim 256 is measured only on mate 0.2.4")
+    if check_version_gate(f"mate {ops._MATE_D256}")[0]:
+        pytest.skip(f"head dim 256 is measured only on mate {ops._MATE_D256}")
     result = subprocess.run(
         [sys.executable, str(Path(__file__).with_name("mate_d256_smoke.py"))],
         env=integration_env(),
