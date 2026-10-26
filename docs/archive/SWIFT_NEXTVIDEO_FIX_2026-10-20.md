@@ -27,7 +27,7 @@
 | P04 | [Swift control collectives](../../src/training_musa_adaptor/patches/ms_swift/control_collectives.py) | 仅 Swift safe_ddp_context 的主机排序 barrier 使用 Gloo |
 | RMSNorm 数值 | [TE normalization](../../src/training_musa_adaptor/patches/transformer_engine.py)（2026-10-21 起为 `transformer_engine.rmsnorm.zero-centered-gamma`） | 修复指定 MUSA TE build 遗漏的 zero-centered gamma 前反向 |
 | FlashAttention 路由 | [FlashAttention](../../src/training_musa_adaptor/patches/flash_attn.py) | D256 dense GQA 使用 MATE，D128 保留原生 SDK；D256 packed full-causal window 等价规范化 |
-| MATE 编译兼容 | [MATE TileLang](../../src/training_musa_adaptor/patches/mate_tilelang.py) | 指定版本缺失 tvm.tir 的两个真实构造器兼容；私有 barrier-copy 转 native tma_copy |
+| MATE 编译兼容 | `patches/mate_tilelang.py`（2026-10-26 已删除，见 [MATE 0.2.8 / FA post2 核查](MATE028_FA_POST2_RECHECK_2026-10-26.md)） | 指定版本缺失 tvm.tir 的两个真实构造器兼容；私有 barrier-copy 转 native tma_copy |
 | Pipeline 控制 | [Pipeline control](../../src/training_musa_adaptor/patches/megatron/pipeline_control.py) | 仅同步、PP==WORLD 的 MCCL pipeline 通过 Gloo 传形状；原 tensor payload 保留 MCCL |
 
 ## 12 脚本验收矩阵

@@ -642,10 +642,6 @@ def test_validation_defaults_and_errors_precede_mutation(monkeypatch, factory_na
 # Every remaining variadic definition has an audited upstream/generic role.
 AUDITED_VARIADIC = {
     (
-        "mate_tilelang.py",
-        "_MateLanguage.copy",
-    ): "MATE-local DSL proxy accepts the audited legacy barrier keyword and forwards every other keyword to native copy/tma_copy for validation; global TileLang signatures are unchanged",
-    (
         "ms_swift/control_collectives.py",
         "_DistributedProxy.barrier",
     ): "namespace proxy binds the actual native barrier signature before routing only original argument-free safe_ddp_context calls; all other call forms are forwarded untouched",

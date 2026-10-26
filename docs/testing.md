@@ -101,8 +101,8 @@ RC5 曾登记以下 **7 个失败节点**，现已全部恢复执行，不再有
 | `test_silu.py::test_real_silu_contracts[bf16-0]` | 同上 | 同上；`ONLY` 加入该 ID |
 | `test_silu.py::test_real_silu_contracts[fp16-1]` | 同上 | 同上 |
 | `test_transformers_local_flash_attention.py::test_real_paged_fa2_graph_replay` | 同上（MATE forward 在 capture 中分配） | 同上 |
-| `test_sdpa_flash256.py::test_real_flash256` | MATE0.2.4 backward 接口不匹配，随后为 graph capture | `mate.tilelang.*` 与 graph capture 补丁；`ONLY` 加入两者 |
-| `test_transformers_local_flash_attention.py::test_real_mate_reduction_gradients` | MATE0.2.4 backward 与 TileLang/TVM 的 TIR、copy/barrier 接口不匹配 | `mate.tilelang.*`，以 `ONLY=mate` 显式 `install()` |
+| `test_sdpa_flash256.py::test_real_flash256` | MATE0.2.4 backward 接口不匹配，随后为 graph capture | graph capture 补丁，`ONLY` 加入该 ID；2026-10-26 起 MATE 0.2.8 原生 backward 可用，`mate.tilelang.*` 随 RC5 旧版退役 |
+| `test_transformers_local_flash_attention.py::test_real_mate_reduction_gradients` | MATE0.2.4 backward 与 TileLang/TVM 的 TIR、copy/barrier 接口不匹配 | 原用 `mate.tilelang.*`（2026-10-26 随 RC5 旧版退役）；MATE 0.2.8 原生 backward 不再需要 |
 | `test_transformers_local_flash_attention.py::test_real_paged_fa2_generation_matches_ordinary` | 旧 FA2 dense 解码拒绝 Q 长度1、KV长度25，随后为 graph capture | 需安装支持不等长 q/k 的 flash-attention，加上 graph capture 补丁 |
 
 graph capture 并非 RC5 引入：torch_musa 2.7.1 与 2.9.0 在相同 MUSA 4.3.8 上表现一致，

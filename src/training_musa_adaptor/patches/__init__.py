@@ -21,7 +21,6 @@ from . import (
     deepspeed,
     flash_attn,
     mate,
-    mate_tilelang,
     peft,
     platform,
     python_compat,
@@ -214,7 +213,6 @@ MODULES = (
     peft,
     deepspeed,
     mate,
-    mate_tilelang,
 )
 
 PATCHES = tuple(patch for module in MODULES for patch in module.PATCHES)
@@ -311,7 +309,7 @@ SUITES = {
     ),
     "peft": (peft,),
     "deepspeed": (deepspeed,),
-    "mate": (mate, mate_tilelang),
+    "mate": (mate,),
     "mcore_bridge": (mcore_bridge_ssm,),
     "megatron_bridge": (
         megatron_bridge_qwen3_vl_model,

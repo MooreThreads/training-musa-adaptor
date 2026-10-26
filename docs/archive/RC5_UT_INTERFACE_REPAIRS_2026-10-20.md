@@ -247,7 +247,7 @@ continuous batching/graph及prefix sharing对照。
 
 ## MATE0.2.4 / TileLang 反向接口补丁（2026-10-20）
 
-新增 [patches/mate_tilelang.py](../../src/training_musa_adaptor/patches/mate_tilelang.py)，归入 `mate` 套件，共 7 个补丁 ID：
+新增 `patches/mate_tilelang.py`（2026-10-26 已随 RC5 旧版删除，见 [MATE 0.2.8 / FA post2 核查](MATE028_FA_POST2_RECHECK_2026-10-26.md)），归入 `mate` 套件，共 7 个补丁 ID：
 
 - `mate.tilelang.backward-tir-import`：MATE 反向公共模块执行前，只把真实的 `tirx.Cast`、`tirx.call_extern`
   挂到缺失的 `tvm.tir` 上；不别名整个 `tirx`，不写 `sys.modules`。

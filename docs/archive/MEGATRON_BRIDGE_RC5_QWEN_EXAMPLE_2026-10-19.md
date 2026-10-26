@@ -262,7 +262,7 @@ tail -f "$OUT/launcher.log"
 
 ## 8. 上游单测（可选）
 
-先按 [RC5 单测环境](RC5_UT_INTERFACE_REPAIRS_2026-10-20.md#环境和独立导入) 用 `pip install --no-deps -e`
+先按 [RC5 旧版单测环境](RC5_UT_INTERFACE_REPAIRS_2026-10-20.md#环境和独立导入) 用 `pip install --no-deps -e`
 安装 Core / Bridge 并补齐测试依赖，再按 [UT sweep 标准流程](../../scripts/ut_sweep/README.md#完整一轮的标准流程) 运行。
 已知不稳定的文件见[这里](../../scripts/ut_sweep/README.md#已知的不稳定文件)。
 
