@@ -728,6 +728,7 @@ SeedableRandomSampler 的逐 epoch 重播种已测；非 seedable 多 rank 同�
 | 补丁 ID | 实现 | 范围与证据 |
 | --- | --- | --- |
 | `mate.attention.learnable-sink-gradient` | [patches/mate.py](../src/training_musa_adaptor/patches/mate.py)（独立 mate 套件） | MATE 0.2.6、torch/torch_musa 2.7.1；BF16 dense/packed、可训练逐 head sink、单 rank、tensor-only 输出，保留原生 Q/K/V backward 并补齐 sink 梯度；五组 CPU double 参考及 sink-only、11 项局部回归通过。限制与证据见[记录](archive/MATE_SINK_GRADIENT_2026-10-10.md)，不宣称 HF 指定 FA3/FA4 仓库已支持。  本轮门控及验证见[2.9 镜像核查](archive/IMAGE_VERSION_GATE_AUDIT_2026-10-19.md)。 |
+| `mate.attention.learnable-sink-gradient.mate028` | [patches/mate.py](../src/training_musa_adaptor/patches/mate.py)（独立 mate 套件，2026-10-26 新增） | MATE 0.2.8、torch/torch_musa 2.9.0.post1；与上一行相同的修复，签名增加 0.2.8 的 `return_max_logits` / `bwd_backend`，请求 max logits 或 MUBIN backward 时原样委派。关闭补丁时 sink 梯度为 None；packed BF16 GQA 8/2 D128 值与 Q/K/V/sink 梯度对 CPU FP64 通过，`mate_sink_smoke.py` 5 组通过，见 [MATE 0.2.8 / FA post2 核查](archive/MATE028_FA_POST2_RECHECK_2026-10-26.md)。 |
 
 ## 2026-10-20 MUSA graph capture 新显存分配
 

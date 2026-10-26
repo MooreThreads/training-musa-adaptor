@@ -62,6 +62,17 @@ CONTRACTS = [
         "q, k, v, dropout_p=0.0, softmax_scale=None, causal=False, window_size=(-1, -1), softcap=0.0, alibi_slopes=None, deterministic=False, return_attn_probs=False",
     ),
     (
+        "mate",
+        "replace_sink_gradient.flash_attn_varlen_func",
+        'q, k, v, cu_seqlens_q=None, cu_seqlens_k=None, max_seqlen_q=None, max_seqlen_k=None, seqused_q=None, seqused_k=None, page_table=None, softmax_scale=None, causal=False, qv=None, q_descale=None, k_descale=None, v_descale=None, window_size=(-1, -1), learnable_sink=None, attention_chunk=0, softcap=0.0, scheduler_metadata=None, num_splits=0, pack_gqa=None, deterministic=False, sm_margin=0, return_softmax_lse=False, backend="auto", cp_world_size=1, cp_rank=0, cp_tot_seqused_k=None, out=None',
+    ),
+    (
+        # MATE 0.2.8 appends return_max_logits and bwd_backend.
+        "mate",
+        "replace_sink_gradient_028.flash_attn_varlen_func",
+        'q, k, v, cu_seqlens_q=None, cu_seqlens_k=None, max_seqlen_q=None, max_seqlen_k=None, seqused_q=None, seqused_k=None, page_table=None, softmax_scale=None, causal=False, qv=None, q_descale=None, k_descale=None, v_descale=None, window_size=(-1, -1), learnable_sink=None, attention_chunk=0, softcap=0.0, scheduler_metadata=None, num_splits=0, pack_gqa=None, deterministic=False, sm_margin=0, return_softmax_lse=False, backend="auto", cp_world_size=1, cp_rank=0, cp_tot_seqused_k=None, out=None, return_max_logits=False, bwd_backend="auto"',
+    ),
+    (
         "transformers.fa2_unequal",
         "replace_feature_dense.flash_attn_func",
         "q, k, v, dropout_p=0.0, softmax_scale=None, causal=False, window_size=(-1, -1), softcap=0.0, alibi_slopes=None, deterministic=False, return_attn_probs=False",
