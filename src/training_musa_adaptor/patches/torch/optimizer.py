@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import ast
+import copy
 import functools
 import hashlib
 import inspect
+import linecache
 import textwrap
 from types import FunctionType
 from typing import Any
@@ -16,22 +18,64 @@ _INIT_SHA = "ee731a9063ece10497ffcb1cf8462b05f45c07ea56df256f7a0080818094e5b8"
 _SETSTATE_SHA = "94dd8bf64b3a83ecd364a528a3755129aab414adaef185a3dc2c066567c5c756"
 
 
+def _ast_digest(definition):
+    """SHA-256 of an AST, ignoring the empty ``type_params`` Python 3.12 adds."""
+    node = copy.deepcopy(definition)
+    for item in ast.walk(node):
+        if getattr(item, "type_params", None) == []:
+            del item.type_params
+    return hashlib.sha256(ast.dump(node).encode()).hexdigest()
+
+
+def _module_imports(original):
+    """Module-scope import statements of the module defining ``original``."""
+    source = "".join(
+        linecache.getlines(original.__code__.co_filename, original.__globals__)
+    )
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return []
+    imports = []
+    pending = list(tree.body)
+    while pending:
+        node = pending.pop()
+        if isinstance(node, ast.ImportFrom) and node.module == "__future__":
+            continue
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            imports.append(node)
+        elif not isinstance(
+            node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+        ):
+            pending.extend(
+                child
+                for child in ast.iter_child_nodes(node)
+                if isinstance(child, (ast.stmt, ast.excepthandler))
+            )
+    return imports
+
+
 def _compile_method(tree, original):
     definition = tree.body[0]
+    # Python 3.12 compiles ``name.attr(...)`` as a plain attribute load, not a
+    # method call, when ``name`` is bound by a module-level import. Declare the
+    # defining module's imports in a dead branch so the comparison compile sees
+    # the same bindings without executing any import.
+    imports = _module_imports(original)
     # A class scope generates the __class__ cell used by native zero-arg super.
     # Rebind that cell to the original owner, never the temporary compiler owner.
-    module = ast.Module(
-        body=[
-            ast.ClassDef(
-                name="_StepOwner",
-                bases=[],
-                keywords=[],
-                body=[definition],
-                decorator_list=[],
-            )
-        ],
-        type_ignores=[],
-    )
+    body: list[ast.stmt] = [
+        ast.ClassDef(
+            name="_StepOwner",
+            bases=[],
+            keywords=[],
+            body=[definition],
+            decorator_list=[],
+        )
+    ]
+    if imports:
+        body.insert(0, ast.If(test=ast.Constant(False), body=imports, orelse=[]))
+    module = ast.Module(body=body, type_ignores=[])
     ast.fix_missing_locations(module)
     namespace: dict[str, Any] = {}
     exec(
@@ -72,7 +116,7 @@ def _replace_step_allocation(original, expected_sha, constructor, validate_steps
     if len(tree.body) != 1 or not isinstance(tree.body[0], ast.FunctionDef):
         return None
     definition = tree.body[0]
-    if hashlib.sha256(ast.dump(definition).encode()).hexdigest() != expected_sha:
+    if _ast_digest(definition) != expected_sha:
         return None
     # Refuse stale source/foreign bytecode, even if inspect finds a known file.
     baseline = _compile_method(tree, original)

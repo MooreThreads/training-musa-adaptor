@@ -1,7 +1,6 @@
 """The vendor step allocation is explicit without changing ambient device state."""
 
 import ast
-import hashlib
 import inspect
 import textwrap
 from dataclasses import replace
@@ -32,9 +31,7 @@ def _init_group(
 @pytest.fixture
 def supported_source(monkeypatch):
     node = ast.parse(textwrap.dedent(inspect.getsource(_init_group))).body[0]
-    monkeypatch.setattr(
-        patch, "_INIT_SHA", hashlib.sha256(ast.dump(node).encode()).hexdigest()
-    )
+    monkeypatch.setattr(patch, "_INIT_SHA", patch._ast_digest(node))
     return _init_group
 
 
@@ -334,3 +331,16 @@ def test_load_policy_restores_only_vendor_host_counter(
 def test_load_policy_unknown_vendor_metadata_declines(monkeypatch):
     monkeypatch.setattr(patch.compat, "distribution_version", lambda _: None)
     assert patch.replace_adamw_load_policy(object()) is None
+
+
+def test_installed_vendor_sources_pass_verification():
+    # The fixtures above pin their own digest; this checks the audited digests
+    # and the bytecode comparison against the installed vendor optimizer.
+    fused = pytest.importorskip("torch_musa.optim.fused_adamw")
+    if any(
+        patch.compat.check_version_gate(gate)[0]
+        for gate in patch.PATCHES[0].version_gates
+    ):
+        pytest.skip("installed torch / torch_musa outside the audited stack")
+    assert patch.replace_adamw_init_group(fused.FusedAdamW._init_group) is not None
+    assert patch.replace_adamw_setstate(fused.FusedAdamW.__setstate__) is not None
