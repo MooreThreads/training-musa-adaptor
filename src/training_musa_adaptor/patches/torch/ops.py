@@ -630,11 +630,11 @@ PATCHES += (
         version_gates=(
             "torch >=2.7.1,<2.9.1,!=2.8.*",
             "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
-            "torchada >=0.1.86,<0.1.98",
+            "torchada >=0.1.86,<0.1.104",
         ),
-        rationale="torchada 0.1.86's C++ multinomial mixes clock64/counter into the seed and bypasses MUSA generator state, breaking seeded cached/uncached generation despite identical probabilities.",
+        rationale="torchada 0.1.86-0.1.103's C++ multinomial mixes clock64/counter into the seed and bypasses MUSA generator state, breaking seeded cached/uncached generation despite identical probabilities.",
         strategy="During the original first extension load only, use torchada's supported per-op disable flag to preserve native torch_musa multinomial. Restore the environment afterward, honor explicit settings, serialize wrapper calls, propagate load errors, and decline if the extension is already loaded. Other C++ overrides remain enabled.",
-        upstream="PyPI SHA-verified torchada 0.1.84/0.1.85/0.1.86 loader, root caller, ops.h and musa_ops.mu: clock64 sampler appears in 0.1.85; only 0.1.86 with torch_musa 2.7.1 device-validated. See TRANSFORMERS_MUSA_SAMPLING_RNG_2026-10-08.md.",
+        upstream="PyPI SHA-verified torchada 0.1.84/0.1.85/0.1.86 loader, root caller, ops.h and musa_ops.mu: clock64 sampler appears in 0.1.85; only 0.1.86 with torch_musa 2.7.1 device-validated. See TRANSFORMERS_MUSA_SAMPLING_RNG_2026-10-08.md. PyPI 0.1.97-0.1.103 keep the same load_cpp_ops, import-time load, ops.h override flag (only VERSION differs) and multinomial kernel/impl; the loader disables the override itself only from torch_musa 2.11.0.post2. 0.1.103 is device-validated with torch_musa 2.9.0.post1.",
         remove_when="Remove when torchada sampling advances and restores the supplied/default MUSA generator without wall-clock entropy. Verify seeded output, generator state, save/resume and the original T5/MT5/UDOP cache nodes in fresh processes; unloading this Python wrapper does not replay external C++ registration.",
     ),
 )
