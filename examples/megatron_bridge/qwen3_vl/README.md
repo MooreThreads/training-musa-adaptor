@@ -9,11 +9,12 @@
 | 文件 | 职责 |
 |---|---|
 | [pretrain_qwen3_vl.py](pretrain_qwen3_vl.py) | 显式安装适配器，用 Bridge 公开接口构造模型和训练配置 |
-| [run_qwen3_vl_bridge.sh](run_qwen3_vl_bridge.sh) | 设置运行环境、源码路径、Core 版本元数据并启动 worker |
+| [run_qwen3_vl_bridge.sh](run_qwen3_vl_bridge.sh) | 设置运行环境，检查已安装的 Bridge / Core 并启动 worker |
 
 ## 前提
 
-准备匹配的 MUSA 软件栈、Bridge 依赖、Megatron-Core 源码、完整本地模型文件和解压后的数据。
+准备匹配的 MUSA 软件栈，按 [环境 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md#2-补齐依赖)
+安装 Megatron-Bridge、Megatron-Core 及其依赖，并准备完整本地模型文件和解压后的数据。
 历史记录使用 8 × MTT S5000（80 GB）；具体镜像、构建、源码 revision 和运行结果见
 [环境与验证记录](../../../docs/archive/MEGATRON_BRIDGE_EXAMPLE_2026-09-29.md)。
 这是特定栈的示例，不自动下载模型或数据，不安装驱动与框架。
@@ -34,11 +35,9 @@ D=128、视觉塔 D=64，均保留原生 flash。10-21 修复的 TE 2.13 RMSNorm
 
 ## 运行
 
-在仓库根目录设置四个必填路径和仓库之外的输出目录：
+在仓库根目录设置两个必填路径和仓库之外的输出目录：
 
 ```bash
-export MBRIDGE_PATH=/path/to/Megatron-Bridge
-export MEGATRON_LM_PATH=/path/to/Megatron-LM
 export MODEL_PATH=/path/to/Qwen3-VL-32B-Instruct
 export DATASET_ROOT=/path/to/LLaVA-Pretrain
 export OUT=/path/to/runs/qwen3-vl-check
@@ -50,14 +49,13 @@ TRAIN_ITERS=5 bash examples/megatron_bridge/qwen3_vl/run_qwen3_vl_bridge.sh
 
 ```bash
 export WORKDIR=/ipfs/jingyuan/megatron_bridge_training_suit
-export MBRIDGE_PATH="$WORKDIR/Megatron-Bridge-0.4.2"
-export MEGATRON_LM_PATH="$WORKDIR/Megatron-LM-core_v0.19.0"
 export MODEL_PATH=/mnt/his_test/models/Qwen3-VL-32B-Instruct
 export DATASET_ROOT=/mnt/his_test/datasets/LLaVA-Pretrain
 export OUT="$WORKDIR/runs/qwen3_vl_32b_$(date +%Y%m%d_%H%M%S)"
 ```
 
-脚本在创建输出和启动 worker 前检查解释器、目录及必要输入文件，并将输入目录转为绝对路径。
+脚本在创建输出和启动 worker 前检查解释器、目录及必要输入文件，并将输入目录转为绝对路径；
+启动 worker 前还确认 `megatron.bridge` / `megatron.core` 可导入并打印其版本与位置。
 默认使用 PATH 中的 `python3`，可通过 `PYTHON_BIN`
 指定训练解释器。入口显式安装适配器，无需依赖自动加载。
 
@@ -67,7 +65,8 @@ export OUT="$WORKDIR/runs/qwen3_vl_32b_$(date +%Y%m%d_%H%M%S)"
 | `TRAIN_ITERS` | `20` | 训练步数 |
 | `GLOBAL_BATCH_SIZE` | `64` | 全局 batch |
 | `MUSA_VISIBLE_DEVICES` | `0,1,2,3,4,5,6,7` | 本例的八张卡 |
-| `OUT` | 当前目录下 `qwen3_vl_bridge_<TAG>` | 日志、TensorBoard 与源码 shim 输出 |
+| `OUT` | 当前目录下 `qwen3_vl_bridge_<TAG>` | 日志与 TensorBoard 输出（设置 `MEGATRON_LM_PATH` 时含 Core 版本元数据 shim） |
+| `MBRIDGE_PATH` / `MEGATRON_LM_PATH` | 空 | 非空时用该源码 checkout 覆盖已安装的 Bridge / Core（开发或上游单测时使用） |
 | `TAG` | 当前时间戳 | 默认输出目录后缀 |
 
 尾部 `key=value` 作为 Bridge 配置覆盖，例如：

@@ -10,12 +10,12 @@ AutoBridge 从本地 HF 配置识别模型结构。Qwen3.8-27B 和 Qwen3.5-35B-A
 | 文件 | 职责 |
 |---|---|
 | [pretrain_qwen35_vl.py](pretrain_qwen35_vl.py) | 显式安装适配器，通过 Bridge 公开 API 构造模型、数据和训练配置 |
-| [run_qwen35_vl_bridge.sh](run_qwen35_vl_bridge.sh) | 设置源码与运行环境，生成 Core 版本元数据，启动 8 个 worker |
+| [run_qwen35_vl_bridge.sh](run_qwen35_vl_bridge.sh) | 设置运行环境，检查已安装的 Bridge / Core，启动 8 个 worker |
 
 ## 前提
 
 - 环境已按 [环境 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md)
-  第 1–4 节补齐依赖、准备源码并通过预检；适配器须包含 2026-10-26 的 MATE 0.2.8 / flash-attn 2.8.3.post2 适配。
+  第 1–4 节安装 Bridge / Core 与依赖并通过预检；适配器须包含 2026-10-26 的 MATE 0.2.8 / flash-attn 2.8.3.post2 适配。
 - 8 张卡空闲。
 - 本地有完整的 HF 权重、tokenizer / processor、LLaVA JSON 和解压后的图片。脚本不下载模型、数据，也不安装依赖。
 
@@ -23,13 +23,11 @@ bash 和 Python 入口默认 `TORCHDYNAMO_DISABLE=1`，使用 eager 加 Triton /
 
 ## 运行 Qwen3.5-4B
 
-下面的代码块明确设置模型路径，并使用本集群已有的源码和数据：
+下面的代码块明确设置模型路径，并使用本集群已有的数据：
 
 ```bash
 export ADAPTOR=/ipfs/jingyuan/megatron_bridge_training_suite/training-musa-adaptor
 export WORKDIR=/ipfs/jingyuan/megatron_bridge_training_suit
-export MBRIDGE_PATH="$WORKDIR/Megatron-Bridge-0.4.2"
-export MEGATRON_LM_PATH="$WORKDIR/Megatron-LM-core_v0.19.0"
 export MODEL_PATH=/ipfs/models/Qwen3.5-4B
 export DATASET_ROOT=/mnt/his_test/datasets/LLaVA-Pretrain
 export OUT="$WORKDIR/runs/qwen35_4b_$(date +%Y%m%d_%H%M%S)"
@@ -46,7 +44,8 @@ TRAIN_ITERS=5 GLOBAL_BATCH_SIZE=64 bash \
 bash 会直接执行本目录的 `pretrain_qwen35_vl.py`。不需要再覆盖 TP / PP。
 `MODEL_PATH` 即使未设置，bash 和 Python 也都默认 `/ipfs/models/Qwen3.5-4B`；
 显式设置可切换模型，Python 的 `--model-path` 也可覆盖默认值。
-`MBRIDGE_PATH`、`MEGATRON_LM_PATH`、`DATASET_ROOT` 为必填路径。
+`DATASET_ROOT` 为必填路径。Bridge / Core 默认使用已安装的包；`MBRIDGE_PATH` / `MEGATRON_LM_PATH`
+可选，设置后用该源码 checkout 覆盖（开发或上游单测时使用）。
 `WORKDIR` 中的 `training_suit` 与适配器路径中的 `training_suite` 是两个不同目录。
 换机器时修改路径变量即可。始终使用新的 `OUT`，不要覆盖已有结果。
 
@@ -62,6 +61,7 @@ bash 会直接执行本目录的 `pretrain_qwen35_vl.py`。不需要再覆盖 TP
 | 优化器 | precision-aware Adam，主参数 / 梯度 / 状态 FP32，CPU offload 0.4 |
 | 学习率 | 最大与最小均为 1e-6；默认 warmup 10 步，短 run 由 Bridge 裁剪 |
 | `PYTHON_BIN` | PATH 中的 `python3` |
+| `MBRIDGE_PATH` / `MEGATRON_LM_PATH` | 空，使用已安装的 Bridge / Core；非空时用源码 checkout 覆盖 |
 | `TORCHDYNAMO_DISABLE` | `1` |
 | `TORCH_MUSA_OP_EXTENSION_PATH` | 空，GDN 走 fla Triton；非空时检查并加入 torch_musa_op_extension 源码路径，GDN 走 TileLang |
 | `TILELANG_CACHE_DIR` | TileLang 默认缓存；设为持久目录可避免每次冷编译 |

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Qwen3.5-4B on Megatron-Bridge 0.4.2, running on training-musa-adaptor.
-# Uses the image's own python3; Bridge, Megatron-Core and this repo are put on PYTHONPATH.
+# Uses the image's own python3 with pip-installed Megatron-Bridge / Megatron-Core;
+# MBRIDGE_PATH / MEGATRON_LM_PATH optionally put source checkouts in front of them.
 #   bash run_qwen35_vl_bridge.sh                         # 8 cards, TP2 PP1, 20 steps
 #   TRAIN_ITERS=1000 bash run_qwen35_vl_bridge.sh         # stress run
 #   bash run_qwen35_vl_bridge.sh train.global_batch_size=32   # Hydra override
@@ -8,9 +9,10 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "${HERE}/../../.." && pwd)"
 
+# Optional source checkouts; unset means the installed megatron-bridge / megatron-core.
+MBRIDGE_PATH="${MBRIDGE_PATH:-}"
+MEGATRON_LM_PATH="${MEGATRON_LM_PATH:-}"
 # Required local inputs; fail before creating output or launching workers.
-: "${MBRIDGE_PATH:?Set MBRIDGE_PATH to the Megatron-Bridge checkout}"
-: "${MEGATRON_LM_PATH:?Set MEGATRON_LM_PATH to the Megatron-LM checkout}"
 MODEL_PATH="${MODEL_PATH:-/ipfs/models/Qwen3.5-4B}"
 : "${DATASET_ROOT:?Set DATASET_ROOT to the prepared LLaVA-Pretrain directory}"
 PYTHON_BIN="${PYTHON_BIN:-python3}"
@@ -18,17 +20,22 @@ PYTHON_BIN="${PYTHON_BIN:-python3}"
 TORCH_MUSA_OP_EXTENSION_PATH="${TORCH_MUSA_OP_EXTENSION_PATH:-}"
 
 command -v "${PYTHON_BIN}" >/dev/null || { echo "[ERROR] interpreter not found: ${PYTHON_BIN}" >&2; exit 1; }
-for path_var in MBRIDGE_PATH MEGATRON_LM_PATH MODEL_PATH DATASET_ROOT; do
+for path_var in MODEL_PATH DATASET_ROOT ${MBRIDGE_PATH:+MBRIDGE_PATH} ${MEGATRON_LM_PATH:+MEGATRON_LM_PATH}; do
     input_path="${!path_var}"
     [[ -d "${input_path}" ]] || { echo "[ERROR] ${path_var} is not a directory: ${input_path}" >&2; exit 1; }
     # A source shim symlink must not depend on the output directory's location.
     printf -v "${path_var}" '%s' "$(cd "${input_path}" && pwd)"
 done
-PKG_INFO="${MEGATRON_LM_PATH}/megatron/core/package_info.py"
-for required_file in "${PKG_INFO}" "${MODEL_PATH}/config.json" "${DATASET_ROOT}/blip_laion_cc_sbu_558k.json"; do
+for required_file in "${MODEL_PATH}/config.json" "${DATASET_ROOT}/blip_laion_cc_sbu_558k.json"; do
     [[ -f "${required_file}" ]] || { echo "[ERROR] required file not found: ${required_file}" >&2; exit 1; }
 done
-[[ -d "${MBRIDGE_PATH}/src/megatron/bridge" ]] || { echo "[ERROR] not a Megatron-Bridge checkout: ${MBRIDGE_PATH}" >&2; exit 1; }
+if [[ -n "${MBRIDGE_PATH}" ]]; then
+    [[ -d "${MBRIDGE_PATH}/src/megatron/bridge" ]] || { echo "[ERROR] not a Megatron-Bridge checkout: ${MBRIDGE_PATH}" >&2; exit 1; }
+fi
+PKG_INFO="${MEGATRON_LM_PATH:+${MEGATRON_LM_PATH}/megatron/core/package_info.py}"
+if [[ -n "${PKG_INFO}" ]]; then
+    [[ -f "${PKG_INFO}" ]] || { echo "[ERROR] required file not found: ${PKG_INFO}" >&2; exit 1; }
+fi
 if [[ -n "${TORCH_MUSA_OP_EXTENSION_PATH}" ]]; then
     [[ -f "${TORCH_MUSA_OP_EXTENSION_PATH}/torch_musa_op_extension/attention/gated_delta_net.py" ]] || {
         echo "[ERROR] not a torch_musa_op_extension GDN checkout: ${TORCH_MUSA_OP_EXTENSION_PATH}" >&2; exit 1;
@@ -42,23 +49,39 @@ TAG="${TAG:-$(date +%Y%m%d_%H%M%S)}"
 OUT="${OUT:-$(pwd)/qwen35_vl_bridge_${TAG}}"
 mkdir -p "${OUT}"
 
-# Megatron-Core is loaded from source, so pip knows nothing about it. Build a tiny shim dir
-# holding (1) a `megatron` link to the checkout's package -- putting the whole checkout on the
-# path would expose its examples/ and tools/ and shadow Bridge's own -- and (2) a dist-info
-# carrying the version, which the adaptor's version gates read.
-pkg_field() { sed -nE "s/^$1[[:space:]]*=[[:space:]]*[\"']?([^\"']*)[\"']?.*/\1/p" "${PKG_INFO}" | head -n1; }
-MCORE_VERSION="$(pkg_field MAJOR).$(pkg_field MINOR).$(pkg_field PATCH)$(pkg_field PRE_RELEASE)"
-MCORE_SHIM="${OUT}/mcore_shim"
-mkdir -p "${MCORE_SHIM}/megatron_core-${MCORE_VERSION}.dist-info"
-ln -sfn "${MEGATRON_LM_PATH}/megatron" "${MCORE_SHIM}/megatron"
-printf 'Metadata-Version: 2.1\nName: megatron-core\nVersion: %s\n' "${MCORE_VERSION}" \
-    > "${MCORE_SHIM}/megatron_core-${MCORE_VERSION}.dist-info/METADATA"
-echo "Megatron-Core ${MCORE_VERSION} from ${MEGATRON_LM_PATH}"
+SOURCE_PATHS="${MBRIDGE_PATH:+${MBRIDGE_PATH}/src}"
+if [[ -n "${MEGATRON_LM_PATH}" ]]; then
+    # A source Megatron-Core is unknown to pip. Build a tiny shim dir holding (1) a `megatron`
+    # link to the checkout's package -- putting the whole checkout on the path would expose its
+    # examples/ and tools/ and shadow Bridge's own -- and (2) a dist-info carrying the version,
+    # which the adaptor's version gates read.
+    pkg_field() { sed -nE "s/^$1[[:space:]]*=[[:space:]]*[\"']?([^\"']*)[\"']?.*/\1/p" "${PKG_INFO}" | head -n1; }
+    MCORE_VERSION="$(pkg_field MAJOR).$(pkg_field MINOR).$(pkg_field PATCH)$(pkg_field PRE_RELEASE)"
+    MCORE_SHIM="${OUT}/mcore_shim"
+    mkdir -p "${MCORE_SHIM}/megatron_core-${MCORE_VERSION}.dist-info"
+    ln -sfn "${MEGATRON_LM_PATH}/megatron" "${MCORE_SHIM}/megatron"
+    printf 'Metadata-Version: 2.1\nName: megatron-core\nVersion: %s\n' "${MCORE_VERSION}" \
+        > "${MCORE_SHIM}/megatron_core-${MCORE_VERSION}.dist-info/METADATA"
+    SOURCE_PATHS="${SOURCE_PATHS:+${SOURCE_PATHS}:}${MCORE_SHIM}"
+fi
 echo "Model: ${MODEL_PATH}"
 
-# Bridge src + the Megatron-Core shim + this repo.
-export PYTHONPATH="${MBRIDGE_PATH}/src:${MCORE_SHIM}:${REPO}/src${TORCH_MUSA_OP_EXTENSION_PATH:+:$TORCH_MUSA_OP_EXTENSION_PATH}${PYTHONPATH:+:$PYTHONPATH}"
+# Optional Bridge src / Megatron-Core shim + this repo.
+export PYTHONPATH="${SOURCE_PATHS:+${SOURCE_PATHS}:}${REPO}/src${TORCH_MUSA_OP_EXTENSION_PATH:+:$TORCH_MUSA_OP_EXTENSION_PATH}${PYTHONPATH:+:$PYTHONPATH}"
 export PYTHONDONTWRITEBYTECODE=1
+# Fail before launching workers when Bridge / Core are neither installed nor overridden.
+"${PYTHON_BIN}" - <<'PY' || { echo "[ERROR] install megatron-bridge / megatron-core or set MBRIDGE_PATH / MEGATRON_LM_PATH" >&2; exit 1; }
+import importlib.metadata as md
+import importlib.util
+for module, dist in (("megatron.bridge", "megatron-bridge"), ("megatron.core", "megatron-core")):
+    spec = importlib.util.find_spec(module)
+    assert spec is not None, module
+    try:
+        version = md.version(dist)
+    except md.PackageNotFoundError:  # a Bridge checkout carries no dist-info
+        version = "(source)"
+    print(f"{dist} {version} from {spec.submodule_search_locations[0]}")
+PY
 export TORCHDYNAMO_DISABLE="${TORCHDYNAMO_DISABLE:-1}"
 unset TORCH_DEVICE_BACKEND_AUTOLOAD
 
