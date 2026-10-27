@@ -19,8 +19,10 @@ if args.mode == "vendor_hook":
     # Reproduce the vendor's getter-only override without importing unrelated
     # Transformer Engine state. This is the review-reported import boundary.
     import ast
+    import importlib.util
 
-    source = "/usr/local/lib/python3.10/dist-packages/transformer_engine/__init__.py"
+    # Locate the installed package source without executing it.
+    source = importlib.util.find_spec("transformer_engine").origin
     namespace = {"torch": torch}
     function = next(
         node

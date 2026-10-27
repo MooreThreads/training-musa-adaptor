@@ -143,7 +143,12 @@ def test_existing_profiler_is_untouched(engine, fake_package, stub_module):
     profiler.enable()
     try:
         assert importlib.import_module(name).fn() == "base!"
-        assert sys.getprofile() is profiler
+        if sys.version_info >= (3, 12):
+            # cProfile registers through sys.monitoring, not sys.setprofile.
+            monitoring = sys.monitoring
+            assert monitoring.get_tool(monitoring.PROFILER_ID) == "cProfile"
+        else:
+            assert sys.getprofile() is profiler
     finally:
         profiler.disable()
         sys.setprofile(before)
