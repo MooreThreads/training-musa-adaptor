@@ -2,6 +2,10 @@
 
 [补丁台账](../PATCH_LEDGER.md) · [ms-swift 快速开始](../../examples/ms_swift/README.md) · [Bridge 环境 SOP](MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md)
 
+> **2026-10-27：安装方式已改回 pip constraints。** 本文前半部分记录 10-26 的 `--no-deps` 显式清单与 PEFT 0.21.2 运行；
+> 现行步骤见 [ms-swift 快速开始](../../examples/ms_swift/README.md#1-准备运行环境)，复测结果见
+> [文末](#2026-10-27-constraints-安装复测)。
+
 ## 目标与环境
 
 按 `0aa6e09` 更新的 Bridge SOP 方法，直接使用升级镜像的基础 Python，补缺包并明确更新
@@ -75,3 +79,24 @@ SHA256 均相同，Core / adaptor runtime 没有修改。
 
 本轮复用了前轮 JIT 缓存，不能与先前约 32 分钟的冷启动直接作性能对比。
 运行日志、包快照和完整启动命令保留在上述审计目录；本轮只更新文档，没有修改训练实现或版本门控。
+
+## 2026-10-27 constraints 安装复测
+
+在 worker35020 未改动的 RC5 更新版基础环境（`pip list` 与 10-26 安装前快照一致；tmux session 3）中，
+用 `python3 -m venv --system-site-packages` 叠加层执行 [快速开始第 1 节](../../examples/ms_swift/README.md#1-准备运行环境)
+的命令，基础环境保持干净：先以 `--no-deps -e` 注册 `/home/Megatron-LM`，再冻结已有包（放开 HF 三件套与 PEFT）、
+用 `-c` 安装 ms-swift 4.5.3 等顶层依赖与本仓库。
+
+| 项目 | 结果 |
+|---|---|
+| 安装 | 两条 pip 命令均退出 0；补装 22 个包，与 10-26 手写的 23 项清单相同（`qwen-vl-utils` 镜像已有），另有 Core 与本仓库 |
+| 已有包变化 | transformers 4.57.0→5.16.1、tokenizers 0.22.2→0.23.3、huggingface-hub 0.36.2→1.33.0、**peft 0.21.2→0.20.0**；无删除 |
+| `pip check` | 除 miles 对 transformers 版本的提示随之变化外，与安装前相同；ms-swift / mcore-bridge 的 `peft<0.21` 不匹配消失 |
+| 导入来源 | swift、mcore_bridge、peft、transformers 来自叠加层；Core 来自 `/home/Megatron-LM`；MATE / FA / TileLang / TE / DeepSpeed 版本不变 |
+| DRY_RUN | 退出 0 |
+| 35B CPT 1 步 | 退出 0；loss 2.87338352、grad_norm 16.91665268；显存日志 54.72 GiB；checkpoint-1 保存成功（66 GB） |
+
+命令与前文相同（`MAX_STEPS=1`、`MASTER_PORT=29673`、`--logging_steps 1`），`TILELANG_CACHE_DIR` 指向持久缓存；
+FLA / MATE 等其余 JIT 缓存为冷启动，首步含保存共 31m47s，不作为步时。loss 与 10-26 的 2.87109756（PEFT 0.21.2）
+差 0.08%；MUSA 上 MoE 前向本身不确定，单步差异不作为 PEFT 版本影响的结论。验收边界与前文相同：单步启动验证，不覆盖 LoRA、DPO、其他模型与续训恢复。
+日志与包快照在 `/ipfs/jingyuan/megatron_bridge_training_suit/runs/sop_constraints_20261027/`。

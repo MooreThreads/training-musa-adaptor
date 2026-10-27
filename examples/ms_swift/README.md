@@ -5,136 +5,53 @@
 
 ## 1. 准备运行环境
 
-以 RC5 更新版镜像 `v2.2.0-rc5-py312-20261026` 的基础 Python 为准，方法与
-[Megatron-Bridge 环境 SOP](../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md#2-补齐依赖)
-一致：**不用 venv；用 `--no-deps` 补齐缺包，保留已有厂商栈，只明确更新所需的 HF 三件套。**
-不按旧 SOP 对新镜像做全量 resolver 安装，也不按旧依赖声明降级 PEFT。
+使用已配好 MUSA 驱动和厂商训练栈的 RC5 更新版镜像 `v2.2.0-rc5-py312-20261026`：Python 3.12、
+Torch/Torch-MUSA 2.9.0.post1，以及厂商 DeepSpeed、TransformerEngine、MATE / FlashAttention、
+TileLang、Triton（版本见 [Bridge 环境 SOP](../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md#1-进入容器核对基础栈)）。
+默认训练使用单机 8 卡；Megatron 脚本还需要足够的主机内存用于 optimizer CPU offload。
+下列命令补齐 Python 依赖，不负责安装驱动或替换厂商训练栈。
 
-| 基础组件 | 本镜像版本，保持不动 |
-|---|---|
-| Python / torch / torch_musa | 3.12.13 / 2.9.0.post1 / 2.9.0.post1 |
-| torchada / DeepSpeed | 0.1.102 / 0.19.3+ee8b3685 |
-| Transformer Engine / Triton | 2.13.0+4d33acc2 / 3.2.0 |
-| MATE / flash-attn / flash-attn-3 | 0.2.8 / 2.8.3.post2 / 0.2.8+musa |
-| tilelang-musa / apache-tvm-ffi | 0.1.12+musa.4 / 0.1.11.post1+musa.1 |
-| PEFT | 0.21.2 |
-
-Megatron 默认单机 8 卡，还需足够的主机内存用于 optimizer CPU offload。
-本镜像 Core 源码为 `/home/Megatron-LM`，revision `5be962670`，自报 `0.19.1+5be962670`，
-与 Bridge SOP 的 `core_v0.19.0` 归档对应。若当前解释器没有 Core distribution，
-下面只注册该源码，不从 PyPI 换装另一版 Core。其他机器先填写 `MEGATRON_LM_PATH`
-并核对源码；已有可用 Core 时保留现有版本。
-
-**先保存包清单，再补缺包。** 缺失依赖的版本来自本轮安装解析，已存在的包不重装。
-`--no-deps` 不自动补间接依赖，因此显式列出首次安装需要的传递依赖，不添加 CUDA extras。
+**先注册镜像自带的 Megatron-Core。** 镜像只有源码 `/home/Megatron-LM`（`5be962670`，自报
+`0.19.1+5be962670`），没有安装记录；不先注册，下一步的 `ms-swift[megatron]` 会从 PyPI 另装一版 Core。
+其他机器先设置 `MEGATRON_LM_PATH`；已安装 Core 时自动跳过。
 
 ```bash
-export ADAPTOR="$PWD"
 export MEGATRON_LM_PATH="${MEGATRON_LM_PATH:-/home/Megatron-LM}"
-export PYTHON_BIN=/usr/bin/python3
-INDEX="${INDEX:-https://pypi.tuna.tsinghua.edu.cn/simple}"
-export TMA_SETUP_DIR="${TMA_SETUP_DIR:-$(mktemp -d /tmp/tma-swift-setup.XXXXXX)}"
-mkdir -p "$TMA_SETUP_DIR"
-"$PYTHON_BIN" -m pip list --format=json > "$TMA_SETUP_DIR/packages.before.json"
-"$PYTHON_BIN" -m pip check > "$TMA_SETUP_DIR/pip-check.before.txt" 2>&1 || true
-"$PYTHON_BIN" - "$INDEX" <<'PYINSTALL'
-import importlib.metadata as md
-import subprocess
-import sys
-pins = """
-aliyun-python-sdk-core==2.16.1 aliyun-python-sdk-kms==2.16.5 attrdict==2.0.1
-binpacking==2.0.1 cpm-kernels==1.0.11 crcmod==1.7
-dacite==1.9.2 defusedxml==0.7.1 fla-core==0.5.2
-flash-linear-attention==0.5.2 jmespath==1.1.0 json-repair==0.64.2
-mcore-bridge==1.6.5 ms-swift==4.5.3 nltk==3.10.4
-oss2==2.19.1 pycryptodome==4.2.0 rouge==1.0.1
-simplejson==4.2.0 sortedcontainers==2.4.0 transformers-stream-generator==0.0.5
-trl==0.29.1 qwen-vl-utils==0.0.14
-""".split()
-missing = []
-for pin in pins:
-    name = pin.split("==", 1)[0]
-    try:
-        print("KEEP", name, md.version(name), flush=True)
-    except md.PackageNotFoundError:
-        missing.append(pin)
-if missing:
-    subprocess.run([sys.executable, "-m", "pip", "install", "--no-deps",
-                    "--index-url", sys.argv[1], *missing], check=True)
-PYINSTALL
-# 按 Bridge SOP 明确更新本镜像不能识别 Qwen3.5 的旧 HF 三件套。
-"$PYTHON_BIN" -m pip install --no-deps --index-url "$INDEX" \
-    transformers==5.16.1 tokenizers==0.23.3 huggingface-hub==1.33.0
-"$PYTHON_BIN" - <<'PYCORE'
-import importlib.metadata as md
-import os
-from pathlib import Path
-import subprocess
-import sys
-try:
-    print("KEEP megatron-core", md.version("megatron-core"))
-except md.PackageNotFoundError:
-    core = Path(os.environ["MEGATRON_LM_PATH"])
-    if not (core / "megatron/core/package_info.py").is_file():
-        raise FileNotFoundError(f"Check MEGATRON_LM_PATH: {core}")
-    subprocess.run([sys.executable, "-m", "pip", "install", "--no-deps",
-                    "--no-build-isolation", "-e", str(core)], check=True)
-PYCORE
-"$PYTHON_BIN" -m pip install --no-deps --no-build-isolation -e "$ADAPTOR"
-"$PYTHON_BIN" -m pip list --format=json > "$TMA_SETUP_DIR/packages.after.json"
-"$PYTHON_BIN" -m pip check > "$TMA_SETUP_DIR/pip-check.after.txt" 2>&1 || true
-"$PYTHON_BIN" - <<'PYAUDIT'
-import json
-import os
-from pathlib import Path
-root = Path(os.environ["TMA_SETUP_DIR"])
-def versions(name):
-    return {x["name"].lower().replace("_", "-"): x["version"]
-            for x in json.loads((root / name).read_text())}
-a = versions("packages.before.json")
-b = versions("packages.after.json")
-changed = {k: [v, b[k]] for k, v in a.items() if k in b and b[k] != v}
-removed = sorted(set(a) - set(b))
-added = {k: v for k, v in b.items() if k not in a}
-result = {"changed": changed, "removed": removed, "added": added}
-(root / "package-diff.json").write_text(json.dumps(result, indent=2))
-print(json.dumps(result, indent=2))
-assert not removed
-assert set(changed) <= {"transformers", "tokenizers", "huggingface-hub"}
-PYAUDIT
+python3 -m pip show megatron-core >/dev/null 2>&1 \
+  || python3 -m pip install --no-deps --no-build-isolation -e "$MEGATRON_LM_PATH"
 ```
 
-仅将本镜像的 Transformers 4.57.0、Tokenizers 0.22.2、Hub 0.36.2 明确更新为
-5.16.1 / 0.23.3 / 1.33.0；MATE、FlashAttention、TileLang、Torch、TE 等不更换。
-快照与差异在 `$TMA_SETUP_DIR`，安装后核对已有包变化仅限这三项，且没有删除包。
-换镜像时先核对版本，再判断是否需要这组更新，不把固定版本当成通用降级清单。
-
-ms-swift 4.5.3 / mcore-bridge 1.6.5 的发行元数据仍声明 `peft<0.21`，保留原 PEFT 0.21.2
-后 `pip check` 会记录这两项不匹配；镜像原有 miles / vLLM / grpc 问题也应分开保存。
-这不等于所有 PEFT 调用都兼容。本轮基础环境导入、35B CPT 与保存的实际范围见
-[更新镜像验证记录](../../docs/archive/SWIFT_QWEN35_CPT_UPDATED_RC5_2026-10-26.md)，
-不能推广为 Trainer、LoRA、DPO 或其他模型的完整支持。
-
-安装后在同一基础解释器确认导入来源，不只检查 pip 退出码：
+**安装 ms-swift：锁定已有包的版本，只允许补装缺失依赖。**
 
 ```bash
-TORCH_DEVICE_BACKEND_AUTOLOAD=1 TRAINING_MUSA_ADAPTOR_AUTOLOAD=1 "$PYTHON_BIN" - <<'PY'
-import sys
-import importlib.metadata as md
-import torch
-import swift
-import megatron.core
-import mcore_bridge
-import peft
-import transformers
-assert sys.prefix == sys.base_prefix, (sys.prefix, sys.base_prefix)
-for mod in (torch, swift, megatron.core, mcore_bridge, peft, transformers):
-    print(mod.__name__, getattr(mod, "__version__", None), mod.__file__)
-for name in ("mate", "flash-attn", "tilelang-musa", "apache-tvm-ffi"):
-    print(name, md.version(name))
-assert torch.musa.is_available() and torch.musa.device_count() == 8
-PY
+INDEX="${INDEX:-https://pypi.tuna.tsinghua.edu.cn/simple}"
+TMA_CONSTRAINTS="$(mktemp /tmp/tma-existing-packages.XXXXXX.txt)"
+python3 -m pip list --format=freeze \
+  | grep -viE '^(transformers|tokenizers|huggingface[-_]hub|peft)==' > "$TMA_CONSTRAINTS"
+# flash-linear-attention / fla-core 是 Qwen3.5 / 3.8 的 GDN 依赖；不要添加 CUDA extras
+python3 -m pip install --index-url "$INDEX" -c "$TMA_CONSTRAINTS" \
+  'ms-swift[megatron]==4.5.3' 'mcore-bridge==1.6.5' \
+  'transformers==5.16.1' 'qwen-vl-utils==0.0.14' \
+  'flash-linear-attention==0.5.2' 'fla-core==0.5.2'
+
+# 安装本仓库，使训练进程可以自动加载 MUSA patches
+python3 -m pip install --no-build-isolation --index-url "$INDEX" -c "$TMA_CONSTRAINTS" -e .
 ```
+
+使用 [pip constraints](https://pip.pypa.io/en/stable/user_guide/#constraints-files) 保留已有版本，
+缺失的间接依赖由 pip 解析补齐；不使用 `-U`、`--force-reinstall`、`--ignore-installed`，
+也不用 `--no-deps` 安装 ms-swift（会漏装缺失依赖）。冻结清单只放开四个包：
+
+- transformers / tokenizers / huggingface-hub：镜像的 4.57.0 / 0.22.2 / 0.36.2 不能识别 Qwen3.5，
+  明确更新为 5.16.1 / 0.23.3 / 1.33.0；
+- peft：镜像的 0.21.2 不满足 ms-swift 4.5.3、mcore-bridge 1.6.5 声明的 `peft<0.21`
+  （ms-swift 4.6.0 同样），由 pip 降为 0.20.0。
+
+其余已有包（包括 Torch、TE、MATE、FlashAttention、TileLang、DeepSpeed）版本不变。本镜像实测补装
+22 个包（另有 Core 与本仓库），见 [验证记录](../../docs/archive/SWIFT_QWEN35_CPT_UPDATED_RC5_2026-10-26.md#2026-10-27-constraints-安装复测)。
+如果 pip 报其他冲突会停止安装；应核对镜像与依赖要求，不移除保护来覆盖厂商包。
+安装末尾 pip 打印的 `miles 0.1.0 requires ...` 是镜像原有的依赖问题，与本次安装无关，
+`python3 -m pip check` 中镜像原有的 miles / vLLM / grpc 项同理。
 
 **以下视频依赖只用于视频任务；文本 CPT 可跳过。**
 
