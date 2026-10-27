@@ -51,7 +51,6 @@ export TRAINING_MUSA_ADAPTOR_DISABLE=megatron
 |---|---|
 | `platform` | torchada（若安装）或原生 Python fallback 的设备兼容入口、早期 bool 排序 Hook |
 | `torch_ops` | `patches/torch/` 中的算子、checkpoint、FX、分布式后端与 Triton 接入；排序 Hook 除外 |
-| `python_compat` | 所需 Python typing 兼容入口 |
 | `transformers` | Transformers 探针、模型、加载、初始化与量化调用点 |
 | `megatron` | Megatron 适配目录的调用点，包括其中的 TE / torch 目标 |
 | `transformer_engine` | 独立 TE 接入模块的补丁 |

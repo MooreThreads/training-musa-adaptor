@@ -17,6 +17,16 @@ core_v0.17/0.18/0.19 分支逐目标校准（接口在边界处明显变化的�
 验证记号：✅硬件 = 真实 MUSA 栈验证；✅单元 = CPU/桩单元测试通过；
 ⚠️ = 已知限制或缺口。
 
+## 2026-10-27 不再支持 Python 3.10
+
+RC5 更新版镜像为 Python 3.12，旧版 Python 3.10 镜像不再支持。只为 3.10 补齐 3.11 / 3.12 typing 功能的
+`python_compat` suite 整体删除；3.12 上这些补丁原本就因目标名称已存在而自动拒绝。
+
+| 本轮变更 | Patch ID | 证据 |
+|---|---|---|
+| **已删除** | `python.typing.override.backport` 及 `.megatron-training` 变体 | Python 3.12 标准库提供 `typing.override` |
+| **已删除** | `python.typing.concatenate.ellipsis` | Python 3.12 的 `Concatenate[ParamsT, ...]` 可直接求值 |
+
 ## 2026-10-26 新镜像 MATE 0.2.8 / flash-attn 2.8.3.post2 核查
 
 新镜像：Python 3.12、MATE 0.2.8、flash-attn 2.8.3.post2、flash-attn-3 0.2.8+musa、tilelang-musa
@@ -319,9 +329,9 @@ loader 导入通过；Qwen3.5 dense/MoE、Qwen3-VL dense/MoE 的 tiny Transforme
 | `transformers.qwen3_5.gated-delta-rule.tilelang` | [patches/transformers/qwen35.py](../src/training_musa_adaptor/patches/transformers/qwen35.py) | 已实现（可选 TileLang 快路径） | ✅Qwen3.5 tiny Transformers 文本前反向；torch-musa-op-extension 缺失时保留 Transformers reference fallback |
 | `transformers.qwen3_5_moe.gated-delta-rule.tilelang` | [patches/transformers/qwen35.py](../src/training_musa_adaptor/patches/transformers/qwen35.py) | 已实现（可选 TileLang 快路径） | ✅Qwen3.5-MoE tiny Transformers 文本前反向；torch-musa-op-extension 缺失时保留 Transformers reference fallback |
 | `transformers.qwen35.gdn-head8.torch-reference` | [patches/transformers/qwen35.py](../src/training_musa_adaptor/patches/transformers/qwen35.py)（Hub GDN 装饰器） | 已实现；仅 Transformers `>=5.16.1,<5.17`、Torch/MUSA `>=2.9.0,<2.9.1`、Triton `3.2.0`、fla-core `0.5.2`、kernels `0.16.2`。对等头数、head dim=8、chunk_size=64 的 dense MUSA BF16 Q/K/V/beta、FP32 decay/state，在执行前选择已有 HF Torch 实现，规避 FLA 编译器 abort；其他调用保留原分派 | ✅2026-10-21 定向验收：Torch/MUSA `2.9.0.post1`、Transformers `5.16.1` 上 tiny 模型前反向及独立数值/输入与状态梯度对照；测试见 [head8 契约与设备入口](../tests/test_qwen35_head8.py)、[独立参考验证](../tests/qwen35_head8_smoke.py)、[ms-swift tiny 模型](../tests/test_ms_swift_qwen.py)。5.17 起参考实现的归一化/递推变化，排除该范围；未验证完整训练、优化器更新或性能 |
-| `python.typing.override.backport` | [patches/python_compat.py](../src/training_musa_adaptor/patches/python_compat.py)（触发 `emerging_optimizers`） | 已实现（emerging-optimizers 0.1/0.2 在模块顶层 `from typing import override`；core≥0.17 无保护导入，CPython 3.10 上 `import megatron.core` 失败） | ✅单元；✅硬件 0.16.1/0.19 上游单测全量无回归（[0.16.1 / 0.19 验收记录](archive/CORE019_SWEEP_2026-09-25.md)） |
-| `python.typing.override.backport.megatron-training` | 同上（触发 `megatron.training`） | 已实现（core≥0.18 `training/models/hybrid.py`、0.19 `gpt.py` 顶层导入 `override`；与上一项共用安装器，先触发者拥有撤销） | ✅单元；✅硬件 0.19 上游单测全量无回归（[0.16.1 / 0.19 验收记录](archive/CORE019_SWEEP_2026-09-25.md)）；⚠️ 专项硬件用例待验收 |
-| `python.typing.concatenate.ellipsis` | 同上（触发 `emerging_optimizers`） | 已实现（emerging-optimizers 0.2.0 `registry.py:88` 的 `Concatenate[ParamsT, ...]` 在 3.10 求值报错） | ✅单元；✅硬件 0.16.1/0.19 上游单测全量无回归（[0.16.1 / 0.19 验收记录](archive/CORE019_SWEEP_2026-09-25.md)） |
+| `python.typing.override.backport` | `patches/python_compat.py`（已删除）（触发 `emerging_optimizers`） | **2026-10-27 已删除**（不再支持 Python 3.10；3.12 原生提供 `typing.override` 与 `Concatenate[..., ...]`）；已实现（emerging-optimizers 0.1/0.2 在模块顶层 `from typing import override`；core≥0.17 无保护导入，CPython 3.10 上 `import megatron.core` 失败） | ✅单元；✅硬件 0.16.1/0.19 上游单测全量无回归（[0.16.1 / 0.19 验收记录](archive/CORE019_SWEEP_2026-09-25.md)） |
+| `python.typing.override.backport.megatron-training` | 同上（触发 `megatron.training`） | **2026-10-27 已删除**（不再支持 Python 3.10；3.12 原生提供 `typing.override` 与 `Concatenate[..., ...]`）；已实现（core≥0.18 `training/models/hybrid.py`、0.19 `gpt.py` 顶层导入 `override`；与上一项共用安装器，先触发者拥有撤销） | ✅单元；✅硬件 0.19 上游单测全量无回归（[0.16.1 / 0.19 验收记录](archive/CORE019_SWEEP_2026-09-25.md)）；⚠️ 专项硬件用例待验收 |
+| `python.typing.concatenate.ellipsis` | 同上（触发 `emerging_optimizers`） | **2026-10-27 已删除**（不再支持 Python 3.10；3.12 原生提供 `typing.override` 与 `Concatenate[..., ...]`）；已实现（emerging-optimizers 0.2.0 `registry.py:88` 的 `Concatenate[ParamsT, ...]` 在 3.10 求值报错） | ✅单元；✅硬件 0.16.1/0.19 上游单测全量无回归（[0.16.1 / 0.19 验收记录](archive/CORE019_SWEEP_2026-09-25.md)） |
 | `torch.cuda.compat-layer` | [patches/platform.py](../src/training_musa_adaptor/patches/platform.py) + [backends/torch_cuda.py](../src/training_musa_adaptor/backends/torch_cuda.py) | 已实现（已验证；新增 `torch._C._cuda_attach_out_of_memory_observer` → torch_musa 别名与 fp32 matmul TF32 对齐 CUDA 契约，由 Megatron-Bridge 单测暴露，见 [Bridge 0.4.2 验证记录](archive/BRIDGE_0.4.2_2026-09-25.md)） | ✅ 边界测试（torch-first/megatron-first 两种顺序）；2026-10-20 RC5 变更见[本轮记录](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
 | `torch.cuda.compat-layer.megatron-late-boundary` | 同上（parallel_state 边界） | 已实现（边界修正） | ✅ megatron-first 顺序接管 |
 | `torch.cuda.compat-layer.transformers` | 同上（transformers 根边界） | 已实现（多框架） | ✅ transformers-only 独立激活 |

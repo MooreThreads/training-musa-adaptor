@@ -24,7 +24,6 @@ from . import (
     mate,
     peft,
     platform,
-    python_compat,
     transformer_engine,
 )
 from .mcore_bridge import ssm as mcore_bridge_ssm
@@ -126,7 +125,6 @@ MODULES = (
     swift_control_collectives,
     swift_cli_cleanup,
     torch_sort,
-    python_compat,
     delayed_wgrad,
     device_arch,
     distributed,
@@ -227,7 +225,6 @@ SUITES = {
     "platform": (platform, torch_sort),
     "flash_attn": (flash_attn,),
     "ms_swift": (swift_control_collectives, swift_cli_cleanup),
-    "python_compat": (python_compat,),
     "megatron": (
         delayed_wgrad,
         device_arch,
