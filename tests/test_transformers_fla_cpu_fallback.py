@@ -12,6 +12,8 @@ from training_musa_adaptor.patches.transformers import hub_kernels as patch
 
 @pytest.mark.parametrize("module", [False, True])
 def test_cpu_reference_gradients_and_kernel_ownership(monkeypatch, module):
+    if module:
+        pytest.importorskip("kernels", reason="the Hub-module case needs kernels")
     monkeypatch.setattr(
         torch, "musa", SimpleNamespace(is_available=lambda: True), raising=False
     )

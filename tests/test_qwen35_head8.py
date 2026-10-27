@@ -231,6 +231,18 @@ def test_gates(engine, stub_module, monkeypatch, package, version, allowed):
         factory.assert_not_called()
 
 
+def test_plain_fallback_applies_without_kernels(binding, monkeypatch):
+    build, reference, native, original = binding
+    monkeypatch.setattr(
+        patch, "distribution_version", {**VERSIONS, "kernels": None}.get
+    )
+    wrapped, created = build(module=False)
+    values = inputs()
+    assert wrapped(*values) == "reference"
+    native.assert_not_called()
+    assert inspect.signature(wrapped) == inspect.signature(original)
+
+
 def test_missing_vendor_metadata_declines(monkeypatch):
     monkeypatch.setattr(patch, "distribution_version", lambda name: None)
     assert patch.replace_small_head_reference(Mock()) is None

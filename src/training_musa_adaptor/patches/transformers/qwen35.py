@@ -31,6 +31,9 @@ def replace_small_head_reference(original: Any) -> Any:
     """Avoid the audited FLA compiler abort before launching eight-wide GDN."""
     import torch
 
+    # kernels is optional: without it HF's stub decorator returns the plain
+    # fallback function, which dispatch_function wraps below. An installed
+    # kernels must match the audited version gate.
     if any(
         distribution_version(name) is None
         for name in (
@@ -39,7 +42,6 @@ def replace_small_head_reference(original: Any) -> Any:
             "torch-musa",
             "triton",
             "fla-core",
-            "kernels",
         )
     ):
         return None
@@ -206,8 +208,8 @@ PATCHES += (
             "kernels ==0.16.2",
         ),
         rationale="Eight-wide BF16 Qwen3.5 GDN backward aborts in the MUSA Triton compiler while lowering FLA chunk_o, preventing tiny dense/MoE training.",
-        strategy="Before execution, select the captured HF Torch reference only for plain dense MUSA BF16 Q/K/V/beta with equal heads and width eight, FP32 decay/state and chunk_size=64. Keep the Hub module, explicit kernel ownership, signatures and original delegation for other calls. No kernel retry, host tensor copy or precision-setting change.",
-        upstream="Compared Qwen3.5 dense/MoE reference functions, callers and Hub decorator in local HF v5.15.1-v5.19.0. The 5.16.1 reference matches 5.16.0; 5.17 changes normalization/recurrence internals and is excluded. Kernels 0.16.2 creates a fresh Func class. Current FLA 0.5.2/Triton 3.2/MUSA 2.9.0.post1 head8 abort reproduced; later compiler stacks are unverified.",
+        strategy="Before execution, select the captured HF Torch reference only for plain dense MUSA BF16 Q/K/V/beta with equal heads and width eight, FP32 decay/state and chunk_size=64. Keep the Hub module, explicit kernel ownership, signatures and original delegation for other calls. kernels is optional: without it the HF fallback decorator returns a plain function, wrapped the same way. No kernel retry, host tensor copy or precision-setting change.",
+        upstream="Compared Qwen3.5 dense/MoE reference functions, callers and Hub decorator in local HF v5.15.1-v5.19.0. The 5.16.1 reference matches 5.16.0; 5.17 changes normalization/recurrence internals and is excluded. Kernels 0.16.2 creates a fresh Func class; without kernels, HF 5.16.1 use_kernel_forward_from_hub is an identity stub, so the decorator returns its plain wrapped fallback. Current FLA 0.5.2/Triton 3.2/MUSA 2.9.0.post1 head8 abort reproduced; later compiler stacks are unverified.",
         remove_when="Remove after native head8 FLA values, all input/state gradients, repeated calls and Qwen3.5 dense/MoE training pass without this binding on the audited stack.",
     ),
 )
