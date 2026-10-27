@@ -34,6 +34,39 @@ core_v0.17/0.18/0.19 分支逐目标校准（接口在边界处明显变化的�
 | 门控收窄为 `<0.2.8` | `mate.attention.learnable-sink-gradient` | 0.2.8 签名新增参数 |
 | **新增**变体 | `mate.attention.learnable-sink-gradient.mate028` | 0.2.8 sink 梯度仍为 None；`mate_sink_smoke.py` 5 组通过 |
 
+## 2026-10-26 Accelerate 1.12 sampler generator
+
+| 补丁 ID | 行为与门控 | 验证 |
+|---|---|---|
+| `accelerate.seedable-random-sampler.cpu-generator-musa` | 仅探针报告 MUSA、实际 sampler 工厂为 CPU 且 generator 缺失时创建 CPU generator，保留 seed/epoch、显式 generator 和非 MUSA 行为；注册于 `accelerate` suite。Accelerate >=1.12,<1.13，Torch-MUSA >=2.9.0,<2.9.1 | 最新候选 253 项定向测试通过，含 native/Torch-only/Accelerate-only/组合/vendor-getter 五种模式的 32 个真实设备子场景；Qwen2-1.5B 八卡 SDPA SFT 三步，八 rank 参数更新/有限梯度审计通过 |
+
+`torch.random-sampler.musa-cpu-generator` 在 Torch-MUSA 2.9 增加实际工厂检查：
+CPU 工厂继续归一化 generator，真实 MUSA 工厂保留原 MUSA generator；2.7 逻辑保持不变。
+两处检查调用 sampler 实际使用的零长度 `randperm`/`randint` 查询真实工厂设备，避免 generic
+`torch.empty(0)` 与 TE getter/工厂包装不一致产生误判；不消耗 RNG，
+仅在缺失 generator 或既有 MUSA generator 的迭代入口执行，不逐样本分配。
+
+源码固定版本：[v1.11.0 / 9a81156b](https://github.com/huggingface/accelerate/blob/9a81156b4b46943fa64d098701c48c98c5f20243/src/accelerate/data_loader.py)、
+[v1.12.0 / 61ff8339](https://github.com/huggingface/accelerate/blob/61ff83394592db1052be9e64ab46beb21d794d69/src/accelerate/data_loader.py)。
+两版整个 data_loader.py SHA256 相同：`8debfb20c6ae58eff3a466cfd67244a12cc8b8d3de00316a6c1d54b0310ee6ca`。
+`__iter__` AST SHA256 为 `70cc251aae5bb43244fa4ead3dfc0e43b1d89bda20231278761dd3e60ec9bcfd`。
+1.12 下界跟随当前验证栈；1.13 和 Torch-MUSA 2.9.1 是未验证栈的保守上界，不是已知 API 破坏。
+
+本轮运行栈：Python 3.10、Torch/Torch-MUSA 2.9.0.post1、Accelerate 1.12.0、
+Transformers 4.57.0、DeepSpeed 0.19.3+d9080f7f、8×S5000。候选在独立 venv 中验证，
+未替换服务器原安装。`tests/sampler_device_smoke.py` 覆盖无补丁控制、Torch-only、
+Accelerate-only、两者组合和 vendor-getter；每种模式检查 CPU/MUSA 工厂、替换/非替换、两个 epoch。
+CPU 工厂与 CPU 参考一致，真实 MUSA 工厂与 MUSA 原生参考一致，不比较跨设备 RNG 序列。
+原始 CPU 工厂 + MUSA getter 的 generator 错配作为预期反例保留。
+
+定向命令：`python -m pytest -q tests/test_accelerate_sampler.py tests/test_patch_signatures.py
+ tests/test_config_suites.py tests/test_config_sample.py tests/test_activation.py`，另包含
+`test_torch_ops.py` 的五个 sampler 节点。Qwen2 通过独立应用 profile 运行原生 Trainer/ZeRO-3，
+BF16、micro batch=1、gradient accumulation=1、cutoff=512、global batch=8，
+显式非 fused AdamW。该检查只验证 sampler 与普通 SDPA 路径，不恢复已退役的旧 MATE/FA2
+支持，也不宣称长程收敛、CP 或恢复验证。本 MR 不包含新增 FusedAdamW 4.57 路由。
+
+
 ## 2026-10-22 冻结线性层梯度 OOM
 
 | 补丁 ID | 本轮状态 | 边界 |
@@ -477,8 +510,9 @@ kernel，ZeRO-3 首个 optimizer step 在 `get_grad_norm_direct` 崩溃；MPS ac
 ### sampler 适配背景
 
 MT-TE 的 musa 模块改写 `torch.get_default_device`，使 accelerate 1.12.0
-构造的 sampler generator 落到 MUSA，而索引张量在 CPU。当前修复位于下列
-`torch.random-sampler.musa-cpu-generator`，不再注册 accelerate 套件。
+构造的 sampler generator 可能落到 MUSA；当前两个补丁分别处理缺失 generator 的
+Accelerate 边界和已有 MUSA generator 的 Torch RandomSampler 边界。
+`accelerate.seedable-random-sampler.cpu-generator-musa` 已注册于 `accelerate` suite；
 旧 `accelerate.seedable-random-sampler.cpu-generator` 是未发布方案，已由新 ID 替代。
 TE 对 `torch.is_autocast_enabled` 的改写仍是独立缺口，sampler 修复不代表该问题已解决。
 
@@ -489,7 +523,7 @@ TE 对 `torch.is_autocast_enabled` 的改写仍是独立缺口，sampler 修复�
 | `torch.ops.sdpa.fp32-bool-mask` | [patches/torch/ops.py](../src/training_musa_adaptor/patches/torch/ops.py)（`torch.nn.functional:scaled_dot_product_attention`） | 已实现 | ✅单元（CPU 位置/关键字契约透传、bf16/float mask 不改写）；✅硬件（部分遮蔽行与 native float-mask 一致、混合/全遮蔽前向和 Q/K/V 梯度对照 CPU、全遮蔽输出与梯度精确零、左 padding + 位置参数形态）。根因：musa fp32 SDPA 对 bool mask 的 -inf 填充返回 NaN（bf16/fp16/float mask 正常）。语义：部分遮蔽用 finfo.min，全遮蔽行进入 kernel 前使用零 bias、输出再置零；仅验证所测有限输入，不将有限 mask 推导为任意 Q/K/V 均数值安全 |
 | `torch.ops.scatter.int32-index` | 同上（`torch._tensor:Tensor.scatter`） | 已实现 | ✅单元（musa int32→int64 提升、值一致、CPU/int64 透传）；✅硬件（out-of-place 与 int64 参考逐位一致、src 梯度有限）。根因：torch_musa scatter 拒绝 int32 index（CUDA 接受） |
 | `torch.ops.scatter.int32-index-inplace` | 同上（`torch._tensor:Tensor.scatter_`） | 已实现 | ✅单元 + ✅硬件（与 out-of-place 结果一致） |
-| `torch.random-sampler.musa-cpu-generator` | 同上（`torch.utils.data.sampler:RandomSampler.__iter__`） | 已实现 | ✅单元（真实 accelerate SeedableRandomSampler 序列逐位一致、replacement/num_samples/epoch 契约、CPU generator/None 透传、musa stub 归一化保种子）；根因：accelerate 以 `torch.get_default_device()` 建采样器生成器而 MT-TE musa 模块恒置 musa → randperm 拒绝。替代并退役原 `accelerate.seedable-random-sampler.cpu-generator` 方案（作用域收窄至 musa，且作用于非 seedable sampler；其跨 rank RNG 同步与恢复仍待验收）  本轮门控及验证见[2.9 镜像核查](archive/IMAGE_VERSION_GATE_AUDIT_2026-10-19.md)。 |
+| `torch.random-sampler.musa-cpu-generator` | 同上（`torch.utils.data.sampler:RandomSampler.__iter__`） | 已实现 | ✅单元/设备（真实 accelerate SeedableRandomSampler 序列、replacement/num_samples/epoch、CPU generator/None 透传、真实 MUSA factory 保留、vendor getter exact-op probe）；根因是 generator 与 RandomSampler 实际 index factory 可能不匹配。 |
 
 设备层同轮新增：`torch.backends.cuda.is_built` 恢复真实构建旗标（`torch._C._has_cuda`）。torchada 将其伪装 True，而本构建无 CUDA C++ 符号，
 `torch._inductor.cudagraph_trees.py:100` 的 `if torch.backends.cuda.is_built(): from torch._C import _cuda_CUDAAllocator_AllocatorState...`

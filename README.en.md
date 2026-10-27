@@ -128,6 +128,14 @@ remain in effect; outputs are not automatically retained across iterations.
 Enable the adaptor before creating compiled functions. CUDA/HIP builds and
 third-party public markers retain their original entry point.
 
+For Accelerate 1.12, the `accelerate` suite creates a missing sampler generator
+on CPU when the getter reports MUSA but index factories still use CPU. Seeds
+and epoch reseeding are retained. Real MUSA factories keep their MUSA generators,
+including through the existing Torch 2.9 RandomSampler adaptation. Explicit
+generators and non-MUSA defaults retain their original behavior.
+The vendor gate is limited to torch_musa 2.9.0; see the [ledger](docs/PATCH_LEDGER.md)
+for source and device validation scope.
+
 For the audited torch_musa 2.9.0 FusedAdamW initializer, new step counters are
 explicitly allocated on CPU even under local/global MUSA device defaults.
 Moments follow the parameters. The patch verifies source, bytecode and signatures,

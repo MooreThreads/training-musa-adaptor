@@ -20,7 +20,7 @@ from __future__ import annotations
 import functools
 from typing import Any
 
-from ..._engine import AttrPatch
+from ..._engine import AttrPatch, compat
 
 # 2.7.1 and 2.9.0.post1 targets/callers audited; no torch_musa 2.8 line.
 # <2.9.1 is an unaudited-release boundary, not a known incompatibility.
@@ -278,25 +278,43 @@ def replace_random_sampler_iter(original: Any) -> Any:
 
     ``torch.randperm``/``randint`` (the ops that turn a sampler into an index
     stream) require a CPU generator for their CPU index tensors, and MUSA
-    generators are rejected exactly like CUDA ones would be. accelerate builds
+    generators are rejected for CPU indices. Accelerate builds
     sampler generators from ``torch.get_default_device()``, which the MT-TE
     musa module forces to ``musa:<current>`` -- so both the seedable sampler
     and the non-seedable distributed path end up with a MUSA generator and
-    every shuffled Trainer dataloader crashes before its first batch. Normalize
+    CPU-index Trainer dataloaders fail before their first batch. Normalize
     a MUSA generator to a CPU generator seeded from the *same* seed
     (``initial_seed()``). This starts a CPU RNG stream; it does not transfer
     an advanced MUSA RNG state or retarget external generator references.
     CPU generators, ``None`` (torch builds its own CPU generator) and every
-    non-MUSA process delegate untouched.
+    non-MUSA process delegate untouched. The exact zero-length randperm or
+    randint factory is probed only when a MUSA generator is present, so real
+    MUSA factories keep their valid MUSA generators; CPU factories are
+    normalized. The probe consumes no RNG.
     """
     import torch
+
+    # Torch-MUSA 2.7 retains the historical unconditional CPU normalization;
+    # 2.9 has valid MUSA factories, so it uses the exact zero-length probe.
+    modern_musa = not compat.check_version_gate("torch_musa >=2.9.0,<2.9.1")[0]
 
     @functools.wraps(original)
     def __iter__(self):
         generator = getattr(self, "generator", None)
+        index_device = None
         if (
             generator is not None
             and getattr(getattr(generator, "device", None), "type", None) == "musa"
+        ):
+            if modern_musa:
+                if getattr(self, "replacement", False):
+                    index_device = torch.randint(1, (0,), dtype=torch.int64).device.type
+                else:
+                    index_device = torch.randperm(0, dtype=torch.int64).device.type
+        if (
+            generator is not None
+            and getattr(getattr(generator, "device", None), "type", None) == "musa"
+            and (not modern_musa or index_device == "cpu")
         ):
             cpu_generator = torch.Generator(device="cpu")
             cpu_generator.manual_seed(generator.initial_seed())
@@ -400,13 +418,16 @@ PATCHES: tuple[AttrPatch, ...] = (
             "(prepare_data_loader assigns the generator directly). "
             "Normalizing at the RandomSampler boundary serves the sampler "
             "contract with a CPU generator while preserving the caller's "
-            "seed exactly."
+            "seed exactly. Forcing a CPU generator into native MUSA factories "
+            "is rejected, so the exact sampler factory determines the route."
         ),
         strategy=(
             "Wrap RandomSampler.__iter__: when the sampler carries a "
-            "generator whose device is musa, replace it with a CPU generator "
-            "seeded from generator.initial_seed() on first iteration "
-            "and delegate. CPU generators, generator=None (torch builds its "
+            "generator whose device is musa, probe the exact zero-length "
+            "randperm/randint factory and replace it with a CPU generator "
+            "seeded from generator.initial_seed() only when that factory is "
+            "CPU. Preserve valid MUSA-device generators and delegate. CPU generators, "
+            "generator=None (torch builds its "
             "own CPU generator) and CUDA/CPU processes are untouched, so "
             "non-MUSA generators are never rewritten. Advanced MUSA RNG "
             "state and external references are not transferred."

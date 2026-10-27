@@ -145,6 +145,12 @@ print(json.dumps(tma.report(), indent=2, default=str))
 `pending / skipped / failed` 的区别、导入顺序、版本门控和撤销限制见
 [诊断与排障](docs/troubleshooting.md)。
 
+Accelerate 1.12 在设备探针报告 MUSA、实际索引工厂仍为 CPU 且未提供 generator 时，
+由 `accelerate` 套件在 `SeedableRandomSampler` 边界创建 CPU generator，保留 seed/epoch。
+真实 MUSA 工厂保留 MUSA generator；Torch 2.9 的已有 RandomSampler 适配也按工厂区分。
+已有 generator 和非 MUSA 默认设备保持原行为；门控限定 Torch-MUSA 2.9.0 线。
+具体源码与设备验证范围见[补丁台账](docs/PATCH_LEDGER.md)。
+
 ## 开发与验证范围
 
 当前 Zaya Q/K norm 的 2.9 变体保留输出 dtype/布局，以 FP64 中间计算修复小范数梯度

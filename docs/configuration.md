@@ -58,6 +58,7 @@ export TRAINING_MUSA_ADAPTOR_DISABLE=megatron
 | `ms_swift` | Swift 主机 I/O 的分布式控制同步；不替换训练 tensor collective |
 | `flash_attn` | MUSA FlashAttention 的 dense GQA 梯度与匹配栈的单序列 varlen 兼容；不改变模型参数或 attention mask |
 | `deepspeed` | 优化器、ZeRO 及调度器相关适配 |
+| `accelerate` | Accelerate 数据加载、采样器和分布式数据迭代适配 |
 | `peft` | PEFT 指定调用点 |
 | `mate` | MATE attention sink 梯度与限定版本的 TileLang backward 接口修复 |
 | `mcore_bridge` | mcore-bridge 的 SSM 调用点 |

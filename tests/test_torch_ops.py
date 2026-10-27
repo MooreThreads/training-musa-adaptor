@@ -375,6 +375,69 @@ def test_explicit_cpu_and_none_untouched():
     assert sampler_none.generator is None  # torch built its own inside iter
 
 
+@pytest.mark.parametrize("version", ["2.7.1", "2.9.0.post1"])
+@pytest.mark.parametrize("factory_device", ["cpu", "musa"])
+def test_sampler_normalization_respects_torch29_factory(
+    monkeypatch, version, factory_device
+):
+    from training_musa_adaptor._engine import compat
+
+    monkeypatch.setattr(
+        compat,
+        "distribution_version",
+        lambda name: version if name in ("torch-musa", "torch_musa") else None,
+    )
+    fake = lambda *a, **k: types.SimpleNamespace(
+        device=types.SimpleNamespace(type=factory_device)
+    )
+    monkeypatch.setattr(torch, "randperm", fake)
+    monkeypatch.setattr(torch, "randint", fake)
+    generator = types.SimpleNamespace(
+        device=types.SimpleNamespace(type="musa"), initial_seed=lambda: 1234
+    )
+    sampler = types.SimpleNamespace(generator=generator)
+
+    def original(owner):
+        yield owner.generator
+
+    result = list(_replace(SAMPLER_ID)(original)(sampler))[0]
+    if version.startswith("2.9") and factory_device == "musa":
+        assert result is generator
+    else:
+        assert result.device.type == "cpu" and result.initial_seed() == 1234
+
+
+def test_torch27_sampler_normalization_does_not_probe_factory(monkeypatch):
+    """The legacy 2.7 path keeps its unconditional CPU normalization."""
+    from training_musa_adaptor._engine import compat
+
+    monkeypatch.setattr(
+        compat,
+        "distribution_version",
+        lambda name: "2.7.1" if name in ("torch-musa", "torch_musa") else None,
+    )
+    monkeypatch.setattr(
+        torch,
+        "randperm",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("2.7 must not probe")),
+    )
+    monkeypatch.setattr(
+        torch,
+        "randint",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("2.7 must not probe")),
+    )
+    generator = types.SimpleNamespace(
+        device=types.SimpleNamespace(type="musa"), initial_seed=lambda: 1234
+    )
+    sampler = types.SimpleNamespace(generator=generator, replacement=False)
+
+    def original(owner):
+        yield owner.generator
+
+    result = list(_replace(SAMPLER_ID)(original)(sampler))[0]
+    assert result.device.type == "cpu" and result.initial_seed() == 1234
+
+
 # ---------------------------------------------------------------------------
 # scatter contract
 # ---------------------------------------------------------------------------

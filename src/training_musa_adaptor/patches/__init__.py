@@ -18,6 +18,7 @@ from __future__ import annotations
 __all__ = ["PATCHES", "MODULES", "SUITES", "PATCH_SUITES"]
 
 from . import (
+    accelerate,
     deepspeed,
     flash_attn,
     mate,
@@ -212,6 +213,7 @@ MODULES = (
     rms_norm,
     peft,
     deepspeed,
+    accelerate,
     mate,
 )
 
@@ -309,6 +311,7 @@ SUITES = {
     ),
     "peft": (peft,),
     "deepspeed": (deepspeed,),
+    "accelerate": (accelerate,),
     "mate": (mate,),
     "mcore_bridge": (mcore_bridge_ssm,),
     "megatron_bridge": (
