@@ -8,11 +8,19 @@ import types
 import pytest
 
 from tests.conftest import integration_env
+from training_musa_adaptor.ops import attention as _ops_attention
 from training_musa_adaptor.patches.transformers import local_flash_attention as patch
 
 
 @pytest.fixture
-def bridge(stub_module):
+def no_mate_backends(monkeypatch):
+    # Stub kernels model the pre-0.2.8 keyword contract, independent of the
+    # MATE release installed in the test environment.
+    monkeypatch.setattr(_ops_attention, "_mate_explicit_backends", lambda: {})
+
+
+@pytest.fixture
+def bridge(stub_module, no_mate_backends):
     class Tensor:
         def __init__(self, shape=(2, 7, 4, 64), dtype="fp16", device="musa"):
             self.shape = shape
@@ -237,8 +245,17 @@ def test_cpu_and_factory_decline(bridge):
     assert patch.replace_local_fa2_imports(bridge.original) is None
 
 
+def test_explicit_mate_backends_are_forwarded(bridge, monkeypatch):
+    backends = dict(backend="mutlass", bwd_backend="tilelang")
+    monkeypatch.setattr(_ops_attention, "_mate_explicit_backends", lambda: backends)
+    dense = bridge.load("flash_attention_2")[0]
+    q = bridge.Tensor()
+    assert dense(q, q, q, softmax_scale=0.25) is bridge.sentinel
+    assert bridge.calls[0][1].items() >= backends.items()
+
+
 @pytest.mark.parametrize("width", [8, 12, 48])
-def test_narrow_padding_preserves_scale_values_and_gradients(width):
+def test_narrow_padding_preserves_scale_values_and_gradients(width, no_mate_backends):
     import torch
 
     q, k, v = (
@@ -269,6 +286,8 @@ def test_narrow_padding_preserves_scale_values_and_gradients(width):
         ("mate", "0.2.4", True),
         ("mate", "0.2.5", True),
         ("mate", "0.2.7", False),
+        ("mate", "0.2.8", True),
+        ("mate", "0.2.9", False),
         ("torch-musa", "2.9.0.post1", True),
         ("torch-musa", "2.10.0", False),
         ("transformers", "5.17.0", True),

@@ -89,8 +89,14 @@ def _run_mate(fn, q, k, v, *, softmax_scale, **kwargs):
         import torch.nn.functional as F
 
         q, k, v = (F.pad(t, (0, 64 - width)) for t in (q, k, v))
-    from ...ops.attention import mate_dense_needs_varlen, run_mate_dense_as_varlen
+    from ...ops.attention import (
+        _mate_explicit_backends,
+        mate_dense_needs_varlen,
+        run_mate_dense_as_varlen,
+    )
 
+    # MATE 0.2.8 "auto" may select MUBIN kernels whose pinned download 404s.
+    kwargs.update(_mate_explicit_backends())
     if mate_dense_needs_varlen(q, k, v):
         result = run_mate_dense_as_varlen(
             fn, q, k, v, softmax_scale=softmax_scale, **kwargs
@@ -382,11 +388,11 @@ PATCHES: tuple[AttrPatch, ...] = (
         version_gates=(
             "transformers >=5.16.1,<5.20",
             "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
-            "mate >=0.2.4,<0.2.7",
+            "mate >=0.2.4,<0.2.9,!=0.2.7",
         ),
         rationale="The installed mate-flash-attention shim shadows flash_attn, lacks dense FA2 and passes an incompatible keyword; the Hub FA2 repository has no MUSA build.",
         strategy="Serve ordinary explicit FA2 dense/true-packed calls with local MATE, HF padding and explicit feature validation; preserve original scale for narrow-head padding, reject nonzero dropout/sinks, and on <=5.18 serve the standard paged FA2 read/write-index wrapper for full-attention head64/128 with Python lengths and prewarmed no-grad graph capture. Advertise no fused KV updater (5.19.0 replaces that deprecated wrapper with the kvcache slot, which stays None), keep FA3/custom wrappers/repositories and automatic implementation selection upstream, and never retry kernel errors.",
-        upstream="Transformers v5.15.1/v5.16.0/v5.16.1/v5.17.0/v5.18.0/v5.19.0 modeling_flash_attention_utils loader, kwargs processor and forward: 5.17.0 restructures the branch order, 5.19.0 drops split_attention_implementation/paged| and moves paged FA2 to the flash_attn_with_kvcache slot; the audited kwargs names and the five-element return are unchanged. Installed MATE 0.2.3 (0.2.6 was the device-verified wheel) exposes the same varlen kwargs the bridge passes; the runtime probe still decides; see local-kernel assessment.",
+        upstream='Transformers v5.15.1/v5.16.0/v5.16.1/v5.17.0/v5.18.0/v5.19.0 modeling_flash_attention_utils loader, kwargs processor and forward: 5.17.0 restructures the branch order, 5.19.0 drops split_attention_implementation/paged| and moves paged FA2 to the flash_attn_with_kvcache slot; the audited kwargs names and the five-element return are unchanged. Installed MATE 0.2.3 (0.2.6 was the device-verified wheel) exposes the same varlen kwargs the bridge passes; the runtime probe still decides; see local-kernel assessment. MATE 0.2.8 keeps those varlen kwargs and adds backend/bwd_backend, passed explicitly as mutlass/tilelang because "auto" can select MUBIN kernels whose pinned download 404s; flash-attn 2.8.3.post2 still carries the RC5 shim fingerprint, so paged FA2 keeps the MATE path (device paged replay/generation pass).',
         remove_when="Remove when a compatible local FA2 package or MUSA Hub build provides the complete required contract; rerun output/gradient, padding, packed, dropout rejection, checkpoint and model tests with the bridge disabled.",
     ),
 )
