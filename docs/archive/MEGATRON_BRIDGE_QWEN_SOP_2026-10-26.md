@@ -2,15 +2,17 @@
 
 [文档导航](../README.md) · [Qwen3-VL 入口](../../examples/megatron_bridge/qwen3_vl/README.md) · [Qwen3.5 专用入口](../../examples/megatron_bridge/qwen35_vl/README.md)
 
-适用 worker35020（tmux 2）上的 RC5 更新版镜像（2026-10-26 起），8 × MTT S5000（80 GB）。
+适用 RC5 更新版镜像（`v2.2.0-rc5-py312-20261026`，2026-10-26 起），8 × MTT S5000（80 GB）。
+路径均由使用者填写；文中 worker35020 的路径只作示例。
 本文替代 RC5 旧版镜像（`v2.2.0-rc5-20261016`）的 [SOP](MEGATRON_BRIDGE_RC5_QWEN_EXAMPLE_2026-10-19.md)，旧版镜像不再支持。
-与 RC5 旧版相比：不再换装 flash-attention，补装的依赖更少，基础栈版本与参考步时更新。
+与 RC5 旧版相比：不再换装 flash-attention，依赖改为冻结已有包后由 pip 解析补齐，
+Core / Bridge 改为 pip 安装、不再另备源码归档，基础栈版本与参考步时更新。
 逐项依据见 [MATE 0.2.8 / FA post2 核查](MATE028_FA_POST2_RECHECK_2026-10-26.md) 与本文末尾的验证记录。
 
 1. 进入容器，核对基础栈
 2. 补齐依赖
-3. 准备源码与环境变量
-4. 检查输入，做单进程预检
+3. 准备环境变量
+4. 准备权重和数据，做单进程预检
 5. 拉起训练
 6. 启动后核对
 
@@ -18,7 +20,7 @@
 
 ## 1. 进入容器，核对基础栈
 
-环境在 tmux session **2**。同一台机器的多个容器共用 8 张卡，每次启动前确认
+同一台机器的多个容器可能共用 8 张卡，每次启动前确认
 `mthreads-gmi` 显示 8 张卡显存为 0、没有残留进程。
 
 镜像自带下列厂商构建，**全部保留**，不要从普通 PyPI 重装 Torch / TE / Triton / TVM FFI / flash-attn：
@@ -49,67 +51,80 @@ python3 -c "import torch, torch_musa, transformer_engine, mate, flash_attn; prin
 ## 2. 补齐依赖
 
 镜像缺少 Bridge / Qwen3.5 需要的部分包，自带的 Transformers 4.57.0 也无法识别 Qwen3.5（`qwen3_5`）。
-下面的命令只安装缺失的包，已有的保持不动；全部使用 `--no-deps`，因此显式列出了间接依赖。
+先注册镜像自带的 Megatron-Core，再冻结已有包的版本，只列出顶层依赖，让 pip 按依赖关系补齐其余缺失的包，
+最后用 pip 安装 Megatron-Bridge 和本仓库。
+
+**先填写两个绝对路径**：`ADAPTOR` 是本仓库的 checkout，`WORKDIR` 存放 TileLang 缓存、日志和训练输出：
+
+```bash
+export ADAPTOR=/path/to/training-musa-adaptor
+export WORKDIR=/path/to/bridge-work
+```
+
+worker35020 示例（`WORKDIR` 中的 `training_suit` 与 `ADAPTOR` 中的 `training_suite` 是两个不同目录）：
 
 ```bash
 export ADAPTOR=/ipfs/jingyuan/megatron_bridge_training_suite/training-musa-adaptor
 export WORKDIR=/ipfs/jingyuan/megatron_bridge_training_suit
+```
+
+然后安装：
+
+```bash
 export PYTHON_BIN=python3
 INDEX=https://pypi.tuna.tsinghua.edu.cn/simple
 
-"$PYTHON_BIN" -m pip list --format=freeze > "$WORKDIR/pip_before_$(date +%Y%m%d_%H%M%S).txt"
-"$PYTHON_BIN" - "$INDEX" <<'PYINSTALL'
-import importlib.metadata as md
-import subprocess
-import sys
-pins = """
-nvidia-modelopt==0.44.0 pulp==3.3.2 megatron-energon==6.0.1
-multi-storage-client==1.1.0 webdataset==1.0.2 braceexpand==0.1.7
-defusedxml==0.7.1 xattr==1.3.0 pynvml==13.0.1 nvidia-ml-py==13.610.43
-botocore==1.43.106 fla-core==0.5.2 flash-linear-attention==0.5.2
-""".split()
-missing = []
-for pin in pins:
-    name = pin.split("==", 1)[0]
-    try:
-        print("KEEP", name, md.version(name))
-    except md.PackageNotFoundError:
-        missing.append(pin)
-if missing:
-    subprocess.run([sys.executable, "-m", "pip", "install", "--no-deps",
-                    "--no-cache-dir", "--index-url", sys.argv[1], *missing], check=True)
-PYINSTALL
-"$PYTHON_BIN" -m pip install --no-deps --no-cache-dir --index-url "$INDEX" \
-    transformers==5.16.1 tokenizers==0.23.3 huggingface-hub==1.33.0
-"$PYTHON_BIN" -m pip install --no-deps --no-build-isolation -e "$ADAPTOR"
+# 与 ms-swift 一致：注册镜像自带的 Megatron-Core 源码；已安装 Core 时跳过
+"$PYTHON_BIN" -m pip show megatron-core >/dev/null 2>&1 \
+  || "$PYTHON_BIN" -m pip install --no-deps --no-build-isolation -e /home/Megatron-LM
+
+TMA_CONSTRAINTS="$(mktemp /tmp/tma-existing-packages.XXXXXX.txt)"
+"$PYTHON_BIN" -m pip list --format=freeze \
+  | grep -viE '^(transformers|tokenizers|huggingface[-_]hub|pyyaml|wcmatch)==' > "$TMA_CONSTRAINTS"
+"$PYTHON_BIN" -m pip install --index-url "$INDEX" -c "$TMA_CONSTRAINTS" \
+    'transformers==5.16.1' 'nvidia-modelopt==0.42.0' 'megatron-energon==6.0.1' \
+    'flash-linear-attention==0.5.2' 'fla-core==0.5.2'
+# Bridge 的包声明要求 CUDA 版 TE / mamba-ssm 等和 transformers<=5.3.0，只能不带依赖安装
+"$PYTHON_BIN" -m pip install --no-deps --index-url "$INDEX" 'megatron-bridge==0.4.2'
+"$PYTHON_BIN" -m pip install --no-build-isolation --index-url "$INDEX" -c "$TMA_CONSTRAINTS" -e "$ADAPTOR"
 ```
 
-相对 RC5 旧版 SOP 的清单：
+使用 [pip constraints](https://pip.pypa.io/en/stable/user_guide/#constraints-files) 保留已有版本；
+不使用 `-U`、`--force-reinstall`、`--ignore-installed`。冻结清单只放开五个包：
 
-- 镜像已自带、无需再列：prettytable、qwen-vl-utils、z3-solver（版本相同），
-  diffusers 0.37.0、av 19.0.2、bracex 3.2、wcmatch 11.2（镜像版本更新，保留）。
-- 删除：s3fs、aiobotocore、aioitertools、jmespath。两个模型的完整训练中都没有导入，
-  屏蔽这四个包后 Qwen3.5-4B 训练仍正常完成。本流程不使用 S3 / 云存储。
-- 其余 13 个包均在训练中实际导入，不能省略。
+- transformers / tokenizers / huggingface-hub：明确更新为 5.16.1 / 0.23.3 / 1.33.0；
+- PyYAML 6.0.1 → 6.0.3、wcmatch 11.2 → 10.2.1：energon 依赖的 multi-storage-client 声明
+  `pyyaml>=6.0.3`、`wcmatch<11`。镜像中依赖 wcmatch 的只有 e2b（接受 `>=10.1,<12`）。
 
-`pip check` 仍会报告镜像原有的 vLLM 等冲突，以及补装包的版本声明不匹配；它们不影响本文的训练流程。
+其余已有包（包括 Torch、TE、MATE、FlashAttention、TileLang、setuptools）版本不变。
+nvidia-modelopt 用 0.42.0：0.44.0 要求 `setuptools>=80`，而镜像为 79.0.1（vLLM 要求 `<80`）；
+0.42.0 满足 Bridge 0.4.2 的 `>=0.42.0a0`。
 
-## 3. 准备源码与环境变量
+- **Megatron-Core**：镜像只有 `/home/Megatron-LM` 源码（`5be962670`，即 `core_v0.19.0`，自报 `0.19.1+5be962670`），
+  没有安装记录。与 [ms-swift 快速开始](../../examples/ms_swift/README.md#1-准备运行环境) 一样以 `--no-deps -e` 注册；
+  它声明的依赖只有 torch / numpy / packaging，镜像已有。其他机器换成对应的 Core 源码路径。
+- **Megatron-Bridge**：PyPI 的 `megatron-bridge==0.4.2` 与 `v0.4.2`（`c810129`）源码的 Python 代码一致。
+  它的包声明要求 `transformers<=5.3.0` 以及 `transformer-engine[pytorch,core_cu13]`、`mamba-ssm`、`causal-conv1d`、
+  `nvidia-resiliency-ext` 等 CUDA 包，与本栈冲突，因此只有这一个包用 `--no-deps`；
+  训练实际需要的依赖由上一条命令补齐。`pip check` 会列出 megatron-bridge 这些未满足的声明，属预期。
 
-| 源码 | 版本 | 本集群路径 |
+本镜像实测补装 19 个包（另有 Core、Bridge 与本仓库）：上面列出的 4 个，以及由 pip 解析的
+multi-storage-client、webdataset、braceexpand、xattr、pulp、nvidia-ml-py、s3fs、botocore 等。
+其中 s3fs / aiobotocore 是 energon 声明的依赖，本流程不使用 S3，但保留完整依赖关系。
+安装末尾 pip 打印的 `miles 0.1.0 requires ...`，以及 `pip check` 中镜像原有的 miles / vLLM / grpc 项，
+与本流程无关。
+
+## 3. 准备环境变量
+
+| 源码 | 版本 | 路径 |
 |---|---|---|
 | training-musa-adaptor | 见第 1 节的版本要求 | `$ADAPTOR` |
-| Megatron-LM | `core_v0.19.0`（`5be9626`，源码自报 0.19.1） | `$WORKDIR/Megatron-LM-core_v0.19.0` |
-| Megatron-Bridge | `v0.4.2`（`c810129`） | `$WORKDIR/Megatron-Bridge-0.4.2` |
-| torch_musa_op_extension（可选，见下文） | `bbc7be6` | `/ipfs/jingyuan/megatron_bridge_training_suite/torch_musa_op_extension` |
+| torch_musa_op_extension（可选，见下文） | `bbc7be6` | 自行填写，见下文 |
 
-换机器时，Core / Bridge 从 GitHub 下载对应 tag 的官方源码归档并记录 SHA256；已有目录先核对来源，不要覆盖。
-注意 `WORKDIR` 中的 `training_suit` 与适配器路径中的 `training_suite` 是两个不同目录。
+Core / Bridge 已在第 2 节安装，启动脚本直接使用已安装的包；只有开发或跑上游单测时才设置
+`MBRIDGE_PATH` / `MEGATRON_LM_PATH`，用源码 checkout 覆盖它们。
 
 ```bash
-export MBRIDGE_PATH="$WORKDIR/Megatron-Bridge-0.4.2"
-export MEGATRON_LM_PATH="$WORKDIR/Megatron-LM-core_v0.19.0"
-export DATASET_ROOT=/mnt/his_test/datasets/LLaVA-Pretrain
 export TILELANG_CACHE_DIR="$WORKDIR/tilelang_cache"   # 持久缓存，避免每次冷编译
 export TORCHDYNAMO_DISABLE=1
 unset TORCH_DEVICE_BACKEND_AUTOLOAD
@@ -132,7 +147,8 @@ TileLang 缓存按版本分目录，换到 musa.4 后第一次运行会重新编
 需要 TileLang 实现时，再把 torch_musa_op_extension 源码路径加入环境：
 
 ```bash
-export TORCH_MUSA_OP_EXTENSION_PATH="/ipfs/jingyuan/megatron_bridge_training_suite/torch_musa_op_extension"
+export TORCH_MUSA_OP_EXTENSION_PATH=/path/to/torch_musa_op_extension
+# worker35020 示例：/ipfs/jingyuan/megatron_bridge_training_suite/torch_musa_op_extension
 ```
 
 设置后适配器会把支持的 GDN 调用转给 torch_musa_op_extension 的 TileLang 实现，不支持的形状仍回到 fla。
@@ -145,7 +161,16 @@ export TORCH_MUSA_OP_EXTENSION_PATH="/ipfs/jingyuan/megatron_bridge_training_sui
 Qwen3.8-27B、Qwen3.5-35B-A3B 未在本镜像上复测；RC5 旧版上 TileLang 分别快 15% 和 6%。
 Qwen3-VL 没有 GDN 层，不受这个选项影响。
 
-## 4. 检查输入，做单进程预检
+## 4. 准备权重和数据，做单进程预检
+
+**先填写模型和数据的绝对路径**；切换模型时修改 `MODEL_PATH`：
+
+```bash
+export MODEL_PATH=/path/to/Qwen3.5-4B
+export DATASET_ROOT=/path/to/LLaVA-Pretrain
+```
+
+worker35020 上已有的模型与数据（示例）：
 
 | 模型 | MODEL_PATH |
 |---|---|
@@ -154,46 +179,60 @@ Qwen3-VL 没有 GDN 层，不受这个选项影响。
 | Qwen3.8-27B | `/mnt/his_test/models/Qwen3.8-27B` |
 | Qwen3.5-35B-A3B | `/mnt/his_test/models/Qwen3.5-35B-A3B` |
 
-模型目录需要完整的配置、tokenizer / processor、权重索引及其引用的全部分片；
-`DATASET_ROOT` 下需要 `blip_laion_cc_sbu_558k.json` 和解压后的图片，图片相对路径从该目录解析。
+```bash
+export DATASET_ROOT=/mnt/his_test/datasets/LLaVA-Pretrain
+```
 
-bash 训练入口会自动生成 Core 版本元数据。单进程预检需要自己准备（`MCORE_SHIM` 须为新目录）：
+**模型。** 目录需要完整的配置、tokenizer / processor、权重索引及其引用的全部分片。
+可从团队模型库复制，或从 ModelScope 下载，例如 [Qwen3.5-4B](https://modelscope.cn/models/Qwen/Qwen3.5-4B)：
 
 ```bash
-export MCORE_SHIM="$WORKDIR/mcore_shim_$(date +%Y%m%d_%H%M%S)"
-"$PYTHON_BIN" - <<'PYSHIM'
-import os
-import runpy
-from pathlib import Path
-p = Path(os.environ["MCORE_SHIM"])
-p.mkdir()
-core = Path(os.environ["MEGATRON_LM_PATH"])
-info = runpy.run_path(str(core / "megatron/core/package_info.py"))
-v = ".".join(str(info[k]) for k in ("MAJOR", "MINOR", "PATCH")) + info["PRE_RELEASE"]
-(p / "megatron").symlink_to(core / "megatron", target_is_directory=True)
-d = p / f"megatron_core-{v}.dist-info"
-d.mkdir()
-(d / "METADATA").write_text(f"Metadata-Version: 2.1\nName: megatron-core\nVersion: {v}\n")
-PYSHIM
-export PYTHONPATH="$MBRIDGE_PATH/src:$MCORE_SHIM:$ADAPTOR/src${TORCH_MUSA_OP_EXTENSION_PATH:+:$TORCH_MUSA_OP_EXTENSION_PATH}"
-"$PYTHON_BIN" - <<'PYPROBE'
+modelscope download Qwen/Qwen3.5-4B --local-dir "$MODEL_PATH"
+```
+
+其他模型换成 `Qwen/Qwen3-VL-32B-Instruct`、`Qwen/Qwen3.8-27B` 或 `Qwen/Qwen3.5-35B-A3B`。
+
+**数据：下载 LLaVA-Pretrain。** [ModelScope 上的 LLaVA-Pretrain](https://modelscope.cn/datasets/AI-ModelScope/LLaVA-Pretrain)
+提供标注 `blip_laion_cc_sbu_558k.json`（约 180 MB，558128 条）和约 **27.4 GB** 的 `images.zip`，
+需同时预留压缩包和解压后的空间。已有解压好的数据可跳过下面两步。
+
+```bash
+modelscope download --repo-type dataset AI-ModelScope/LLaVA-Pretrain \
+  blip_laion_cc_sbu_558k.json images.zip --local-dir "$DATASET_ROOT"
+python3 -m zipfile -e "$DATASET_ROOT/images.zip" "$DATASET_ROOT"
+```
+
+压缩包内直接是 `00000/` 等子目录，解压到 `DATASET_ROOT` 后，标注中的图片路径（如 `00453/004539375.jpg`）
+从该目录解析；确认解压完整后可删除 `images.zip`。
+
+单进程预检（检查依赖来源和当前的 `MODEL_PATH` / `DATASET_ROOT`）：
+
+```bash
+PYTHONPATH="${TORCH_MUSA_OP_EXTENSION_PATH:-}" "$PYTHON_BIN" - <<'PYPROBE'
 import training_musa_adaptor as tma
 tma.install()
 import importlib
+import json
+import os
+from pathlib import Path
 import torch
 from transformers import AutoConfig, AutoProcessor
-for name in ("transformer_engine.pytorch", "tvm_ffi", "tilelang", "mate", "flash_attn",
-             "modelopt.torch.quantization", "qwen_vl_utils", "megatron.energon",
-             "fla.ops.gated_delta_rule"):
+for name in ("megatron.bridge", "megatron.core", "transformer_engine.pytorch", "tvm_ffi",
+             "tilelang", "mate", "flash_attn", "modelopt.torch.quantization", "qwen_vl_utils",
+             "megatron.energon", "fla.ops.gated_delta_rule"):
     print(name, importlib.import_module(name).__file__)
 assert torch.musa.is_available() and torch.musa.device_count() == 8
-for model in ("/mnt/his_test/models/Qwen3-VL-32B-Instruct", "/ipfs/models/Qwen3.5-4B"):
-    print(AutoConfig.from_pretrained(model, local_files_only=True).model_type)
-    print(type(AutoProcessor.from_pretrained(model, local_files_only=True)).__name__)
+model = os.environ["MODEL_PATH"]
+print(AutoConfig.from_pretrained(model, local_files_only=True).model_type)
+print(type(AutoProcessor.from_pretrained(model, local_files_only=True)).__name__)
+data = Path(os.environ["DATASET_ROOT"])
+sample = json.loads((data / "blip_laion_cc_sbu_558k.json").read_text())[0]
+assert (data / sample["image"]).is_file(), data / sample["image"]
+print("data OK", data)
 PYPROBE
 ```
 
-预期输出 `qwen3_vl` / `qwen3_5` 和两次 `Qwen3VLProcessor`。
+预期 Qwen3-VL 输出 `qwen3_vl`、Qwen3.5 系列输出 `qwen3_5`，processor 均为 `Qwen3VLProcessor`，最后一行为 `data OK`。
 
 设置了 `TORCH_MUSA_OP_EXTENSION_PATH` 时，再运行 GDN 冒烟测试，退出码为 0 且输出含 `SSM_PASS all` 后再启动训练
 （该测试检查 TileLang 路径，不使用 torch_musa_op_extension 时跳过）：
@@ -205,10 +244,9 @@ nohup bash -c 'python3 -u "$ADAPTOR/tests/gdn_smoke.py"; echo "rc=$?"' \
 
 ## 5. 拉起训练
 
-每个模型使用新的 `OUT`，同一台机器上串行运行，前一个退出、显存释放后再启动下一个。以 Qwen3.5-4B 为例：
+每个模型使用新的 `OUT`，同一台机器上串行运行，前一个退出、显存释放后再启动下一个。以 Qwen3.5-4B 为例（`MODEL_PATH`、`DATASET_ROOT` 已在第 4 节设置）：
 
 ```bash
-export MODEL_PATH=/ipfs/models/Qwen3.5-4B
 export OUT="$WORKDIR/runs/qwen35_4b_$(date +%Y%m%d_%H%M%S)"
 export TRAIN_ITERS=20 GLOBAL_BATCH_SIZE=64
 mkdir -p "$OUT"
@@ -276,9 +314,28 @@ tail -f "$OUT/launcher.log"
 安装 Core / Bridge 并补齐测试依赖，再按 [UT sweep 标准流程](../../scripts/ut_sweep/README.md#完整一轮的标准流程) 运行。
 已知不稳定的文件见[这里](../../scripts/ut_sweep/README.md#已知的不稳定文件)。该流程尚未在本镜像上重跑。
 
-## 验证记录（2026-10-26）
+## 验证记录
 
-按本文第 1–6 节在 worker35020 上执行，每个模型 20 步、GBS 64、加载 HF 权重：
+**2026-10-27，pip 安装 Core / Bridge + constraints 补依赖。** 在 worker35020 未改动的 RC5 更新版基础环境
+（`pip list` 与 10-26 安装前快照一致）中，用 `python3 -m venv --system-site-packages` 叠加层原样执行第 2 节命令，
+基础环境保持干净；其后按第 3–6 节运行，未设置 `MBRIDGE_PATH` / `MEGATRON_LM_PATH`，每个模型 20 步、GBS 64、加载 HF 权重：
+
+| 模型 | 退出码 | 首步 loss | 第 20 步 loss | 稳态步时（11–20 步） | NaN / skipped |
+|---|---|---:|---:|---:|---|
+| Qwen3.5-4B（fla） | 0 | 4.287 | 2.918 | 5.38–6.03 s（均值 5.65 s） | 0 / 0 |
+| Qwen3-VL-32B | 0 | 6.058 | 3.611 | 24.8–26.4 s | 0 / 0 |
+
+- 启动脚本打印 Bridge 0.4.2 来自安装位置、Core `0.19.1+5be962670` 来自 `/home/Megatron-LM`；
+  首步 loss 与同日源码方式的运行逐位相同。
+- 安装后对比基础环境：已有包只有 HF 三件套、PyYAML、wcmatch 变化，没有删除；新增 19 个依赖与 Core、Bridge、本仓库。
+  `pip check` 新增的只有 megatron-bridge 未满足的声明（CUDA 包、`transformers<=5.3.0`、`hydra-core<=1.3.2`）
+  和 miles 对 transformers 版本提示的变化。
+- 另以 `MBRIDGE_PATH` / `MEGATRON_LM_PATH` 指向 `$WORKDIR` 下的源码跑 Qwen3.5-4B 2 步，退出码 0，
+  脚本改用源码与 Core shim，首步 loss 相同。
+- 原始日志在 `/ipfs/jingyuan/megatron_bridge_training_suit/runs/sop_bridge_pip_20261027/`；
+  同日 Core / Bridge 仍用源码方式的 constraints 运行（4B 2.924 / 32B 3.591）在 `runs/sop_constraints_20261027/`。
+
+**2026-10-26，`--no-deps` 显式清单（已被第 2 节替代）。**
 
 | 模型 | 退出码 | 首步 loss | 稳态步时 | NaN / skipped |
 |---|---|---:|---:|---|
@@ -286,9 +343,7 @@ tail -f "$OUT/launcher.log"
 | Qwen3.5-4B（TileLang GDN） | 0 | 4.286 | 5.12 s | 0 / 0 |
 | Qwen3-VL-32B | 0 | 6.06 | 25.4–26.4 s | 0 / 0 |
 
-两个 4B 运行第 20 步 LM loss 为 2.9293 / 2.9309。依赖取舍另用 `PYTHONPROFILEIMPORTTIME=1`
-记录两个模型训练中实际导入的模块，并以导入钩子屏蔽 s3fs / aiobotocore / aioitertools / jmespath
-后重跑 Qwen3.5-4B（2 步，退出码 0）。原始日志在
+两个 4B 运行第 20 步 LM loss 为 2.9293 / 2.9309。原始日志在
 `/ipfs/jingyuan/megatron_bridge_training_suit/runs/sop_newimage_20261026/` 与 `runs/newimage_*`。
 
 ## 限制

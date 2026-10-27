@@ -18,6 +18,8 @@
 历史记录使用 8 × MTT S5000（80 GB）；具体镜像、构建、源码 revision 和运行结果见
 [环境与验证记录](../../../docs/archive/MEGATRON_BRIDGE_EXAMPLE_2026-09-29.md)。
 这是特定栈的示例，不自动下载模型或数据，不安装驱动与框架。
+模型和 [LLaVA-Pretrain](https://modelscope.cn/datasets/AI-ModelScope/LLaVA-Pretrain) 可从 ModelScope 下载，
+步骤见 [环境 SOP 第 4 节](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md#4-准备权重和数据做单进程预检)。
 模型、标注和图片应来自你有权使用的完整数据源；下载镜像与访问方式由运行环境选择。
 
 数据目录包含 `blip_laion_cc_sbu_558k.json`，其中图片相对路径从该目录解析。
@@ -45,7 +47,7 @@ export OUT=/path/to/runs/qwen3-vl-check
 TRAIN_ITERS=5 bash examples/megatron_bridge/qwen3_vl/run_qwen3_vl_bridge.sh
 ```
 
-本集群（worker35020，tmux 2，RC5 更新版镜像）的实际路径：
+worker35020 示例：
 
 ```bash
 export WORKDIR=/ipfs/jingyuan/megatron_bridge_training_suit

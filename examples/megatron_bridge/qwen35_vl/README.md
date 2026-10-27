@@ -17,41 +17,51 @@ AutoBridge 从本地 HF 配置识别模型结构。Qwen3.8-27B 和 Qwen3.5-35B-A
 - 环境已按 [环境 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md)
   第 1–4 节安装 Bridge / Core 与依赖并通过预检；适配器须包含 2026-10-26 的 MATE 0.2.8 / flash-attn 2.8.3.post2 适配。
 - 8 张卡空闲。
-- 本地有完整的 HF 权重、tokenizer / processor、LLaVA JSON 和解压后的图片。脚本不下载模型、数据，也不安装依赖。
+- 本地有完整的 HF 权重、tokenizer / processor、LLaVA JSON 和解压后的图片。脚本不下载模型、数据，也不安装依赖；
+  从 ModelScope 下载的步骤见 [环境 SOP 第 4 节](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md#4-准备权重和数据做单进程预检)。
 
 bash 和 Python 入口默认 `TORCHDYNAMO_DISABLE=1`，使用 eager 加 Triton / TileLang JIT，不启用 `torch.compile`。
 
 ## 运行 Qwen3.5-4B
 
-下面的代码块明确设置模型路径，并使用本集群已有的数据：
+先把下面的路径换成自己的绝对路径：
 
 ```bash
-export ADAPTOR=/ipfs/jingyuan/megatron_bridge_training_suite/training-musa-adaptor
-export WORKDIR=/ipfs/jingyuan/megatron_bridge_training_suit
-export MODEL_PATH=/ipfs/models/Qwen3.5-4B
-export DATASET_ROOT=/mnt/his_test/datasets/LLaVA-Pretrain
+export ADAPTOR=/path/to/training-musa-adaptor
+export WORKDIR=/path/to/bridge-work
+export MODEL_PATH=/path/to/Qwen3.5-4B
+export DATASET_ROOT=/path/to/LLaVA-Pretrain
 export OUT="$WORKDIR/runs/qwen35_4b_$(date +%Y%m%d_%H%M%S)"
 
 # 可选：GDN 改走 torch_musa_op_extension 的 TileLang 实现（不设置时走 fla 的 Triton 实现）。
 # 设置时目录须含 torch_musa_op_extension/attention/gated_delta_net.py，否则 bash 直接退出。
-# export TORCH_MUSA_OP_EXTENSION_PATH="/ipfs/jingyuan/megatron_bridge_training_suite/torch_musa_op_extension"
+# export TORCH_MUSA_OP_EXTENSION_PATH=/path/to/torch_musa_op_extension
 
 mthreads-gmi
 TRAIN_ITERS=5 GLOBAL_BATCH_SIZE=64 bash \
     "$ADAPTOR/examples/megatron_bridge/qwen35_vl/run_qwen35_vl_bridge.sh"
 ```
 
+worker35020 示例（`WORKDIR` 中的 `training_suit` 与 `ADAPTOR` 中的 `training_suite` 是两个不同目录）：
+
+```bash
+export ADAPTOR=/ipfs/jingyuan/megatron_bridge_training_suite/training-musa-adaptor
+export WORKDIR=/ipfs/jingyuan/megatron_bridge_training_suit
+export MODEL_PATH=/ipfs/models/Qwen3.5-4B
+export DATASET_ROOT=/mnt/his_test/datasets/LLaVA-Pretrain
+# export TORCH_MUSA_OP_EXTENSION_PATH=/ipfs/jingyuan/megatron_bridge_training_suite/torch_musa_op_extension
+```
+
 bash 会直接执行本目录的 `pretrain_qwen35_vl.py`。不需要再覆盖 TP / PP。
-`MODEL_PATH` 即使未设置，bash 和 Python 也都默认 `/ipfs/models/Qwen3.5-4B`；
-显式设置可切换模型，Python 的 `--model-path` 也可覆盖默认值。
+未设置 `MODEL_PATH` 时，bash 和 Python 默认使用 worker35020 的 `/ipfs/models/Qwen3.5-4B`，其他机器须显式设置；
+Python 的 `--model-path` 也可覆盖默认值。
 `DATASET_ROOT` 为必填路径。Bridge / Core 默认使用已安装的包；`MBRIDGE_PATH` / `MEGATRON_LM_PATH`
 可选，设置后用该源码 checkout 覆盖（开发或上游单测时使用）。
-`WORKDIR` 中的 `training_suit` 与适配器路径中的 `training_suite` 是两个不同目录。
 换机器时修改路径变量即可。始终使用新的 `OUT`，不要覆盖已有结果。
 
 | 参数 / 配置 | 默认值 |
 |---|---|
-| `MODEL_PATH` | `/ipfs/models/Qwen3.5-4B` |
+| `MODEL_PATH` | `/ipfs/models/Qwen3.5-4B`（worker35020 路径） |
 | worker / TP / PP / DP / CP | 8 / 2 / 1 / 4 / 1 |
 | `TRAIN_ITERS` / `GLOBAL_BATCH_SIZE` / micro batch | 20 / 64 / 2 |
 | 序列长度 / seed | 2048 / 1234 |
@@ -71,22 +81,22 @@ bash 会直接执行本目录的 `pretrain_qwen35_vl.py`。不需要再覆盖 TP
 尾部 Python 参数和 Hydra `key=value` 覆盖均保留，例如：
 
 ```bash
-MODEL_PATH=/ipfs/models/Qwen3.5-4B TRAIN_ITERS=1000 bash \
+MODEL_PATH=/path/to/Qwen3.5-4B TRAIN_ITERS=1000 bash \
     "$ADAPTOR/examples/megatron_bridge/qwen35_vl/run_qwen35_vl_bridge.sh" \
     train.global_batch_size=64
 ```
 
-直接运行 Python 时还需准备 Bridge / Core shim / 适配器的 `PYTHONPATH` 和相应版本元数据，
-并提供 `--train-data-path`、`--image-folder`、`--output-path`；通常使用 bash 完成这些设置。
+直接运行 Python 时使用已安装的 Bridge / Core 与适配器；改用源码时需自行设置 `PYTHONPATH` 和 Core 版本元数据
+（参考 bash 脚本）。还需提供 `--train-data-path`、`--image-folder`、`--output-path`，通常使用 bash 完成这些设置。
 Python 直接运行保留 `--save-interval`、`--save-optim` 等配置能力，
 不等于 bash 的禁止保存策略，也不代表 checkpoint 恢复已经验证。
 
 ## Qwen3.8-27B
 
-先完成上面的源码、数据路径和软件环境设置，再用以下明确的模型与并行配置：
+先完成上面的路径和软件环境设置，再用以下明确的模型与并行配置（worker35020 上的模型为 `/mnt/his_test/models/Qwen3.8-27B`）：
 
 ```bash
-MODEL_PATH=/mnt/his_test/models/Qwen3.8-27B \
+MODEL_PATH=/path/to/Qwen3.8-27B \
 OUT="$WORKDIR/runs/qwen38_27b_$(date +%Y%m%d_%H%M%S)" \
 TRAIN_ITERS=1000 GLOBAL_BATCH_SIZE=64 bash \
     "$ADAPTOR/examples/megatron_bridge/qwen35_vl/run_qwen35_vl_bridge.sh" \
@@ -100,10 +110,10 @@ TRAIN_ITERS=1000 GLOBAL_BATCH_SIZE=64 bash \
 
 ## Qwen3.5-35B-A3B MoE
 
-使用相同数据，明确切换模型、专家并行和卸载比例：
+使用相同数据，明确切换模型、专家并行和卸载比例（worker35020 上的模型为 `/mnt/his_test/models/Qwen3.5-35B-A3B`）：
 
 ```bash
-MODEL_PATH=/mnt/his_test/models/Qwen3.5-35B-A3B \
+MODEL_PATH=/path/to/Qwen3.5-35B-A3B \
 OUT="$WORKDIR/runs/qwen35_35b_a3b_$(date +%Y%m%d_%H%M%S)" \
 TRAIN_ITERS=1000 GLOBAL_BATCH_SIZE=64 bash \
     "$ADAPTOR/examples/megatron_bridge/qwen35_vl/run_qwen35_vl_bridge.sh" \
@@ -123,7 +133,7 @@ TRAIN_ITERS=1000 GLOBAL_BATCH_SIZE=64 bash \
 `--lr` / `--min-lr` 显式设置。在上文任一模型的命令末尾追加即可，例如 27B：
 
 ```bash
-MODEL_PATH=/mnt/his_test/models/Qwen3.8-27B \
+MODEL_PATH=/path/to/Qwen3.8-27B \
 OUT="$WORKDIR/runs/qwen38_27b_scratch_$(date +%Y%m%d_%H%M%S)" \
 TRAIN_ITERS=100 GLOBAL_BATCH_SIZE=64 bash \
     "$ADAPTOR/examples/megatron_bridge/qwen35_vl/run_qwen35_vl_bridge.sh" \
@@ -148,7 +158,7 @@ warmup 结束前后 loss 可能短暂上冲（27B 第 20 步约 15.7），随后
 以下示例明确针对默认 4B。运行 27B 或 MoE 时，保留上文对应的完整模型和覆盖参数。
 
 ```bash
-export MODEL_PATH=/ipfs/models/Qwen3.5-4B
+export MODEL_PATH=/path/to/Qwen3.5-4B
 export OUT="$WORKDIR/runs/qwen35_4b_bg_$(date +%Y%m%d_%H%M%S)"
 export TRAIN_ITERS=1000 GLOBAL_BATCH_SIZE=64
 mkdir -p "$OUT"
@@ -175,7 +185,7 @@ tail -20 "$OUT/launcher.log"
 5. **结束**：`train.exit_code` 为 0，`train.log` 中 LM / MTP loss、grad norm 有限，NaN / skipped 为 0。
    没有出现退出码文件说明还没结束，不能当成退出 0。
 
-入口显式调用 `tma.install()`；bash 生成 Core shim 并设置 MUSA / MCCL / TE 参数。
+入口显式调用 `tma.install()`；bash 检查已安装的 Bridge / Core（设置 `MEGATRON_LM_PATH` 时生成 Core shim），并设置 MUSA / MCCL / TE 参数。
 Core tag `core_v0.19.0` 源码自报版本 `0.19.1`。
 
 几步或 100 步的运行只说明指定配置能执行、loss 正常下降；
