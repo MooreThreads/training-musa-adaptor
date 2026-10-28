@@ -2,8 +2,6 @@
 
 ``is_flash_linear_attention_available()`` accepts CUDA, XPU and MLU, but not
 MUSA. This patch only extends that device check; it does not import fla.
-``transformers.utils`` re-exports the probe by value, so the same AttrPatch
-rebinds that alias.
 """
 
 from __future__ import annotations
@@ -52,11 +50,10 @@ PATCHES = (
         id="transformers.flash-linear-attn.probe.native-musa",
         target="transformers.utils.import_utils:is_flash_linear_attention_available",
         replace=replace_musa_fla_availability,
-        rebind_prefixes=("transformers.utils",),
         version_gates=("transformers >=5.16",),
         rationale="The FLA package probe accepts CUDA, XPU and MLU but not MUSA.",
         strategy="On MUSA, report available when fla>=0.2.2 is installed. Otherwise use the captured original. Do not import fla.",
-        upstream="utils/import_utils.py:is_flash_linear_attention_available; utils/__init__.py by-value export. https://github.com/huggingface/transformers/issues/50072",
+        upstream="utils/import_utils.py:is_flash_linear_attention_available. https://github.com/huggingface/transformers/issues/50072",
         remove_when="Remove when upstream includes is_torch_musa_available() in this probe (#50072).",
     ),
 )

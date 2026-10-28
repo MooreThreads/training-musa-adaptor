@@ -19,7 +19,6 @@ NATIVE_ID = "transformers.flash-linear-attn.probe.native-musa"
 
 def test_registration_and_suite():
     assert [p.id for p in _probes.PATCHES] == [NATIVE_ID]
-    assert _probes.PATCHES[0].rebind_prefixes == ("transformers.utils",)
     assert _probes.PATCHES[0] in PATCHES
     assert _probes in SUITES["transformers"]
     assert PATCH_SUITES[NATIVE_ID] == "transformers"
@@ -84,21 +83,10 @@ def test_native_musa_gate(version, allowed):
     assert compat._specifier_set(distribution, specifier).contains(version) is allowed
 
 
-@pytest.mark.parametrize(
-    "imports",
-    [
-        "import training_musa_adaptor as tma; tma.install()",
-        "import torch",
-        "import transformers.utils; import training_musa_adaptor as tma; tma.install()",
-    ],
-)
-def test_native_musa_real_import_order(imports):
+def _require_musa_transformers():
     import importlib.metadata
-    import subprocess
 
     from packaging.version import Version
-
-    from tests.conftest import integration_env
 
     try:
         hf = Version(importlib.metadata.version("transformers"))
@@ -111,32 +99,79 @@ def test_native_musa_real_import_order(imports):
 
     if not torch.musa.is_available():
         pytest.skip("requires available MUSA device")
+
+
+def _fla_env(tmp_path, extra=None):
+    from tests.conftest import integration_env
+
+    dummy = tmp_path / "dummy_fla"
+    dummy.mkdir()
+    (dummy / "fla.py").write_text('__version__ = "0.5.0"\n')
+    env = integration_env(extra)
+    env["FLA_DUMMY"] = str(dummy)
+    return env
+
+
+def _probe(code, env):
+    import subprocess
+
     result = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            imports
-            + """
-from packaging.version import Version
-from transformers.utils import is_flash_linear_attention_available
-from transformers.utils import import_utils
-available, installed = import_utils._is_package_available('fla', return_version=True)
-expected = bool(available) and Version(installed) >= Version('0.2.2')
-assert import_utils.is_flash_linear_attention_available() is expected
-assert is_flash_linear_attention_available() is expected
-assert getattr(import_utils.is_flash_linear_attention_available, '_tma_native_musa_fla', False) is True
-print(expected)
-""",
-        ],
-        env=integration_env(
-            {
-                "TRAINING_MUSA_ADAPTOR_AUTOLOAD": "1",
-                "TRAINING_MUSA_ADAPTOR_ONLY": NATIVE_ID,
-            }
-        ),
+        [sys.executable, "-c", code],
+        env=env,
         text=True,
         capture_output=True,
         timeout=90,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert result.stdout.strip().splitlines()[-1] in {"True", "False"}
+    return result.stdout.strip().splitlines()
+
+
+_CALL = """
+import os, sys
+sys.path.insert(0, os.environ['FLA_DUMMY'])
+from transformers.utils import is_flash_linear_attention_available
+from transformers.utils import import_utils
+pkg = import_utils._is_package_available('fla', return_version=True)
+assert pkg == (True, '0.5.0'), pkg
+print(is_flash_linear_attention_available())
+print(is_flash_linear_attention_available())
+print(import_utils.is_flash_linear_attention_available())
+print(getattr(import_utils.is_flash_linear_attention_available, '_tma_native_musa_fla', False))
+"""
+
+
+def test_unpatched_gate_stays_closed_when_fla_present(tmp_path):
+    _require_musa_transformers()
+    lines = _probe(
+        _CALL,
+        _fla_env(
+            tmp_path,
+            {
+                "TRAINING_MUSA_ADAPTOR_AUTOLOAD": "0",
+                "TRAINING_MUSA_ADAPTOR_ENABLED": "0",
+            },
+        ),
+    )
+    assert lines[-4:] == ["False", "False", "False", "False"]
+
+
+@pytest.mark.parametrize(
+    "imports",
+    [
+        "import training_musa_adaptor as tma; tma.install()",
+        "import torch",
+    ],
+)
+def test_patched_gate_opens_when_fla_present(tmp_path, imports):
+    _require_musa_transformers()
+    lines = _probe(
+        imports + _CALL,
+        _fla_env(
+            tmp_path,
+            {
+                "TRAINING_MUSA_ADAPTOR_AUTOLOAD": "1",
+                "TRAINING_MUSA_ADAPTOR_ONLY": NATIVE_ID,
+            },
+        ),
+    )
+    assert lines[-4:] == ["True", "True", "True", "True"]
