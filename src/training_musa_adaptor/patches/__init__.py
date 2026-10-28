@@ -90,6 +90,7 @@ from .transformers import (
     fa2_unequal,
     flash_attention_loader,
     flash_attention_probes,
+    flash_linear_attention_probes,
     fp8_block,
     fp8_loading,
     fp8_offload,
@@ -173,6 +174,7 @@ MODULES = (
     triton_compat,
     distributed_backend,
     flash_attention_probes,
+    flash_linear_attention_probes,
     flash_attention_loader,
     fp8_block,
     fp8_loading,
@@ -247,6 +249,7 @@ SUITES = {
     "transformer_engine": (transformer_engine,),
     "transformers": (
         flash_attention_probes,
+        flash_linear_attention_probes,
         flash_attention_loader,
         fp8_block,
         fp8_loading,

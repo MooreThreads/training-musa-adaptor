@@ -357,6 +357,11 @@ CONTRACTS = [
         "kernels_fallback_ok=False",
     ),
     (
+        "transformers.flash_linear_attention_probes",
+        "replace_musa_fla_availability.is_flash_linear_attention_available",
+        "",
+    ),
+    (
         "transformers.flash_attention_probes",
         "replace_fa2_probe.is_flash_attn_2_available",
         "kernels_fallback_ok=False",
