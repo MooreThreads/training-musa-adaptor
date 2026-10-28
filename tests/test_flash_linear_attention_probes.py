@@ -18,7 +18,8 @@ NATIVE_ID = "transformers.flash-linear-attn.probe.native-musa"
 
 
 def test_registration_and_suite():
-    assert [p.id for p in _probes.PATCHES] == [NATIVE_ID, NATIVE_ID + "-public"]
+    assert [p.id for p in _probes.PATCHES] == [NATIVE_ID]
+    assert _probes.PATCHES[0].rebind_prefixes == ("transformers.utils",)
     assert _probes.PATCHES[0] in PATCHES
     assert _probes in SUITES["transformers"]
     assert PATCH_SUITES[NATIVE_ID] == "transformers"
@@ -74,11 +75,10 @@ def test_native_musa_package_contract(
         ("5.16.0", True),
     ],
 )
-@pytest.mark.parametrize("patch_id", [NATIVE_ID, NATIVE_ID + "-public"])
-def test_native_musa_gate(version, allowed, patch_id):
+def test_native_musa_gate(version, allowed):
     from training_musa_adaptor._engine import compat
 
-    patch = next(p for p in _probes.PATCHES if p.id == patch_id)
+    patch = _probes.PATCHES[0]
     assert patch.version_gates == ("transformers >=5.16",)
     distribution, specifier = compat.parse_version_gate(patch.version_gates[0])
     assert compat._specifier_set(distribution, specifier).contains(version) is allowed
@@ -131,7 +131,7 @@ print(expected)
         env=integration_env(
             {
                 "TRAINING_MUSA_ADAPTOR_AUTOLOAD": "1",
-                "TRAINING_MUSA_ADAPTOR_ONLY": NATIVE_ID + "," + NATIVE_ID + "-public",
+                "TRAINING_MUSA_ADAPTOR_ONLY": NATIVE_ID,
             }
         ),
         text=True,
