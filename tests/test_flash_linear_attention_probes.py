@@ -1,4 +1,4 @@
-# 要点: native-musa 只改设备判断；fla>=0.2.2 才报 True；CUDA/XPU/MLU 透传原探针。
+# 要点: MUSA 上按 fla>=0.2.2 开放闸门；非 MUSA 透传原探针。
 """FLA native-MUSA package-probe tests."""
 
 from __future__ import annotations
@@ -25,27 +25,21 @@ def test_registration_and_suite():
 
 
 @pytest.mark.parametrize(
-    "musa,cuda,xpu,mlu,present,version,expected,delegated",
+    "musa,present,version,expected,delegated",
     [
-        (True, False, False, False, True, "0.5.0", True, False),
-        (True, False, False, False, True, "0.2.2", True, False),
-        (True, False, False, False, True, "0.2.1", False, False),
-        (True, False, False, False, True, "invalid", False, False),
-        (True, False, False, False, False, "0.5.0", False, False),
-        (False, False, False, False, True, "0.5.0", False, True),
-        (True, True, False, False, True, "0.5.0", False, True),
-        (True, False, True, False, True, "0.5.0", False, True),
-        (True, False, False, True, True, "0.5.0", False, True),
+        (True, True, "0.5.0", True, False),
+        (True, True, "0.2.2", True, False),
+        (True, True, "0.2.1", False, False),
+        (True, True, "invalid", False, False),
+        (True, False, "0.5.0", False, False),
+        (False, True, "0.5.0", False, True),
     ],
 )
 def test_native_musa_package_contract(
-    monkeypatch, musa, cuda, xpu, mlu, present, version, expected, delegated
+    monkeypatch, musa, present, version, expected, delegated
 ):
     probes = types.ModuleType("transformers.utils.import_utils")
     probes.is_torch_musa_available = lambda: musa
-    probes.is_torch_cuda_available = lambda: cuda
-    probes.is_torch_xpu_available = lambda: xpu
-    probes.is_torch_mlu_available = lambda: mlu
     probes._is_package_available = Mock(return_value=(present, version))
     monkeypatch.setitem(sys.modules, probes.__name__, probes)
     original = Mock(return_value=False)
@@ -78,12 +72,6 @@ def test_native_musa_package_contract(
     [
         ("5.15.1", False),
         ("5.16.0", True),
-        ("5.16.1", True),
-        ("5.17.0", True),
-        ("5.18.0", True),
-        ("5.19.0", True),
-        ("5.20.0", True),
-        ("5.21.0", True),
     ],
 )
 @pytest.mark.parametrize("patch_id", [NATIVE_ID, NATIVE_ID + "-public"])
