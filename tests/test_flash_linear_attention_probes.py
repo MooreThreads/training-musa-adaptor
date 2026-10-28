@@ -84,7 +84,6 @@ def test_native_musa_package_contract(
         ("5.19.0", True),
         ("5.20.0", True),
         ("5.21.0", True),
-        ("5.22.0", False),
     ],
 )
 @pytest.mark.parametrize("patch_id", [NATIVE_ID, NATIVE_ID + "-public"])
@@ -92,7 +91,7 @@ def test_native_musa_gate(version, allowed, patch_id):
     from training_musa_adaptor._engine import compat
 
     patch = next(p for p in _probes.PATCHES if p.id == patch_id)
-    assert patch.version_gates == ("transformers >=5.16,<5.22",)
+    assert patch.version_gates == ("transformers >=5.16",)
     distribution, specifier = compat.parse_version_gate(patch.version_gates[0])
     assert compat._specifier_set(distribution, specifier).contains(version) is allowed
 
@@ -117,8 +116,8 @@ def test_native_musa_real_import_order(imports):
         hf = Version(importlib.metadata.version("transformers"))
     except importlib.metadata.PackageNotFoundError:
         pytest.skip("transformers not installed")
-    if not Version("5.16") <= hf < Version("5.22"):
-        pytest.skip("native MUSA FLA probe applies to HF 5.16-5.21")
+    if hf < Version("5.16"):
+        pytest.skip("native MUSA FLA probe applies to HF >=5.16")
     pytest.importorskip("torch_musa")
     import torch
 

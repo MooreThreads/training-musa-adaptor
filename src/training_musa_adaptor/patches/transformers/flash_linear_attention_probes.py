@@ -63,7 +63,7 @@ PATCHES = tuple(
         id=patch_id,
         target=f"{module}:is_flash_linear_attention_available",
         replace=replace_musa_fla_availability,
-        version_gates=("transformers >=5.16,<5.22",),
+        version_gates=("transformers >=5.16",),
         rationale=(
             "The FLA package probe accepts CUDA, XPU and MLU but not MUSA, so "
             "an installed fla>=0.2.2 is treated as unavailable on Moore Threads."
@@ -78,7 +78,7 @@ PATCHES = tuple(
             "huggingface/transformers src/transformers/utils/"
             "import_utils.py:is_flash_linear_attention_available and "
             "utils/__init__.py by-value export; v5.16.0-v5.21 omit MUSA "
-            "(CUDA+XPU+MLU). huggingface/transformers#50072."
+            "(CUDA+XPU+MLU). https://github.com/huggingface/transformers/issues/50072"
         ),
         remove_when=(
             "Remove when the minimum supported Transformers release includes "
