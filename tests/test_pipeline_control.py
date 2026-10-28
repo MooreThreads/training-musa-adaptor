@@ -199,20 +199,49 @@ def test_pipeline_timeout_can_differ_from_world(environment):
 
 @pytest.mark.parametrize(
     "version,allowed",
-    [("0.15.0", False), ("0.16.0", True), ("0.16.1", True), ("0.17.0", False)],
+    [
+        ("0.15.3", False),
+        ("0.16.0rc1", False),
+        ("0.16.0", True),
+        ("0.16.1", True),
+        ("0.17.0rc0", True),
+        ("0.17.1", True),
+        ("0.18.0", True),
+        ("0.18.2", True),
+        ("0.19.0", True),
+        ("0.19.1+5be962670", True),
+        ("0.19.2", True),
+        ("0.19.2.post1", True),
+        ("0.19.3rc0", False),
+        ("0.19.3", False),
+        ("0.20.0", False),
+    ],
 )
 def test_exact_core_boundary(environment, engine, stub_module, version, allowed):
     environment[4]["megatron-core"] = version
-    original = object()
-    module = stub_module("pipeline_gate", value=original)
-    factory = Mock(return_value=object())
+    originals = [object(), object()]
+    module = stub_module("pipeline_gate", init=originals[0], shapes=originals[1])
+    factories = [Mock(return_value=object()), Mock(return_value=object())]
     engine.register(
-        [replace(patch.PATCHES[0], target="pipeline_gate:value", replace=factory)]
+        [
+            replace(spec, target=f"pipeline_gate:{name}", replace=factory)
+            for spec, name, factory in zip(
+                patch.PATCHES, ("init", "shapes"), factories, strict=True
+            )
+        ]
     )
     engine.install()
-    record = engine.report()["patches"][0]
-    assert record["status"] == ("applied" if allowed else "skipped")
-    assert factory.call_count == int(allowed)
-    if not allowed:
-        assert "does not match" in record["detail"] and module.value is original
+    for record, factory, name, original in zip(
+        engine.report()["patches"],
+        factories,
+        ("init", "shapes"),
+        originals,
+        strict=True,
+    ):
+        assert record["status"] == ("applied" if allowed else "skipped")
+        assert factory.call_count == int(allowed)
+        if not allowed:
+            assert record["detail"].startswith(f"version gate: megatron-core {version}")
+            assert "does not match" in record["detail"]
+            assert getattr(module, name) is original
     assert patch.PATCHES[0].version_gates == patch.PATCHES[1].version_gates

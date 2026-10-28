@@ -16,11 +16,12 @@ import training_musa_adaptor as adaptor
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--stall-seconds", type=float, default=0)
+    parser.add_argument("--timeout-seconds", type=float, default=600)
     parser.add_argument("--native", action="store_true")
     args = parser.parse_args()
     rank = int(os.environ["RANK"])
     torch.musa.set_device(int(os.environ["LOCAL_RANK"]))
-    dist.init_process_group("mccl", timeout=timedelta(seconds=600))
+    dist.init_process_group("mccl", timeout=timedelta(seconds=args.timeout_seconds))
     assert dist.get_world_size() == 2
     config = ModelParallelConfig(
         pipeline_model_parallel_size=2,

@@ -11,65 +11,29 @@ TileLang、Triton（版本见 [Bridge 环境 SOP](../../docs/archive/MEGATRON_BR
 默认训练使用单机 8 卡；Megatron 脚本还需要足够的主机内存用于 optimizer CPU offload。
 下列命令补齐 Python 依赖，不负责安装驱动或替换厂商训练栈。
 
-**先注册镜像自带的 Megatron-Core。** 镜像只有源码 `/home/Megatron-LM`（`5be962670`，自报
-`0.19.1+5be962670`），没有安装记录；不先注册，下一步的 `ms-swift[megatron]` 会从 PyPI 另装一版 Core。
-其他机器先设置 `MEGATRON_LM_PATH`；已安装 Core 时自动跳过。
-
 ```bash
-export MEGATRON_LM_PATH="${MEGATRON_LM_PATH:-/home/Megatron-LM}"
-python3 -m pip show megatron-core >/dev/null 2>&1 \
-  || python3 -m pip install --no-deps --no-build-isolation -e "$MEGATRON_LM_PATH"
+python3 -m pip install ms-swift[megatron]==4.5.3
+python3 -m pip install transformers==5.16.1
+python3 -m pip install flash-linear-attention==0.5.2
 ```
-
-**安装 ms-swift：锁定已有包的版本，只允许补装缺失依赖。**
-
-```bash
-INDEX="${INDEX:-https://pypi.tuna.tsinghua.edu.cn/simple}"
-TMA_CONSTRAINTS="$(mktemp /tmp/tma-existing-packages.XXXXXX.txt)"
-python3 -m pip list --format=freeze \
-  | grep -viE '^(transformers|tokenizers|huggingface[-_]hub|peft)==' > "$TMA_CONSTRAINTS"
-# flash-linear-attention / fla-core 是 Qwen3.5 / 3.8 的 GDN 依赖；不要添加 CUDA extras
-python3 -m pip install --index-url "$INDEX" -c "$TMA_CONSTRAINTS" \
-  'ms-swift[megatron]==4.5.3' 'mcore-bridge==1.6.5' \
-  'transformers==5.16.1' 'qwen-vl-utils==0.0.14' \
-  'flash-linear-attention==0.5.2' 'fla-core==0.5.2'
-
-# 安装本仓库，使训练进程可以自动加载 MUSA patches
-python3 -m pip install --no-build-isolation --index-url "$INDEX" -c "$TMA_CONSTRAINTS" -e .
-```
-
-使用 [pip constraints](https://pip.pypa.io/en/stable/user_guide/#constraints-files) 保留已有版本，
-缺失的间接依赖由 pip 解析补齐；不使用 `-U`、`--force-reinstall`、`--ignore-installed`，
-也不用 `--no-deps` 安装 ms-swift（会漏装缺失依赖）。冻结清单只放开四个包：
-
-- transformers / tokenizers / huggingface-hub：镜像的 4.57.0 / 0.22.2 / 0.36.2 不能识别 Qwen3.5，
-  明确更新为 5.16.1 / 0.23.3 / 1.33.0；
-- peft：镜像的 0.21.2 不满足 ms-swift 4.5.3、mcore-bridge 1.6.5 声明的 `peft<0.21`
-  （ms-swift 4.6.0 同样），由 pip 降为 0.20.0。
-
-其余已有包（包括 Torch、TE、MATE、FlashAttention、TileLang、DeepSpeed）版本不变。本镜像实测补装
-22 个包（另有 Core 与本仓库），见 [验证记录](../../docs/archive/SWIFT_QWEN35_CPT_UPDATED_RC5_2026-10-26.md#2026-10-27-constraints-安装复测)。
-如果 pip 报其他冲突会停止安装；应核对镜像与依赖要求，不移除保护来覆盖厂商包。
-安装末尾 pip 打印的 `miles 0.1.0 requires ...` 是镜像原有的依赖问题，与本次安装无关，
-`python3 -m pip check` 中镜像原有的 miles / vLLM / grpc 项同理。
-
-**以下视频依赖只用于视频任务；文本 CPT 可跳过。**
 
 **视频依赖：CPU TorchCodec 0.8.1 + FFmpeg 共享库。** Debian/Ubuntu 中执行：
 
 ```bash
 # root 执行；普通用户加 sudo。已有可用 FFmpeg 可跳过。
 apt-get update
-apt-get install -y --no-install-recommends ffmpeg
+
+apt-get -y --no-remove --no-install-recommends --fix-broken \
+  -o Dpkg::Options::="--path-exclude=/usr/lib/x86_64-linux-gnu/libOpenCL.so.1.0.0" \
+  -o Dpkg::Options::="--path-exclude=/usr/lib/x86_64-linux-gnu/libglapi.so.0.0.0" \
+  -o Dpkg::Options::="--path-exclude=/usr/lib/x86_64-linux-gnu/libxshmfence.so.1.0.0" \
+  -o Dpkg::Options::="--path-exclude=/usr/lib/x86_64-linux-gnu/libGL.so.1.7.0" \
+  install ffmpeg ocl-icd-libopencl1 libglapi-mesa libxshmfence1 libgl1
+
 python3 -m pip install --no-deps --only-binary=:all: \
   --index-url https://pypi.org/simple 'torchcodec==0.8.1'
 ```
 
-此命令仅安装/切换 TorchCodec，不改动厂商 Torch；与上面的 ms-swift 安装保护分开执行。
-[官方兼容表](https://github.com/meta-pytorch/torchcodec/blob/v0.8.1/README.md#installing-torchcodec)
-对应 Torch 2.9。固定 0.8.1 是为了让本例视频 reader 默认在 CPU 解码；只有静态 `ffmpeg`
-可执行文件不够，还需 libavcodec 等共享库。如果出现 `video_fps` 错误，先检查它之前的
-TorchCodec 解码异常，尤其是 `Unsupported device: musa`，并确认使用上述 CPU 版本。
 
 ## 2. 选择训练脚本
 
@@ -90,28 +54,10 @@ SFT 使用视频问答，CPT 使用 WikiText-2，DPO 使用 UltraFeedback 的真
 **先填写三个绝对路径**；切换模型或任务时，修改模型目录并使用新的输出目录：
 
 ```bash
-export MODEL_DIR=/data/models/Qwen3.5-9B
-export DATASET_ROOT=/data/datasets/nextvideo-training
-export RUN_DIR=/data/runs/qwen35-9b-sft-001
+export MODEL_DIR=/path/to/models/Qwen3.5-9B
+export DATASET_ROOT=/path/to/datasets/nextvideo-training
+export RUN_DIR=/path/to/runs/qwen35-9b-sft-001
 ```
-
-worker35020 的 35B 文本 CPT 路径示例（不要直接使用脚本中的历史 `/home/mount` 默认值）：
-
-```bash
-export MODEL_DIR=/mnt/his_test/models/Qwen3.5-35B-A3B
-export DATASET_ROOT=/mnt/his_test/sam.chen/datasets/ms_swift_preference
-export RUN_DIR=/mnt/his_test/sam.chen/runs/ms-swift-pt/qwen35-new-run
-```
-
-除检查 `config.json` 外，还应按 `model.safetensors.index.json` 确认全部分片真实存在；
-`/mnt/his_test/sam.chen/qwen35vl_train/models/qwen35-vl-35b-a3b` 只有配置，不是完整权重目录。
-
-12 个脚本均可直接使用这三个变量。脚本显式设置的 HF / ModelScope / Torch extension
-缓存默认位于 `$RUN_DIR/cache`；这不包括所有 JIT 缓存。
-Triton / TileLang 等使用各自的缓存设置；本轮 TileLang 默认为 `/root/.tilelang/cache`。
-如需持久化，可显式设置 `TILELANG_CACHE_DIR`，按编译栈版本隔离目录。
-文本任务仍兼容优先级更高的 `DATA_ROOT`，`PT_SOURCE` / `DPO_SOURCE` 可直接指定源文件；
-`RUN_ROOT` 可单独指定共享缓存根目录，方便多次运行复用缓存。相对路径按启动脚本时的工作目录解析。
 
 模型目录需要完整的 HF 权重、`config.json`、tokenizer / processor 配置及权重索引、全部分片。
 可从团队模型库复制，或从对应模型仓库下载；例如
@@ -180,16 +126,8 @@ PY
 ```
 
 脚本不会覆盖已有的 `train.jsonl`；重新取样时先将旧文件改名备份。
-`num_frames` 原始提示不参与转换，训练采样由训练脚本配置控制。
-整理后的 `video` 相对于标注文件所在目录，`messages` 可保留上游内容块，也可使用字符串：
 
-```json
-{"video":"NExTVideo/1164/3238737531.mp4","messages":[{"role":"user","content":"<video>原始问题与选项"},{"role":"assistant","content":"原始答案"}]}
-```
-
-启动 SFT 时再自动将内容块转为字符串、视频路径转为绝对路径，并检查视频。
-
-文本 CPT / DPO 使用本地切片，训练时不访问数据集 Hub。下表路径相对于 `$DATASET_ROOT`：
+**文本 CPT / DPO 数据集** 使用本地切片，训练时不访问数据集 Hub。下表路径相对于 `$DATASET_ROOT`：
 
 | 任务 / 数据集 | 本地文件 | 下载大小（约） | 许可证 / 固定 revision |
 |---|---|---|---|
@@ -208,34 +146,8 @@ curl -fL --retry 3 \
   -o "$DATASET_ROOT/raw_hf2/data/train-00000-of-00001.parquet"
 ```
 
-已有文件也可直接设置 `PT_SOURCE` / `DPO_SOURCE` 指向它们。脚本默认取 256 条，
-用 `DATA_LIMIT` 调整；DPO 转换保留真实 chosen/rejected 对，不从 SFT 答案构造负样本。
-视频偏好训练需另外准备包含 `videos` 的偏好数据；`openbmb/RLAIF-V-Dataset` 是原记录中的
-候选（单个 parquet 约 1.1 GB），未包含在本例下载与训练流程中。
+脚本默认取 256 条，用 `DATA_LIMIT` 调整；DPO 转换保留真实 chosen/rejected 对，不从 SFT 答案构造负样本。
 
-**三个任务都需要预处理，但训练脚本会自动完成训练输入转换：**
-
-| 任务 | 转换内容 | 本目录工具 |
-|---|---|---|
-| 视频 SFT | 整理后的 `train.jsonl` → `messages` 字符串、`<video>` 占位符和 `videos` 绝对路径 | [prepare_dataset.py](prepare_dataset.py)；原始 `video.path` 对象需先按上文整理 |
-| CPT | Parquet `text` 列 → 非空文本切片 `{"text": ...}` JSONL | [prepare_text_data.py](prepare_text_data.py) 的 `pt` 子命令 |
-| DPO | Parquet `chosen/rejected` → 共同上下文的 `messages` 与 `rejected_response` JSONL | 同一工具的 `dpo` 子命令 |
-
-9B、32B 和 35B 脚本调用上述工具；Qwen3.8 的三个脚本内嵌各自的转换逻辑。
-生成文件位于 `RUN_DIR`，原始数据保留。正常训练无需手动执行 `prepare_*`，
-`DRY_RUN=1` 也会完成转换；若只想单独检查预处理结果，可运行：
-
-```bash
-python3 examples/ms_swift/prepare_dataset.py \
-  --source "$DATASET_ROOT/train.jsonl" --output "$RUN_DIR/preview/sft.jsonl" --check-video
-python3 examples/ms_swift/prepare_text_data.py pt \
-  --source "$DATASET_ROOT/raw/wikitext2-train.parquet" --output "$RUN_DIR/preview/pt.jsonl" --limit 256
-python3 examples/ms_swift/prepare_text_data.py dpo \
-  --source "$DATASET_ROOT/raw_hf2/data/train-00000-of-00001.parquet" --output "$RUN_DIR/preview/dpo.jsonl" --limit 256
-```
-
-这些是检查用输出；训练脚本仍读取原始标注或 Parquet 并自行转换，不要将预处理后的 JSONL
-传给 `PT_SOURCE` / `DPO_SOURCE`（它们要求 Parquet）。
 
 ## 4. 启动训练
 
