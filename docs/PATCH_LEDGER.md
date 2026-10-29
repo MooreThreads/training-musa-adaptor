@@ -195,8 +195,8 @@ adaptor 的 CPU 基线也失败，保留 failed。详见实施记录 P20。
 | `mate.tilelang.backward-copy-barrier.unsplit_dkdv` | 仅代理对应 MATE kernel 模块的 T，将显式 barrier copy 转发到 native tma_copy | **2026-10-26 已删除**（RC5 更新版原生修复，RC5 旧版不再支持，见 [MATE 0.2.8 / FA post2 核查](archive/MATE028_FA_POST2_RECHECK_2026-10-26.md)）；契约/原绑定恢复/错误透传通过；对应 split/unsplit、统一/分离梯度计划的原生 JIT 与独立数值验收通过 |
 | `torch-musa.optim.fused-adamw.cpu-step-load` | device map_location 后仅在加载边界恢复 vendor CPU step，保留 moments/hooks/输入 state | 新进程参数、moments、step、scheduler 继续更新一致；原始 SP=2 恢复节点通过，两 rank loss 差异均为 0 |
 | `megatron.moe.topk.fp64-reference.torch29` | 独立 2.9.0 变体；未知元数据拒绝 | 单元/实际 MUSA FP64 reference 与不重叠门控通过 |
-| `megatron.pipeline.host-shape-init` | 限 PP==WORLD 的同步、非交错 MCCL pipeline，构造时准备 Gloo 控制组 | 245 秒主机等待复现；修复后通过相同等待和 8-rank 1F1B 梯度/更新；补齐首次全组 MCCL 初始化；完整 DPO 重跑中 |
-| `megatron.pipeline.host-shape-exchange` | 仅把形状字段移至 CPU/Gloo，保留原 MCCL 激活/梯度传输 | 协议、group identity、缓存/异常/签名通过；245 秒延迟 peer、变长双向数据及 8-rank 解析梯度通过；完整训练继续验收 |
+| `megatron.pipeline.host-shape-init` | 限 PP>1 的同步、非交错 MCCL pipeline（含 PP<WORLD 子组），构造时准备 WORLD 域 Gloo 控制组 | 245 秒主机等待复现；修复后通过相同等待和 8-rank 1F1B 梯度/更新；补齐首次全组 MCCL 初始化；**2026-10-28 放宽到 PP<WORLD**：PP=2/8-rank（EP=4、DP=4、seq 8192、global 64）原先在首个 backward 的 `_communicate_shapes` → `torch.cuda.synchronize()` 报 `MUSA error: operation aborted`，放宽后同一配置（35B-A3B）完成 1 iteration；122B-A10B 同配置不再中止，在禁用 `megatron.ssm.gated-delta-rule.tilelang`（该分派在 122B 首个 backward 会挂起，独立问题）后完成 1 iteration（loss 12.9045、grad_norm 19.67、47.0 GiB）；30 步长跑待补（见 [记录](archive/QWEN35_122B_PP2_WORLD8_2026-10-28.md)） |
+| `megatron.pipeline.host-shape-exchange` | 仅把形状字段移至 CPU/Gloo，保留原 MCCL 激活/梯度传输；peer 仍用全局 rank，故 PP<WORLD 同样成立 | 协议、group identity、缓存/异常/签名通过；245 秒延迟 peer、变长双向数据及 8-rank 解析梯度通过；**2026-10-28 子组回归**：单元新增 PP<WORLD 正例并把原“子组拒绝”改为 PP=1 拒绝；4-rank PP=2 与新 8-rank PP=2 主机交换均通过 |
 | `ms-swift.safe-ddp.host-barrier-proxy` | Swift 模块局部 dist proxy，仅路由原 safe_ddp_context 无参数 barrier | 双 rank 主机等待 245 秒通过，前后 MCCL tensor all-reduce 正常 |
 | `ms-swift.safe-ddp.host-barrier-context` | 全 rank 上下文入口创建 Gloo group，保留锁/禁用/两阶段顺序与异常语义 | 16 项定向契约、WORLD 重建/异常退出通过；原 embedding 完成 109 步、保存/评估并通过 |
 

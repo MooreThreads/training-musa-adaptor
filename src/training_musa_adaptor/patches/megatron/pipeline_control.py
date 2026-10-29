@@ -54,7 +54,7 @@ def replace_initializer(original: Any) -> Any:
         if not (
             dist.is_initialized()
             and "mccl" in str(dist.get_backend(pp_group)).lower()
-            and pp_group.size() == dist.get_world_size() > 1
+            and pp_group.size() > 1
             and _synchronous_pipeline(config)
         ):
             return result
@@ -64,14 +64,17 @@ def replace_initializer(original: Any) -> Any:
             cached_world = world
         if pp_group not in groups:
             timeout = pp_group._get_backend(torch.device("musa")).options._timeout
-            # This variant deliberately requires PP == WORLD. Every world rank
-            # constructs the communicator before entering the pipeline schedule.
+            # The control group spans WORLD and the peer ranks below stay global,
+            # so PP < WORLD (disjoint PP subgroups, e.g. PP=2 over 8 ranks) uses
+            # this same host path. Every world rank constructs its communicator
+            # before entering the schedule, so the collective group creation
+            # still lines up.
             host = dist.new_group(backend="gloo", timeout=timeout)
             # The first collective on a batched-P2P group must include every
             # member. GPU shape traffic used to initialize that communicator;
-            # host-only shapes no longer do. Bootstrap it here collectively,
-            # before any pipeline subset starts payload P2P. This is required
-            # initialization, not a capability probe or a fallback/retry.
+            # host-only shapes no longer do. Bootstrap the PP group here
+            # collectively, before any pipeline subset starts payload P2P. This
+            # is required initialization, not a capability probe or a retry.
             dist.barrier(group=host)
             dist.barrier(
                 group=pp_group, device_ids=[torch_runtime.musa.current_device()]
@@ -147,7 +150,7 @@ PATCHES = (
         replace=replace_initializer,
         version_gates=_GATES,
         rationale="Pipeline shape metadata can wait for a peer's cold kernel compilation; issuing that wait as a device P2P operation can trip MUSA's watchdog.",
-        strategy="At communicator construction, create/cache a Gloo group only for a synchronous, non-interleaved MCCL pipeline spanning WORLD. Once all peers reach its host barrier, collectively initialize the MCCL payload group before subset P2P. Preserve the configured timeout, reset cache across WORLD lifetimes, and leave group destruction to distributed teardown. Other topologies and CUDA graph mode remain native.",
+        strategy="At communicator construction, create/cache a WORLD-wide Gloo group for a synchronous, non-interleaved MCCL pipeline with PP > 1, including PP < WORLD subgroups. Once all peers reach its host barrier, collectively initialize that PP group's MCCL payload communicator before subset P2P. Preserve the configured timeout, reset cache across WORLD lifetimes, and leave group destruction to distributed teardown. Other topologies and CUDA graph mode remain native.",
         upstream="Megatron core_v0.15 through core_v0.19.2 constructor, shape protocol, config and schedule audited; 0.16 introduces the required explicit PP group and MTP condition, and the three target/caller methods remain unchanged through 0.19.2. See QWEN35_DPO_PIPELINE_2026-10-27.md; original device evidence is in SWIFT_NEXTVIDEO_FIX_2026-10-20.md.",
         remove_when="Remove together with host-shape-exchange after delayed-peer shape/payload and real cold-start DPO runs pass natively without watchdog failures.",
     ),
@@ -158,7 +161,7 @@ PATCHES = (
         requires=("megatron.pipeline.host-shape-init",),
         version_gates=_GATES,
         rationale="Three-element int64 shape messages are control data, but upstream allocates them on the accelerator and synchronizes the device while waiting for the adjacent pipeline stage.",
-        strategy="Preserve directional message ordering, global peer ranks, three-field shapes and return lists using CPU Gloo P2P. Leave original activation/gradient transfers and the pipeline schedule on MCCL. No tensor offload, graph suppression, kernel retries or process-wide torch replacement.",
+        strategy="Preserve directional message ordering, global peer ranks, three-field shapes and return lists using CPU Gloo P2P on the WORLD-wide control group, for PP > 1 (subgroup layouts included). Leave original activation/gradient transfers and the pipeline schedule on MCCL. No tensor offload, graph suppression, kernel retries or process-wide torch replacement.",
         upstream="P2PCommunicator._communicate_shapes through core_v0.19.2 still allocates device shape tensors and synchronizes. The 0.19.2 DPO report reaches this native path because the previous <0.17 gate skips both patches. See QWEN35_DPO_PIPELINE_2026-10-27.md.",
         remove_when="Remove with host-shape-init after native delayed-peer control transfers and cold-start full DPO pass; retain original data communication and optimizer-gradient checks in the regression.",
     ),

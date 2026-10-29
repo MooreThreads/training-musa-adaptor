@@ -134,12 +134,12 @@ def test_world_cache_timeout_protocol_and_stale_instance(environment):
 
 @pytest.mark.parametrize(
     "mode",
-    ["subgroup", "cpu", "overlap", "ring", "virtual", "unbatched", "mtp", "graph"],
+    ["single_stage", "cpu", "overlap", "ring", "virtual", "unbatched", "mtp", "graph"],
 )
 def test_unsupported_topology_keeps_original(environment, mode):
     dist, config, world, _, _, _ = environment
-    if mode == "subgroup":
-        world.size = lambda: 4
+    if mode == "single_stage":
+        world.size = lambda: 1
     elif mode == "cpu":
         dist.get_backend = lambda group: "gloo"
     else:
@@ -195,6 +195,33 @@ def test_pipeline_timeout_can_differ_from_world(environment):
         backend="gloo", timeout=timedelta(seconds=45)
     )
     assert dist.barrier.call_args == call(group=pipeline, device_ids=[3])
+
+
+def test_pipeline_subgroup_keeps_global_peers_on_world_control_group(environment):
+    dist, config, _, events, _, Group = environment
+    # PP=2 over WORLD=8: the pipeline group is a subset of the default group.
+    pipeline = Group()
+    pipeline.size = lambda: 2
+    obj = SimpleNamespace()
+    patch.replace_initializer(initialize)(obj, pipeline, config)
+    dist.new_group.assert_called_once_with(
+        backend="gloo", timeout=timedelta(seconds=90)
+    )
+    host_group = obj._training_musa_adaptor_host_shapes[2]
+    assert dist.barrier.call_args_list == [
+        call(group=host_group),
+        call(group=pipeline, device_ids=[3]),
+    ]
+    native = Mock(return_value=object())
+    shapes = patch.replace_shape_exchange(native)
+    prev = SimpleNamespace(size=lambda: (7, 2, 8))
+    next_ = SimpleNamespace(size=lambda: (5, 1, 8))
+    assert shapes(obj, next_, prev, True, True) == ([3, 2, 8], [5, 2, 8])
+    native.assert_not_called()
+    # Peers stay global ranks (2/4), carried by the WORLD-wide control group.
+    assert [op.peer for op in events] == [2, 2, 4, 4]
+    assert all(op.group is host_group for op in events)
+    dist.batch_isend_irecv.assert_called_once()
 
 
 @pytest.mark.parametrize(
