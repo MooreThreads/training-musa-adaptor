@@ -18,6 +18,12 @@ from training_musa_adaptor.patches.transformers import rms_norm
 
 # Transformers v5.16.1, DeepSpeed 0.19.7, Torch/MUSA 2.7.1, TE vendor 2.0.
 CONTRACTS = [
+    ("megatron.moe_host_ready", "replace_preprocess.preprocess", "self, routing_map"),
+    (
+        "torch.triton_bench",
+        "replace_do_bench.do_bench",
+        'fn, warmup=25, rep=100, grad_to_none=None, quantiles=None, return_mode="mean", device_type=None',
+    ),
     ("accelerate", "replace_seedable_random_sampler_iter.__iter__", "self"),
     ("megatron.frozen_linear", "replace_backward.backward", "ctx, grad_output"),
     ("ms_swift.cli_cleanup", "replace_cli_main.main", "args=None"),

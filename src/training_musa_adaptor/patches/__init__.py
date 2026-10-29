@@ -39,6 +39,7 @@ from .megatron import (
     grouped_gemm,
     layer_norm,
     moe,
+    moe_host_ready,
     offloading,
     pipeline_control,
     rope,
@@ -78,6 +79,7 @@ from .torch import sort as torch_sort
 from .torch import streams as torch_streams
 from .torch import tls as torch_tls
 from .torch import triton as triton_compat
+from .torch import triton_bench
 from .torch import ue8m0 as torch_ue8m0
 from .transformers import (
     asr_inputs,
@@ -135,6 +137,7 @@ MODULES = (
     attention,
     layer_norm,
     moe,
+    moe_host_ready,
     offloading,
     grouped_gemm,
     rope,
@@ -172,6 +175,7 @@ MODULES = (
     torch_sdpa_flash,
     torch_graph_capture,
     triton_compat,
+    triton_bench,
     distributed_backend,
     flash_attention_probes,
     flash_linear_attention_probes,
@@ -236,6 +240,7 @@ SUITES = {
         attention,
         layer_norm,
         moe,
+        moe_host_ready,
         offloading,
         grouped_gemm,
         rope,
@@ -307,6 +312,7 @@ SUITES = {
         torch_sdpa_flash,
         torch_graph_capture,
         triton_compat,
+        triton_bench,
         distributed_backend,
     ),
     "peft": (peft,),
