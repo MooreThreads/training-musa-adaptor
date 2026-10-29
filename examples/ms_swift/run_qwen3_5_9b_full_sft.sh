@@ -22,9 +22,9 @@ PYTHON_BIN="$(command -v -- "${PYTHON_BIN:-python3}")" || {
 PYTHON_BIN="$(realpath -s -e -- "$PYTHON_BIN")"
 MODEL=qwen3_5
 BACKEND=trainer
-MODEL_DIR="${MODEL_DIR:-/home/mount/sam.chen/models/Qwen3.5-9B}"
-DATASET_ROOT="${DATASET_ROOT:-${DATA_ROOT:-/home/mount/sam.chen/datasets/NeXTVideo_subset}}"
-RUN_ROOT="${RUN_ROOT:-${RUN_DIR:-/home/mount/sam.chen/runs/nextvideo-full-sft}}"
+MODEL_DIR="${MODEL_DIR:-/mnt/his_test/sam.chen/models/Qwen3.5-9B}"
+DATASET_ROOT="${DATASET_ROOT:-${DATA_ROOT:-/mnt/his_test/sam.chen/datasets/NeXTVideo_subset}}"
+RUN_ROOT="${RUN_ROOT:-${RUN_DIR:-/mnt/his_test/sam.chen/runs/nextvideo-full-sft}}"
 RUN_DIR="${RUN_DIR:-$RUN_ROOT/${MODEL}-${BACKEND}-$(date +%Y%m%d-%H%M%S)-$$}"
 
 export MUSA_VISIBLE_DEVICES="${MUSA_VISIBLE_DEVICES:-0,1,2,3,4,5,6,7}"

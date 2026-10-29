@@ -23,11 +23,11 @@ PYTHON_BIN="$(realpath -s -e -- "$PYTHON_BIN")"
 MODEL=qwen3_5
 BACKEND=megatron
 CLI_MODULE=swift.cli._megatron.main
-MODEL_DIR="${MODEL_DIR:-/home/mount/models/Qwen3.8-27B}"
-DATA_ROOT="${DATA_ROOT:-${DATASET_ROOT:-/home/mount/sam.chen/datasets/ms_swift_preference}}"
+MODEL_DIR="${MODEL_DIR:-/mnt/his_test/models/Qwen3.8-27B}"
+DATA_ROOT="${DATA_ROOT:-${DATASET_ROOT:-/mnt/his_test/sam.chen/datasets/ms_swift_preference}}"
 DATA_LIMIT="${DATA_LIMIT:-256}"
 SOURCE="${PT_SOURCE:-$DATA_ROOT/raw/wikitext2-train.parquet}"
-RUN_ROOT="${RUN_ROOT:-${RUN_DIR:-/home/mount/sam.chen/runs/ms-swift-pt}}"
+RUN_ROOT="${RUN_ROOT:-${RUN_DIR:-/mnt/his_test/sam.chen/runs/ms-swift-pt}}"
 RUN_DIR="${RUN_DIR:-$RUN_ROOT/qwen3_8_27b-${BACKEND}-$(date +%Y%m%d-%H%M%S)-$$}"
 
 export MUSA_VISIBLE_DEVICES="${MUSA_VISIBLE_DEVICES:-0,1,2,3,4,5,6,7}"

@@ -21,11 +21,11 @@ PYTHON_BIN="$(command -v -- "${PYTHON_BIN:-python3}")" || {
 # Keep the interpreter/venv symlink, but anchor relative paths before cd.
 PYTHON_BIN="$(realpath -s -e -- "$PYTHON_BIN")"
 MODEL_TYPE=qwen3_5
-MODEL_DIR="${MODEL_DIR:-/home/mount/sam.chen/models/Qwen3.5-9B}"
-DATA_ROOT="${DATA_ROOT:-${DATASET_ROOT:-/home/mount/sam.chen/datasets/ms_swift_preference}}"
+MODEL_DIR="${MODEL_DIR:-/mnt/his_test/sam.chen/models/Qwen3.5-9B}"
+DATA_ROOT="${DATA_ROOT:-${DATASET_ROOT:-/mnt/his_test/sam.chen/datasets/ms_swift_preference}}"
 DATA_LIMIT="${DATA_LIMIT:-256}"
 SOURCE="${DPO_SOURCE:-$DATA_ROOT/raw_hf2/data/train-00000-of-00001.parquet}"
-RUN_ROOT="${RUN_ROOT:-${RUN_DIR:-/home/mount/sam.chen/runs/ms-swift-dpo}}"
+RUN_ROOT="${RUN_ROOT:-${RUN_DIR:-/mnt/his_test/sam.chen/runs/ms-swift-dpo}}"
 RUN_DIR="${RUN_DIR:-$RUN_ROOT/qwen3_5_9b-$(date +%Y%m%d-%H%M%S)-$$}"
 
 export MUSA_VISIBLE_DEVICES="${MUSA_VISIBLE_DEVICES:-0,1,2,3,4,5,6,7}"
