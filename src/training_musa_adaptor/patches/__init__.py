@@ -114,6 +114,7 @@ from .transformers import (
     qwen35,
     resize_embeddings,
     rms_norm,
+    vision_rope,
     static_cache,
     timm_meta,
     trainer_optimizer,
@@ -215,6 +216,7 @@ MODULES = (
     buffer_planning,
     cache_offload,
     rms_norm,
+    vision_rope,
     peft,
     deepspeed,
     accelerate,
@@ -291,6 +293,7 @@ SUITES = {
         buffer_planning,
         cache_offload,
         rms_norm,
+        vision_rope,
     ),
     "torch_ops": (
         torch_checkpoint,
