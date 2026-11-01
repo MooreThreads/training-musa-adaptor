@@ -22,7 +22,19 @@ def main():
 
     # isort: on
 
-    assert tma.is_applied("te.musa.runtime-state-probes")
+    from importlib.metadata import version
+
+    suffix = ".te2134d33" if version("transformer-engine") == "2.13.0+4d33acc2" else ""
+    assert tma.is_applied("te.musa.runtime-state-probes" + suffix)
+    from transformer_engine.pytorch import utils as te_utils
+    from transformer_engine.pytorch.module import base as te_base
+
+    if suffix:
+        assert tma.is_applied("te.musa.autocast-dtype.te2134d33")
+        assert (
+            te_base.torch_get_autocast_gpu_dtype
+            is te_utils.torch_get_autocast_gpu_dtype
+        )
     assert torch.get_default_device().type == "cpu"
     for kind in ("cpu", "musa", "meta"):
         with torch.device(kind):
@@ -45,6 +57,8 @@ def main():
         with torch.autocast("musa", dtype=dtype):
             assert torch.is_autocast_enabled()
             assert torch.is_autocast_enabled("musa")
+            if suffix:
+                assert te_utils.torch_get_autocast_gpu_dtype() == dtype
             assert (x @ x).dtype == dtype
             with torch.autocast("musa", enabled=False):
                 assert not torch.is_autocast_enabled()

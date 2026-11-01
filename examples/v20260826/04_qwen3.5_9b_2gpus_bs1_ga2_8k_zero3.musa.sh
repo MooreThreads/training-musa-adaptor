@@ -15,7 +15,15 @@ export TRAINING_MUSA_ADAPTOR_AUTOLOAD=1
 export OMP_NUM_THREADS="${OMP_NUM_THREADS:-1}"
 export TOKENIZERS_PARALLELISM=false
 export PYTHONUNBUFFERED=1
-export TORCHCODEC_NUM_THREADS="${TORCHCODEC_NUM_THREADS:-1}"
+export TORCHCODEC_NUM_THREADS="${TORCHCODEC_NUM_THREADS:-2}"
+DATALOADER_NUM_WORKERS="${DATALOADER_NUM_WORKERS:-2}"
+DATALOADER_PREFETCH_FACTOR="${DATALOADER_PREFETCH_FACTOR:-1}"
+DATALOADER_ARGS=(
+    --dataloader_num_workers "${DATALOADER_NUM_WORKERS}"
+    --dataloader_prefetch_factor "${DATALOADER_PREFETCH_FACTOR}"
+    --dataloader_persistent_workers true
+    --dataloader_pin_memory true
+)
 
 # ---- 视频/分辨率 caps(qwen_vl_utils 口径) + 运行环境 ----
 environment_args=(
@@ -33,17 +41,17 @@ for env in "${environment_args[@]}"; do
 done
 
 # Preserve the executable customer topology: 2 processes on one node.
-export MUSA_VISIBLE_DEVICES="${MUSA_VISIBLE_DEVICES:-0,1}"
+# export MUSA_VISIBLE_DEVICES="${MUSA_VISIBLE_DEVICES:-0,1}"
 export MASTER_ADDR=127.0.0.1
 export MASTER_PORT=${MASTER_PORT:-$(shuf -n 1 -i 20000-65000)}
 export NNODES=1
 export NODE_RANK=0
-export NPROC_PER_NODE=2
-export WORLD_SIZE=2
+export NPROC_PER_NODE=8
+export WORLD_SIZE=8
 
 BASH_FILENAME=$(basename "$0" .sh)
 MODEL_PATH="${MODEL_PATH:-/mnt/hist_test/sam.chen/models/Qwen3.5-9B}"
-DATASET_ROOT="${DATASET_ROOT:-/mnt/hist_test/sam.chen/datasets/NeXTVideo_subset}"
+DATASET_ROOT="${DATASET_ROOT:-/mnt/hist_test/datasets/NeXTVideo}"
 OUTPUT_DIR="${OUTPUT_DIR:-/mnt/hist_test/sam.chen/runs/customer-qwen35-9b-validation/output_${BASH_FILENAME}_$(date +%Y%m%d_%H%M%S)}"
 mkdir -p -- "$OUTPUT_DIR"
 MODEL_PATH="$(realpath -e -- "$MODEL_PATH")"
@@ -73,7 +81,7 @@ model_args=(
 training_args=(
     --max_steps ${MAX_STEPS:-30}
     --per_device_train_batch_size 1
-    --gradient_accumulation_steps 1
+    --gradient_accumulation_steps 2
     --learning_rate 1e-5
     --warmup_ratio 0.05
     --max_length 8192
@@ -92,6 +100,7 @@ other_args=(
     --dataset_num_proc 4
     --load_from_cache_file false
     --output_dir "${OUTPUT_DIR}"
+    "${DATALOADER_ARGS[@]}"
 )
 
 echo "==================== Qwen3.5-9B baseline (MUSA, world_size=${WORLD_SIZE}) ===================="

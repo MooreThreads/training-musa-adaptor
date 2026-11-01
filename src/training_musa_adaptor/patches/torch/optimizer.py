@@ -23,7 +23,7 @@ def _ast_digest(definition):
     node = copy.deepcopy(definition)
     for item in ast.walk(node):
         if getattr(item, "type_params", None) == []:
-            del item.type_params
+            delattr(item, "type_params")
     return hashlib.sha256(ast.dump(node).encode()).hexdigest()
 
 
@@ -36,8 +36,8 @@ def _module_imports(original):
         tree = ast.parse(source)
     except SyntaxError:
         return []
-    imports = []
-    pending = list(tree.body)
+    imports: list[ast.Import | ast.ImportFrom] = []
+    pending: list[ast.AST] = list(tree.body)
     while pending:
         node = pending.pop()
         if isinstance(node, ast.ImportFrom) and node.module == "__future__":
@@ -47,11 +47,7 @@ def _module_imports(original):
         elif not isinstance(
             node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
         ):
-            pending.extend(
-                child
-                for child in ast.iter_child_nodes(node)
-                if isinstance(child, (ast.stmt, ast.excepthandler))
-            )
+            pending.extend(ast.iter_child_nodes(node))
     return imports
 
 

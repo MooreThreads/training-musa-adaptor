@@ -128,7 +128,10 @@ def test_late_install_does_not_capture_broken_queries(vendor):
         ("torch-musa", "2.9.1", False),
     ],
 )
-def test_version_gate(engine, tmp_path, monkeypatch, package, version, allowed):
+@pytest.mark.parametrize("build,suffix", [("213a232e", ""), ("4d33acc2", ".te2134d33")])
+def test_version_gate(
+    engine, tmp_path, monkeypatch, package, version, allowed, build, suffix
+):
     import importlib
     import sys
 
@@ -137,13 +140,16 @@ def test_version_gate(engine, tmp_path, monkeypatch, package, version, allowed):
         "torch": "2.9.0.post1",
         "torch-musa": "2.9.0.post1",
     }
+    if package == "transformer-engine" and version == "2.13.0+213a232e":
+        version = "2.13.0+" + build
+    versions["transformer-engine"] = "2.13.0+" + build
     versions[package] = version
     monkeypatch.setattr(patch._compat, "distribution_version", versions.get)
     (tmp_path / "te_runtime_gate.py").write_text("executed = True\n")
     monkeypatch.syspath_prepend(str(tmp_path))
     run, undo = Mock(return_value=True), Mock()
     declaration = next(
-        p for p in patch.PATCHES if p.id == "te.musa.runtime-state-probes"
+        p for p in patch.PATCHES if p.id == "te.musa.runtime-state-probes" + suffix
     )
     engine.register(
         [replace(declaration, trigger="te_runtime_gate", run=run, undo=undo)]
@@ -160,3 +166,79 @@ def test_version_gate(engine, tmp_path, monkeypatch, package, version, allowed):
     else:
         assert record["status"] == "skipped" and "does not match" in record["detail"]
         run.assert_not_called()
+
+
+@pytest.mark.parametrize("build", ["213a232e", "4d33acc2", "unverified"])
+def test_runtime_build_variants_are_exclusive(engine, fake_package, monkeypatch, build):
+    import importlib
+
+    versions = {
+        "transformer-engine": "2.13.0+" + build,
+        "torch": "2.9.0.post1",
+        "torch-musa": "2.9.0.post1",
+    }
+    monkeypatch.setattr(patch._compat, "distribution_version", versions.get)
+    trigger = fake_package("te_runtime_variants", "executed = True")
+    declarations = [
+        p for p in patch.PATCHES if p.id.startswith("te.musa.runtime-state-probes")
+    ]
+    runs = {p.id: Mock(return_value=True) for p in declarations}
+    engine.register(
+        [replace(p, trigger=trigger, run=runs[p.id], undo=Mock()) for p in declarations]
+    )
+    engine.install()
+    importlib.import_module(trigger)
+    expected = {
+        "213a232e": {"te.musa.runtime-state-probes"},
+        "4d33acc2": {"te.musa.runtime-state-probes.te2134d33"},
+        "unverified": set(),
+    }[build]
+    records = engine.report()["patches"]
+    assert {r["id"] for r in records if r["status"] == "applied"} == expected
+    for record in records:
+        if record["id"] in expected:
+            runs[record["id"]].assert_called_once_with()
+        else:
+            assert (
+                record["status"] == "skipped" and "does not match" in record["detail"]
+            )
+            runs[record["id"]].assert_not_called()
+
+
+def test_dtype_helper_uses_musa_and_preserves_signature(fake_package, monkeypatch):
+    import importlib
+    import inspect
+
+    name = fake_package(
+        "te_dtype_source",
+        """
+import torch
+
+def torch_version():
+    return (2, 9, 0)
+
+def torch_get_autocast_gpu_dtype() -> torch.dtype:
+    if torch_version() >= (2, 4, 0):
+        return torch.get_autocast_dtype("cuda")
+    return torch.get_autocast_gpu_dtype()
+""",
+    )
+    original = importlib.import_module(name).torch_get_autocast_gpu_dtype
+    original.__module__ = "transformer_engine.pytorch.utils"
+    getter = Mock(return_value=torch.bfloat16)
+    monkeypatch.setattr(torch, "get_autocast_dtype", getter)
+    replacement = patch.replace_musa_autocast_dtype(original)
+    assert inspect.signature(replacement, follow_wrapped=False) == inspect.signature(
+        original
+    )
+    assert replacement() == torch.bfloat16
+    getter.assert_called_once_with("musa")
+    with pytest.raises(TypeError):
+        replacement("cuda")
+    with pytest.raises(TypeError):
+        replacement(device_type="cuda")
+    failure = RuntimeError("native dtype query failed")
+    getter.side_effect = failure
+    with pytest.raises(RuntimeError) as caught:
+        replacement()
+    assert caught.value is failure

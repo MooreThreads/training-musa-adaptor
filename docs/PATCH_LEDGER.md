@@ -14,8 +14,50 @@ core_v0.17/0.18/0.19 分支逐目标校准（接口在边界处明显变化的�
 目录重组不改变补丁 ID、版本门控、注册顺序或 suite 选择。Torch 实现在 `patches/torch/`，
 引擎在 `_engine/`；以下记录描述各自运行时的验证范围，不因整理文档升级为新的验收结论。
 
+## 2026-10-29 ms-swift-adapted 性能迁移审计
+
+[实施指导](archive/MS_SWIFT_ADAPTED_OPTIMIZATION_MIGRATION_2026-10-29.md)记录了对
+`../ms-swift-adapted`（基于 ms-swift v4.0.2）的后续 Vision、DDP 与 GDN compile patch
+开发目标、版本/调用链核对方法和验收矩阵。本节是迁移计划，不把
+其中的开发目标登记为已实现或已验证。
+
 验证记号：✅硬件 = 真实 MUSA 栈验证；✅单元 = CPU/桩单元测试通过；
 ⚠️ = 已知限制或缺口。
+
+## 2026-10-30 TE 4d33acc2 运行时状态查询
+
+| Patch ID | 实现与范围 | 验证 |
+|---|---|---|
+| `te.musa.runtime-state-probes.te2134d33` | 为 TE 2.13.0+4d33acc2 增加独立精确 build 变体；复用既有导入边界保护，防止 TE 将 default-device/autocast/capture 查询改成固定答案。旧 213a232e ID/gate 不变 | 188 项契约/注册/门控回归通过；torch-first、TE-first、Transformers-first 三种新进程的设备上下文、AMP 嵌套和 graph capture/replay 均通过。原 AMP checkpoint 元数据失败消失；单卡 AMP 检查通过；更新后的八卡状态比较仍失败，原生重复也超限。[证据](archive/QWEN35_GDN_COMPILE_2026-10-30.md) |
+| `te.musa.autocast-dtype.te2134d33` | 在 TE 的 GPU dtype helper 及最小 pytorch 别名范围查询 MUSA dtype，避免 BF16 上下文错误采用 CUDA 默认 FP16；仅当前 vendor build | 真实 dtype 反例已复现；修复后查询/别名与 AMP GDN 三个 sequence 的两种重算通过。新进程导入顺序及完整定向回归见[记录](archive/QWEN35_GDN_COMPILE_2026-10-30.md)。 |
+
+## 2026-10-29 后续性能 patch 开发
+
+| Patch ID | 状态 | 验证 |
+|---|---|---|
+| `mcore_bridge.qwen35.gdn.compile-helpers` | 默认注册，条件命中才应用。QKV/GQA/decay 合并编译，Q/K 合并调用原生 L2；内部原生 L2/softplus 前反向边界保留数值与 backend 选择；当前 compile scope 限定 pipeline/expert parallelism=1，PP/EP 走上游路径 | ✅硬件：单模块、单卡/TP=2 FP32 master optimizer 新进程恢复、tiny dense/MoE 语言模型更新、HF/mcore compile smoke、autocast 三长度、两种 checkpoint 重算均通过；默认注册后的 mcore 单卡三组 smoke、dense/MoE master-optimizer worker、world=1/2 新进程恢复均通过；真实 Qwen3.5 shape 的单层 warm benchmark：9B H4096/T4096 约 1.0% 更快、T8192 约 9.2% 更快、35B-A3B H2048/T4096 约 2.9% 更快。新的 8 卡 TP2/PP2/EP2+SP upstream-path 回归 1 passed，严格状态对照通过且无挂起。⚠️ 放行 PP/EP 的实际编译探针仍失败：1260 项 tensor 中 44 项超出原状态误差阈值；关闭 precision simulation 后仍有 8 项超限，且单卡正式 smoke 的 dt_bias 梯度超限，均未写入生产实现。PP/EP 仍走上游路径，HF compile 继续未默认注册；详见[记录](archive/QWEN35_GDN_COMPILE_2026-10-30.md)。 |
+| `transformers.qwen35.gdn.compile-norm` / `.compile-helpers`；`transformers.qwen35-moe.gdn.compile-norm` / `.compile-helpers`（开发模块，未默认注册） | HF selective compile 原型保留 kernel/模块 hook/Accelerate decorator；性能尚未达标，继续开发，不能用全局 ONLY 选择这些未注册 ID | ✅硬件：HF dense/MoE GDN、BF16、sequence 64/65/128 的前反向/两次 SGD 更新及 hook；三调用版相关 165 项，当前两调用版专用 24 项通过；hidden=2048/T=1024 复测也完成。⚠️ 固定小 GDN 两调用 15.06→16.51 ms，hidden=2048/T=1024 为 15.066→16.952 ms，均为回退；HF 完整训练/恢复仍未完成。[记录](archive/QWEN35_GDN_COMPILE_2026-10-30.md) |
+| `accelerate.ddp.gradient-as-bucket-view.musa` | 开发中：在 HF Trainer 创建缺省 DDP handler 的局部调用处补充 True；保留显式 False 和直接 Accelerate 行为，不改 to_kwargs 默认值 | ✅单元：签名/拒绝/门控/撤销；✅硬件：2/8 rank 的原生与 bucket view 不间断更新状态逐值相同，双卡新进程恢复逐值相同；✅Swift tiny 两卡 full SFT 两步、enabled/disabled 选择、视觉梯度和 49 个参数逐值对照；✅Swift LoRA 2/8 rank 的实际 bucket view=False、冻结参数不变及全部参数/optimizer/RNG 逐值对照；✅Swift tiny 单卡和两卡 full SFT checkpoint 新进程续训逐 rank 逐值恢复。⚠️ 两卡 Swift checkpoint 验收关闭 activation gradient checkpointing；启用时当前栈触发上游重算张量数不一致；八卡原生恢复自身与不间断训练存在约 7.45e-9 差异；跨栈/长程和大模型性能验收未完成。[证据](archive/ACCELERATE_DDP_BUCKET_VIEW_2026-10-30.md) |
+| `megatron.te.attention.capability-dispatch`（既有 ID 的 Qwen3.5 调用链验收） | 两种 GDN loader 的真实 full-attention spec 已命中 MATE，无需重复新增 head256 路由 ID | ✅硬件：HF dense/MoE 配置的 D=256 MHA/GQA、selective recompute、参数更新，两种 loader 的单卡与 TP=2 对独立 FP64 attention 参考；⚠️ 完整 SFT/DPO、恢复与性能未验收。[记录](archive/QWEN35_MCORE_HEAD256_2026-10-29.md) |
+| `mcore_bridge.qwen35.dense-mlp-builder` | 修复 HF fallback loader 在 Core callable MLP builder 上的构造失败；gate 为 bridge >=1.0,<1.7、Core >=0.18,<0.20 | ✅单元：实际签名、旧 spec、builder/kwargs、拒绝/门控/撤销；✅硬件：bridge 1.6.5 + Core 0.19.2 的实际 MLP 对 FP64 前反向，以及 HF fallback attention 单卡/TP=2；⚠️ 其余发行线仅源码核查，完整训练未验收。[逐版本证据](archive/QWEN_MLP_BUILDER_2026-10-29.md) |
+| `transformers.qwen3-vl.vision.patch-embed.linear` | 开发中：保留模块 hook 与第三方 projection forward；Swift 4.5.3 入口保留其已有 GEMM，不能算作本包新增加速。版本范围推导及其余训练/分布式验收未完成 | ✅单元（CPU fallback、工厂拒绝、门控/所有权、签名）；✅硬件（2.9.0.post1 + HF 5.16.1、四类 PatchEmbed 前反向与 hook、四类 tiny ViT 梯度/SGD 更新/state dict）；✅当前 Swift 4.5.3 单卡两步回归：第三方 GEMM 所有权保留，视觉梯度/更新通过；固定 BF16 单算子前反向约 4.38×，不代表训练吞吐。[证据与缺口](archive/QWEN_VISION_PATCH_EMBED_2026-10-29.md) |
+| `transformers.qwen3-vl-moe.vision.patch-embed.linear` | 同上 | 同上 |
+| `transformers.qwen3_5.vision.patch-embed.linear` | 同上 | 同上 |
+| `transformers.qwen3_5-moe.vision.patch-embed.linear` | 同上 | 同上 |
+| `transformers.qwen3-vl.vision.shape-cache` | 开发中：限定四类 VisionModel、一次 grid host read、有界常量 cache；同 entry companion wrapper 缓存 rotary frequency table；替换未发布的全局 helper 原型 ID | ✅硬件：四类 BF16 tiny ViT 单独 cache / cache+RoPE 的输出、输入和参数梯度、hit/miss、显式 kwargs；加入 temporal grid `t=4`；✅单元：容量、mutation、弱引用、签名和注册顺序；✅真实 Swift 单卡两步图像 SFT、4 步/2 步保存后新进程续训，参数/optimizer/scheduler/RNG 逐值一致。⚠️ 长视频吞吐/多卡恢复和版本范围外验收待完成。[证据与缺口](archive/QWEN_VISION_SHAPE_CACHE_2026-10-29.md) |
+| `transformers.qwen3-vl-moe.vision.shape-cache` | 同上 | 同上 |
+| `transformers.qwen3_5.vision.shape-cache` | 同上 | 同上 |
+| `transformers.qwen3_5-moe.vision.shape-cache` | 同上 | 同上 |
+| `transformers.qwen3-vl.vision.shape-cache.rotary` | 同一 shape-cache entry 持有 position-id 对应的 rotary frequency table；独立 rotary 调用和显式 position_ids 不拦截 | 单元/真实四塔视觉前反向与 cache hit/miss 回归；graph owner 仍持有该常量，见[shape-cache 记录](archive/QWEN_VISION_SHAPE_CACHE_2026-10-29.md) |
+| `transformers.qwen3-vl-moe.vision.shape-cache.rotary` | 同上 | 同上 |
+| `transformers.qwen3_5.vision.shape-cache.rotary` | 同上 | 同上 |
+| `transformers.qwen3_5-moe.vision.shape-cache.rotary` | 同上 | 同上 |
+| `transformers.qwen3-vl.vision.shape-cache.attention` | 仅替换已核对的 `lengths.tolist()` capture host-read；active shape entry 提供 Python segment lengths，standalone attention 与未知源码委派原方法 | 四类来源契约/签名回归；Qwen3-VL depth=1 MUSA graph capture/replay、LRU eviction 和 uninstall replay 通过，见[shape-cache 记录](archive/QWEN_VISION_SHAPE_CACHE_2026-10-29.md) |
+| `transformers.qwen3-vl-moe.vision.shape-cache.attention` | 同上 | 同上 |
+| `transformers.qwen3_5.vision.shape-cache.attention` | 同上 | 同上 |
+| `transformers.qwen3_5-moe.vision.shape-cache.attention` | 同上 | 同上 |
+| `transformers.qwen-vision.shape-cache.graph-enter` | 开发中：由 MUSAGraph 持有捕获使用的常量，使其生命周期不受 LRU/uninstall 控制；exit 显式依赖 enter | ✅单元：单独 enter 不登记 owner、退出失败清理上下文；✅硬件：预热后 depth=1 完整 attention metadata consumer capture/replay、train-mode graph backward、像素更新与 uninstall。长视频/多 rank 仍未验收。[记录](archive/QWEN_VISION_SHAPE_CACHE_2026-10-29.md) |
+| `transformers.qwen-vision.shape-cache.graph-exit` | 同上 | 同上 |
 
 ## 2026-10-27 不再支持 Python 3.10
 
@@ -122,7 +164,14 @@ adaptor 的 CPU 基线也失败，保留 failed。详见实施记录 P20。
 | `transformers.zaya.qk-norm.precise-musa.torch29` | 独立 2.9 变体：融合 FP64 累加的一阶 Q/K norm；设备 foreach 可微规则保留高阶梯度/JVP/vmap，Inductor 使用可追踪表达式 | 原 6 个训练/checkpoint 节点、6 组 dtype/layout、10 组边界、三阶梯度/函数变换、算子级三 dtype fullgraph 与真实 graph replay 通过；137 项契约通过。Inductor D2H=0，debug eager backend 有 vendor CPU 回退；单次未复现的诊断等待与验证边界见实施记录 |
 | `torch.compiler.musa-step-marker` | 将已审查的 CUDA 名称公共 step marker 映射到原生 MUSA graph counter；CUDA/HIP 与未知公共实现不改 | 正式入口六次双函数有状态 graph replay、CUDA/MUSA 计数器隔离通过；DiffusionGemma 原节点通过；不复制输出或重置 graph 状态 |
 | `transformers.diffusion-gemma.rope.fp32-outer-product.torch29` | 2.9 独立变体，仅将审查过的 K=1 外积改为广播乘法，保留原 no_grad/dynamic-RoPE 闭包和 subclass matmul | default/linear/dynamic、两种 layer、三 dtype、增长/回退长度及 autocast 的 CPU FP64 参考通过；原 static-cache fullgraph 节点通过；HF >=5.19 排除 |
-| `transformers.qwen3-vl.vision-rope.musa-fused` / `transformers.qwen3-vl-moe.vision-rope.musa-fused` / `transformers.qwen3_5.vision-rope.musa-fused` / `transformers.qwen3_5-moe.vision-rope.musa-fused` | Qwen3-VL/Qwen3.5 HF ViT attention 使用 MUSA `torch.rope`；只保留原始角度的单次 forward 传递，非 MUSA/编译/异常路径委派上游 | 已实现；Transformers 5.16.0–5.16.x、Torch/MUSA 2.9.0.post1；CPU/门控/签名单元通过，真实 BF16 ViT 前反向待空闲 MUSA 卡验收，见 [记录](archive/VISION_ROPE_2026-10-29.md) |
+| `transformers.qwen3_vl.vision-rope.musa-fused` | Qwen3-VL/Qwen3.5 HF ViT attention 使用 MUSA `torch.rope`；只保留原始角度的单次 forward 传递，非 MUSA/编译/异常路径委派上游 | 已实现；Transformers 5.16.0–5.16.x、Torch/MUSA 2.9.0.post1；CPU/门控/签名单元通过，真实 BF16 ViT 前反向待空闲 MUSA 卡验收，见 [记录](archive/VISION_ROPE_2026-10-29.md) |
+| `transformers.qwen3_vl.vision-rope.angles` | 同上 | 同上 |
+| `transformers.qwen3_vl_moe.vision-rope.musa-fused` | 同上 | 同上 |
+| `transformers.qwen3_vl_moe.vision-rope.angles` | 同上 | 同上 |
+| `transformers.qwen3_5.vision-rope.musa-fused` | 同上 | 同上 |
+| `transformers.qwen3_5.vision-rope.angles` | 同上 | 同上 |
+| `transformers.qwen3_5_moe.vision-rope.musa-fused` | 同上 | 同上 |
+| `transformers.qwen3_5_moe.vision-rope.angles` | 同上 | 同上 |
 | `transformers.cache.minimax-index.musa-static-input` | MiniMax 模型局部 index cache 首次更新后沿用受支持的 MUSA 静态输入策略，取消对象身份绑定 | 原 fullgraph 节点通过；CPU/MUSA 标记边界、独立缓存、更新/reset/reorder 通过；三 cache 的一编译/三图重录与复用回归通过 |
 | `torch-musa.optim.fused-adamw.cpu-step` | 精确AST/字节码/参数契约核对；新step显式CPU，每组更新内核前校验CPU float32单元素strided计数器，非法checkpoint状态报错而不隐式迁移 | 202项契约/注册检查；六类非法状态实际在更新内核前拒绝；local/global默认设备更新及新进程恢复通过，双rank ZeRO-2/3×FP16/BF16四组合保存/恢复再验通过；详见[持续记录](archive/HF29_PATCH_IMPLEMENTATION_2026-10-19.md) |
 | `torch-musa.optim.fused-adamw.cpu-step-restore` | 保留原生旧格式检测/float转换，仅显式指定CPU分配；精确核对源码并保留原__class__ cell以维持super和子类行为 | 旧整数计数器在local/global MUSA默认设备下恢复、hooks顺序与后续权重/动量更新通过；不替tensor格式checkpoint执行自动设备迁移；范围为Torch/MUSA2.9.0线，详见持续记录 |

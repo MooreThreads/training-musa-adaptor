@@ -22,7 +22,9 @@ export TOKENIZERS_PARALLELISM=false
 export PYTHONUNBUFFERED=1
 # 视频解码固定 CPU + torchcodec(与 9B/35B 副本一致,避免 MUSA 上的 reader 差异)
 export FORCE_QWENVL_VIDEO_READER=torchcodec
-export TORCHCODEC_NUM_THREADS="${TORCHCODEC_NUM_THREADS:-1}"
+export TORCHCODEC_NUM_THREADS="${TORCHCODEC_NUM_THREADS:-2}"
+DATALOADER_NUM_WORKERS="${DATALOADER_NUM_WORKERS:-1}"
+DATALOADER_PREFETCH_FACTOR="${DATALOADER_PREFETCH_FACTOR:-1}"
 
 # ---- 视频/分辨率 caps(qwen_vl_utils 口径) ----
 export MAX_PIXELS=501760
@@ -91,6 +93,7 @@ export DP
 
 # ==================== 训练超参 ====================
 TRAIN_ITERS=${TRAIN_ITERS:-${MAX_STEPS:-30}}
+LOAD_FROM_CACHE_FILE="${LOAD_FROM_CACHE_FILE:-false}"
 GLOBAL_BATCH=${GLOBAL_BATCH:-64}
 MICRO_BATCH=${MICRO_BATCH:-1}
 SEQ_LEN=${SEQ_LEN:-8192}
@@ -111,7 +114,7 @@ LORA_TARGETS=${LORA_TARGETS:-"linear_qkv linear_proj"}
 # 本机尚无 122B 权重,默认指向本机模型目录;不存在时下面的预检会直接给出提示。
 BASH_FILENAME=$(basename "$0" .sh)
 MODEL="${MODEL:-/mnt/his_test/sam.chen/models/Qwen3.5-122B-A10B}"
-DATASET_ROOT="${DATASET_ROOT:-/mnt/his_test/sam.chen/datasets/NeXTVideo_subset}"
+DATASET_ROOT="${DATASET_ROOT:-/mnt/his_test/datasets/NeXTVideo}"
 OUTPUT_DIR="${OUTPUT_DIR:-/mnt/his_test/sam.chen/runs/customer-qwen35-122b-validation/output_${BASH_FILENAME}_$(date +%Y%m%d_%H%M%S)}"
 
 if [[ ! -d "${MODEL}" ]]; then
@@ -171,7 +174,7 @@ megatron_args="
     --dataset ${TRAIN_DATA}
     --output_dir ${OUTPUT_DIR}
     --save_safetensors false
-    --load_from_cache_file false
+    --load_from_cache_file ${LOAD_FROM_CACHE_FILE}
     --tuner_type lora
     --lora_rank ${LORA_RANK}
     --lora_alpha ${LORA_ALPHA}
@@ -206,6 +209,10 @@ megatron_args="
     --no_save_optim true
     --no_save_rng true
     --dataset_num_proc 4
+    --dataloader_num_workers ${DATALOADER_NUM_WORKERS}
+    --dataloader_prefetch_factor ${DATALOADER_PREFETCH_FACTOR}
+    --dataloader_persistent_workers true
+    --dataloader_pin_memory true
     --model_author megatron-swift-qwen35-122b
     --model_name swift-robot
     --logging_steps 1

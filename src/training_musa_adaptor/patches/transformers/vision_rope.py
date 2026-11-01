@@ -13,8 +13,9 @@ import ast
 import functools
 import inspect
 import textwrap
+from collections.abc import Callable
 from types import FunctionType
-from typing import Any
+from typing import Any, cast
 
 from ..._engine import AttrPatch
 
@@ -60,8 +61,8 @@ def _matches_contract(definition: ast.FunctionDef, positions: bool) -> bool:
         len(calls) == 1
         and len(calls[0].args) >= 4
         and all(
-            isinstance(calls[0].args[index], ast.Name)
-            and calls[0].args[index].id == name
+            isinstance(argument := calls[0].args[index], ast.Name)
+            and argument.id == name
             for index, name in ((0, "query_states"), (1, "key_states"))
         )
     )
@@ -69,6 +70,9 @@ def _matches_contract(definition: ast.FunctionDef, positions: bool) -> bool:
 
 class _Positions(tuple):
     """An ordinary pair of cos/sin tensors, with call-local angle provenance."""
+
+    angles: Any
+    versions: tuple[int, int, int]
 
     def __new__(cls, cos, sin, angles):
         result = super().__new__(cls, (cos, sin))
@@ -135,7 +139,9 @@ def _rebind(wrapper, before, after):
     values = [cell.cell_contents for cell in wrapper.__closure__]
     if sum(value is before for value in values) != 1:
         return None
-    cell = (lambda: after).__closure__[0]
+    closure = (lambda: after).__closure__
+    assert closure is not None
+    cell = closure[0]
     result = FunctionType(
         wrapper.__code__,
         wrapper.__globals__,
@@ -148,7 +154,7 @@ def _rebind(wrapper, before, after):
     )
     result.__kwdefaults__ = wrapper.__kwdefaults__
     functools.update_wrapper(result, wrapper)
-    result.__wrapped__ = after
+    cast(Any, result).__wrapped__ = after
     return result
 
 
@@ -164,15 +170,21 @@ def _rewrite(original, positions):
     if raw.__module__ not in {p.target.split(":")[0] for p in PATCHES}:
         return None
     try:
-        source = textwrap.dedent(inspect.getsource(raw))
+        source_lines, source_start = inspect.getsourcelines(raw)
+        source = textwrap.dedent("".join(source_lines))
     except (OSError, TypeError):
         return None
     tree = ast.parse(source)
     definition = tree.body[0]
+    if not isinstance(definition, ast.FunctionDef):
+        return None
     if not _matches_contract(definition, positions):
         return None
     definition.decorator_list = []
-    namespace = {}
+    # Preserve source provenance for tracebacks and subsequent scoped wrappers
+    # that inspect this function's call contract (e.g. vision metadata cache).
+    ast.increment_lineno(tree, source_start - 1)
+    namespace: dict[str, Any] = {}
     exec(
         compile(tree, raw.__code__.co_filename, "exec", dont_inherit=True),
         raw.__globals__,
@@ -189,7 +201,7 @@ def _rewrite(original, positions):
     ):
         return None
     if positions:
-        matches = [
+        matches: list[ast.AST] = [
             node
             for node in ast.walk(definition)
             if isinstance(node, ast.Tuple)
@@ -233,27 +245,31 @@ def _rewrite(original, positions):
     # adding or temporarily replacing any name in the upstream module.
     helper_name = "_tma_make_positions" if positions else "_tma_apply_rope"
     outer = ast.parse(f"def bind({helper_name}):\n    pass").body[0]
+    assert isinstance(outer, ast.FunctionDef)
     outer.body = [
         definition,
         ast.Return(value=ast.Name(id=definition.name, ctx=ast.Load())),
     ]
     tree.body = [outer]
     ast.fix_missing_locations(tree)
-    namespace = {}
+    compiled_namespace: dict[str, Any] = {}
     exec(
         compile(tree, raw.__code__.co_filename, "exec", dont_inherit=True),
         raw.__globals__,
-        namespace,
+        compiled_namespace,
     )
+    helper: Callable[..., Any]
     if positions:
         helper = make_positions
     else:
         native_rope = raw.__globals__["apply_rotary_pos_emb_vision"]
 
-        def helper(q, k, pair):
+        def apply_helper(q, k, pair):
             return apply_rope(q, k, pair, native_rope)
 
-    result = namespace["bind"](helper)
+        helper = apply_helper
+
+    result = compiled_namespace["bind"](helper)
     functools.update_wrapper(result, raw)
     # Keep the native wrapper chain length: __wrapped__ must expose the actual
     # rewritten argument declaration, not hide it behind the original body.

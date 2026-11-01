@@ -19,6 +19,7 @@ __all__ = ["PATCHES", "MODULES", "SUITES", "PATCH_SUITES"]
 
 from . import (
     accelerate,
+    accelerate_ddp,
     deepspeed,
     flash_attn,
     mate,
@@ -26,6 +27,8 @@ from . import (
     platform,
     transformer_engine,
 )
+from .mcore_bridge import qwen_mlp_spec as mcore_bridge_qwen_mlp_spec
+from .mcore_bridge import qwen35_gdn_compile as mcore_bridge_qwen35_gdn_compile
 from .mcore_bridge import ssm as mcore_bridge_ssm
 from .megatron import (
     attention,
@@ -112,12 +115,14 @@ from .transformers import (
     position_embeddings,
     query_offload,
     qwen35,
+    qwen_vision_shape_cache,
+    qwen_vl_patch_embed,
     resize_embeddings,
     rms_norm,
-    vision_rope,
     static_cache,
     timm_meta,
     trainer_optimizer,
+    vision_rope,
     zaya_norm,
     zero_init,
     zero_init_shapes,
@@ -149,6 +154,8 @@ MODULES = (
     pipeline_control,
     ssm,
     mcore_bridge_ssm,
+    mcore_bridge_qwen_mlp_spec,
+    mcore_bridge_qwen35_gdn_compile,
     megatron_bridge_qwen3_vl_model,
     megatron_bridge_qwen3_vl_vision,
     megatron_bridge_qwen3_vl_step,
@@ -200,6 +207,7 @@ MODULES = (
     position_embeddings,
     pooling_query,
     qwen35,
+    qwen_vl_patch_embed,
     query_offload,
     resize_embeddings,
     diffusion_rope,
@@ -217,9 +225,11 @@ MODULES = (
     cache_offload,
     rms_norm,
     vision_rope,
+    qwen_vision_shape_cache,
     peft,
     deepspeed,
     accelerate,
+    accelerate_ddp,
     mate,
 )
 
@@ -277,6 +287,8 @@ SUITES = {
         position_embeddings,
         pooling_query,
         qwen35,
+        qwen_vl_patch_embed,
+        qwen_vision_shape_cache,
         query_offload,
         resize_embeddings,
         diffusion_rope,
@@ -320,9 +332,13 @@ SUITES = {
     ),
     "peft": (peft,),
     "deepspeed": (deepspeed,),
-    "accelerate": (accelerate,),
+    "accelerate": (accelerate, accelerate_ddp),
     "mate": (mate,),
-    "mcore_bridge": (mcore_bridge_ssm,),
+    "mcore_bridge": (
+        mcore_bridge_ssm,
+        mcore_bridge_qwen_mlp_spec,
+        mcore_bridge_qwen35_gdn_compile,
+    ),
     "megatron_bridge": (
         megatron_bridge_qwen3_vl_model,
         megatron_bridge_qwen3_vl_vision,

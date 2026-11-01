@@ -15,7 +15,15 @@ export OMP_NUM_THREADS="${OMP_NUM_THREADS:-1}"
 export TOKENIZERS_PARALLELISM=false
 export PYTHONUNBUFFERED=1
 export FORCE_QWENVL_VIDEO_READER=torchcodec
-export TORCHCODEC_NUM_THREADS="${TORCHCODEC_NUM_THREADS:-1}"
+export TORCHCODEC_NUM_THREADS="${TORCHCODEC_NUM_THREADS:-2}"
+DATALOADER_NUM_WORKERS="${DATALOADER_NUM_WORKERS:-2}"
+DATALOADER_PREFETCH_FACTOR="${DATALOADER_PREFETCH_FACTOR:-1}"
+DATALOADER_ARGS=(
+    --dataloader_num_workers "${DATALOADER_NUM_WORKERS}"
+    --dataloader_prefetch_factor "${DATALOADER_PREFETCH_FACTOR}"
+    --dataloader_persistent_workers true
+    --dataloader_pin_memory true
+)
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 export NCCL_CONNECT_TIMEOUT=180000
 unset NCCL_DEBUG
@@ -45,6 +53,7 @@ ETP=${ETP:-1}        # expert tensor parallel
 
 # ==================== 训练超参 ====================
 TRAIN_ITERS=${TRAIN_ITERS:-100}
+LOAD_FROM_CACHE_FILE="${LOAD_FROM_CACHE_FILE:-false}"
 GLOBAL_BATCH=${GLOBAL_BATCH:-64}
 MICRO_BATCH=${MICRO_BATCH:-1}
 SEQ_LEN=${SEQ_LEN:-4096}
@@ -73,7 +82,7 @@ BASH_FILENAME=$(basename "$0" .sh)
 # VAL_DATA=/mnt/workspace/Model/NeXTVideo/v0721.jsonl
 # TRAIN_DATA=/mnt/workspace/Model/NeXTVideo/v0721.jsonl
 MODEL="${MODEL:-/home/mount/models/Qwen3.5-35B-A3B}"
-DATASET_ROOT="${DATASET_ROOT:-/home/mount/sam.chen/datasets/NeXTVideo_subset}"
+DATASET_ROOT="${DATASET_ROOT:-/home/mount/datasets/NeXTVideo}"
 OUTPUT_DIR="${OUTPUT_DIR:-/home/mount/sam.chen/runs/customer-qwen35-validation/output_${BASH_FILENAME}_$(date +%Y%m%d_%H%M%S)}"
 mkdir -p -- "$OUTPUT_DIR"
 OUTPUT_DIR="$(realpath -e -- "$OUTPUT_DIR")"
@@ -113,7 +122,7 @@ megatron sft \
     --model "${MODEL}" \
     --dataset "${TRAIN_DATA}" \
     --output_dir "${OUTPUT_DIR}" \
-    --load_from_cache_file false \
+    --load_from_cache_file ${LOAD_FROM_CACHE_FILE} \
     --tuner_type full \
     --freeze_llm true \
     --freeze_vit false \
@@ -148,4 +157,5 @@ megatron sft \
     --logging_steps 1 \
     --no_save_optim true \
     --no_save_rng true \
-    --dataset_num_proc 4 2>&1 | tee "${OUTPUT_DIR}/train.log.node${NODE_RANK}"
+    --dataset_num_proc 4 \
+    "${DATALOADER_ARGS[@]}" 2>&1 | tee "${OUTPUT_DIR}/train.log.node${NODE_RANK}"

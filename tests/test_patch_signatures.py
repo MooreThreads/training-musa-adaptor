@@ -18,6 +18,41 @@ from training_musa_adaptor.patches.transformers import rms_norm
 
 # Transformers v5.16.1, DeepSpeed 0.19.7, Torch/MUSA 2.7.1, TE vendor 2.0.
 CONTRACTS = [
+    (
+        "mcore_bridge.qwen35_gdn_compile",
+        "replace_gdn.forward",
+        "self, hidden_states, attention_mask, key_value_states=None, inference_context=None, attention_bias=None, packed_seq_params=None, sequence_len_offset=None, *, inference_params=None, **kwargs",
+    ),
+    ("transformers.qwen35_gdn_compile", "replace_gdn.forward", "self, *args, **kwargs"),
+    (
+        "transformers.qwen35_gdn_compile",
+        "replace_norm.forward",
+        (
+            "self, hidden_states, gate=None",
+            "self, hidden_states, gate",
+        ),
+    ),
+    (
+        "transformers.qwen_vl_patch_embed",
+        "replace_patch_embed_forward.forward",
+        "self, hidden_states",
+    ),
+    (
+        "transformers.qwen_vision_shape_cache",
+        "replace_vision_forward.forward",
+        "self, *args, **kwargs",
+    ),
+    (
+        "transformers.qwen_vision_shape_cache",
+        "replace_rotary_forward.forward",
+        "self, position_ids",
+    ),
+    ("transformers.qwen_vision_shape_cache", "replace_graph_enter.__enter__", "self"),
+    (
+        "transformers.qwen_vision_shape_cache",
+        "replace_graph_exit.__exit__",
+        "self, exc_type, exc_value, traceback",
+    ),
     ("megatron.moe_host_ready", "replace_preprocess.preprocess", "self, routing_map"),
     (
         "torch.triton_bench",
@@ -659,6 +694,22 @@ def test_validation_defaults_and_errors_precede_mutation(monkeypatch, factory_na
 
 # Every remaining variadic definition has an audited upstream/generic role.
 AUDITED_VARIADIC = {
+    (
+        "mcore_bridge/qwen35_gdn_compile.py",
+        "replace_gdn.forward",
+    ): "Audited bridge GatedDeltaNet.forward explicitly declares trailing **kwargs; fixed positional and keyword-only defaults are preserved and compared to the actual original declaration",
+    (
+        "transformers/qwen35_gdn_compile.py",
+        "replace_gdn.forward",
+    ): "HF force_accelerate_hooks wrapper actually declares self, *args, **kwargs; raw forward is structurally rewritten with its original declaration and decorator closure preserved",
+    (
+        "transformers/qwen_vision_shape_cache.py",
+        "replace_vision_forward.forward",
+    ): "HF Qwen VisionModel config/output decorators declare self, *args, **kwargs; preserve their chain and invalid-call rejection while injecting only absent precomputed metadata",
+    (
+        "transformers/qwen_vision_shape_cache.py",
+        "replace_attention_forward.forward",
+    ): "HF Qwen VisionAttention forwards backend-specific **kwargs; consume only the private active-length context and preserve all public arguments",
     (
         "ms_swift/control_collectives.py",
         "_DistributedProxy.barrier",

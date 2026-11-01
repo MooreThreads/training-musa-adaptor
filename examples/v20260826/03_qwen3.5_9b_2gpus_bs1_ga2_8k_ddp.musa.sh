@@ -15,7 +15,15 @@ export TRAINING_MUSA_ADAPTOR_AUTOLOAD=1
 export OMP_NUM_THREADS="${OMP_NUM_THREADS:-1}"
 export TOKENIZERS_PARALLELISM=false
 export PYTHONUNBUFFERED=1
-export TORCHCODEC_NUM_THREADS="${TORCHCODEC_NUM_THREADS:-1}"
+export TORCHCODEC_NUM_THREADS="${TORCHCODEC_NUM_THREADS:-2}"
+DATALOADER_NUM_WORKERS="${DATALOADER_NUM_WORKERS:-2}"
+DATALOADER_PREFETCH_FACTOR="${DATALOADER_PREFETCH_FACTOR:-1}"
+DATALOADER_ARGS=(
+    --dataloader_num_workers "${DATALOADER_NUM_WORKERS}"
+    --dataloader_prefetch_factor "${DATALOADER_PREFETCH_FACTOR}"
+    --dataloader_persistent_workers true
+    --dataloader_pin_memory true
+)
 
 # ---- 视频/分辨率 caps(qwen_vl_utils 口径) + 运行环境 ----
 environment_args=(
@@ -43,7 +51,7 @@ export WORLD_SIZE=2
 
 BASH_FILENAME=$(basename "$0" .sh)
 MODEL_PATH="${MODEL_PATH:-/home/mount/sam.chen/models/Qwen3.5-9B}"
-DATASET_ROOT="${DATASET_ROOT:-/home/mount/sam.chen/datasets/NeXTVideo_subset}"
+DATASET_ROOT="${DATASET_ROOT:-/home/mount/datasets/NeXTVideo}"
 OUTPUT_DIR="${OUTPUT_DIR:-/home/mount/sam.chen/runs/customer-qwen35-9b-validation/output_${BASH_FILENAME}_$(date +%Y%m%d_%H%M%S)}"
 mkdir -p -- "$OUTPUT_DIR"
 MODEL_PATH="$(realpath -e -- "$MODEL_PATH")"
@@ -91,6 +99,7 @@ other_args=(
     --dataset_num_proc 4
     --load_from_cache_file false
     --output_dir "${OUTPUT_DIR}"
+    "${DATALOADER_ARGS[@]}"
 )
 
 echo "==================== Qwen3.5-9B baseline (MUSA, world_size=${WORLD_SIZE}) ===================="

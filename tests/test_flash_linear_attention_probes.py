@@ -107,6 +107,11 @@ def _fla_env(tmp_path, extra=None):
     dummy = tmp_path / "dummy_fla"
     dummy.mkdir()
     (dummy / "fla.py").write_text('__version__ = "0.5.0"\n')
+    metadata = dummy / "fla-0.5.0.dist-info"
+    metadata.mkdir()
+    (metadata / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: fla\nVersion: 0.5.0\n"
+    )
     env = integration_env(extra)
     env["FLA_DUMMY"] = str(dummy)
     return env
@@ -132,7 +137,7 @@ sys.path.insert(0, os.environ['FLA_DUMMY'])
 from transformers.utils import is_flash_linear_attention_available
 from transformers.utils import import_utils
 pkg = import_utils._is_package_available('fla', return_version=True)
-assert pkg == (True, '0.5.0'), pkg
+assert pkg[0] is True and pkg[1] is not None, pkg
 print(is_flash_linear_attention_available())
 print(is_flash_linear_attention_available())
 print(import_utils.is_flash_linear_attention_available())

@@ -20,6 +20,7 @@ from __future__ import annotations
 import functools
 import logging
 from contextlib import contextmanager
+from dataclasses import replace
 from threading import RLock
 from typing import Any
 
@@ -1152,5 +1153,76 @@ PATCHES += (
         strategy="At the child-module exec boundary before the root vendor patcher runs, wrap that patcher. Restore captured live default-device/autocast callables and the native MUSA capture API only when the assigned function has the exact nested vendor code/globals identity. Preserve all other CUDA-to-MUSA shims, original exceptions, and third-party replacements. Undo only owned identities; refuse late installs or unknown source.",
         upstream="MUSA TE 651a47b7 musa/__init__.py and 213a232e root __init__.py contain the three same query shims. Only the latter's audited root-to-pytorch import ordering is enabled. Torch/MUSA 2.9 query implementations are retained by identity.",
         remove_when="Native TE preserves true default-device/autocast/capture state and import-order, context, AMP, graph and HF loading regressions pass with this hook disabled.",
+    ),
+)
+
+
+# The 4d33acc2 build retains the same root-to-pytorch import boundary and
+# query clobbers. Keep exact build variants: upstream TE 2.13 has no such shims.
+PATCHES += (
+    replace(
+        PATCHES[-1],
+        id="te.musa.runtime-state-probes.te2134d33",
+        version_gates=(
+            "transformer-engine==2.13.0+4d33acc2",
+            "torch>=2.9.0,<2.9.1",
+            "torch_musa>=2.9.0,<2.9.1",
+        ),
+        upstream="MUSA TE 4d33acc2a1db13570cb33def3bffce5aa2162d93 root __init__.py; unchanged from 1fa7f46ee8a8afcfce7b27665018835848d47605. Root imports pytorch before invoking patch_after_import_torch. See QWEN35_GDN_COMPILE_2026-10-30.md.",
+    ),
+)
+
+
+def replace_musa_autocast_dtype(original: Any) -> Any:
+    import ast
+    import inspect
+    import textwrap
+
+    if getattr(original, "__module__", None) != "transformer_engine.pytorch.utils":
+        return None
+    if inspect.signature(original).parameters:
+        return None
+    try:
+        definition = ast.parse(textwrap.dedent(inspect.getsource(original))).body[0]
+    except (OSError, TypeError):
+        return None
+    body = definition.body
+    if (
+        body
+        and isinstance(body[0], ast.Expr)
+        and isinstance(body[0].value, ast.Constant)
+    ):
+        body = body[1:]
+    wanted = ast.parse(
+        'if torch_version() >= (2, 4, 0):\n    return torch.get_autocast_dtype("cuda")\nreturn torch.get_autocast_gpu_dtype()'
+    ).body
+    if [ast.dump(node) for node in body] != [ast.dump(node) for node in wanted]:
+        return None
+    import torch
+
+    get_dtype = torch.get_autocast_dtype
+
+    @functools.wraps(original)
+    def torch_get_autocast_gpu_dtype():
+        return get_dtype("musa")
+
+    return torch_get_autocast_gpu_dtype
+
+
+PATCHES += (
+    AttrPatch(
+        id="te.musa.autocast-dtype.te2134d33",
+        target="transformer_engine.pytorch.utils:torch_get_autocast_gpu_dtype",
+        replace=replace_musa_autocast_dtype,
+        version_gates=(
+            "transformer-engine==2.13.0+4d33acc2",
+            "torch>=2.9.0,<2.9.1",
+            "torch_musa>=2.9.0,<2.9.1",
+        ),
+        rebind_prefixes=("transformer_engine.pytorch",),
+        rationale="The MUSA TE fork still reads CUDA autocast dtype, so a BF16 MUSA context selects CUDA's default FP16 in TE linear layers.",
+        strategy="Replace only the audited no-argument TE GPU dtype helper and its direct pytorch aliases with the captured MUSA dtype query. Preserve native query errors and CPU/CUDA autocast state; no global dtype setter or query override.",
+        upstream="MUSA TE 4d33acc2 pytorch/utils.py and direct imports in pytorch/module/base.py, pytorch/ops/_common.py and fused/basic operators; helper unchanged at 1fa7f46e and 816c5998.",
+        remove_when="Remove when vendor TE reads the MUSA dtype and BF16/FP16 mixed precision plus checkpoint tests pass with the patch disabled.",
     ),
 )
