@@ -10,7 +10,7 @@ CHECK_ONLY="${CHECK_ONLY:-0}"
 if [[ "$DRY_RUN" == 1 && "$CHECK_ONLY" == 1 ]]; then
   echo "Use DRY_RUN=1 or CHECK_ONLY=1 separately" >&2; exit 2
 fi
-MAX_STEPS="${MAX_STEPS:--1}"
+MAX_STEPS="${MAX_STEPS:-30}"
 [[ "$MAX_STEPS" =~ ^(-1|[1-9][0-9]*)$ ]] || {
   echo "MAX_STEPS must be -1 or a positive integer" >&2; exit 2;
 }
@@ -23,7 +23,7 @@ PYTHON_BIN="$(realpath -s -e -- "$PYTHON_BIN")"
 MODEL=qwen3_5
 BACKEND=trainer
 MODEL_DIR="${MODEL_DIR:-/mnt/his_test/sam.chen/models/Qwen3.5-9B}"
-DATASET_ROOT="${DATASET_ROOT:-${DATA_ROOT:-/mnt/his_test/sam.chen/datasets/NeXTVideo_subset}}"
+DATASET_ROOT="${DATASET_ROOT:-${DATA_ROOT:-/mnt/his_test/datasets/NeXTVideo}}"
 RUN_ROOT="${RUN_ROOT:-${RUN_DIR:-/mnt/his_test/sam.chen/runs/nextvideo-full-sft}}"
 RUN_DIR="${RUN_DIR:-$RUN_ROOT/${MODEL}-${BACKEND}-$(date +%Y%m%d-%H%M%S)-$$}"
 

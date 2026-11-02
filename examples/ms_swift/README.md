@@ -39,12 +39,12 @@ python3 -m pip install --no-deps --only-binary=:all: \
 
 | 模型 | 视频全参数 SFT | 文本继续预训练（CPT） | 文本偏好优化（DPO） | 后端 |
 |---|---|---|---|---|
-| Qwen3.5-9B | [run_qwen3_5_9b_full_sft.sh](run_qwen3_5_9b_full_sft.sh) | [run_qwen3_5_9b_continued_pretrain.sh](run_qwen3_5_9b_continued_pretrain.sh) | [run_qwen3_5_9b_dpo.sh](run_qwen3_5_9b_dpo.sh) | Trainer + ZeRO-3 |
-| Qwen3-VL-32B-Instruct | [run_qwen3_vl_32b_full_sft.sh](run_qwen3_vl_32b_full_sft.sh) | [run_qwen3_vl_32b_continued_pretrain.sh](run_qwen3_vl_32b_continued_pretrain.sh) | [run_qwen3_vl_32b_dpo.sh](run_qwen3_vl_32b_dpo.sh) | Megatron |
-| Qwen3.5-35B-A3B | [run_qwen3_5_35b_full_sft.sh](run_qwen3_5_35b_full_sft.sh) | [run_qwen3_5_35b_continued_pretrain.sh](run_qwen3_5_35b_continued_pretrain.sh) | [run_qwen3_5_35b_dpo.sh](run_qwen3_5_35b_dpo.sh) | Megatron |
-| Qwen3.8-27B | [run_qwen3_8_27b_full_sft.sh](run_qwen3_8_27b_full_sft.sh) | [run_qwen3_8_27b_continued_pretrain.sh](run_qwen3_8_27b_continued_pretrain.sh) | [run_qwen3_8_27b_dpo.sh](run_qwen3_8_27b_dpo.sh) | Megatron |
+| Qwen3.5-9B | [run_qwen3_5_9b_continued_pretrain.sh](run_qwen3_5_9b_continued_pretrain.sh) | [run_qwen3_5_9b_dpo.sh](run_qwen3_5_9b_dpo.sh) | Trainer + ZeRO-3 |
+| Qwen3-VL-32B-Instruct | [run_qwen3_vl_32b_continued_pretrain.sh](run_qwen3_vl_32b_continued_pretrain.sh) | [run_qwen3_vl_32b_dpo.sh](run_qwen3_vl_32b_dpo.sh) | Megatron |
+| Qwen3.5-35B-A3B | [run_qwen3_5_35b_continued_pretrain.sh](run_qwen3_5_35b_continued_pretrain.sh) | [run_qwen3_5_35b_dpo.sh](run_qwen3_5_35b_dpo.sh) | Megatron |
+| Qwen3.8-27B | [run_qwen3_8_27b_continued_pretrain.sh](run_qwen3_8_27b_continued_pretrain.sh) | [run_qwen3_8_27b_dpo.sh](run_qwen3_8_27b_dpo.sh) | Megatron |
 
-默认 BF16、8 卡；Megatron 默认 TP=1 / PP=8，使用 `mcore-bridge`。
+默认训练 **30 步**、BF16、8 卡；Megatron 默认 TP=1 / PP=8，使用 `mcore-bridge`。
 Qwen3.8-27B 的脚本已设置 `model_type=qwen3_5` 和 `template=qwen3_8`，无需手动修改。
 SFT 使用视频问答，CPT 使用 WikiText-2，DPO 使用 UltraFeedback 的真实 chosen/rejected 对，
 并额外加载 reference model。CPT/DPO 默认取 256 条，可用 `DATA_LIMIT` 调整。
@@ -162,8 +162,7 @@ bash "$SCRIPT"             # 正式训练；已在脚本内启用 adaptor 自动
 所有脚本均支持 `CHECK_ONLY=1 bash "$SCRIPT"`：文本任务只转换数据，视频 SFT 还检查 CPU 解码。
 `CHECK_ONLY` 和 `DRY_RUN` 均只接受 `0/1`，不能同时开启。这些检查不加载模型，也不验证
 训练中的模板编码与前反向；需要时可先用 `MAX_STEPS=1` 运行所选脚本。
-短步数试跑建议追加 `--logging_steps 1`，逐步记录 loss / grad_norm；默认间隔为 5，
-第 1 步会单独记录，但 3 步运行不会记录全部步骤。
+所有脚本默认 `--logging_steps 1`，逐步记录 loss / grad_norm 和累计训练计时。
 
 35B CPT 的基础环境短跑示例，使用前面设置的新输出目录：
 
@@ -187,10 +186,11 @@ MAX_STEPS=1 MASTER_PORT=29673 bash "$SCRIPT" --logging_steps 1
 
 | 常用变量 | 含义 |
 |---|---|
-| `MAX_STEPS` | 默认 `-1` 按 epoch；正整数限制训练步数，Megatron 同时设置训练与学习率衰减步数 |
+| `MAX_STEPS` | 默认 `30`；设为 `-1` 按 epoch，正整数限制训练步数；Megatron 同时设置训练与学习率衰减步数 |
 | `NUM_TRAIN_EPOCHS` | 默认 9B 文本 CPT/DPO 为 3，其余为 1；正的 `MAX_STEPS` 优先 |
 | `MICRO_BATCH_SIZE` / `MAX_LENGTH` / `LEARNING_RATE` | 默认 `1` / `4096` / `1e-5` |
 | `TP` / `PP` / `GLOBAL_BATCH_SIZE` | Megatron 默认 `1` / `8` / `8`，脚本先检查 worker 与 batch 整除关系 |
+| `OPTIMIZER_OFFLOAD_FRACTION` | Megatron 默认 `0.5`；VL 视频 SFT 为 `0.25`，VL DPO 为 `0.75`（50% 在本轮 80 GiB 卡上 OOM） |
 | `REF_MODEL_DIR` / `BETA` / `RPO_ALPHA` | DPO 默认与 MODEL_DIR 相同 / `0.1` / `0.1` |
 
 12 个脚本均支持在命令末尾追加对应后端的 CLI 参数；并行和 batch 优先通过环境变量设置，
@@ -210,3 +210,73 @@ Qwen3.5 的基础训练先使用环境原有 MATE、FlashAttention、TileLang �
 本轮基础训练不安装该扩展、不修改 MATE、FlashAttention、TileLang。
 历史训练结果见 [原验证记录](../../docs/archive/SWIFT_NEXTVIDEO_FIX_2026-10-20.md)；
 升级镜像的基础环境范围见 [2026-10-26 验证记录](../../docs/archive/SWIFT_QWEN35_CPT_UPDATED_RC5_2026-10-26.md)。
+
+
+## 6. 30 步性能结果（2026-11-01—02）
+
+12 个脚本均完成 30 步并退出 0，下表每项取一轮完整的逐步日志。
+35B/9B 的 CPT、DPO 首轮日志间隔为 5，另以间隔 1 补测；其他重试见下方失败记录。
+本轮使用上述脚本的最终默认训练配置，单机 8 × MTT S5000（每卡 80 GiB），
+驱动 3.3.5-server、Torch 2.9.0.post1、Torch-MUSA 2.9.0.post1+f021653、
+ms-swift 4.5.3、Transformers 5.16.1。adaptor 基线为 `140b7bc`，
+本轮修改限于示例的步数、日志、VL DPO offload 比例和性能整理。所有任务顺序运行，BF16、最大长度 4096、
+micro batch 1、全局 batch 8；9B 使用 ZeRO-3/梯度累积 1，其他模型 TP=1/PP=8。
+SFT 使用完整 NeXTVideo 标注（34,132 条，视频预算按脚本默认），CPT/DPO 取 256 条文本。
+DPO 的一个 sample 表示一对 chosen/rejected，不按两个样本计数。
+
+吞吐窗口固定为第 11–30 步，不剔除窗口内的慢步或 JIT。Swift 的 `train_speed(s/it)`
+为累计平均步时，先恢复 `T_i = i × train_speed_i`，再计算单步耗时 `T_i - T_(i-1)`。
+唯一报告的吞吐指标为窗口吞吐 `160 / (T_30 - T_10)`，即第 11–30 步的总样本数除以总耗时。
+计时包含训练循环中的数据处理、前反向、通信和优化器，不含训练结束后的 checkpoint 保存。
+从原始 `logging.jsonl` 读取精度，避免使用终端舍入值或最终全程 summary。
+
+峰值显存主列为整次脚本运行（含加载和保存）中 `mthreads-gmi` **8 卡最大的单卡已用显存**，
+每次查询后间隔 2 秒，实际间隔还包含查询和写盘时间；采样可能漏掉短暂峰值。
+Swift reserved 仅作补充：Megatron 为模型并行组最大 allocator reserved 峰值，
+Trainer 日志仅代表记录 rank，不能代替全卡峰值。
+
+| 模型 / 任务 | 第 11–30 步窗口 samples/sec | 单卡采样峰值 GiB | 状态 |
+|---|---:|---:|---:|---|
+| Qwen3.5-35B-A3B SFT | 0.2920 | 72.248 | 30 步、退出 0 |
+| Qwen3.5-35B-A3B CPT | 0.4650 | 62.738 | 逐步日志补测 30 步、退出 0 |
+| Qwen3.5-35B-A3B DPO | 0.3504 | 78.414 | 逐步日志补测 30 步、退出 0 |
+| Qwen3.5-9B SFT | 2.7447 | 29.817 | 30 步、退出 0 |
+| Qwen3.5-9B CPT | 2.8051 | 29.742 | 逐步日志补测 30 步、退出 0 |
+| Qwen3.5-9B DPO | 1.6576 | 37.510 | 逐步日志补测 30 步、退出 0 |
+| Qwen3.8-27B CPT | 0.7231 | 59.893 | 重试 30 步、退出 0 |
+| Qwen3.8-27B DPO | 0.2284 | 73.290 | 30 步、退出 0 |
+| Qwen3.8-27B SFT | 0.2328 | 66.081 | 30 步、退出 0 |
+| Qwen3-VL-32B-Instruct CPT | 0.6501 | 61.552 | 30 步、退出 0 |
+| Qwen3-VL-32B-Instruct DPO | 0.4226 | 71.693 | 30 步、退出 0 |
+| Qwen3-VL-32B-Instruct SFT | 0.4451 | 75.105 | 30 步、退出 0 |
+
+35B DPO 初次在第 12 步后报 MUSA unknown error（rank 7，退出 1）；
+27B CPT 初次在首步阶段长时间停顿后被人工终止（退出 143；最终 JSONL 有第 1 步，原因未定位），二者随后重试退出 0。
+VL DPO 首次完成第 1 步后在 rank 0 反向申请 1.45 GiB 时 OOM（退出 1）；
+仅设置 `PYTORCH_MUSA_ALLOC_CONF=expandable_segments:True` 的重试也在相同位置 OOM。
+使用原分配配置、仅设 `OPTIMIZER_OFFLOAD_FRACTION=0.75` 后完成 30 步退出 0，
+该脚本默认值现为 `0.75`。解析后的其他训练参数一致，两轮数据 SHA-256 相同；
+此调整增加 CPU optimizer 工作比例，表中吞吐仅对应 75% offload，不作为相对 50% 的提速结论。
+35B DPO 单卡采样峰值达到 78.414 GiB，接近每卡 80 GiB 容量；本轮数据不能外推为更大负载的显存保证。
+每项仅报告一轮成功测量，未进行评估波动的重复基准或计算置信区间。所有记录的 loss/grad_norm 均有限，
+但这不等于独立数值对照或长期稳定性验收；成功重试也不消除首次失败记录。
+
+原始证据目录（本机路径）：`/mnt/his_test/sam.chen/runs/ms_swift_30step_20261101/`。
+每项包含 `driver.log`、`train.log`、`gpu_mem.log`、配置、JSONL 和退出状态；
+`environment.json` 记录包版本与 import 来源；`performance-summary.json` 保存全部 12 项原始精度
+结果及对应路径，`final-audit.json` 保存退出码、步骤和原始日志/配置/脚本的 SHA-256。
+结果目录为 `<模型键>_<sft|cpt|dpo>`；模型键为 `qwen3_5_35b`、`qwen3_5_9b`、
+`qwen3_8_27b`、`qwen3_vl_32b`。35B/9B 的 CPT/DPO 取 `_logging1` 后缀，
+27B CPT 取 `_retry1`，VL DPO 取 `_offload75`，其余无后缀。
+部分已完成作业的临时权重分片已清理以释放空间，
+保存记录及分片清单保留，目录不作为可恢复 checkpoint 发布。
+
+确认退出码为 0 后，可用以下命令复核完整逐步日志（脚本拒绝缺步、重复步和非有限 loss/梯度）：
+
+```bash
+python3 examples/ms_swift/summarize_performance.py \
+  --logging "$RUN_DIR/checkpoints/logging.jsonl" \
+  --memory "$RUN_DIR/gpu_mem.log" --global-batch-size 8
+```
+
+部分 Megatron 脚本在 `checkpoints/v0-日期时间/` 写入 JSONL，按实际日志路径替换。

@@ -10,7 +10,7 @@ CHECK_ONLY="${CHECK_ONLY:-0}"
 if [[ "$DRY_RUN" == 1 && "$CHECK_ONLY" == 1 ]]; then
   echo "Use DRY_RUN=1 or CHECK_ONLY=1 separately" >&2; exit 2
 fi
-MAX_STEPS="${MAX_STEPS:--1}"
+MAX_STEPS="${MAX_STEPS:-30}"
 [[ "$MAX_STEPS" =~ ^(-1|[1-9][0-9]*)$ ]] || {
   echo "MAX_STEPS must be -1 or a positive integer" >&2; exit 2;
 }
@@ -106,6 +106,7 @@ cmd=(
   --dataset "$DATA"
   --tuner_type full
   --torch_dtype bfloat16
+  --logging_steps 1
   --max_length "$MAX_LENGTH"
   --tensor_model_parallel_size "$TP"
   --pipeline_model_parallel_size "$PP"

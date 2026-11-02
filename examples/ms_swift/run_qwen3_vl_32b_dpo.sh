@@ -10,7 +10,7 @@ CHECK_ONLY="${CHECK_ONLY:-0}"
 if [[ "$DRY_RUN" == 1 && "$CHECK_ONLY" == 1 ]]; then
   echo "Use DRY_RUN=1 or CHECK_ONLY=1 separately" >&2; exit 2
 fi
-MAX_STEPS="${MAX_STEPS:--1}"
+MAX_STEPS="${MAX_STEPS:-30}"
 [[ "$MAX_STEPS" =~ ^(-1|[1-9][0-9]*)$ ]] || {
   echo "MAX_STEPS must be -1 or a positive integer" >&2; exit 2;
 }
@@ -96,6 +96,8 @@ if [[ "$CHECK_ONLY" == 1 ]]; then
   exit 0
 fi
 
+# Policy and reference weights coexist; 50% offload OOMed on 8 x 80 GiB S5000.
+# 75% completed the 30-step run recorded in README; preserve the override.
 cmd=(
   "$PYTHON_BIN" -m swift.cli._megatron.main rlhf
   --model "$MODEL_DIR"
@@ -103,6 +105,7 @@ cmd=(
   --dataset "$DATA"
   --tuner_type full
   --torch_dtype bfloat16
+  --logging_steps 1
   --max_length "$MAX_LENGTH"
   --tensor_model_parallel_size "$TP"
   --pipeline_model_parallel_size "$PP"
@@ -117,7 +120,7 @@ cmd=(
   --use_distributed_optimizer true
   --optimizer_cpu_offload true
   --use_precision_aware_optimizer true
-  --optimizer_offload_fraction "${OPTIMIZER_OFFLOAD_FRACTION:-0.5}"
+  --optimizer_offload_fraction "${OPTIMIZER_OFFLOAD_FRACTION:-0.75}"
   --lr "${LEARNING_RATE:-1e-5}"
   --lr_warmup_fraction 0.05
   --finetune true
