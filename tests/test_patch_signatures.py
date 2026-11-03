@@ -844,6 +844,22 @@ AUDITED_VARIADIC = {
         "replace_preprocess.preprocess",
     ): "native BaseImageProcessor.preprocess takes images, *args and ImagesKwargs **kwargs",
     (
+        "megatron_bridge/modelopt_optional.py",
+        "_scoped_import.loss_func_kd",
+    ): "lazy ModelOpt distillation import forwards release-specific loss arguments",
+    (
+        "megatron_bridge/modelopt_optional.py",
+        "_LazyModule.__getattr__.optional",
+    ): "optional ModelOpt probes forward release-specific arguments",
+    (
+        "megatron_bridge/modelopt_optional.py",
+        "_LazyModule.__getattr__.required",
+    ): "ModelOpt feature calls resolve lazily and preserve explicit missing-dependency errors",
+    (
+        "megatron_bridge/modelopt_optional.py",
+        "_DistillationType.__call__",
+    ): "ModelOpt DistillationModel constructor resolves lazily",
+    (
         "torch/ue8m0.py",
         "_replace_to.to",
     ): "native Tensor.to dtype/device/other-Tensor overloads; only synchronous dtype-only UE8M0 adapts, all other calls retain native parsing",

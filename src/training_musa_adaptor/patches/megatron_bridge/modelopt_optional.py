@@ -1,0 +1,153 @@
+"""Defer ModelOpt imports in the audited Bridge 0.4.2/0.6.2 modules.
+
+Only each target module's builtins mapping is changed. No global import hook,
+fake modelopt package, or on-disk upstream source modification is involved.
+"""
+from __future__ import annotations
+
+import builtins
+import importlib
+import importlib.util
+import importlib.metadata
+import functools
+import sys
+import types
+
+from ..._engine import HookPatch
+
+_BRIDGE = 'megatron.bridge.'
+_TARGETS = (
+    'models.conversion.auto_bridge', 'models.distillation_provider',
+    'training.checkpointing', 'training.train', 'training.eval',
+    'training.gpt_step', 'training.post_training.checkpointing',
+)
+_MODULES = {
+    'modelopt', 'modelopt.torch', 'modelopt.torch.distill',
+    'modelopt.torch.distill.plugins', 'modelopt.torch.distill.plugins.megatron',
+    'modelopt.torch.opt', 'modelopt.torch.opt.plugins',
+    'modelopt.torch.opt.plugins.mcore_dist_checkpointing',
+    'modelopt.torch.quantization', 'modelopt.torch.quantization.utils',
+}
+_MESSAGE = ('This operation requires optional dependency nvidia-modelopt[torch]. '
+            'Install a version compatible with this Bridge/Core stack before '
+            'using ModelOpt quantization, distillation, or checkpoint state.')
+
+
+def _available():
+    # Do not catch broken installations or transitive import failures.
+    if 'modelopt' in sys.modules:
+        return sys.modules['modelopt'] is not None
+    return importlib.util.find_spec('modelopt') is not None
+
+
+def _resolve(module, name):
+    if not _available():
+        raise ModuleNotFoundError(_MESSAGE, name='modelopt')
+    return getattr(importlib.import_module(module), name)
+
+
+def _has_modelopt_state(models):
+    for model in models:
+        modules = getattr(model, "modules", None)
+        if modules is None:
+            continue
+        for child in modules():
+            if any(cls.__module__.startswith('modelopt.') for cls in type(child).__mro__):
+                return True
+            if any('modelopt' in key.lower() for key in vars(child)):
+                return True
+    return False
+
+
+def _optional_call(module, name, args, kwargs):
+    if _available():
+        return _resolve(module, name)(*args, **kwargs)
+    # Only audited normal-training probes are allowed to return neutral values.
+    if name == 'is_quantized':
+        model = args[0] if args else kwargs['module']
+        if not _has_modelopt_state([model]):
+            return False
+    elif name == 'get_tensor_shapes_adjust_fn_for_distillation':
+        models = args[0] if args else kwargs['model']
+        if not _has_modelopt_state(models):
+            return None
+    elif name in ('save_modelopt_state', 'save_sharded_modelopt_state', 'restore_modelopt_state'):
+        models = args[0] if args else kwargs['model']
+        state = args[1] if len(args) > 1 else kwargs.get('state_dict', {})
+        has_state = isinstance(state, dict) and any(k.startswith('modelopt_state') for k in state)
+        if not has_state and not _has_modelopt_state(models):
+            return None
+    raise ModuleNotFoundError(_MESSAGE, name='modelopt')
+
+
+class _DistillationType(type):
+    def __instancecheck__(cls, instance):
+        if _available():
+            return isinstance(instance, _resolve('modelopt.torch.distill', 'DistillationModel'))
+        if _has_modelopt_state([instance]):
+            raise ModuleNotFoundError(_MESSAGE, name='modelopt')
+        return False
+
+    def __call__(cls, *args, **kwargs):
+        return _resolve('modelopt.torch.distill', 'DistillationModel')(*args, **kwargs)
+
+
+class _DistillationModel(metaclass=_DistillationType):
+    pass
+
+
+class _LazyModule:
+    def __init__(self, name):
+        self._name = name
+
+    def __getattr__(self, name):
+        if name.startswith('__'):
+            raise AttributeError(name)
+        full = self._name + '.' + name
+        if full in _MODULES:
+            return _LazyModule(full)
+        if full == 'modelopt.torch.distill.DistillationModel':
+            return _DistillationModel
+        if name in ('get_tensor_shapes_adjust_fn_for_distillation', 'is_quantized',
+                    'restore_modelopt_state', 'save_modelopt_state', 'save_sharded_modelopt_state'):
+            def optional(*args, **kwargs):
+                return _optional_call(self._name, name, args, kwargs)
+            return optional
+        # All other symbols resolve only on use; no absent-package fallback.
+        def required(*args, **kwargs):
+            return _resolve(self._name, name)(*args, **kwargs)
+        return required
+
+
+def _scoped_import(name, globals=None, locals=None, fromlist=(), level=0):
+    if level == 0 and (name == 'modelopt' or name.startswith('modelopt.')):
+        return _LazyModule(name if fromlist else name.split('.')[0])
+    if name == _BRIDGE + 'training.post_training.distillation' and fromlist == ('loss_func_kd',):
+        def loss_func_kd(*args, **kwargs):
+            return _resolve(name, 'loss_func_kd')(*args, **kwargs)
+        return types.SimpleNamespace(loss_func_kd=loss_func_kd)
+    return builtins.__import__(name, globals, locals, fromlist, level)
+
+
+def _install(target):
+    if importlib.metadata.version("megatron-bridge") not in ("0.4.2", "0.6.2"):
+        return False
+    module = sys.modules[_BRIDGE + target]
+    original = module.__dict__.get('__builtins__', builtins.__dict__)
+    mapping = dict(original if isinstance(original, dict) else vars(original))
+    mapping['__import__'] = _scoped_import
+    module.__dict__['__builtins__'] = mapping
+
+
+PATCHES = tuple(
+    HookPatch(
+        id='megatron.bridge.modelopt-optional.' + target,
+        trigger=_BRIDGE + target,
+        run=functools.partial(_install, target),
+        version_gates=('megatron-bridge >=0.4.2,<0.6.3',),
+        rationale='Ordinary Bridge training eagerly imports optional NVIDIA ModelOpt modules.',
+        strategy='Scope lazy import bindings to audited Bridge modules; absent ordinary probes are neutral, ModelOpt state/features fail explicitly.',
+        upstream='Megatron-Bridge 0.4.2 and 0.6.2: ' + target,
+        remove_when='Bridge lazily imports ModelOpt and guards ordinary-training probes upstream.',
+    ) for target in _TARGETS
+)
