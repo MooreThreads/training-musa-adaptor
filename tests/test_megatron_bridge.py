@@ -278,32 +278,61 @@ def test_digest_guard_logs_and_declines(caplog):
 # ---------------------------------------------------------------------------
 BRIDGE_SCRIPT = textwrap.dedent(
     """
+    import importlib
     import json
     import training_musa_adaptor as tma
-    from training_musa_adaptor.patches import PATCH_SUITES
+    from training_musa_adaptor._engine import compat
+    from training_musa_adaptor.patches import PATCH_SUITES, PATCHES
 
-    import megatron.bridge.models.qwen_vl.modelling_qwen3_vl.model  # noqa: F401
-    import megatron.bridge.models.qwen_vl.qwen3_vl_step  # noqa: F401
-    import megatron.bridge.recipes.qwen_vl.data.energon.task_encoder  # noqa: F401
-    import megatron.bridge.training.utils.padding_utils  # noqa: F401
-    import megatron.bridge.data.energon.energon_provider as energon_provider
+    import megatron.bridge
 
-    import megatron.bridge.data.energon.task_encoder_utils  # noqa: F401
-    import megatron.bridge.recipes.run_plugins  # noqa: F401
+    # Every module a Bridge patch targets, on 0.4.2 or 0.6.2. A release that lacks
+    # one (0.6.2 removed the recipes energon task encoder and EnergonProvider) may
+    # only miss the module itself or one of its parent packages.
+    for name in (
+        "megatron.bridge.models.qwen_vl.modelling_qwen3_vl.model",
+        "megatron.bridge.models.qwen_vl.qwen3_vl_step",
+        "megatron.bridge.recipes.qwen_vl.data.energon.task_encoder",
+        "megatron.bridge.models.qwen_vl.data.energon",
+        "megatron.bridge.training.utils.padding_utils",
+        "megatron.bridge.data.energon.energon_provider",
+        "megatron.bridge.data.energon.task_encoder_utils",
+        "megatron.bridge.recipes.run_plugins",
+        "megatron.bridge.training.pretrain",
+    ):
+        try:
+            importlib.import_module(name)
+        except ModuleNotFoundError as exc:
+            if not (exc.name and (name + ".").startswith(exc.name + ".")):
+                raise
 
     ids = [pid for pid, suite in PATCH_SUITES.items() if suite == "megatron_bridge"]
+    by_id = {p.id: p for p in PATCHES}
+    in_range = {
+        i: not any(compat.check_version_gate(g)[0] for g in by_id[i].version_gates)
+        for i in ids
+    }
     report = {r["id"]: r for r in tma.report()["patches"]}
     from inspect import signature
     from megatron.bridge.models.qwen_vl.modelling_qwen3_vl.utils import Qwen3VLVisionPatchEmbed
     from megatron.bridge.models.qwen_vl.modelling_qwen3_vl.attention import Qwen3VLSelfAttention
     for replacement in (Qwen3VLVisionPatchEmbed.__init__, Qwen3VLSelfAttention.forward):
         assert signature(replacement, follow_wrapped=False) == signature(replacement.__wrapped__)
-    fields = [f.name for f in __import__("dataclasses").fields(energon_provider.EnergonProvider)]
+    try:
+        import megatron.bridge.data.energon.energon_provider as energon_provider
+    except ModuleNotFoundError:
+        energon_provider = None
+    fields = (
+        [f.name for f in __import__("dataclasses").fields(energon_provider.EnergonProvider)]
+        if energon_provider else None
+    )
     print("RESULT" + json.dumps({
+        "version": megatron.bridge.__version__,
         "status": {i: [report[i]["status"], report[i]["detail"]] for i in ids},
+        "in_range": in_range,
         "energon_fields": fields,
         "energon_target": energon_provider.EnergonProvider.__module__ + "."
-        + energon_provider.EnergonProvider.__qualname__,
+        + energon_provider.EnergonProvider.__qualname__ if energon_provider else None,
     }))
 """
 )
@@ -353,13 +382,38 @@ def bridge_result():
 
 
 def test_bridge_patches_apply_against_reviewed_upstream(bridge_result):
-    not_applied = {
-        pid: st for pid, st in bridge_result["status"].items() if st[0] != "applied"
-    }
-    assert not not_applied
+    """In-range patches apply; out-of-range ones are gated (or never reached
+    because the release no longer has their target module)."""
+    wrong = {}
+    for pid, (status, detail) in bridge_result["status"].items():
+        if bridge_result["in_range"][pid]:
+            ok = status == "applied"
+        else:
+            ok = status == "pending" or (
+                status == "skipped"
+                and (detail.startswith("version gate:") or "is not installed" in detail)
+            )
+        if not ok:
+            wrong[pid] = (status, detail)
+    assert not wrong, (bridge_result["version"], wrong)
+
+
+def _require_applied(bridge_result, *patch_ids):
+    """Skip a real-Bridge check unless one of ``patch_ids`` (release variants of one
+    change) covers the running release; that one must have applied."""
+    covering = [p for p in patch_ids if bridge_result["in_range"][p]]
+    if not covering:
+        pytest.skip(
+            f"{', '.join(patch_ids)} do not cover Megatron-Bridge {bridge_result['version']}"
+        )
+    for patch_id in covering:
+        assert bridge_result["status"][patch_id][0] == "applied", patch_id
 
 
 def test_energon_provider_keeps_upstream_identity(bridge_result):
+    _require_applied(
+        bridge_result, "megatron.bridge.energon.provider.optional-test-loader"
+    )
     assert "do_test" in bridge_result["energon_fields"]
     assert bridge_result["energon_target"] == (
         "megatron.bridge.data.energon.energon_provider.EnergonProvider"
@@ -497,6 +551,11 @@ ROPE_SCRIPT = textwrap.dedent(
 
 
 def test_cpu_mrope_ids_match_get_rope_index(bridge_result):
+    _require_applied(
+        bridge_result,
+        "megatron.bridge.qwen3-vl.task-encoder.mrope-batch",
+        "megatron.bridge.qwen3-vl.task-encoder.mrope-batch.bridge062",
+    )
     run = subprocess.run(
         [sys.executable, "-c", ROPE_SCRIPT],
         env=_bridge_env(),
@@ -604,6 +663,9 @@ VISUAL_SCRIPT = textwrap.dedent(
 
 
 def test_visual_inputs_carry_videos_and_positions_and_pickle(bridge_result):
+    _require_applied(
+        bridge_result, "megatron.bridge.qwen3-vl.task-encoder.visual-inputs"
+    )
     run = subprocess.run(
         [sys.executable, "-c", VISUAL_SCRIPT],
         env=_bridge_env(),

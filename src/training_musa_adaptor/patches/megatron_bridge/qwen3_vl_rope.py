@@ -70,7 +70,9 @@ def wrap_apply_rotary_pos_emb_absolute(original):
 # Registration
 # ---------------------------------------------------------------------------
 
-_BRIDGE_GATE = ("megatron-bridge >=0.4.2,<0.4.3",)
+#: Targets source-verified identical (or contract-compatible) on Megatron-Bridge
+#: 0.4.2 and 0.6.2, the two supported releases; releases in between are not reviewed.
+_BRIDGE_042_062 = ("megatron-bridge >=0.4.2,<0.6.3",)
 _ROPE = "megatron.bridge.models.qwen_vl.modelling_qwen3_vl.rope"
 _MCORE_BRIDGE_GATE = (
     "mcore-bridge >=1.6.2,<1.7",
@@ -124,7 +126,7 @@ PATCHES = (
         id="megatron.bridge.qwen3-vl.rope.musa-fused",
         target=f"{_ROPE}:apply_rotary_pos_emb_absolute",
         replace=_rope_factory,
-        version_gates=_BRIDGE_GATE,
+        version_gates=_BRIDGE_042_062,
         rationale=(
             "Qwen3-VL applies its absolute (per-token) rotary frequencies with "
             "Megatron's unfused _apply_rotary_pos_emb_bshd in every vision and "
@@ -140,7 +142,7 @@ PATCHES = (
             "torch.rope -- calls upstream unchanged."
         ),
         upstream=(
-            "Megatron-Bridge 0.4.2 models/qwen_vl/modelling_qwen3_vl/rope.py:"
+            "Megatron-Bridge 0.4.2/0.6.2 models/qwen_vl/modelling_qwen3_vl/rope.py:"
             "apply_rotary_pos_emb_absolute; Megatron-Core 0.19 rope_utils.py:"
             "_apply_rotary_pos_emb_bshd"
         ),

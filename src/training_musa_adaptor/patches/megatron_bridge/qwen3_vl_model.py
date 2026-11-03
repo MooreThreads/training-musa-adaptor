@@ -25,6 +25,10 @@ MODEL = "megatron.bridge.models.qwen_vl.modelling_qwen3_vl.model"
 
 #: sha256 of the reviewed 0.4.2 bodies (see ``_upstream.source_digest``).
 MODEL_FORWARD_SHA = "61038e3b46513c13cc4800edcd0eae77c331ea026ea865818e0542cfda6f79a3"
+#: sha256 of the reviewed Megatron-Bridge 0.6.2 Qwen3VLModel.forward.
+MODEL_FORWARD_062_SHA = (
+    "99899aa9e18209780c9ce0c8433baf37fef996de2d263444fe803d2c8477bdb9"
+)
 CHECKPOINTED_FORWARD_SHA = (
     "16baadf59d3911c4fa03bceda92637ea0afa3dc48dff129468a4df1a0298f2f5"
 )
@@ -192,7 +196,20 @@ def wrap_deepstack_process(original):
             flat, 0, visual_pos_masks, visual_embeds.to(flat.dtype)
         ).reshape(shape)
 
+    _deepstack_process._training_musa_adaptor_index_add = True
     return _deepstack_process
+
+
+def _deepstack_takes_indices(model) -> bool:
+    """Whether model's language decoder runs this package's _deepstack_process.
+
+    Only that wrapper accepts flat integer indices; upstream indexes the batch
+    dimension with them. Forwards hand integer indices to deepstack only when
+    it is installed, so disabling the deepstack id keeps upstream bool masks.
+    """
+    decoder = getattr(getattr(model, "language_model", None), "decoder", None)
+    method = getattr(type(decoder), "_deepstack_process", None)
+    return getattr(method, "_training_musa_adaptor_index_add", False) is True
 
 
 # ---------------------------------------------------------------------------
@@ -843,6 +860,590 @@ def qwen3_vl_forward(
 qwen3_vl_forward._training_musa_adaptor_vision_token_positions = True
 
 
+# ---------------------------------------------------------------------------
+# Qwen3VLModel.forward on Megatron-Bridge 0.6.2
+# ---------------------------------------------------------------------------
+# The upstream 0.6.2 body (it keeps explicit [3, B, S] MRoPE ids and detects
+# pre-sharded CP THD inputs natively) with only the MUSA host-sync changes of
+# the 0.4.2 port: vision rows placed by index, deepstack rows of the packed
+# BSHD path gathered by index, and flat deepstack indices instead of bool masks
+# (only while the deepstack wrapper is installed). Upstream module globals are
+# read from the Bridge module at call time.
+def qwen3_vl_forward_062(
+    self,
+    input_ids: torch.Tensor | None,
+    position_ids: torch.Tensor = None,  # can set at dataset
+    attention_mask: torch.Tensor = None,
+    labels: torch.Tensor = None,
+    loss_mask: torch.Tensor = None,
+    inference_params: InferenceParams = None,
+    packed_seq_params: PackedSeqParams = None,
+    extra_block_kwargs: dict = None,
+    pixel_values: torch.Tensor = None,
+    pixel_values_videos: torch.Tensor = None,
+    image_grid_thw: torch.Tensor = None,
+    video_grid_thw: torch.Tensor = None,
+    # can set at dataset
+    image_input_mask: torch.Tensor = None,
+    video_input_mask: torch.Tensor = None,
+    cp_img_num: list[int] = None,
+    images_padded: list[bool] = None,
+    inference_context: object | None = None,
+    runtime_gather_output: bool | None = None,
+    mm_token_type_ids: torch.Tensor = None,
+    *,
+    vision_token_positions: torch.Tensor = None,
+    **kwargs,
+) -> torch.Tensor:
+    """Forward function of the Qwen3VL model.
+    # there is a workaround for supporting sequence packing with context parallelism
+    # Packed batches already arrive in MCore THD layout from the collator. The
+    # model only applies rank-local CP indices after merging vision embeddings.
+
+    Args:
+        image_data (torch.Tensor): input image of shape [total_thw_size, n_features].
+        input_ids (torch.Tensor): input text ids [batch, text_seq_len].
+        position_ids (torch.Tensor): Optional explicit Qwen MRoPE position ids [3, batch, text_seq_len].
+            Ordinary 2D text position ids are ignored and MRoPE is computed from ``input_ids`` and visual grids.
+            Inputs that are already sharded across context-parallel ranks must provide rank-local MRoPE IDs.
+        attention_mask (torch.Tensor): attention mask for the language model [batch, 1, combined_seq_len,
+            combined_seq_len].
+        labels (torch.Tensor): Optional target text labels [batch, combined_seq_len].
+        inference_params (InferenceParams): Inference-time parameters including KV cache.
+        mm_token_type_ids (torch.Tensor): Token type IDs from transformers >= 5.3.0 processors.
+            Not used by Qwen3VL.
+        vision_token_positions (torch.Tensor): Optional CPU-precomputed ``(batch, sequence)``
+            coordinates of the vision placeholder tokens of ``input_ids``, batch-major.
+
+    Returns:
+        torch.Tensor | tuple[torch.Tensor, torch.Tensor] | dict[str, torch.Tensor]: Language-model loss of shape
+            [b, s] when labels are provided, otherwise logits of shape [b, s, vocab_size]. CP paths that slice
+            the supervision mask return ``(output, loss_mask)``. Non-last distributed-training stages return
+            ``{"language_module": output}``.
+    """
+    import torch
+
+    del inference_context, mm_token_type_ids  # Unused, kept for API compatibility
+    up = module(MODEL)
+    assert inference_params is None, "not support inference"
+    # Integer deepstack indices need this package's _deepstack_process wrapper; with it
+    # disabled every mask stays a bool mask, exactly as upstream.
+    deepstack_indices = _deepstack_takes_indices(self)
+    vision_sbh_indices = None
+
+    vision_grid_thw = None
+    vision_data = None
+    vision_mask = None
+    vision_embeds = None
+    deepstack_feature_lists = None
+
+    if not up._is_mrope_position_ids(position_ids):
+        position_ids = None
+
+    torch.cuda.nvtx.range_push("Qwen3VLModel.forward.pre_process")
+
+    cp_rank = self.pg_collection.cp.rank()
+    cp_size = self.pg_collection.cp.size()
+    legacy_packed_bshd = (
+        packed_seq_params is not None
+        and input_ids is not None
+        and input_ids.dim() == 2
+        and input_ids.size(0) > 1
+    )
+    packed_input_pre_sharded = up._is_packed_input_pre_sharded(
+        input_ids,
+        packed_seq_params,
+        cp_size=cp_size,
+    )
+    if packed_input_pre_sharded and position_ids is None:
+        raise ValueError(
+            "Pre-sharded packed CP inputs require explicit rank-local 3D MRoPE position_ids."
+        )
+    packed_cp_index = (
+        up.get_packed_seq_cp_partition_indices(
+            packed_seq_params,
+            total_tokens=input_ids.size(1),
+            cp_size=cp_size,
+            cp_rank=cp_rank,
+            device=input_ids.device,
+            cp_group=self.pg_collection.cp,
+        )
+        if packed_seq_params is not None
+        and cp_size > 1
+        and input_ids is not None
+        and not legacy_packed_bshd
+        and not packed_input_pre_sharded
+        else None
+    )
+
+    # input_ids to pass to the language model for MTP (Multi-Token Prediction).
+    # MTP's _get_embeddings rolls input_ids to generate future-token embeddings,
+    # so it must be a real tensor. Packed input IDs already use THD layout and
+    # are indexed below only when CP is enabled.
+    lm_input_ids = input_ids
+    full_sequence_length = input_ids.size(1) if input_ids is not None else None
+    if self.language_model is not None:
+        self.language_model.rotary_pos_emb.is_thd_format = False
+
+    if self.pre_process:
+        # can reorganize_inputs at dataset
+        vision_data, vision_grid_thw, vision_mask = up.reorganize_inputs(
+            input_ids=input_ids,
+            pixel_values=pixel_values,
+            pixel_values_videos=pixel_values_videos,
+            image_grid_thw=image_grid_thw,
+            video_grid_thw=video_grid_thw,
+            image_input_mask=image_input_mask,
+            video_input_mask=video_input_mask,
+            image_token_id=self.image_token_id,
+            video_token_id=self.video_token_id,
+            square_merge_size=self.square_merge_size,
+        )
+
+        vision_embeds = None
+
+        if vision_grid_thw is not None and vision_grid_thw.shape[0] > 0:
+            if cp_size > 1 and self.config.vision_dp_when_cp:
+                if cp_img_num is None:
+                    assert images_padded is None
+                    (
+                        vision_data,
+                        vision_grid_thw,
+                        cp_img_num,
+                        images_padded,
+                    ) = up.qwen3vl_cp_split(
+                        cp_size,
+                        vision_data,
+                        vision_grid_thw,
+                    )
+                (
+                    vision_data,
+                    vision_grid_thw,
+                    seqlen_on_cp_ranks,
+                ) = up.get_vision_cp_data(
+                    vision_data,
+                    vision_grid_thw,
+                    self.square_merge_size,
+                    cp_img_num,
+                    images_padded,
+                    cp_rank,
+                    cp_size,
+                )
+                vision_grid_thw = up.collapse_thw(vision_grid_thw)
+            if vision_data.shape[0] > 0:
+                if self.use_dist_train:
+                    if self.vision_model is not None:
+                        vision_data, vision_grid_thw = up.get_dist_train_vision_dp_data(
+                            vision_data,
+                            vision_grid_thw,
+                            num_chunks=self.vision_to_llm_dp_ratio,
+                            dp_rank=self.pg_collection.dp.rank(),
+                        )
+                        vision_embeds, deepstack_feature_lists = self.vision_model(
+                            hidden_states=vision_data,
+                            grid_thw=vision_grid_thw,
+                        )
+                        output_vision_module = up.pack_dist_train_vision_module_output(
+                            vision_embeds,
+                            deepstack_feature_lists,
+                        )
+                        torch.cuda.nvtx.range_pop()
+                        return output_vision_module
+                    else:
+                        vision_embeds = self.vision_embeds
+                        deepstack_feature_lists = self.deepstack_feature_lists
+                else:
+                    vision_embeds, deepstack_feature_lists = self.vision_model(
+                        hidden_states=vision_data,
+                        grid_thw=vision_grid_thw,
+                    )
+            else:
+                vision_embeds = torch.zeros(
+                    (0, self.config.hidden_size),
+                    device=vision_data.device,
+                    dtype=self.config.params_dtype,
+                )
+                deepstack_feature_lists = []
+                for _ in self.vision_transformer_config.deepstack_visual_indexes:
+                    deepstack_feature_lists.append(
+                        torch.zeros(
+                            (0, self.language_model.config.hidden_size),
+                            device=vision_data.device,
+                            dtype=self.config.params_dtype,
+                        )
+                    )
+            if cp_size > 1 and self.config.vision_dp_when_cp:
+                up.ensure_requires_grad_for_cp_collective(
+                    (vision_embeds, *deepstack_feature_lists)
+                )
+                vision_embeds = up.AllGatherVisionEmbeddings.apply(
+                    vision_embeds,
+                    seqlen_on_cp_ranks,
+                    self.pg_collection.cp,
+                )
+                for i in range(len(deepstack_feature_lists)):
+                    deepstack_feature_lists[i] = up.AllGatherVisionEmbeddings.apply(
+                        deepstack_feature_lists[i],
+                        seqlen_on_cp_ranks,
+                        self.pg_collection.cp,
+                    )
+
+        combined_embeddings = self.language_model.embedding(
+            input_ids=input_ids,
+            position_ids=None,  # NOTE: disable
+        )  # [text_seq_len, b, h_language]
+
+        if vision_embeds is not None:
+            if packed_input_pre_sharded:
+                if vision_mask is None:
+                    raise ValueError(
+                        "Pre-sharded packed CP vision inputs require a rank-local vision mask."
+                    )
+                vision_embed_indices = up._get_cp_local_vision_embed_indices(
+                    vision_mask,
+                    packed_seq_params,
+                    vision_embed_count=vision_embeds.size(0),
+                    cp_group=self.pg_collection.cp,
+                    embed_device=vision_embeds.device,
+                )
+                vision_embeds = vision_embeds.index_select(0, vision_embed_indices)
+                if deepstack_feature_lists is not None:
+                    deepstack_feature_lists = [
+                        deepstack_embeds.index_select(0, vision_embed_indices)
+                        for deepstack_embeds in deepstack_feature_lists
+                    ]
+            # MUSA: place the vision rows by index (one out-of-place index_copy) instead of
+            # transposing twice and bool-mask assigning (a device-synchronising nonzero).
+            # Dataset coordinates describe the full input_ids, so pre-sharded inputs use
+            # their rank-local mask instead.
+            if vision_token_positions is None or packed_input_pre_sharded:
+                if vision_mask is None:
+                    raise ValueError(
+                        "vision mask is required when vision embeddings are present"
+                    )
+                vision_token_positions = torch.stack(
+                    vision_mask.nonzero(as_tuple=True), dim=-1
+                )
+            vision_token_positions = vision_token_positions.to(
+                device=combined_embeddings.device, dtype=torch.long, non_blocking=True
+            ).contiguous()
+            vision_sbh_indices = vision_positions_to_sbh_indices(
+                vision_token_positions, batch_size=combined_embeddings.size(1)
+            )
+            combined_embeddings = replace_vision_embeddings(
+                combined_embeddings, vision_embeds, vision_sbh_indices
+            )
+        else:
+            combined_embeddings = combined_embeddings.clone()
+
+        if packed_seq_params is not None:
+            if legacy_packed_bshd:
+                if attention_mask is None:
+                    attention_mask = torch.ones_like(input_ids, dtype=torch.bool)
+                lm_input_ids = up.preprocess_packed_seqs(
+                    input_ids,
+                    attention_mask,
+                    pre_process=True,
+                    pg_collection=self.pg_collection,
+                )[0]
+                _, _, vision_mask_thd = up.reorganize_inputs(
+                    input_ids=lm_input_ids,
+                    pixel_values=pixel_values,
+                    pixel_values_videos=pixel_values_videos,
+                    image_grid_thw=image_grid_thw,
+                    video_grid_thw=video_grid_thw,
+                    image_input_mask=image_input_mask,
+                    video_input_mask=video_input_mask,
+                    image_token_id=self.image_token_id,
+                    video_token_id=self.video_token_id,
+                    square_merge_size=self.square_merge_size,
+                )
+
+                packed_vision_indices = None
+                if deepstack_feature_lists and vision_embeds is not None:
+                    if cp_size == 1:
+                        # Packing only drops padding, so the vision rows keep their
+                        # order; only their flat positions change.
+                        if deepstack_indices:
+                            packed_vision_indices = vision_positions_to_packed_indices(
+                                vision_token_positions,
+                                attention_mask,
+                                alignment=self.pg_collection.tp.size(),
+                            )
+                    else:
+                        vision_thd_indices = (
+                            vision_mask_thd.reshape(-1)
+                            .nonzero(as_tuple=False)
+                            .squeeze(-1)
+                        )
+                        packed_vision_indices = vision_thd_indices
+                        vision_bsh_indices = vision_positions_to_bsh_indices(
+                            vision_token_positions,
+                            sequence_length=combined_embeddings.size(0),
+                        )
+                        tmp_base = combined_embeddings.new_zeros(
+                            (
+                                combined_embeddings.size(1),
+                                combined_embeddings.size(0),
+                                combined_embeddings.size(2),
+                            )
+                        )
+                        new_deepstack_feature_lists = []
+                        for deepstack_visual_embed in deepstack_feature_lists:
+                            tmp_embeddings = torch.index_copy(
+                                tmp_base.view(-1, tmp_base.size(-1)),
+                                0,
+                                vision_bsh_indices,
+                                deepstack_visual_embed,
+                            ).view_as(tmp_base)
+                            tmp_embeddings_thd = up.preprocess_packed_seqs(
+                                tmp_embeddings,
+                                attention_mask,
+                                pre_process=True,
+                                pg_collection=self.pg_collection,
+                            )[0]
+                            new_deepstack_feature_lists.append(
+                                tmp_embeddings_thd.view(-1, tmp_embeddings_thd.size(-1))
+                                .index_select(0, vision_thd_indices)
+                                .contiguous()
+                            )
+                        deepstack_feature_lists = new_deepstack_feature_lists
+
+                if (
+                    packed_vision_indices is not None
+                    and deepstack_indices
+                    and not self.config.sequence_parallel
+                ):
+                    vision_mask = packed_vision_indices
+                else:
+                    vision_mask = vision_mask_thd
+                combined_embeddings = (
+                    up.preprocess_packed_seqs(
+                        combined_embeddings.transpose(0, 1).contiguous(),
+                        attention_mask,
+                        pre_process=True,
+                        pg_collection=self.pg_collection,
+                    )[0]
+                    .transpose(0, 1)
+                    .contiguous()
+                )
+            elif (
+                cp_size > 1 and packed_cp_index is None and not packed_input_pre_sharded
+            ):
+                raise ValueError(
+                    "Qwen3VLModel requires input_ids for packed CP slicing"
+                )
+            elif packed_cp_index is not None:
+                lm_input_ids = up._select_sequence(
+                    input_ids, packed_cp_index, seq_dim=1
+                )
+                vision_mask_local = up._select_sequence(
+                    vision_mask, packed_cp_index, seq_dim=1
+                )
+                if deepstack_feature_lists is not None:
+                    tmp_embeddings = torch.zeros_like(
+                        combined_embeddings.transpose(0, 1)
+                    )
+                    new_deepstack_feature_lists = []
+                    for deepstack_visual_embed in deepstack_feature_lists:
+                        tmp_embeddings[vision_mask] = deepstack_visual_embed
+                        tmp_embeddings_local = up._select_sequence(
+                            tmp_embeddings, packed_cp_index, seq_dim=1
+                        )
+                        new_deepstack_feature_lists.append(
+                            tmp_embeddings_local[vision_mask_local].contiguous()
+                        )
+                    deepstack_feature_lists = new_deepstack_feature_lists
+
+                vision_mask = vision_mask_local
+                combined_embeddings = up._select_sequence(
+                    combined_embeddings, packed_cp_index, seq_dim=0
+                )
+        elif combined_embeddings is not None and cp_size > 1:
+            combined_embeddings = up.split_data_cp_rank(
+                combined_embeddings, cp_size, 0, cp_rank
+            )
+
+        if (
+            packed_seq_params is None
+            and cp_size == 1
+            and not self.config.sequence_parallel
+            and deepstack_feature_lists
+            and deepstack_indices
+            and vision_sbh_indices is not None
+        ):
+            vision_mask = vision_sbh_indices
+
+        if self.config.sequence_parallel:
+            combined_embeddings = (
+                up.tensor_parallel.scatter_to_sequence_parallel_region(
+                    combined_embeddings, group=self.pg_collection.tp
+                )
+            )
+            combined_embeddings = combined_embeddings.contiguous()
+
+    else:
+        combined_embeddings = None
+        if legacy_packed_bshd:
+            if attention_mask is None:
+                attention_mask = torch.ones_like(input_ids, dtype=torch.bool)
+            lm_input_ids = up.preprocess_packed_seqs(
+                input_ids,
+                attention_mask,
+                pre_process=True,
+                pg_collection=self.pg_collection,
+            )[0]
+        elif packed_cp_index is not None:
+            lm_input_ids = up._select_sequence(input_ids, packed_cp_index, seq_dim=1)
+
+    visual_pos_masks = vision_mask
+    deepstack_visual_embeds = deepstack_feature_lists
+    if self.config.sequence_parallel or cp_size > 1:
+        if packed_seq_params is None:  # BSHD
+            visual_pos_masks, deepstack_visual_embeds = up.split_deepstack_embs(
+                visual_pos_masks,
+                deepstack_visual_embeds,
+                tp_size=self.pg_collection.tp.size(),
+                tp_rank=self.pg_collection.tp.rank(),
+                cp_size=cp_size,
+                cp_rank=self.pg_collection.cp.rank(),
+                sequence_parallel=self.config.sequence_parallel,
+            )
+        elif self.config.sequence_parallel:  # THD and SP
+            visual_pos_masks, deepstack_visual_embeds = up.split_deepstack_embs(
+                visual_pos_masks,
+                deepstack_visual_embeds,
+                tp_size=self.pg_collection.tp.size(),
+                tp_rank=self.pg_collection.tp.rank(),
+                cp_size=1,
+                cp_rank=0,
+                sequence_parallel=self.config.sequence_parallel,
+            )
+
+    if (
+        deepstack_indices
+        and visual_pos_masks is not None
+        and deepstack_visual_embeds
+        and visual_pos_masks.dtype == torch.bool
+    ):
+        if visual_pos_masks.dim() != 2:
+            raise ValueError(
+                f"visual_pos_masks must be 2D, got shape {tuple(visual_pos_masks.shape)}"
+            )
+        batch_indices, seq_indices = visual_pos_masks.nonzero(as_tuple=True)
+        visual_pos_masks = (
+            seq_indices * visual_pos_masks.size(0) + batch_indices
+        ).contiguous()
+
+    if position_ids is None:
+        if input_ids is None:
+            raise ValueError(
+                "Qwen3VLModel requires input_ids when explicit 3D MRoPE position_ids are not provided"
+            )
+        # BSHD
+        # Megatron uses 4D bool masks ([B|1,1,S,S], True=masked); HF uses 2D keep masks ([B,S], 1=keep)
+        # For simplicity, we set hf_attention_mask to None.
+        hf_attention_mask = None
+        position_ids, _ = up.get_rope_index(
+            self.config.spatial_merge_size,
+            self.image_token_id,
+            self.video_token_id,
+            self.vision_start_token_id,
+            input_ids,
+            image_grid_thw=image_grid_thw,
+            video_grid_thw=video_grid_thw,
+            attention_mask=hf_attention_mask,
+            packed_seq_params=None if legacy_packed_bshd else packed_seq_params,
+        )  #  [3*b*s]
+    if packed_seq_params is not None:
+        if legacy_packed_bshd:
+            position_ids = (
+                up.preprocess_packed_seqs(
+                    position_ids.permute(1, 2, 0),
+                    attention_mask,
+                    pre_process=True,
+                    pg_collection=self.pg_collection,
+                )[0]
+                .permute(2, 0, 1)
+                .contiguous()
+            )
+        elif packed_cp_index is not None:
+            position_ids = up._select_sequence(position_ids, packed_cp_index, seq_dim=2)
+        attention_mask = None
+        if self.language_model is not None:
+            self.language_model.rotary_pos_emb.is_thd_format = True
+    elif cp_size > 1:
+        lm_input_ids, _ = up._split_if_full_sequence(
+            lm_input_ids,
+            cp_size=cp_size,
+            seq_dim=1,
+            cp_rank=cp_rank,
+            full_sequence_length=full_sequence_length,
+        )
+        position_ids, position_ids_were_split = up._split_if_full_sequence(
+            position_ids,
+            cp_size=cp_size,
+            seq_dim=2,
+            cp_rank=cp_rank,
+            full_sequence_length=full_sequence_length,
+        )
+        if position_ids_were_split and self.language_model is not None:
+            self.language_model.rotary_pos_emb.is_thd_format = True
+
+    torch.cuda.nvtx.range_pop()
+    torch.cuda.nvtx.range_push("Qwen3VLModel.forward.language_model")
+
+    return_sliced_loss_mask = False
+    if packed_seq_params is not None:
+        if packed_cp_index is not None:
+            labels = up._select_sequence(labels, packed_cp_index, seq_dim=1)
+            if loss_mask is not None:
+                loss_mask = up._select_sequence(loss_mask, packed_cp_index, seq_dim=1)
+                return_sliced_loss_mask = True
+    elif cp_size > 1:
+        labels, _ = up._split_if_full_sequence(
+            labels,
+            cp_size=cp_size,
+            seq_dim=1,
+            cp_rank=cp_rank,
+            full_sequence_length=full_sequence_length,
+        )
+        if loss_mask is not None:
+            loss_mask, return_sliced_loss_mask = up._split_if_full_sequence(
+                loss_mask,
+                cp_size=cp_size,
+                seq_dim=1,
+                cp_rank=cp_rank,
+                full_sequence_length=full_sequence_length,
+            )
+
+    output = self.language_model(
+        input_ids=lm_input_ids,
+        position_ids=position_ids,  # None in encoder
+        attention_mask=attention_mask,  # None in encoder
+        decoder_input=combined_embeddings,  # only not None in the first decoder PP stage
+        labels=labels,  # only not None in the last decoder PP stage
+        loss_mask=loss_mask,  # Added for THD training compatibility
+        inference_params=inference_params,  # currently always None
+        packed_seq_params=packed_seq_params,
+        runtime_gather_output=runtime_gather_output,
+        visual_pos_masks=visual_pos_masks,
+        deepstack_visual_embeds=deepstack_visual_embeds,
+        **(extra_block_kwargs or {}),
+        **kwargs,
+    )
+    torch.cuda.nvtx.range_pop()
+    if self.use_dist_train:
+        if not up.is_pp_last_stage(self.pg_collection.pp):
+            return {"language_module": output}
+    if return_sliced_loss_mask:
+        return output, loss_mask
+    return output
+
+
+qwen3_vl_forward_062._training_musa_adaptor_vision_token_positions = True
+
+
 def module(name: str):
     """An already-imported upstream module, looked up at call time so later
     rebinding of its globals is honoured exactly as the original body would."""
@@ -854,6 +1455,9 @@ def module(name: str):
 # ---------------------------------------------------------------------------
 
 _BRIDGE_GATE = ("megatron-bridge >=0.4.2,<0.4.3",)
+#: Targets source-verified identical (or contract-compatible) on Megatron-Bridge
+#: 0.4.2 and 0.6.2, the two supported releases; releases in between are not reviewed.
+_BRIDGE_042_062 = ("megatron-bridge >=0.4.2,<0.6.3",)
 _BLOCK = BLOCK
 _ATTENTION = ATTENTION
 _MODEL = MODEL
@@ -883,6 +1487,16 @@ def _model_forward(current):
     if not source_digest_matches(current, MODEL_FORWARD_SHA, _MODEL_FORWARD_ID):
         return None
     return qwen3_vl_forward
+
+
+_MODEL_FORWARD_062_ID = _MODEL_FORWARD_ID + ".bridge062"
+_BRIDGE_062_GATE = ("megatron-bridge >=0.6.2,<0.6.3",)
+
+
+def _model_forward_062(current):
+    if not source_digest_matches(current, MODEL_FORWARD_062_SHA, _MODEL_FORWARD_062_ID):
+        return None
+    return qwen3_vl_forward_062
 
 
 PATCHES = (
@@ -918,7 +1532,7 @@ PATCHES = (
         id="megatron.bridge.qwen3-vl.deepstack.index-add",
         target=f"{_BLOCK}:Qwen3VLTransformerBlock._deepstack_process",
         replace=_deepstack_process,
-        version_gates=_BRIDGE_GATE,
+        version_gates=_BRIDGE_042_062,
         rationale=(
             "Upstream adds deepstack vision features by transposing the whole "
             "[S, B, H] hidden state, gathering rows with a bool mask (a "
@@ -932,8 +1546,8 @@ PATCHES = (
             "bool masks call the upstream method unchanged."
         ),
         upstream=(
-            "Megatron-Bridge 0.4.2 models/qwen_vl/modelling_qwen3_vl/"
-            "transformer_block.py:Qwen3VLTransformerBlock._deepstack_process"
+            "Megatron-Bridge 0.4.2/0.6.2 models/qwen_vl/modelling_qwen3_vl/"
+            "transformer_block.py:Qwen3VLTransformerBlock._deepstack_process (identical)"
         ),
         remove_when=(
             "Remove together with megatron.bridge.qwen3-vl.model.forward.index-injection "
@@ -944,7 +1558,7 @@ PATCHES = (
         id="megatron.bridge.qwen3-vl.attention.padding-mask",
         target=f"{_ATTENTION}:Qwen3VLSelfAttention.forward",
         replace=_attention_forward,
-        version_gates=_BRIDGE_GATE,
+        version_gates=_BRIDGE_042_062,
         rationale=(
             "The language layer spec builds self-attention with AttnMaskType.causal "
             "and Transformer Engine ignores attention_mask for a causal-only mask, "
@@ -960,8 +1574,9 @@ PATCHES = (
             "step passes no mask by default, so its path is unchanged."
         ),
         upstream=(
-            "Megatron-Bridge 0.4.2 models/qwen_vl/modelling_qwen3_vl/attention.py:"
-            "Qwen3VLSelfAttention.forward; Megatron-Core 0.19 attention.py:"
+            "Megatron-Bridge 0.4.2/0.6.2 models/qwen_vl/modelling_qwen3_vl/attention.py:"
+            "Qwen3VLSelfAttention.forward (same signature; 0.6.2 adds a local-spec "
+            "causal fallback that this wrapper does not touch); Megatron-Core 0.19 attention.py:"
             "_adjust_key_value_for_inference"
         ),
         remove_when=(
@@ -997,6 +1612,36 @@ PATCHES = (
             "Remove when upstream places vision embeddings by index and accepts "
             "dataset MRoPE ids; re-run the forward/backward parity test with this "
             "id disabled first."
+        ),
+    ),
+    AttrPatch(
+        id=_MODEL_FORWARD_062_ID,
+        target=f"{_MODEL}:Qwen3VLModel.forward",
+        replace=_model_forward_062,
+        version_gates=_BRIDGE_062_GATE,
+        rationale=(
+            "Megatron-Bridge 0.6.2 Qwen3VLModel.forward still injects vision embeddings "
+            "by transposing the combined embeddings and bool-mask assigning (a "
+            "device-synchronising nonzero), regathers deepstack features of packed "
+            "BSHD batches through zero-filled scatter/gather round trips, and hands "
+            "bool masks to every deepstack layer. It now keeps explicit 3D MRoPE ids "
+            "and detects pre-sharded CP THD inputs itself." + _QWEN35_NOTE
+        ),
+        strategy=(
+            "The 0.6.2 body with the host-sync changes of the 0.4.2 port only: one "
+            "out-of-place index_copy places vision rows from (b, s) coordinates "
+            "(vision_token_positions, or the mask's nonzero; pre-sharded inputs always "
+            "use their rank-local mask); packed BSHD deepstack rows keep their order "
+            "at CP 1 and are moved by index at CP > 1; deepstack gets flat [S*B] or "
+            "packed indices only while the deepstack.index-add wrapper is installed, "
+            "else the upstream bool masks. Paths new in 0.6.2 (dist-train vision, "
+            "packed CP partition indices, pre-sharded THD) otherwise run upstream. "
+            "Declines when the upstream body digest differs from the reviewed 0.6.2 source."
+        ),
+        upstream="Megatron-Bridge 0.6.2 models/qwen_vl/modelling_qwen3_vl/model.py:Qwen3VLModel.forward",
+        remove_when=(
+            "Remove when upstream places vision embeddings and deepstack features by "
+            "index; re-run the forward/backward parity test with this id disabled first."
         ),
     ),
 )

@@ -779,6 +779,10 @@ AUDITED_VARIADIC = {
         "qwen3_vl_forward",
     ): "source-digest-gated Bridge 0.4.2 model forwards extra kwargs to the language model",
     (
+        "megatron_bridge/qwen3_vl_model.py",
+        "qwen3_vl_forward_062",
+    ): "source-digest-gated Bridge 0.6.2 model forwards extra kwargs to the language model",
+    (
         "torch/sort.py",
         "_argsort_via_uint8.argsort",
     ): "native Torch sorting overloads retain positional and keyword argument parsing",

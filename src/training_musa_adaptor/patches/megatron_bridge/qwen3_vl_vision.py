@@ -17,6 +17,7 @@ forward and backward are the upstream computation. Caches are bounded
 
 from __future__ import annotations
 
+import functools
 from typing import TYPE_CHECKING
 
 from ..._engine import AttrPatch
@@ -25,7 +26,8 @@ from ..._engine.compat import source_digest_matches
 if TYPE_CHECKING:  # annotations only; runtime imports stay inside functions
     import torch
 
-#: sha256 of the reviewed Megatron-Bridge 0.4.2 bodies.
+#: sha256 of the reviewed Megatron-Bridge 0.4.2 bodies; the three helpers are
+#: byte-identical in 0.6.2, ``forward`` is not (see FORWARD_062_SHA).
 ROT_POS_EMB_SHA = "d942484059e24716e721bd869cea4ce3bd4f452f95563dcd8aa03b00ef24796d"
 FAST_POS_EMBED_INTERPOLATE_SHA = (
     "3b69d50c79a8011362b2d8e381812fc791b28d9248c52362df88ca1401ff663a"
@@ -34,6 +36,8 @@ BUILD_PACKED_SEQ_PARAMS_SHA = (
     "daa65c1d650a6d8796608912bb95abdae86ae2def8b09a522dc0c16c22ee6952"
 )
 FORWARD_SHA = "036f42779c47a9bf815a45e096e749999399a3c5d6330acda5976324a038f8f8"
+#: 0.6.2 ``forward``: the 0.4.2 body plus the vision CUDA-graph padding path.
+FORWARD_062_SHA = "aa4a6da519edfda2222eb373b760cc0b06174a5caad6301562fb2ea1e8defce9"
 
 _MAX_ENTRIES = 128
 _CACHE_ATTR = "_training_musa_adaptor_grid_caches"
@@ -305,11 +309,43 @@ def forward(
     return hidden_states, deepstack_feature_lists
 
 
+def wrap_forward_062(original):
+    """0.6.2 ``forward``: CUDA-graph padding runs upstream, other calls share one host read.
+
+    0.6.2 differs from 0.4.2 only when ``_uses_vision_cuda_graph()`` (TE CUDA graphs
+    while training): it pads to a fixed length and uses full attention with an
+    additive mask instead of packed sequences. With that off, the 0.6.2 body is the
+    0.4.2 one, which :func:`forward` reproduces with ``grid_thw`` read once.
+    """
+
+    @functools.wraps(original)
+    def wrapped(
+        self,
+        hidden_states: torch.Tensor | None,
+        grid_thw: torch.Tensor,
+        inference_params=None,
+        extra_block_kwargs: dict = None,
+    ):
+        if self._uses_vision_cuda_graph():
+            return original(
+                self, hidden_states, grid_thw, inference_params, extra_block_kwargs
+            )
+        return forward(
+            self, hidden_states, grid_thw, inference_params, extra_block_kwargs
+        )
+
+    return wrapped
+
+
 # ---------------------------------------------------------------------------
 # Registration
 # ---------------------------------------------------------------------------
 
 _BRIDGE_GATE = ("megatron-bridge >=0.4.2,<0.4.3",)
+_BRIDGE_062_GATE = ("megatron-bridge >=0.6.2,<0.6.3",)
+#: Targets source-verified identical (or contract-compatible) on Megatron-Bridge
+#: 0.4.2 and 0.6.2, the two supported releases; releases in between are not reviewed.
+_BRIDGE_042_062 = ("megatron-bridge >=0.4.2,<0.6.3",)
 _VISION = "megatron.bridge.models.qwen_vl.modelling_qwen3_vl.vision_model"
 _VISION_RATIONALE = (
     "Every vision forward rebuilds per-image metadata from the device grid_thw: "
@@ -334,7 +370,14 @@ def _vision_id(method: str) -> str:
 
 
 def _vision_record(
-    method: str, sha: str, rationale: str, strategy: str, requires: tuple[str, ...] = ()
+    method: str,
+    sha: str,
+    rationale: str,
+    strategy: str,
+    requires: tuple[str, ...] = (),
+    *,
+    gates: tuple[str, ...] = _BRIDGE_042_062,
+    reviewed: str = "0.4.2/0.6.2",
 ) -> AttrPatch:
     patch_id = _vision_id(method)
     return AttrPatch(
@@ -342,12 +385,12 @@ def _vision_record(
         target=f"{_VISION}:Qwen3VLVisionModel.{method}",
         replace=_vision_method(method, sha, patch_id),
         requires=requires,
-        version_gates=_BRIDGE_GATE,
+        version_gates=gates,
         rationale=rationale,
         strategy=strategy
-        + " Declines when the upstream body digest differs from the reviewed 0.4.2 source.",
+        + f" Declines when the upstream body digest differs from the reviewed {reviewed} source.",
         upstream=(
-            "Megatron-Bridge 0.4.2 models/qwen_vl/modelling_qwen3_vl/vision_model.py:"
+            f"Megatron-Bridge {reviewed} models/qwen_vl/modelling_qwen3_vl/vision_model.py:"
             f"Qwen3VLVisionModel.{method}"
         ),
         remove_when=(
@@ -355,6 +398,19 @@ def _vision_record(
             "round trips and the vision parity test passes with this id disabled."
         ),
     )
+
+
+_HELPER_IDS = tuple(
+    _vision_id(m)
+    for m in ("fast_pos_embed_interpolate", "rot_pos_emb", "build_packed_seq_params")
+)
+_FORWARD_062_ID = "megatron.bridge.qwen3-vl.vision.forward.shape-cache.bridge062"
+
+
+def _forward_062(current):
+    if not source_digest_matches(current, FORWARD_062_SHA, _FORWARD_062_ID):
+        return None
+    return wrap_forward_062(current)
 
 
 PATCHES = (
@@ -399,13 +455,35 @@ PATCHES = (
         "The 0.4.2 body with grid_thw copied to the host once and the (t, h, w) tuple "
         "passed to the three helpers; split sizes are computed from it. Requires the "
         "three helper patches, whose replacements accept that extra argument.",
-        requires=tuple(
-            _vision_id(m)
-            for m in (
-                "fast_pos_embed_interpolate",
-                "rot_pos_emb",
-                "build_packed_seq_params",
-            )
+        requires=_HELPER_IDS,
+        gates=_BRIDGE_GATE,
+        reviewed="0.4.2",
+    ),
+    AttrPatch(
+        id=_FORWARD_062_ID,
+        target=f"{_VISION}:Qwen3VLVisionModel.forward",
+        replace=_forward_062,
+        requires=_HELPER_IDS,
+        version_gates=_BRIDGE_062_GATE,
+        rationale=_VISION_RATIONALE.format(
+            what="grid_thw is read by each helper separately and split sizes come from "
+            "a device prod().tolist()"
+        ),
+        strategy=(
+            "0.6.2 variant of the forward patch: while the vision encoder uses TE CUDA "
+            "graphs in training (_uses_vision_cuda_graph) the upstream 0.6.2 forward "
+            "runs unchanged; otherwise the 0.6.2 body equals 0.4.2's and the shared "
+            "grid_thw host read of the 0.4.2 patch runs. Requires the three helper "
+            "patches. Declines when the upstream body digest differs from the reviewed "
+            "0.6.2 source."
+        ),
+        upstream=(
+            "Megatron-Bridge 0.6.2 models/qwen_vl/modelling_qwen3_vl/vision_model.py:"
+            "Qwen3VLVisionModel.forward, _vision_forward_packed_attention_setup"
+        ),
+        remove_when=(
+            "Remove when upstream derives vision grid metadata without per-step device "
+            "round trips and the vision parity test passes with this id disabled."
         ),
     ),
 )

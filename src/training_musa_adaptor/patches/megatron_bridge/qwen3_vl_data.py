@@ -288,12 +288,31 @@ def visual_inputs_class(base):
     return Qwen3VLVisualInputs
 
 
+@functools.cache
+def generic_visual_inputs_class(base):
+    """0.6.2 ``GenericVisualInputs`` (videos included upstream) plus vision token positions."""
+
+    @dataclasses.dataclass
+    class Qwen3VLGenericVisualInputs(base):
+        # CPU-built (batch, sequence) coordinates of vision placeholder tokens,
+        # batch-major, in the order the vision encoder emits embeddings.
+        vision_token_positions: torch.Tensor | None = None
+
+    Qwen3VLGenericVisualInputs.__module__ = __name__
+    Qwen3VLGenericVisualInputs.__qualname__ = "Qwen3VLGenericVisualInputs"
+    return Qwen3VLGenericVisualInputs
+
+
 def __getattr__(name):
     # Pickled batches cross loader worker processes; resolve the class by name.
     if name == "Qwen3VLVisualInputs":
         from megatron.bridge.training.utils.visual_inputs import Qwen2_5_VLVisualInputs
 
         return visual_inputs_class(Qwen2_5_VLVisualInputs)
+    if name == "Qwen3VLGenericVisualInputs":
+        from megatron.bridge.training.utils.visual_inputs import GenericVisualInputs
+
+        return generic_visual_inputs_class(GenericVisualInputs)
     raise AttributeError(name)
 
 
@@ -342,6 +361,92 @@ def wrap_encode_batch(original):
 
 
 # ---------------------------------------------------------------------------
+# Megatron-Bridge 0.6.2: QwenVLTaskEncoder moved to models/qwen_vl/data/energon.py
+# and collates through qwen2_5_collate_fn (videos travel in GenericVisualInputs).
+# ---------------------------------------------------------------------------
+def _collate_packed(batch) -> bool:
+    """Collate-time in-batch packing: [1, T] THD rows, which qwen3_vl_step rejects."""
+    return getattr(batch, "cu_seqlens_q", None) is not None
+
+
+def wrap_batch_062(original):
+    """0.6.2 ``batch``: replace the collated 2D ``position_ids`` with CPU MRoPE ids.
+
+    Same builder as :func:`wrap_batch`; the grids now come from the collated
+    ``visual_inputs``. Collate-packed batches and layouts the port rejects keep
+    upstream's ids, so the model recomputes MRoPE exactly as upstream.
+    """
+
+    import torch
+
+    @functools.wraps(original)
+    def batch(self, samples):
+        result = original(self, samples)
+        if _collate_packed(result):
+            return result
+        visual = result.visual_inputs
+        try:
+            if "_training_musa_adaptor_vision_start" not in self.__dict__:
+                self.__dict__[
+                    "_training_musa_adaptor_vision_start"
+                ] = _vision_start_token_id(self.hf_tokenizer)
+            position_ids = build_batch_position_ids(
+                result.input_ids.numpy(),
+                getattr(visual, "image_grid_thw", None),
+                getattr(visual, "video_grid_thw", None),
+                spatial_merge_size=self.merge_size,
+                image_token_id=self.image_token_id,
+                video_token_id=self.video_token_id,
+                vision_start_token_id=self.__dict__[
+                    "_training_musa_adaptor_vision_start"
+                ],
+            )
+        except Exception as exc:  # noqa: BLE001 - the model recomputes MRoPE instead
+            _warn_once(
+                "batch062",
+                "Qwen3-VL task encoder: CPU MRoPE ids unavailable (%s); the model "
+                "recomputes them for such batches",
+                exc,
+            )
+            return result
+        result.position_ids = torch.from_numpy(position_ids)
+        return result
+
+    return batch
+
+
+def wrap_encode_batch_062(original):
+    """0.6.2 ``encode_batch``: add vision token coordinates to ``visual_inputs``.
+
+    0.6.2 batches carry no placeholder masks; the coordinates are those of the
+    image/video placeholder tokens in ``input_ids``, which is how the model's
+    ``reorganize_inputs`` locates them without masks.
+    """
+
+    import torch
+
+    @functools.wraps(original)
+    def encode_batch(self, batch):
+        raw = original(self, batch)
+        visual = raw.get("visual_inputs")
+        input_ids = raw.get("input_ids")
+        if visual is None or not torch.is_tensor(input_ids) or _collate_packed(batch):
+            return raw
+        cls = generic_visual_inputs_class(type(visual))
+        fields = {f.name: getattr(visual, f.name) for f in dataclasses.fields(visual)}
+        mask = (input_ids == self.image_token_id) | (input_ids == self.video_token_id)
+        raw["visual_inputs"] = cls(
+            **fields,
+            vision_token_positions=mask.nonzero(as_tuple=False)
+            .to(torch.long)
+            .contiguous(),
+        )
+        return raw
+
+    return encode_batch
+
+
+# ---------------------------------------------------------------------------
 # Registration
 # ---------------------------------------------------------------------------
 
@@ -351,6 +456,12 @@ _ENCODER = "megatron.bridge.recipes.qwen_vl.data.energon.task_encoder"
 _ENCODER_UPSTREAM = (
     "Megatron-Bridge 0.4.2 recipes/qwen_vl/data/energon/task_encoder.py:"
 )
+_BRIDGE_062_GATE = ("megatron-bridge >=0.6.2,<0.6.3",)
+#: Targets source-verified identical (or contract-compatible) on Megatron-Bridge
+#: 0.4.2 and 0.6.2, the two supported releases; releases in between are not reviewed.
+_BRIDGE_042_062 = ("megatron-bridge >=0.4.2,<0.6.3",)
+_ENCODER_062 = "megatron.bridge.models.qwen_vl.data.energon"
+_ENCODER_062_UPSTREAM = "Megatron-Bridge 0.6.2 models/qwen_vl/data/energon.py:"
 
 
 def _data_wrapper(name: str):
@@ -366,7 +477,7 @@ PATCHES = (
         id="megatron.bridge.padding.position-ids.mrope-3d",
         target=f"{_PADDING}:pad_or_truncate_pos_to_len",
         replace=_data_wrapper("wrap_pad_or_truncate_pos_to_len"),
-        version_gates=_BRIDGE_GATE,
+        version_gates=_BRIDGE_042_062,
         rationale=(
             "The step pads position ids with pad_or_truncate_pos_to_len, which only "
             "knows [B, S] ids; the task-encoder MRoPE ids are [3, B, S] (16017891)."
@@ -376,7 +487,10 @@ PATCHES = (
             "which is what get_rope_index assigns to trailing pad text, and truncated "
             "on the last dimension; 2D ids and None call upstream unchanged."
         ),
-        upstream="Megatron-Bridge 0.4.2 training/utils/padding_utils.py:pad_or_truncate_pos_to_len",
+        upstream=(
+            "Megatron-Bridge 0.4.2/0.6.2 training/utils/padding_utils.py:"
+            "pad_or_truncate_pos_to_len (identical)"
+        ),
         remove_when="Remove when upstream pads 3D MRoPE ids with the same continuation.",
     ),
     AttrPatch(
@@ -426,6 +540,53 @@ PATCHES = (
         remove_when=(
             "Remove when upstream carries video tensors and vision coordinates in "
             "the Qwen3-VL energon batch."
+        ),
+    ),
+    AttrPatch(
+        id="megatron.bridge.qwen3-vl.task-encoder.mrope-batch.bridge062",
+        target=f"{_ENCODER_062}:QwenVLTaskEncoder.batch",
+        replace=_data_wrapper("wrap_batch_062"),
+        version_gates=_BRIDGE_062_GATE,
+        rationale=(
+            "Megatron-Bridge 0.6.2 still recomputes MRoPE ids in every Qwen3-VL model "
+            "forward with get_rope_index (per-sample Python loops over device tensors, "
+            "on every pipeline stage) while the energon task encoder, now collating "
+            "through qwen2_5_collate_fn, emits 2D text ids (16017891)."
+        ),
+        strategy=(
+            "0.6.2 variant of the mrope-batch wrapper: after the upstream batch, "
+            "replace position_ids with [3, B, S] ids from the NumPy get_rope_index "
+            "port, reading the grids from the collated visual_inputs. Collate-packed "
+            "batches and layouts the port rejects keep upstream's ids."
+        ),
+        upstream=_ENCODER_062_UPSTREAM
+        + "QwenVLTaskEncoder.batch; models/qwen_vl/modelling_qwen3_vl/rope.py:get_rope_index",
+        remove_when=(
+            "Remove when upstream builds MRoPE ids in the data pipeline; keep the "
+            "get_rope_index parity test until then."
+        ),
+    ),
+    AttrPatch(
+        id="megatron.bridge.qwen3-vl.task-encoder.visual-inputs.bridge062",
+        target=f"{_ENCODER_062}:QwenVLTaskEncoder.encode_batch",
+        replace=_data_wrapper("wrap_encode_batch_062"),
+        version_gates=_BRIDGE_062_GATE,
+        rationale=(
+            "The model locates vision tokens with a bool mask, a device-synchronising "
+            "nonzero per forward (f5cd96a9). 0.6.2 already carries video tensors in "
+            "GenericVisualInputs, so only the coordinates are missing."
+        ),
+        strategy=(
+            "Wrapper: re-wrap visual_inputs in a GenericVisualInputs subclass adding "
+            "vision_token_positions, the batch-major (b, s) coordinates of the image/"
+            "video placeholder tokens in input_ids, computed in the loader workers. "
+            "The shared GenericVisualInputs is not modified; collate-packed batches "
+            "are left as upstream built them."
+        ),
+        upstream=_ENCODER_062_UPSTREAM
+        + "QwenVLTaskEncoder.encode_batch; training/utils/visual_inputs.py:GenericVisualInputs",
+        remove_when=(
+            "Remove when upstream carries vision coordinates in the Qwen3-VL batch."
         ),
     ),
 )

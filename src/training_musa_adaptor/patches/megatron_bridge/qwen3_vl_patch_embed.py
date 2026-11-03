@@ -89,7 +89,9 @@ def wrap_patch_embed_init(original):
 # Registration
 # ---------------------------------------------------------------------------
 
-_BRIDGE_GATE = ("megatron-bridge >=0.4.2,<0.4.3",)
+#: Targets source-verified identical (or contract-compatible) on Megatron-Bridge
+#: 0.4.2 and 0.6.2, the two supported releases; releases in between are not reviewed.
+_BRIDGE_042_062 = ("megatron-bridge >=0.4.2,<0.6.3",)
 _UTILS = "megatron.bridge.models.qwen_vl.modelling_qwen3_vl.utils"
 
 
@@ -102,7 +104,7 @@ PATCHES = (
         id="megatron.bridge.qwen3-vl.vision.patch-embed.linear",
         target=f"{_UTILS}:Qwen3VLVisionPatchEmbed.__init__",
         replace=_patch_embed_init,
-        version_gates=_BRIDGE_GATE,
+        version_gates=_BRIDGE_042_062,
         rationale=(
             "Qwen3VLVisionPatchEmbed views pixels as one kernel window per row and "
             "applies an nn.Conv3d with stride == kernel, i.e. a per-patch linear "
@@ -122,7 +124,7 @@ PATCHES = (
             "accumulation order); both are compared with an fp64 reference."
         ),
         upstream=(
-            "Megatron-Bridge 0.4.2 models/qwen_vl/modelling_qwen3_vl/utils.py:"
+            "Megatron-Bridge 0.4.2/0.6.2 models/qwen_vl/modelling_qwen3_vl/utils.py:"
             "Qwen3VLVisionPatchEmbed"
         ),
         remove_when=(

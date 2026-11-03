@@ -201,6 +201,9 @@ def module(name: str):
 # ---------------------------------------------------------------------------
 
 _BRIDGE_GATE = ("megatron-bridge >=0.4.2,<0.4.3",)
+#: Targets source-verified identical (or contract-compatible) on Megatron-Bridge
+#: 0.4.2 and 0.6.2, the two supported releases; releases in between are not reviewed.
+_BRIDGE_042_062 = ("megatron-bridge >=0.4.2,<0.6.3",)
 _ENERGON = PROVIDER
 _UTILS = UTILS
 _VIDEO_HANDLER_ID = "megatron.bridge.energon.chatml.path-payloads"
@@ -249,7 +252,7 @@ PATCHES = (
         id=_VIDEO_HANDLER_ID,
         target=f"{_UTILS}:videohandler",
         replace=_video_handler,
-        version_gates=_BRIDGE_GATE,
+        version_gates=_BRIDGE_042_062,
         rationale=(
             "The energon ChatML decoder only accepts pickled image bytes in jpgs/mp4s/"
             "videos fields, so preparing a WebDataset copies every image into the "
@@ -263,7 +266,7 @@ PATCHES = (
             "upstream. A video entry that is a single path/bytes is one frame. Zip "
             "readers are per process and dropped on pickling."
         ),
-        upstream="Megatron-Bridge 0.4.2 data/energon/task_encoder_utils.py:videohandler",
+        upstream="Megatron-Bridge 0.4.2/0.6.2 data/energon/task_encoder_utils.py:videohandler",
         remove_when="Remove when upstream decodes path payloads in ChatML shards.",
     ),
     AttrPatch(
@@ -271,7 +274,7 @@ PATCHES = (
         target=f"{_UTILS}:ChatMLWebdataset.__init__",
         replace=_chatml_init,
         requires=(_VIDEO_HANDLER_ID,),
-        version_gates=_BRIDGE_GATE,
+        version_gates=_BRIDGE_042_062,
         rationale=(
             "Relative path payloads need a root, which the dataset's "
             ".nv-meta/dataset.yaml passes to ChatMLWebdataset as vision_root; the "
@@ -284,7 +287,11 @@ PATCHES = (
             "call is upstream's; with it but no such handler (auto_decode=False) it "
             "raises instead of silently ignoring the root. Requires the handler patch."
         ),
-        upstream="Megatron-Bridge 0.4.2 data/energon/task_encoder_utils.py:ChatMLWebdataset.__init__",
+        upstream=(
+            "Megatron-Bridge 0.4.2/0.6.2 data/energon/task_encoder_utils.py:"
+            "ChatMLWebdataset.__init__ (0.6.2 changed the body, not the signature or "
+            "the _decoder.handlers this wrapper reads)"
+        ),
         remove_when="Remove together with megatron.bridge.energon.chatml.path-payloads.",
     ),
 )
