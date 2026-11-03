@@ -481,9 +481,12 @@ def _rc5_flash_gap(self, query, key, value) -> bool:
     tensors = (query, key, value)
     if any(type(t) is not torch.Tensor for t in tensors):
         return False
+    # TE's FlashAttention.forward asserts fp16/bf16 before reaching the shim, for
+    # packed THD ([t, h, d]) exactly as for dense inputs (Qwen3-VL's FP32 vision
+    # encoder on Megatron-Bridge 0.6.2 hits it with thd_thd_thd).
+    fp32 = all(t.dtype == torch.float32 for t in tensors)
     dense_gap = all(t.ndim == 4 for t in tensors) and (
-        all(t.dtype == torch.float32 for t in tensors)
-        or all(t.shape[-1] == 192 for t in tensors)
+        all(t.shape[-1] == 192 for t in tensors)
         or all(t.shape[-1] == 256 for t in tensors)
     )
     # Mixed qk/v head dims (MLA: 192/128) run forward natively but the MuDNN
@@ -493,7 +496,8 @@ def _rc5_flash_gap(self, query, key, value) -> bool:
         self, tensors
     )
     return (
-        dense_gap
+        fp32
+        or dense_gap
         or mixed_backward
         or _effective_dropout(self) != 0.0
         or not _FA2_MUSA_MIN_DIM <= query.shape[-1] <= _FA2_MUSA_MAX_DIM

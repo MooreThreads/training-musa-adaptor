@@ -710,6 +710,54 @@ _RMSNORM_ENTRY_POINTS = (
 )
 
 
+#: The 2-argument math.lcm this process put back, for ownership-checked undo.
+_lcm_restore_owned: dict[str, Any] = {}
+
+
+def _is_te_two_argument_lcm(fn) -> bool:
+    """The ``lcm(a, b)`` the MUSA TE root ``py_patch()`` assigns to ``math.lcm``."""
+    code = getattr(fn, "__code__", None)
+    return (
+        getattr(fn, "__module__", None) == "transformer_engine"
+        and getattr(fn, "__qualname__", None) == "py_patch.<locals>.lcm"
+        and code is not None
+        and code.co_argcount == 2
+        and not code.co_flags & 0x04  # no *args
+    )
+
+
+def _restore_variadic_lcm() -> bool:
+    """Put the interpreter's ``math.lcm`` back after TE replaced it."""
+    import importlib.util
+    import math
+    import types
+
+    current = math.lcm
+    if not _is_te_two_argument_lcm(current):
+        return False  # untouched, or replaced by someone else
+    # A fresh instance of the (multi-phase init) math extension module carries
+    # the original builtin; the shared module object only has TE's function now.
+    spec = importlib.util.find_spec("math")
+    fresh = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fresh)
+    builtin = fresh.lcm
+    if not isinstance(builtin, types.BuiltinFunctionType):
+        return False
+    math.lcm = builtin
+    _lcm_restore_owned["replaced"] = current
+    _lcm_restore_owned["restored"] = builtin
+    return True
+
+
+def _undo_variadic_lcm() -> None:
+    import math
+
+    replaced = _lcm_restore_owned.pop("replaced", None)
+    restored = _lcm_restore_owned.pop("restored", None)
+    if replaced is not None and math.lcm is restored:
+        math.lcm = replaced
+
+
 def _install_rmsnorm_zero_centered() -> bool | None:
     """Rebind every TE holder of the three RMSNorm entry points, or decline.
 
@@ -1136,6 +1184,46 @@ def _uninstall_runtime_state_probes() -> None:
         if root.patch_after_import_torch is replacement:
             root.patch_after_import_torch = original
         _runtime_probe_owned = None
+
+
+PATCHES += (
+    HookPatch(
+        id="transformer_engine.math-lcm.restore-variadic",
+        # transformer_engine/__init__.py calls py_patch() and then imports
+        # .pytorch, so this boundary runs right after math.lcm was replaced.
+        trigger="transformer_engine.pytorch",
+        run=_restore_variadic_lcm,
+        undo=_undo_variadic_lcm,
+        version_gates=("transformer_engine >=2.13,<2.14",),
+        rationale=(
+            "The MUSA TE 2.13 root __init__ py_patch() guards with "
+            "sys.version_info >= (3.9, 0); 3 >= 3.9 is False, so on every Python "
+            "it replaces the interpreter-wide math.lcm with a 2-argument lcm(a, b). "
+            "Megatron-Bridge 0.6.2 calls math.lcm(*cp_multiples, *sp_multiples) "
+            "while finalizing dataset configs (TypeError: lcm() takes 2 positional "
+            "arguments but 4 were given) and Megatron-Core 0.19 math.lcm(dp, 128, "
+            "2**16) in the optimizer parameter layout."
+        ),
+        strategy=(
+            "Hook before transformer_engine.pytorch executes: only when math.lcm is "
+            "exactly TE's nested py_patch lcm (module, qualname and a 2-argument "
+            "code object), put back the builtin taken from a fresh instance of the "
+            "math extension module. An untouched or third-party math.lcm is left "
+            "alone; undo restores TE's function only while ours is still bound."
+        ),
+        upstream=(
+            "MUSA TE 2.13.0+4d33acc2 transformer_engine/__init__.py:py_patch "
+            "(called at import, before `from . import pytorch`); callers "
+            "Megatron-Bridge 0.6.2 training/config.py (collate padding multiple) "
+            "and Megatron-Core 0.19 optimizer/param_layout.py"
+        ),
+        remove_when=(
+            "Remove when the MUSA TE guard compares sys.version_info >= (3, 9) "
+            "(or drops py_patch) and math.lcm(4, 6, 10) == 60 after importing "
+            "transformer_engine."
+        ),
+    ),
+)
 
 
 PATCHES += (

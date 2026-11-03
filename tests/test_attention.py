@@ -676,6 +676,7 @@ def _rc5_scope_setup(monkeypatch, policy="auto"):
         ((128, 128, 128), 4),
         ((256, 256, 128), 4),
         ((256, 256, 256), 3),
+        ((72, 72, 72), 3),
     ],
 )
 def test_rc5_auto_preserves_native_other_shapes(monkeypatch, dims, ndim):
@@ -793,3 +794,29 @@ def test_rc5_fp32_and_padded_thd_use_existing_contracts(monkeypatch):
     )
     packed_dispatch.assert_called_once()
     original.assert_not_called()
+
+
+def test_rc5_fp32_unpadded_thd_reaches_the_packed_dispatch(monkeypatch):
+    """TE's FlashAttention asserts fp16/bf16 for packed THD too (Qwen3-VL's FP32
+    vision encoder on Megatron-Bridge 0.6.2: thd_thd_thd without padded offsets)."""
+    from unittest.mock import Mock
+
+    import torch
+
+    Tensor, original, dense, forward = _rc5_scope_setup(monkeypatch)
+    packed_dispatch = Mock(return_value="packed")
+    monkeypatch.setattr(attn, "_packed_forward", packed_dispatch)
+    packed = SimpleNamespace(
+        qkv_format="thd", cu_seqlens_q_padded=None, cu_seqlens_kv_padded=None
+    )
+    q, k, v = [Tensor(72, ndim=3, dtype=torch.float32) for _ in range(3)]
+    mask_type = SimpleNamespace(name="padding")
+    assert forward(_module(), q, k, v, None, mask_type, packed_seq_params=packed) == (
+        "packed"
+    )
+    packed_dispatch.assert_called_once()
+    original.assert_not_called()
+    q, k, v = [Tensor(72, ndim=3) for _ in range(3)]  # bf16 stays native
+    assert forward(_module(), q, k, v, None, mask_type, packed_seq_params=packed) == (
+        "native"
+    )

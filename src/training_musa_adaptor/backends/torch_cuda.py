@@ -221,6 +221,55 @@ def _alias_availability(torch: Any, musa: Any) -> None:
     _set_attr(torch.cuda, "is_available", musa.is_available)
 
 
+def _import_torchada_without_sglang() -> Any:
+    """Import torchada without letting it import the real ``sgl_kernel``.
+
+    torchada's import-time ``_patch_flash_attn`` imports ``sgl_kernel`` to hang
+    ``sgl_kernel.flash_attn`` off it, and the MUSA ``sgl_kernel`` imports
+    ``sglang``, whose import-time ``apply_all()`` rewrites transformers
+    globally (``PretrainedConfig.from_dict``, rope validation,
+    ``NemotronHConfig._pattern_to_list`` ...) for sglang's own transformers
+    version. A training process would silently run with those changes
+    (Megatron-Bridge's NemotronH configs no longer validate). While torchada
+    imports, ``sgl_kernel`` is reported missing, so torchada takes its own
+    stub branch; the stub parent is then dropped and only torchada's
+    ``sgl_kernel.flash_attn`` entry is kept, so a later ``import sgl_kernel``
+    (sglang inference in the same process) still loads the real package.
+    Nothing is blocked once sgl_kernel or sglang is already loaded.
+    """
+    import importlib.abc
+
+    if any(name in sys.modules for name in ("torchada", "sgl_kernel", "sglang")):
+        import torchada
+
+        return torchada
+
+    class _MissingSglKernel(importlib.abc.MetaPathFinder):
+        def find_spec(self, name, path=None, target=None):
+            if name == "sgl_kernel" or name.startswith("sgl_kernel."):
+                raise ModuleNotFoundError(
+                    f"No module named {name!r} (deferred while torchada imports)",
+                    name=name,
+                )
+            return None
+
+    finder = _MissingSglKernel()
+    sys.meta_path.insert(0, finder)
+    try:
+        import torchada
+    finally:
+        if finder in sys.meta_path:
+            sys.meta_path.remove(finder)
+        stub = sys.modules.get("sgl_kernel")
+        if (
+            stub is not None
+            and getattr(stub, "__spec__", None) is None
+            and getattr(stub, "__file__", None) is None
+        ):
+            del sys.modules["sgl_kernel"]
+    return torchada
+
+
 def _install_native_musa_fallback(torch: Any, musa: Any) -> None:
     """Provide the small CUDA compatibility layer needed without torchada.
 
@@ -1007,7 +1056,7 @@ def apply() -> None:
 
         try:
             try:
-                import torchada
+                torchada = _import_torchada_without_sglang()
             except ImportError:
                 # torch_musa is sufficient for the local Python compatibility
                 # layer.  torchada remains preferred because it also owns C++
