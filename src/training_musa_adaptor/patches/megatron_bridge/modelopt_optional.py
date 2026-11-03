@@ -151,3 +151,48 @@ PATCHES = tuple(
         remove_when='Bridge lazily imports ModelOpt and guards ordinary-training probes upstream.',
     ) for target in _TARGETS
 )
+
+
+def optionalize_pyproject(text: str) -> tuple[str, str]:
+    """Move a Bridge ModelOpt pin into ``project.optional-dependencies``.
+
+    Bridge 0.4.2 and 0.6.2 keep the pin in ``tool.uv.override-dependencies``;
+    the parser also accepts a normal ``project.dependencies`` entry.
+    """
+    import re
+
+    lines = text.splitlines(keepends=True)
+    active = None
+    modelopt_line = None
+    optional_section = None
+    in_uv_overrides = False
+    for i, line in enumerate(lines):
+        header = re.match(r'^\s*\[([^]]+)\]', line)
+        if header:
+            active = header.group(1)
+            if active == 'project.optional-dependencies':
+                optional_section = i
+            in_uv_overrides = False
+            continue
+        if active == 'tool.uv' and re.match(r'^\s*override-dependencies\s*=\s*\[', line):
+            in_uv_overrides = True
+            continue
+        if in_uv_overrides and re.match(r'^\s*\]\s*(#.*)?$', line):
+            in_uv_overrides = False
+            continue
+        if (active == 'project' or active == 'tool.uv.override-dependencies' or in_uv_overrides) and 'nvidia-modelopt' in line:
+            match = re.search(r'"(nvidia-modelopt[^"\\]*)"', line)
+            if not match:
+                raise ValueError('cannot parse nvidia-modelopt dependency')
+            if modelopt_line is not None:
+                raise ValueError('multiple nvidia-modelopt dependencies')
+            modelopt_line = match.group(1)
+            lines[i] = ''
+    if modelopt_line is None:
+        raise ValueError('nvidia-modelopt dependency or uv override not found')
+    if optional_section is None:
+        raise ValueError('[project.optional-dependencies] section not found')
+    if any(re.match(r'^\s*modelopt\s*=', line) for line in lines):
+        raise ValueError('modelopt extra already exists')
+    lines.insert(optional_section + 1, f'modelopt = ["{modelopt_line}"]\n')
+    return ''.join(lines), modelopt_line

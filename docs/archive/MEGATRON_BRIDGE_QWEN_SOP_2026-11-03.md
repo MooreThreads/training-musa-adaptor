@@ -166,4 +166,18 @@ MODEL_PATH="$QWEN3VL_32B" OUT="$RUN_ROOT/qwen3_vl_32b" \
 
 `nvidia-modelopt` 不是普通 Qwen SFT/预训练运行的必需依赖。training-musa-adaptor 对 Bridge 0.4.2 和 0.6.2 的普通训练导入路径做了局部 lazy import；未安装时，普通训练仍可启动。只有启用 ModelOpt 量化、蒸馏，或恢复带 ModelOpt 状态的 checkpoint 时，才需要安装与当前 Bridge/Core 匹配的 `nvidia-modelopt[torch]`，否则会在实际功能调用处明确报缺依赖。
 
+在干净的 Bridge source checkout 中，先把 base dependency 移到 `modelopt` extra，再安装 Bridge：
+
+```bash
+PYTHONPATH=$ADAPTOR/src $PYTHON_BIN $ADAPTOR/scripts/optionalize_bridge_modelopt.py --in-place \
+  /path/to/Megatron-Bridge/pyproject.toml
+$PYTHON_BIN -m pip install --no-build-isolation /path/to/Megatron-Bridge
+```
+
+0.4.2 和 0.6.2 的 source checkout 都适用；脚本会保留原来的版本约束和 NVIDIA uv source。只有确实需要 ModelOpt 时才执行：
+
+```bash
+$PYTHON_BIN -m pip install 'nvidia-modelopt[torch]'
+```
+
 不要通过在 `sys.modules` 中放置假的 `modelopt` 包来绕过依赖检查；这会把可选功能误报为可用并破坏 checkpoint/量化错误边界。
