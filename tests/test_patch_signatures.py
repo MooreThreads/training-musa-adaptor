@@ -775,6 +775,10 @@ AUDITED_VARIADIC = {
         "_warn_once",
     ): "internal logging format arguments",
     (
+        "megatron_bridge/qwen3_vl_data.py",
+        "wrap_qwen2_5_collate_062.collate",
+    ): "Bridge 0.6.2 qwen2_5_collate_fn forwards release-specific positional and keyword arguments after normalizing JSON null media fields",
+    (
         "megatron_bridge/qwen3_vl_model.py",
         "qwen3_vl_forward",
     ): "source-digest-gated Bridge 0.4.2 model forwards extra kwargs to the language model",

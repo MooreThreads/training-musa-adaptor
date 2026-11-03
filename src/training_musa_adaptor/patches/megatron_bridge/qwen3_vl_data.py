@@ -19,6 +19,7 @@ from __future__ import annotations
 import dataclasses
 import functools
 import logging
+from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
 from ..._engine import AttrPatch
@@ -447,6 +448,61 @@ def wrap_encode_batch_062(original):
 
 
 # ---------------------------------------------------------------------------
+# Bridge 0.6.2 JSON/HF media normalization
+# ---------------------------------------------------------------------------
+
+def _strip_null_media_fields(examples):
+    """Remove JSON-schema null media keys before qwen_vl_utils sees conversations.
+
+    HuggingFace's JSON loader unions nested content fields.  When an image part
+    and a text part share a list, it adds ``image=None`` (and similar keys) to
+    text parts.  qwen_vl_utils treats the presence of the key as a media part
+    and then calls ``fetch_image(None)``.  Keep real media values and remove
+    only null placeholders.
+    """
+
+    cleaned = []
+    for example in examples:
+        if not isinstance(example, Mapping):
+            cleaned.append(example)
+            continue
+        conversation = example.get("conversation")
+        if not isinstance(conversation, list):
+            cleaned.append(example)
+            continue
+        turns = []
+        for turn in conversation:
+            if not isinstance(turn, Mapping) or not isinstance(turn.get("content"), list):
+                turns.append(turn)
+                continue
+            content = []
+            for part in turn["content"]:
+                if isinstance(part, Mapping):
+                    part = dict(part)
+                    for key in list(part):
+                        if part[key] is None:
+                            part.pop(key)
+                content.append(part)
+            normalized_turn = dict(turn)
+            normalized_turn["content"] = content
+            turns.append(normalized_turn)
+        normalized = dict(example)
+        normalized["conversation"] = turns
+        cleaned.append(normalized)
+    return cleaned
+
+
+def wrap_qwen2_5_collate_062(original):
+    """Strip HF JSON null media fields before the 0.6.2 Qwen collator."""
+
+    @functools.wraps(original)
+    def collate(examples, *args, **kwargs):
+        return original(_strip_null_media_fields(examples), *args, **kwargs)
+
+    return collate
+
+
+# ---------------------------------------------------------------------------
 # Registration
 # ---------------------------------------------------------------------------
 
@@ -462,6 +518,7 @@ _BRIDGE_062_GATE = ("megatron-bridge >=0.6.2,<0.6.3",)
 _BRIDGE_042_062 = ("megatron-bridge >=0.4.2,<0.6.3",)
 _ENCODER_062 = "megatron.bridge.models.qwen_vl.data.energon"
 _ENCODER_062_UPSTREAM = "Megatron-Bridge 0.6.2 models/qwen_vl/data/energon.py:"
+_COLLATE_062 = "megatron.bridge.models.qwen_vl.data.collate_fn"
 
 
 def _data_wrapper(name: str):
@@ -472,6 +529,31 @@ def _data_wrapper(name: str):
 
 
 PATCHES = (
+    AttrPatch(
+        id="megatron.bridge.qwen3-vl.data.null-media-fields.bridge062",
+        target=f"{_COLLATE_062}:qwen2_5_collate_fn",
+        replace=_data_wrapper("wrap_qwen2_5_collate_062"),
+        version_gates=_BRIDGE_062_GATE,
+        rationale=(
+            "HuggingFace's JSON loader unions nested content fields and adds "
+            "image=None to text parts when one conversation contains both text "
+            "and image entries. qwen_vl_utils treats the key's presence as a "
+            "media item and calls fetch_image(None)."
+        ),
+        strategy=(
+            "Wrapper: copy each conversation and remove only None-valued image, "
+            "image_url, video and path keys before qwen2_5_collate_fn; real media "
+            "paths and all non-media fields remain unchanged."
+        ),
+        upstream=(
+            "Megatron-Bridge 0.6.2 models/qwen_vl/data/collate_fn.py:"
+            "qwen2_5_collate_fn; qwen-vl-utils extract_vision_info/fetch_image"
+        ),
+        remove_when=(
+            "Remove when the upstream JSON/HF VLM loader no longer materializes "
+            "null media keys, or qwen_vl_utils ignores them."
+        ),
+    ),
     AttrPatch(
         rebind_prefixes=("megatron.bridge",),
         id="megatron.bridge.padding.position-ids.mrope-3d",

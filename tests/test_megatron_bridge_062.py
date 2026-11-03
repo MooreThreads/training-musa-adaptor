@@ -146,6 +146,33 @@ def test_pad_and_pack_062_matches_upstream_values_without_host_sync(
 
 
 # ---------------------------------------------------------------------------
+# data: JSON/HF null media normalization
+# ---------------------------------------------------------------------------
+
+def test_strip_null_media_fields_removes_only_schema_nulls():
+    examples = [
+        {
+            "conversation": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "image", "image": "/tmp/a.jpg", "text": None},
+                        {"type": "text", "image": None, "text": "look", "video": None},
+                    ],
+                }
+            ]
+        }
+    ]
+    out = qwen3_vl_data._strip_null_media_fields(examples)
+    assert out is not examples and out[0] is not examples[0]
+    assert out[0]["conversation"][0]["content"] == [
+        {"type": "image", "image": "/tmp/a.jpg"},
+        {"type": "text", "text": "look"},
+    ]
+    assert examples[0]["conversation"][0]["content"][1]["image"] is None
+
+
+# ---------------------------------------------------------------------------
 # data: QwenVLTaskEncoder.batch / encode_batch (0.6.2 layout)
 # ---------------------------------------------------------------------------
 IMG, VID, START, END = 151655, 151656, 151652, 151653
