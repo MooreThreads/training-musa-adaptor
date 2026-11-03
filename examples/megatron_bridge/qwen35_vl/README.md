@@ -1,8 +1,8 @@
 # Qwen3.5 系列训练示例
 
-[项目首页](../../../README.md) · [兼容性](../../../docs/compatibility.md) · [环境 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md) · [0.6.2 验证](../../../docs/archive/MEGATRON_BRIDGE_0.6.2_ADAPTATION_2026-11-03.md)
+[项目首页](../../../README.md) · [兼容性](../../../docs/compatibility.md) · [环境 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-11-03.md) · [0.6.2 验证](../../../docs/archive/MEGATRON_BRIDGE_0.6.2_ADAPTATION_2026-11-03.md)
 
-使用 Megatron-Core `core_v0.19.0`、Megatron-Bridge `0.4.2` 或 `0.6.2` 和 training-musa-adaptor，
+使用 Megatron-Core `core_v0.19.0`、Megatron-Bridge `0.6.2` 和 training-musa-adaptor，
 在 8 × MTT S5000 上运行 LLaVA-Pretrain 多模态训练。
 本目录提供专用入口，默认 **Qwen3.5-4B、TP=2、PP=1、DP=4、BF16**；
 AutoBridge 从本地 HF 配置识别模型结构。Qwen3.8-27B 和 Qwen3.5-35B-A3B 的配置见下文。
@@ -14,11 +14,11 @@ AutoBridge 从本地 HF 配置识别模型结构。Qwen3.8-27B 和 Qwen3.5-35B-A
 
 ## 前提
 
-- 环境已按 [环境 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md)
-  第 1–4 节安装 Bridge / Core 与依赖并通过预检；适配器须包含 2026-10-26 的 MATE 0.2.8 / flash-attn 2.8.3.post2 适配。
+- 环境已按 [环境 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-11-03.md)
+  第 1–4 节安装 Bridge / Core 与依赖并通过预检；适配器须包含当前 0.6.2 的 MATE 0.2.8 / flash-attn 2.8.3.post2 适配。
 - 8 张卡空闲。
 - 本地有完整的 HF 权重、tokenizer / processor、LLaVA JSON 和解压后的图片。脚本不下载模型、数据，也不安装依赖；
-  从 ModelScope 下载的步骤见 [环境 SOP 第 4 节](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md#4-准备权重和数据做单进程预检)。
+  从 ModelScope 下载的步骤见 [环境 SOP 第 4 节](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-11-03.md)。
 
 bash 和 Python 入口默认 `TORCHDYNAMO_DISABLE=1`，使用 eager 加 Triton / TileLang JIT，不启用 `torch.compile`。
 

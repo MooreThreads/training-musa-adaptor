@@ -1,8 +1,8 @@
 # Qwen3-VL 训练示例
 
-[项目首页](../../../README.md) · [兼容性](../../../docs/compatibility.md) · [环境 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md) · [0.6.2 验证](../../../docs/archive/MEGATRON_BRIDGE_0.6.2_ADAPTATION_2026-11-03.md) · [10-21 补充](../../../docs/archive/RC5_QWEN_PRETRAIN_AND_UT_2026-10-21.md)
+[项目首页](../../../README.md) · [兼容性](../../../docs/compatibility.md) · [环境 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-11-03.md) · [0.6.2 验证](../../../docs/archive/MEGATRON_BRIDGE_0.6.2_ADAPTATION_2026-11-03.md) · [10-21 补充](../../../docs/archive/RC5_QWEN_PRETRAIN_AND_UT_2026-10-21.md)
 
-通过 Megatron-Bridge 0.4.2 或 0.6.2，在 MUSA 上运行 Qwen3-VL-32B 的 LLaVA-Pretrain 训练。
+通过 Megatron-Bridge 0.6.2，在 MUSA 上运行 Qwen3-VL-32B 的 LLaVA-Pretrain 训练。
 本例展示适配器与上游训练入口的接入方式；固定使用 8 个 worker、TP=1、PP=8、BF16，
 不是任意模型和并行规模的通用启动器。
 
@@ -13,20 +13,20 @@
 
 ## 前提
 
-准备匹配的 MUSA 软件栈，按 [环境 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md#2-补齐依赖)
+准备匹配的 MUSA 软件栈，按 [环境 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-11-03.md)
 安装 Megatron-Bridge、Megatron-Core 及其依赖，并准备完整本地模型文件和解压后的数据。
 历史记录使用 8 × MTT S5000（80 GB）；具体镜像、构建、源码 revision 和运行结果见
 [环境与验证记录](../../../docs/archive/MEGATRON_BRIDGE_EXAMPLE_2026-09-29.md)。
 这是特定栈的示例，不自动下载模型或数据，不安装驱动与框架。
 模型和 [LLaVA-Pretrain](https://modelscope.cn/datasets/AI-ModelScope/LLaVA-Pretrain) 可从 ModelScope 下载，
-步骤见 [环境 SOP 第 4 节](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md#4-准备权重和数据做单进程预检)。
+步骤见 [环境 SOP 第 4 节](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-11-03.md)。
 模型、标注和图片应来自你有权使用的完整数据源；下载镜像与访问方式由运行环境选择。
 
 数据目录包含 `blip_laion_cc_sbu_558k.json`，其中图片相对路径从该目录解析。
 模型目录应包含配置、tokenizer / processor 文件、权重索引和索引引用的全部分片。
 用实际训练解释器安装本仓库，确认相关设备空闲并有足够输出空间。
 
-RC5 更新版镜像（2026-10-26；MATE 0.2.8、flash-attn 2.8.3.post2、TE 2.13.0+4d33acc2）按 [环境 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md)
+RC5 更新版镜像（2026-10-26；MATE 0.2.8、flash-attn 2.8.3.post2、TE 2.13.0+4d33acc2）按 [环境 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-11-03.md)
 完成 20 步训练（加载 HF 权重，首步 loss 6.06，稳态约 26 s / 步，退出码 0）。
 此前 RC5 旧版的 Torch / torch_musa 2.9 + TE 2.13 组合已用本目录原始入口完成 8 卡 TP1 / PP8 的
 5 步 SFT（10-19）和 100 步从头预训练（10-21），退出码 0，NaN / 跳步均为 0；见上方两份记录。
