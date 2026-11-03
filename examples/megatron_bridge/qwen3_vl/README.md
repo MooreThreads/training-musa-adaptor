@@ -1,8 +1,8 @@
 # Qwen3-VL 训练示例
 
-[项目首页](../../../README.md) · [兼容性](../../../docs/compatibility.md) · [环境 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md) · [10-21 补充](../../../docs/archive/RC5_QWEN_PRETRAIN_AND_UT_2026-10-21.md)
+[项目首页](../../../README.md) · [兼容性](../../../docs/compatibility.md) · [环境 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md) · [0.6.2 验证](../../../docs/archive/MEGATRON_BRIDGE_0.6.2_ADAPTATION_2026-11-03.md) · [10-21 补充](../../../docs/archive/RC5_QWEN_PRETRAIN_AND_UT_2026-10-21.md)
 
-通过 Megatron-Bridge 0.4.2，在 MUSA 上运行 Qwen3-VL-32B 的 LLaVA-Pretrain 训练。
+通过 Megatron-Bridge 0.4.2 或 0.6.2，在 MUSA 上运行 Qwen3-VL-32B 的 LLaVA-Pretrain 训练。
 本例展示适配器与上游训练入口的接入方式；固定使用 8 个 worker、TP=1、PP=8、BF16，
 不是任意模型和并行规模的通用启动器。
 

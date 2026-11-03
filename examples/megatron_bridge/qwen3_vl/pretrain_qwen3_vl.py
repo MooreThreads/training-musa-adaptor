@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Qwen3-VL LLaVA-Pretrain on Megatron-Bridge 0.4.2, running on training-musa-adaptor.
+"""Qwen3-VL LLaVA-Pretrain on Megatron-Bridge 0.4.2 or 0.6.2, running on training-musa-adaptor.
 
 The adaptor is activated explicitly (``install()``) before torch or Megatron is imported, so this
 works in an image where the package is only on PYTHONPATH and its automatic channel is off.
@@ -8,12 +8,16 @@ Bridge ships no Qwen3-VL-32B recipe and ``scripts/training/run_recipe.py`` only 
 zero-argument recipes, so this launcher builds the ConfigContainer itself from the local
 HF checkpoint. It uses only public Bridge APIs; no Bridge source is modified.
 
-Data semantics are Bridge's own (PreloadedVLMConversationProvider + qwen2_5_collate_fn):
-loss on assistant tokens only, image pixels clamped to [256, 1280] * 28 * 28.
+Data semantics are Bridge's own: on 0.4.2 PreloadedVLMConversationProvider reads the LLaVA
+JSON; 0.6.2 removed it, so the LLaVA rows are rewritten once into Bridge's canonical
+conversation JSONL and read through DirectHFSFTDatasetConfig. Both collate with
+qwen2_5_collate_fn: loss on assistant tokens only.
 
-Two environment gaps are bridged here, before Bridge is imported: nvidia-resiliency-ext is
-not installed (_stub_nvrx_inprocess) and Megatron-Core 0.19 changed a helper's signature
-(_default_is_hybrid_cp).
+nvidia-resiliency-ext is not installed; the adaptor's
+megatron.bridge.pretrain.nvrx-callwrapper-placeholder patch lets Bridge's training entry
+import without it. One Bridge 0.4.2 gap is bridged here, before Bridge is imported:
+Megatron-Core 0.19 changed a helper's signature (_default_is_hybrid_cp; a no-op on 0.6.2,
+which passes the argument).
 
 Any trailing ``key=value`` arguments are Hydra-style overrides applied last, e.g.
 ``train.train_iters=20 optimizer.optimizer_offload_fraction=0.6``.
@@ -21,43 +25,11 @@ Any trailing ``key=value`` arguments are Hydra-style overrides applied last, e.g
 
 import argparse
 import collections
-import importlib
 import os
-import sys
-import types
 
 import training_musa_adaptor as tma
 
 tma.install()  # register the patches; each one applies when its target module is imported
-
-
-def _stub_nvrx_inprocess() -> None:
-    """Let Bridge's training entry import without nvidia-resiliency-ext.
-
-    ``megatron/bridge/training/pretrain.py`` imports ``nvidia_resiliency_ext.inprocess.CallWrapper``
-    unconditionally, but uses it only as a type annotation unless ``inprocess_restart`` is
-    enabled. nvrx 0.6 (what Megatron-Core 0.19 accepts) needs glibc 2.39 and is not installed
-    here, so a real install is left alone and only a missing one is replaced by this stub.
-    """
-    try:
-        importlib.import_module("nvidia_resiliency_ext.inprocess")
-        return
-    except ImportError:
-        pass
-    if "nvidia_resiliency_ext" not in sys.modules:
-        try:
-            importlib.import_module("nvidia_resiliency_ext")
-        except ImportError:
-            sys.modules["nvidia_resiliency_ext"] = types.ModuleType("nvidia_resiliency_ext")
-    stub = types.ModuleType("nvidia_resiliency_ext.inprocess")
-
-    class CallWrapper:  # annotation-only placeholder
-        pass
-
-    stub.CallWrapper = CallWrapper
-    stub.__qwen3_vl_llava_stub__ = True
-    sys.modules[stub.__name__] = stub
-    setattr(sys.modules["nvidia_resiliency_ext"], "inprocess", stub)
 
 
 def _default_is_hybrid_cp() -> None:
@@ -88,13 +60,11 @@ def _default_is_hybrid_cp() -> None:
     mcore_utils.get_batch_on_this_cp_rank = get_batch_on_this_cp_rank
 
 
-_stub_nvrx_inprocess()
 _default_is_hybrid_cp()
 
 import torch  # noqa: E402
 
 from megatron.bridge import AutoBridge  # noqa: E402
-from megatron.bridge.data.vlm_datasets.preloaded_provider import PreloadedVLMConversationProvider  # noqa: E402
 from megatron.bridge.models.qwen_vl.qwen3_vl_step import forward_step  # noqa: E402
 from megatron.bridge.recipes.common import _sft_common_vlm  # noqa: E402
 from megatron.bridge.recipes.utils.optimizer_utils import distributed_fused_adam_with_cosine_annealing  # noqa: E402
@@ -129,6 +99,12 @@ def parse_args() -> tuple[argparse.Namespace, list[str]]:
     p.add_argument("--output-path", required=True)
     p.add_argument("--seq-length", type=int, default=2048)
     p.add_argument("--dataloader-num-workers", type=int, default=8)
+    p.add_argument(
+        "--max-samples",
+        type=int,
+        default=0,
+        help="Bridge 0.6.2: LLaVA rows to convert (0 = the train_iters * global_batch_size consumed)",
+    )
     # Schedule
     p.add_argument("--train-iters", type=int, default=1000)
     p.add_argument("--micro-batch-size", type=int, default=2)
@@ -171,6 +147,88 @@ def parse_args() -> tuple[argparse.Namespace, list[str]]:
     return p.parse_known_args()
 
 
+def _llava_to_conversation_jsonl(args: argparse.Namespace) -> str:
+    """Rewrite LLaVA rows into Bridge 0.6.2's canonical conversation JSONL (once per run dir).
+
+    Only the rows this run consumes are written (the sampler reads in file order), unless
+    --max-samples asks for more. Every rank may call this: the file appears atomically.
+    """
+    import hashlib
+    import json
+
+    rows = json.loads(open(args.train_data_path).read())
+    limit = args.max_samples or args.train_iters * args.global_batch_size
+    rows = rows[: min(len(rows), limit)]
+    key = hashlib.sha256(
+        f"{os.path.abspath(args.train_data_path)}|{os.path.abspath(args.image_folder)}|{len(rows)}".encode()
+    ).hexdigest()[:12]
+    target = os.path.join(args.output_path, f"llava_conversation_{key}.jsonl")
+    if os.path.exists(target):
+        return target
+    os.makedirs(args.output_path, exist_ok=True)
+    tmp = f"{target}.{os.getpid()}.tmp"
+    with open(tmp, "w") as fh:
+        for row in rows:
+            turns = row["conversations"]
+            prompt = turns[0]["value"].replace("<image>", "").strip()
+            content = [{"type": "text", "text": prompt}]
+            if row.get("image"):
+                image = os.path.join(args.image_folder, row["image"])
+                content.insert(0, {"type": "image", "image": image})
+            conversation = [{"role": "user", "content": content}]
+            for turn in turns[1:]:
+                role = "assistant" if turn["from"] == "gpt" else "user"
+                conversation.append({"role": role, "content": [{"type": "text", "text": turn["value"]}]})
+            fh.write(json.dumps({"conversation": conversation}) + "\n")
+    os.replace(tmp, target)
+    return target
+
+
+def build_dataset(args: argparse.Namespace):
+    import megatron.bridge
+
+    common = dict(
+        seq_length=args.seq_length,
+        hf_processor_path=args.model_path,
+        dataloader_type="single",
+        num_workers=args.dataloader_num_workers,
+        data_sharding=True,
+        pin_memory=True,
+        persistent_workers=False,
+    )
+    if megatron.bridge.__version__.startswith("0.4."):
+        from megatron.bridge.data.vlm_datasets.preloaded_provider import PreloadedVLMConversationProvider
+
+        return PreloadedVLMConversationProvider(
+            train_data_path=args.train_data_path,
+            image_folder=args.image_folder,
+            pack_sequences_in_batch=False,
+            **common,
+        )
+    from megatron.bridge.data.builders import (
+        ChatSFTPreprocessingConfig,
+        DirectHFSFTDatasetConfig,
+        HFDatasetSourceConfig,
+    )
+
+    return DirectHFSFTDatasetConfig(
+        source=HFDatasetSourceConfig(
+            path_or_dataset="json",
+            split="train",
+            load_kwargs={
+                "data_files": _llava_to_conversation_jsonl(args),
+                # cache the Arrow copy with the run, not under the (small) home disk
+                "cache_dir": os.path.join(args.output_path, "hf_datasets_cache"),
+            },
+        ),
+        preprocessing=ChatSFTPreprocessingConfig(),
+        do_validation=False,
+        do_test=False,
+        enable_in_batch_packing=False,
+        **common,
+    )
+
+
 def build_config(args: argparse.Namespace):
     cfg = _sft_common_vlm()
 
@@ -204,19 +262,8 @@ def build_config(args: argparse.Namespace):
             model.recompute_num_layers = args.recompute_num_layers
     cfg.model = model
 
-    # ---- data: Bridge's LLaVA-JSON provider, read in file order (sequential sampler) ----
-    cfg.dataset = PreloadedVLMConversationProvider(
-        seq_length=args.seq_length,
-        hf_processor_path=args.model_path,
-        train_data_path=args.train_data_path,
-        image_folder=args.image_folder,
-        dataloader_type="single",
-        num_workers=args.dataloader_num_workers,
-        data_sharding=True,
-        pin_memory=True,
-        persistent_workers=False,
-        pack_sequences_in_batch=False,
-    )
+    # ---- data: LLaVA JSON read in file order (sequential sampler) ----
+    cfg.dataset = build_dataset(args)
 
     # ---- schedule ----
     cfg.train.train_iters = args.train_iters
@@ -274,9 +321,6 @@ def main() -> None:
     args, overrides = parse_args()
     cfg = build_config(args)
     cfg = process_config_with_overrides(cfg, cli_overrides=overrides or None)
-    stubbed = getattr(sys.modules.get("nvidia_resiliency_ext.inprocess"), "__qwen3_vl_llava_stub__", False)
-    if stubbed and cfg.inprocess_restart is not None and cfg.inprocess_restart.enabled:
-        raise RuntimeError("inprocess_restart needs a real nvidia-resiliency-ext install")
     if cfg.model.seq_length != cfg.dataset.seq_length:
         cfg.model.seq_length = cfg.dataset.seq_length
     if os.environ.get("RANK", "0") == "0":  # in-process proof that the adaptor is live

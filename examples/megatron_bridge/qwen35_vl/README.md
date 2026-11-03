@@ -1,8 +1,8 @@
 # Qwen3.5 系列训练示例
 
-[项目首页](../../../README.md) · [兼容性](../../../docs/compatibility.md) · [环境 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md)
+[项目首页](../../../README.md) · [兼容性](../../../docs/compatibility.md) · [环境 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md) · [0.6.2 验证](../../../docs/archive/MEGATRON_BRIDGE_0.6.2_ADAPTATION_2026-11-03.md)
 
-使用 Megatron-Core `core_v0.19.0`、Megatron-Bridge `0.4.2` 和 training-musa-adaptor，
+使用 Megatron-Core `core_v0.19.0`、Megatron-Bridge `0.4.2` 或 `0.6.2` 和 training-musa-adaptor，
 在 8 × MTT S5000 上运行 LLaVA-Pretrain 多模态训练。
 本目录提供专用入口，默认 **Qwen3.5-4B、TP=2、PP=1、DP=4、BF16**；
 AutoBridge 从本地 HF 配置识别模型结构。Qwen3.8-27B 和 Qwen3.5-35B-A3B 的配置见下文。

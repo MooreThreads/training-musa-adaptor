@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Qwen3-VL-32B on Megatron-Bridge 0.4.2, running on training-musa-adaptor.
+# Qwen3-VL-32B on Megatron-Bridge 0.4.2 or 0.6.2, running on training-musa-adaptor.
 # Uses the image's own python3 with pip-installed Megatron-Bridge / Megatron-Core;
 # MBRIDGE_PATH / MEGATRON_LM_PATH optionally put source checkouts in front of them.
 #   bash run_qwen3_vl_bridge.sh                         # 8 cards, TP1 PP8, 20 steps
