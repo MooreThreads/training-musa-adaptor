@@ -24,7 +24,7 @@ RC5 的选定非 FP8 补丁使用经过核查的版本范围；独立 Core/Bridg
 | 开发、测试和维护补丁 | 显式注册、延迟加载、目标所有权保护与有边界的撤销 |
 
 安装后，PyTorch 可以通过 `torch.backends` entry point 激活适配器。
-**自动加载默认关闭**，需设置 `TRAINING_MUSA_ADAPTOR_AUTOLOAD=1`。
+**自动加载默认按白名单识别 ms-swift / Megatron-Bridge；也可用 `TRAINING_MUSA_ADAPTOR_AUTOLOAD=1` 强制开启或 `0` 关闭。
 激活后，引擎监听相关模块的真实导入边界：导入前运行准备 Hook，导入后替换目标属性。
 普通框架模块若在自身导入过程中首次加载 torch，已声明的属性补丁也会在该导入完成前交付。
 自定义导入 spec 和已错过的导入前 Hook 仍需提前显式安装。仅 `import training_musa_adaptor`
@@ -105,7 +105,7 @@ FP8 专家 `batched_mm` / `grouped_mm` 提供限定的 MUSA 动态 block 组合�
 | 常用变量 | 默认值 | 用途 |
 |---|---|---|
 | `TRAINING_MUSA_ADAPTOR_ENABLED` | `1` | 总开关；`0` 同时关闭自动和显式激活 |
-| `TRAINING_MUSA_ADAPTOR_AUTOLOAD` | `0` | 设置为 `1` 启用自动加载 |
+| `TRAINING_MUSA_ADAPTOR_AUTOLOAD` | `auto` | 自动识别 ms-swift / Megatron-Bridge；`0` 关闭，`1` 强制开启 |
 | `TRAINING_MUSA_ADAPTOR_CONFIG` | 未设置 | 指定 TOML 文件，无隐式文件搜索 |
 | `TRAINING_MUSA_ADAPTOR_DISABLE` | 空 | 排除补丁 ID 或 suite |
 | `TRAINING_MUSA_ADAPTOR_ONLY` | 空 | 白名单；非空时忽略 DISABLE，不自动启用依赖 |

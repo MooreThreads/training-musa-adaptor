@@ -104,6 +104,7 @@ class Config:
 
     enabled: bool
     autoload: bool
+    autoload_mode: str
     debug: bool
     only: tuple[str, ...]
     disable: tuple[str, ...]
@@ -140,6 +141,7 @@ class Config:
         return {
             "enabled": self.enabled,
             "autoload": self.autoload,
+            "autoload_mode": self.autoload_mode,
             "debug": self.debug,
             "patches": {
                 "only": list(self.only),
@@ -277,8 +279,22 @@ class ConfigManager:
     def enabled(self) -> bool:
         return self._early("ENABLED", True)
 
+    def autoload_mode(self) -> str:
+        """Return ``off``, ``force`` or the default ``auto`` bootstrap mode."""
+        if not self.enabled():
+            return "off"
+        raw = os.environ.get(f"{ENV_PREFIX}_AUTOLOAD")
+        if raw is None or raw.strip().lower() == "auto":
+            return "auto"
+        lowered = raw.strip().lower()
+        if lowered in _TRUTHY:
+            return "force"
+        if lowered in _FALSY:
+            return "off"
+        raise ConfigError(f"{ENV_PREFIX}_AUTOLOAD={raw!r} is not a mode; use 0/1/auto")
+
     def autoload_enabled(self) -> bool:
-        return self.enabled() and self._early("AUTOLOAD", False)
+        return self.autoload_mode() != "off"
 
     def debug(self) -> bool:
         if self._config is not None:
@@ -353,7 +369,8 @@ class ConfigManager:
         notes: list[str] = []
         sources: dict[str, str] = {}
         enabled = True
-        autoload = False
+        autoload = True
+        autoload_mode = "auto"
         debug = False
         only: tuple[str, ...] = ()
         disable: tuple[str, ...] = ()
@@ -456,7 +473,18 @@ class ConfigManager:
             enabled = _parse_bool(raw, "ENABLED")
             sources["enabled"] = "env"
         if (raw := os.environ.get(f"{ENV_PREFIX}_AUTOLOAD")) is not None:
-            autoload = _parse_bool(raw, "AUTOLOAD")
+            lowered = raw.strip().lower()
+            if lowered == "auto":
+                autoload_mode = "auto"
+            elif lowered in _TRUTHY:
+                autoload_mode = "force"
+            elif lowered in _FALSY:
+                autoload_mode = "off"
+            else:
+                raise ConfigError(
+                    f"{ENV_PREFIX}_AUTOLOAD={raw!r} is not a mode; use 0/1/auto"
+                )
+            autoload = autoload_mode != "off"
             sources["autoload"] = "env"
         if (raw := os.environ.get(f"{ENV_PREFIX}_DEBUG")) is not None:
             debug = _parse_bool(raw, "DEBUG")
@@ -569,6 +597,7 @@ class ConfigManager:
         return Config(
             enabled=enabled,
             autoload=autoload,
+            autoload_mode=autoload_mode,
             debug=debug,
             only=only,
             disable=disable,

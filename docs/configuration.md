@@ -8,7 +8,8 @@
 
 ## 启动与冻结
 
-自动加载默认关闭。`TRAINING_MUSA_ADAPTOR_AUTOLOAD=1` 打开 PyTorch 的自动入口；
+自动加载默认按白名单侦测 ms-swift / Megatron-Bridge。
+`TRAINING_MUSA_ADAPTOR_AUTOLOAD=1` 跳过侦测并强制打开，`=0` 关闭；
 `TORCH_DEVICE_BACKEND_AUTOLOAD=0` 会关闭 PyTorch 整个设备后端自动加载通道，包括本库。
 显式 `tma.install()` 不依赖自动通道。总开关 `TRAINING_MUSA_ADAPTOR_ENABLED=0` 阻止两种
 入口激活；它不会在训练运行中自动撤销已经安装的对象。
@@ -22,7 +23,7 @@
 | 变量 | 默认值 | 取值与含义 |
 |---|---|---|
 | `TRAINING_MUSA_ADAPTOR_ENABLED` | `1` | 总开关 |
-| `TRAINING_MUSA_ADAPTOR_AUTOLOAD` | `0` | 自动激活开关 |
+| `TRAINING_MUSA_ADAPTOR_AUTOLOAD` | `auto` | 白名单自动侦测；`0` 关闭，`1` 强制激活 |
 | `TRAINING_MUSA_ADAPTOR_CONFIG` | 未设置 | TOML 文件路径，不搜索默认位置 |
 | `TRAINING_MUSA_ADAPTOR_ONLY` | 空 | 补丁 ID / suite 白名单 |
 | `TRAINING_MUSA_ADAPTOR_DISABLE` | 空 | 补丁 ID / suite 排除列表 |

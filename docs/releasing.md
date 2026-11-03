@@ -33,7 +33,7 @@ python3 -m pip wheel --no-deps --no-build-isolation --no-cache-dir \
 3. 在临时环境安装 wheel，在仓库外的新进程打印 `training_musa_adaptor.__file__`，确认没有
    导入 editable checkout；检查全部声明、suite 和公开 API。
 4. 验证仅 import 本包无副作用，显式 install / uninstall 可用；在具备 torch 的环境验证
-   真实 `import torch` 自动入口、AUTOLOAD 默认关闭以及 ENABLED 总开关。
+   真实 `import torch` 自动入口、白名单自动侦测、AUTOLOAD 的 0/1 覆盖以及 ENABLED 总开关。
 5. 运行与变更相关的测试、静态检查和文档检查，记录失败、跳过及未执行的硬件范围。
 
 TLS 修复还要求 wheel 包含 `_native/tls_owned.cpp`，且不包含临时编译的 `.so`、

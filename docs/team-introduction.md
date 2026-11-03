@@ -124,7 +124,7 @@ python3 train.py
 
 `--no-deps` 不代为安装依赖，目的是沿用已经准备好的环境，避免安装适配库时顺带升级厂商栈。仅设置 `PYTHONPATH` 可以使源码可导入，但不会安装自动加载所需的 entry point。
 
-**当前自动加载默认关闭**。`AUTOLOAD=1` 才启用自动通道；总开关 `TRAINING_MUSA_ADAPTOR_ENABLED=0` 会阻止自动和显式激活。PyTorch 自己的 `TORCH_DEVICE_BACKEND_AUTOLOAD=0` 也会关闭自动通道。
+**当前自动通道默认按白名单侦测**：导入 ms-swift 或 Megatron-Bridge 时自动激活；`AUTOLOAD=1` 强制激活，`AUTOLOAD=0` 关闭。总开关 `TRAINING_MUSA_ADAPTOR_ENABLED=0` 会阻止自动和显式激活。PyTorch 自己的 `TORCH_DEVICE_BACKEND_AUTOLOAD=0` 也会关闭自动通道。
 
 ### 3.2 显式通道
 

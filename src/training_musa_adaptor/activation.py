@@ -7,7 +7,7 @@ idempotent :meth:`~training_musa_adaptor._engine.registry.Engine.install`:
    ``pyproject.toml``.  PyTorch imports every entry point in that group at
    the very end of ``import torch``.  Kill switches:
    ``TORCH_DEVICE_BACKEND_AUTOLOAD=0`` (torch's own) and
-   ``TRAINING_MUSA_ADAPTOR_AUTOLOAD=0`` (ours).
+   ``TRAINING_MUSA_ADAPTOR_AUTOLOAD=0`` (ours; ``auto`` is the default).
 2. **Explicit** -- :func:`training_musa_adaptor.install` (optionally with a
    config path), used by diagnostics, custom integration and tests.
 
@@ -19,6 +19,7 @@ from __future__ import annotations
 import logging
 
 from ._engine import Engine
+from ._engine.framework_detection import FrameworkDetector, framework_already_importing
 
 __all__ = [
     "install",
@@ -29,6 +30,7 @@ __all__ = [
     "torch_backend_autoload",
     "bootstrap_errors",
     "ENGINE",
+    "detected_framework",
 ]
 
 logger = logging.getLogger("training_musa_adaptor")
@@ -40,6 +42,8 @@ ENGINE = Engine()
 bootstrap_errors: list[dict[str, str]] = []
 
 _registered = False
+_detector: FrameworkDetector | None = None
+detected_framework: str | None = None
 
 
 def _register() -> None:
@@ -52,6 +56,27 @@ def _register() -> None:
     _registered = True
 
 
+def _activate_detected(framework: str) -> None:
+    """Activate once after an allowlisted framework enters real import."""
+    global _detector, detected_framework
+    if detected_framework is not None or ENGINE._installed:
+        if _detector is not None:
+            _detector.uninstall()
+        return
+    _register()
+    ENGINE.install(eager=False)
+    detected_framework = framework
+    if _detector is not None:
+        _detector.uninstall()
+
+
+def _install_framework_detector() -> None:
+    global _detector
+    if _detector is None:
+        _detector = FrameworkDetector(_activate_detected)
+    _detector.install()
+
+
 def install(config_path: str | None = None) -> None:
     """Register the patch set and start watching for target imports.
 
@@ -62,6 +87,8 @@ def install(config_path: str | None = None) -> None:
     """
     if not ENGINE.config.enabled():
         return
+    if _detector is not None:
+        _detector.uninstall()
     _register()
     ENGINE.install(config_path=config_path, eager=True)
 
@@ -76,7 +103,11 @@ def apply(patch_ids=()) -> None:
 
 def uninstall() -> None:
     """Restore the original objects and stop watching imports."""
+    global detected_framework
+    if _detector is not None:
+        _detector.uninstall()
     ENGINE.uninstall()
+    detected_framework = None
 
 
 def is_applied(patch_id: str | None = None) -> bool:
@@ -93,6 +124,8 @@ def report() -> dict:
         data["last_attention_dispatch"] = ops.dispatch_report()
     if bootstrap_errors:
         data["bootstrap_errors"] = list(bootstrap_errors)
+    data["autoload_mode"] = ENGINE.config.autoload_mode()
+    data["detected_framework"] = detected_framework
     return data
 
 
@@ -106,11 +139,20 @@ def torch_backend_autoload() -> None:
     is then raised.
     """
     try:
-        if not ENGINE.config.autoload_enabled():
+        mode = ENGINE.config.autoload_mode()
+        if mode == "off":
             logger.debug("TRAINING_MUSA_ADAPTOR_AUTOLOAD=0 -- automatic channel off")
             return
-        _register()
-        ENGINE.install(eager=False)
+        if mode == "force":
+            _register()
+            ENGINE.install(eager=False)
+            return
+        framework = framework_already_importing()
+        if framework is not None:
+            _activate_detected(framework)
+        else:
+            _install_framework_detector()
+            logger.debug("automatic channel waiting for an allowlisted framework")
     except Exception as exc:  # noqa: BLE001 - never break `import torch`
         bootstrap_errors.append({"type": type(exc).__name__, "message": str(exc)})
         import sys

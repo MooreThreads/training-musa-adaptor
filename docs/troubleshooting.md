@@ -36,7 +36,7 @@ print(json.dumps(tma.report(), indent=2, default=str))
 
 | 现象 | 检查方法 |
 |---|---|
-| 安装后没有生效 | 确认训练解释器中已安装；AUTOLOAD 默认为 0；显式调用 install 也是一种入口 |
+| 安装后没有生效 | 确认训练解释器中已安装；AUTOLOAD 默认按 ms-swift / Megatron-Bridge 白名单侦测；需要时用 `AUTOLOAD=1` 强制开启，或显式调用 install |
 | 设置 AUTOLOAD 仍无效 | 检查 ENABLED 和 PyTorch 的 TORCH_DEVICE_BACKEND_AUTOLOAD；只设 PYTHONPATH 没有 entry point |
 | Hook 显示 `phase_missed` | 在新进程中提前激活；已经错过的导入前边界不能补跑 |
 | `version gate` 拒绝 | 对照实际发行版本、源码和台账；不要直接删除门控或扩大范围 |

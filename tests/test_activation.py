@@ -58,9 +58,8 @@ def test_explicit_import_never_installs_anything():
     )
 
 
-def test_autoload_entrypoint_is_off_by_default():
-    """With no switch set, the entry point that runs inside every
-    ``import torch`` leaves the engine untouched; explicit install() works."""
+def test_autoload_entrypoint_waits_for_allowlisted_framework_by_default():
+    """With no switch set, torch bootstrap waits for Bridge/ms-swift."""
     _run(
         """
         import sys
@@ -68,12 +67,13 @@ def test_autoload_entrypoint_is_off_by_default():
         from training_musa_adaptor import activation
         m.torch_backend_autoload()
         assert not activation.ENGINE._installed
-        assert not any(
-            getattr(f, '__training_musa_adaptor_import_watcher__', False)
+        assert any(
+            getattr(f, '__training_musa_adaptor_framework_detector__', False)
             for f in sys.meta_path
         )
         assert not activation.bootstrap_errors
-        assert activation.ENGINE.config.autoload_enabled() is False
+        assert activation.ENGINE.config.autoload_enabled() is True
+        assert activation.ENGINE.config.autoload_mode() == "auto"
         m.install()  # explicit activation does not depend on the channel
         assert activation.ENGINE._installed
         m.uninstall()
@@ -94,6 +94,65 @@ def test_suite_discovery_does_not_load_runtime_dependencies():
         assert not activation.ENGINE._installed
         assert not activation.ENGINE.config.frozen
     """
+    )
+
+
+def test_autoload_detects_ms_swift_at_real_module_boundary():
+    _run(
+        """
+        import pathlib
+        import sys
+        import tempfile
+        import training_musa_adaptor as m
+        from training_musa_adaptor import activation
+
+        m.torch_backend_autoload()
+        root = pathlib.Path(tempfile.mkdtemp())
+        package = root / "swift"
+        package.mkdir()
+        (package / "__init__.py").write_text("value = 17\\n")
+        sys.path.insert(0, str(root))
+        assert not activation.ENGINE._installed
+        import swift
+        assert swift.value == 17
+        assert activation.detected_framework == "ms_swift"
+        assert activation.ENGINE._installed
+        assert not any(
+            getattr(f, "__training_musa_adaptor_framework_detector__", False)
+            for f in sys.meta_path
+        )
+        m.uninstall()
+        """
+    )
+
+
+def test_autoload_detects_megatron_bridge_child_boundary():
+    _run(
+        """
+        import pathlib
+        import sys
+        import tempfile
+        import training_musa_adaptor as m
+        from training_musa_adaptor import activation
+
+        m.torch_backend_autoload()
+        root = pathlib.Path(tempfile.mkdtemp())
+        bridge = root / "megatron" / "bridge"
+        bridge.mkdir(parents=True)
+        (root / "megatron" / "__init__.py").write_text("")
+        (bridge / "__init__.py").write_text("")
+        (bridge / "training.py").write_text("value = 23\\n")
+        sys.path.insert(0, str(root))
+        import megatron.bridge.training as training
+        assert training.value == 23
+        assert activation.detected_framework == "megatron_bridge"
+        assert activation.ENGINE._installed
+        assert not any(
+            getattr(f, "__training_musa_adaptor_framework_detector__", False)
+            for f in sys.meta_path
+        )
+        m.uninstall()
+        """
     )
 
 
