@@ -72,6 +72,37 @@ def wrap_apply_rotary_pos_emb_absolute(original):
 
 _BRIDGE_GATE = ("megatron-bridge >=0.4.2,<0.4.3",)
 _ROPE = "megatron.bridge.models.qwen_vl.modelling_qwen3_vl.rope"
+_MCORE_BRIDGE_GATE = (
+    "mcore-bridge >=1.6.2,<1.7",
+    "megatron-core >=0.16,<0.20",
+    "transformers >=5.16,<5.17",
+    "torch_musa >=2.7.0,<2.9.1",
+)
+
+
+def _preserve_mrope_fusion(original):
+    """Preserve requested mRoPE fusion after Swift's generic reset.
+
+    Swift's installed ``get_mcore_model_config`` unconditionally clears
+    ``apply_rope_fusion`` for every non-plain-RoPE model. Restore the audited
+    dense, non-packed, CP=1 mRoPE combination; disable this patch when
+    the upstream behavior is required.
+    """
+    @functools.wraps(original)
+    def get_mcore_model_config(args, hf_config):
+        config = original(args, hf_config)
+        if (
+            getattr(args, "apply_rope_fusion", False)
+            and getattr(config, "position_embedding_type", None) == "mrope"
+            and not getattr(args, "packing", False)
+            and not getattr(args, "padding_free", False)
+            and getattr(args, "context_parallel_size", 1) == 1
+            and getattr(config, "attention_scaling", 1) == 1
+        ):
+            config.apply_rope_fusion = True
+        return config
+
+    return get_mcore_model_config
 
 
 def _rope_factory(current):
@@ -79,6 +110,16 @@ def _rope_factory(current):
 
 
 PATCHES = (
+    AttrPatch(
+        id="mcore_bridge.qwen35.mrope-rope-fusion",
+        target="swift.megatron.model.utils:get_mcore_model_config",
+        replace=_preserve_mrope_fusion,
+        version_gates=_MCORE_BRIDGE_GATE,
+        rationale="The S5000 Qwen3.5 profile enables dense mRoPE fusion, but the installed Swift model-config helper clears apply_rope_fusion for every mRoPE model before the mcore-bridge GPT model sees it.",
+        strategy="Preserve the requested apply_rope_fusion flag for mRoPE, CP=1, non-packed, non-padding-free, attention_scaling=1 training; respect explicit False. Preserve the upstream rejection/disable behavior for packed, padded, CP or scaled configurations.",
+        upstream="ms-swift swift/megatron/model/utils.py:get_mcore_model_config, mcore-bridge config/parser.py:hf_to_mcore_config and model/gpt_model.py mRoPE path; historical S5000 launcher audited in run_qwen3_5_35b_s5000_test.sh.",
+        remove_when="Remove when installed Swift preserves apply_rope_fusion for the audited mRoPE configuration or provides an equivalent fused dispatch.",
+    ),
     AttrPatch(
         id="megatron.bridge.qwen3-vl.rope.musa-fused",
         target=f"{_ROPE}:apply_rotary_pos_emb_absolute",

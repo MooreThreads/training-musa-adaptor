@@ -179,11 +179,18 @@ PATCHES = tuple(
             "shapes, unknown FLA keywords and missing torch-musa-op-extension delegate "
             "to the captured function."
         ),
-        version_gates=("transformers >=5.19,<5.20", "torch_musa >=2.7.1,<2.7.2"),
+        # The current installed Qwen3.5 source is Transformers 5.16.1 and
+        # torch-musa 2.9.0.post1.  Its module-local torch_chunk binding has
+        # the same audited call contract as the later source, while the
+        # TileLang extension is built for this 2.9 stack.
+        version_gates=(
+            "transformers >=5.16,<5.17",
+            "torch_musa >=2.9.0,<2.9.1",
+        ),
         upstream=(
             f"transformers/models/{model}/modeling_{model}.py:"
             "torch_chunk_gated_delta_rule and Qwen3_5GatedDeltaNet.forward, "
-            "Transformers 5.19.0"
+            "Transformers 5.16.1"
         ),
         remove_when=(
             "Remove when the Transformers Qwen3.5 path selects a validated "

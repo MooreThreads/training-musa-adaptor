@@ -1,6 +1,6 @@
 """Selective Qwen mcore GDN compilation; native gated norm stays intact.
 
-Development module: not registered by default until performance acceptance.
+Registered by default; version and execution guards restrict applicability.
 The current Core already compiles _apply_gated_norm through jit_fuser.
 """
 
@@ -216,6 +216,9 @@ def _eligible(
     cfg = self.config
     if (
         cfg.context_parallel_size != 1
+        # GDN's local shape/layout does not depend on expert sharding, but the
+        # existing EP multi-step state audit has not passed. Keep EP/PP out of
+        # the default compile path; disabling this patch leaves upstream intact.
         or getattr(cfg, "pipeline_model_parallel_size", 1) not in (None, 1)
         or getattr(cfg, "expert_model_parallel_size", 1) not in (None, 1)
         or cfg.fp8
@@ -473,8 +476,8 @@ PATCHES = (
             "torch_musa >=2.9.0,<2.9.1",
             "fla-core ==0.5.2",
         ),
-        rationale="The bridge implements its own interleaved QKV, separate FLA L2/GQA and decay regions; compiling these can reduce launches while keeping its external GDN kernel and native compiled output norm.",
-        strategy="Compile the audited QKV/GQA/decay blocks together for dense MUSA BF16 CP=1 training. Preserve native FLA L2 and MUSA softplus forward/backward through lazy process-lifetime operator boundaries, including FLA backend dispatch and BF16 gradient boundaries. Keep native SP gather/scatter, linear-state cleanup, projections, packed/inference branches, GDN kernel, native compiled norm/hooks and return structure. Operator registrations contain no training tensors and survive uninstall for compiled-cache ownership; errors propagate without retry.",
+        rationale="The bridge implements its own interleaved QKV, separate FLA L2/GQA and decay regions; compiling these can reduce launches while keeping its external GDN kernel and native compiled output norm. The audited scope is dense CP=1, PP=1, EP=1 training.",
+        strategy="Compile the audited QKV/GQA/decay blocks together for dense MUSA BF16 CP=1, PP=1, EP=1 training. Preserve native FLA L2 and MUSA softplus forward/backward through lazy process-lifetime operator boundaries, including FLA backend dispatch and BF16 gradient boundaries. Keep native SP gather/scatter, linear-state cleanup, projections, packed/inference branches, GDN kernel, native compiled norm/hooks and return structure. Operator registrations contain no training tensors and survive uninstall for compiled-cache ownership; errors propagate without retry.",
         upstream="mcore-bridge model/modules/gated_delta_net.py forward; FLA 0.5.2 modules/l2norm.py; Core _GDNBase._apply_gated_norm jit_fuser. See QWEN35_GDN_COMPILE_2026-10-30.md for audit and development acceptance.",
         remove_when="Remove when native bridge fuses these regions or measured full-training performance does not justify this development path.",
     ),

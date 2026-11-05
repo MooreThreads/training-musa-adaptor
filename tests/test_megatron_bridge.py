@@ -733,6 +733,72 @@ def test_musa_rope_routes_only_the_supported_layout():
     assert len(calls) == 2
 
 
+def test_mcore_mrope_config_restores_audited_dense_fusion(monkeypatch):
+    from training_musa_adaptor.patches.megatron_bridge.qwen3_vl_rope import (
+        _preserve_mrope_fusion,
+    )
+
+    original = lambda args, hf_config: types.SimpleNamespace(
+        position_embedding_type="mrope", apply_rope_fusion=False, attention_scaling=1
+    )
+    wrapped = _preserve_mrope_fusion(original)
+    args = types.SimpleNamespace(
+        packing=False, padding_free=False, context_parallel_size=1, apply_rope_fusion=True
+    )
+    monkeypatch.delenv("SWIFT_EXPERIMENTAL_MROPE_ROPE_FUSION", raising=False)
+    assert wrapped(args, object()).apply_rope_fusion is True
+
+    args.padding_free = True
+    assert wrapped(args, object()).apply_rope_fusion is False
+    args.padding_free = False
+    args.apply_rope_fusion = False
+    assert wrapped(args, object()).apply_rope_fusion is False
+
+
+@pytest.mark.parametrize("disabled", [False, True])
+@pytest.mark.parametrize("legacy_value", [None, "0", "1"])
+def test_mrope_uses_standard_disable(
+    engine, stub_module, monkeypatch, disabled, legacy_value
+):
+    from training_musa_adaptor.patches.megatron_bridge import qwen3_vl_rope
+
+    spec = qwen3_vl_rope.PATCHES[0]
+    versions = {
+        "mcore-bridge": "1.6.5", "megatron-core": "0.19.2",
+        "transformers": "5.16.1", "torch-musa": "2.9.0.post1",
+    }
+    monkeypatch.setattr(_compat, "distribution_version", versions.get)
+    if legacy_value is None:
+        monkeypatch.delenv("SWIFT_EXPERIMENTAL_MROPE_ROPE_FUSION", raising=False)
+    else:
+        monkeypatch.setenv("SWIFT_EXPERIMENTAL_MROPE_ROPE_FUSION", legacy_value)
+    if disabled:
+        monkeypatch.setenv("TRAINING_MUSA_ADAPTOR_DISABLE", spec.id)
+
+    def original(args, hf_config):
+        return types.SimpleNamespace(
+            position_embedding_type="mrope", apply_rope_fusion=False,
+            attention_scaling=1,
+        )
+
+    module = stub_module(
+        "swift.megatron.model.utils", get_mcore_model_config=original
+    )
+    engine.register((spec,))
+    engine.install()
+    row = engine.report()["patches"][0]
+    args = types.SimpleNamespace(
+        packing=False, padding_free=False, context_parallel_size=1,
+        apply_rope_fusion=True,
+    )
+    assert module.get_mcore_model_config(args, None).apply_rope_fusion is not disabled
+    assert row["status"] == ("skipped" if disabled else "applied")
+    if disabled:
+        assert module.get_mcore_model_config is original
+    engine.uninstall()
+    assert module.get_mcore_model_config is original
+
+
 ROPE_DEVICE_SCRIPT = textwrap.dedent(
     """
     import types

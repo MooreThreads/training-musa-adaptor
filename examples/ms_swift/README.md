@@ -39,10 +39,10 @@ python3 -m pip install --no-deps --only-binary=:all: \
 
 | 模型 | 视频全参数 SFT | 文本继续预训练（CPT） | 文本偏好优化（DPO） | 后端 |
 |---|---|---|---|---|
-| Qwen3.5-9B | [run_qwen3_5_9b_continued_pretrain.sh](run_qwen3_5_9b_continued_pretrain.sh) | [run_qwen3_5_9b_dpo.sh](run_qwen3_5_9b_dpo.sh) | Trainer + ZeRO-3 |
-| Qwen3-VL-32B-Instruct | [run_qwen3_vl_32b_continued_pretrain.sh](run_qwen3_vl_32b_continued_pretrain.sh) | [run_qwen3_vl_32b_dpo.sh](run_qwen3_vl_32b_dpo.sh) | Megatron |
-| Qwen3.5-35B-A3B | [run_qwen3_5_35b_continued_pretrain.sh](run_qwen3_5_35b_continued_pretrain.sh) | [run_qwen3_5_35b_dpo.sh](run_qwen3_5_35b_dpo.sh) | Megatron |
-| Qwen3.8-27B | [run_qwen3_8_27b_continued_pretrain.sh](run_qwen3_8_27b_continued_pretrain.sh) | [run_qwen3_8_27b_dpo.sh](run_qwen3_8_27b_dpo.sh) | Megatron |
+| Qwen3.5-9B | [run_qwen3_5_9b_full_sft.sh](run_qwen3_5_9b_full_sft.sh) | [run_qwen3_5_9b_continued_pretrain.sh](run_qwen3_5_9b_continued_pretrain.sh) | [run_qwen3_5_9b_dpo.sh](run_qwen3_5_9b_dpo.sh) | Trainer + ZeRO-3 |
+| Qwen3-VL-32B-Instruct | [run_qwen3_vl_32b_full_sft.sh](run_qwen3_vl_32b_full_sft.sh) | [run_qwen3_vl_32b_continued_pretrain.sh](run_qwen3_vl_32b_continued_pretrain.sh) | [run_qwen3_vl_32b_dpo.sh](run_qwen3_vl_32b_dpo.sh) | Megatron |
+| Qwen3.5-35B-A3B | [run_qwen3_5_35b_full_sft.sh](run_qwen3_5_35b_full_sft.sh) | [run_qwen3_5_35b_continued_pretrain.sh](run_qwen3_5_35b_continued_pretrain.sh) | [run_qwen3_5_35b_dpo.sh](run_qwen3_5_35b_dpo.sh) | Megatron |
+| Qwen3.8-27B | [run_qwen3_8_27b_full_sft.sh](run_qwen3_8_27b_full_sft.sh) | [run_qwen3_8_27b_continued_pretrain.sh](run_qwen3_8_27b_continued_pretrain.sh) | [run_qwen3_8_27b_dpo.sh](run_qwen3_8_27b_dpo.sh) | Megatron |
 
 默认训练 **30 步**、BF16、8 卡；Megatron 默认 TP=1 / PP=8，使用 `mcore-bridge`。
 Qwen3.8-27B 的脚本已设置 `model_type=qwen3_5` 和 `template=qwen3_8`，无需手动修改。
@@ -236,7 +236,7 @@ Swift reserved 仅作补充：Megatron 为模型并行组最大 allocator reserv
 Trainer 日志仅代表记录 rank，不能代替全卡峰值。
 
 | 模型 / 任务 | 第 11–30 步窗口 samples/sec | 单卡采样峰值 GiB | 状态 |
-|---|---:|---:|---:|---|
+|---|---:|---:|---:|
 | Qwen3.5-35B-A3B SFT | 0.2920 | 72.248 | 30 步、退出 0 |
 | Qwen3.5-35B-A3B CPT | 0.4650 | 62.738 | 逐步日志补测 30 步、退出 0 |
 | Qwen3.5-35B-A3B DPO | 0.3504 | 78.414 | 逐步日志补测 30 步、退出 0 |
