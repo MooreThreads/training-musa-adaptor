@@ -15,6 +15,7 @@ TileLang、Triton（版本见 [Bridge 环境 SOP](../../docs/archive/MEGATRON_BR
 python3 -m pip install ms-swift[megatron]==4.5.3
 python3 -m pip install transformers==5.16.1
 python3 -m pip install flash-linear-attention==0.5.2
+python3 -m pip uninstall -y nvidia-modelopt
 ```
 
 **视频依赖：CPU TorchCodec 0.8.1 + FFmpeg 共享库。** Debian/Ubuntu 中执行：
