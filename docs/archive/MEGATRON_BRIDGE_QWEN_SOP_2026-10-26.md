@@ -1,6 +1,8 @@
-# RC5 更新版镜像：用 training-musa-adaptor 拉起 Qwen3-VL / Qwen3.5
+# Bridge 0.4.2 / RC5 更新版镜像：Qwen3-VL / Qwen3.5 SOP
 
 [文档导航](../README.md) · [Qwen3-VL 入口](../../examples/megatron_bridge/qwen3_vl/README.md) · [Qwen3.5 专用入口](../../examples/megatron_bridge/qwen35_vl/README.md)
+
+本文固定使用 **Megatron-Bridge 0.4.2**，保留当时的安装命令与实测结果。Bridge 0.6.2 的安装、NumPy/FLA 版本固定、普通训练手动卸载 ModelOpt 和最新结果见 [0.6.2 SOP](MEGATRON_BRIDGE_QWEN_SOP_2026-11-03.md)，不要混用两版安装段。
 
 从未改动的 RC5 更新版镜像（Python 3.12，8 × MTT S5000 80 GB）开始，按顺序执行下面的命令，
 最后依次拉起 Qwen3.5-4B、Qwen3-VL-32B、Qwen3.5-35B-A3B 的训练。路径由使用者填写，注释中是 worker35020 的示例。
@@ -35,11 +37,14 @@ TMA_CONSTRAINTS="$(mktemp /tmp/tma-existing-packages.XXXXXX.txt)"
 python3 -m pip list --format=freeze \
   | grep -viE '^(transformers|tokenizers|huggingface[-_]hub|pyyaml|wcmatch)==' > "$TMA_CONSTRAINTS"
 python3 -m pip install --index-url "$INDEX" -c "$TMA_CONSTRAINTS" \
-    'transformers==5.16.1' 'nvidia-modelopt==0.42.0' 'megatron-energon==6.0.1' \
-    'flash-linear-attention==0.5.2'
+    'transformers==5.16.1'  'megatron-energon==6.0.1'
 # Bridge 的包声明要求 CUDA 版 TE 等，只能不带依赖安装
 python3 -m pip install --no-deps --index-url "$INDEX" 'megatron-bridge==0.4.2'
 python3 -m pip install --no-build-isolation --index-url "$INDEX" -c "$TMA_CONSTRAINTS" -e "$ADAPTOR"
+
+# 本 SOP 是普通 Qwen 训练，不使用 ModelOpt 蒸馏/量化或其 checkpoint 状态。
+# 删除安装命令中的 ModelOpt 不会移除镜像里已有的包，必须显式卸载。
+"$PYTHON_BIN" -m pip uninstall -y nvidia-modelopt
 ```
 
 安装末尾 pip 打印的 `miles 0.1.0 requires ...` 冲突，以及 `pip check` 中 megatron-bridge 未满足的

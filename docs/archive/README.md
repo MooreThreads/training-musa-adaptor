@@ -36,8 +36,8 @@
 
 - [冻结线性层单例维梯度 OOM 修复（2026-10-22）](FROZEN_LINEAR_SINGLETON_GRAD_2026-10-22.md)
 
-- [RC5 更新版镜像（2026-10-26）：用 training-musa-adaptor 拉起 Qwen3-VL / Qwen3.5（SOP）](MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md)
-- [Bridge 0.6.2 四模型实测训练 SOP（2026-11-03）](MEGATRON_BRIDGE_QWEN_SOP_2026-11-03.md)
+- [Bridge 0.4.2 / RC5 更新版镜像：Qwen3-VL / Qwen3.5 历史 SOP](MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md)
+- [Bridge 0.6.2 环境与训练 SOP（2026-11-04 三模型更新）](MEGATRON_BRIDGE_QWEN_SOP_2026-11-03.md)
 - [RC5 旧版镜像（2026-10-16）：用 training-musa-adaptor 拉起 Qwen3-VL / Qwen3.5（SOP，已不支持）](MEGATRON_BRIDGE_RC5_QWEN_EXAMPLE_2026-10-19.md)
 - [RC5 新基础镜像：Qwen3-VL / Qwen3.5 环境验证记录（2026-10-19）](RC5_ENV_VALIDATION_2026-10-19.md)
 - [RC5：Qwen 从头预训练、RMSNorm / D=256 修复与 UT v2 复测（2026-10-21）](RC5_QWEN_PRETRAIN_AND_UT_2026-10-21.md)

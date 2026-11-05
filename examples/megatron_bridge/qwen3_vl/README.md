@@ -1,8 +1,8 @@
 # Qwen3-VL 训练示例
 
-[项目首页](../../../README.md) · [兼容性](../../../docs/compatibility.md) · [环境 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-11-03.md) · [0.6.2 验证](../../../docs/archive/MEGATRON_BRIDGE_0.6.2_ADAPTATION_2026-11-03.md) · [10-21 补充](../../../docs/archive/RC5_QWEN_PRETRAIN_AND_UT_2026-10-21.md)
+[项目首页](../../../README.md) · [兼容性](../../../docs/compatibility.md) · [0.6.2 环境 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-11-03.md) · [0.6.2 验证](../../../docs/archive/MEGATRON_BRIDGE_0.6.2_ADAPTATION_2026-11-03.md) · [10-21 补充](../../../docs/archive/RC5_QWEN_PRETRAIN_AND_UT_2026-10-21.md)
 
-通过 Megatron-Bridge 0.6.2，在 MUSA 上运行 Qwen3-VL-32B 的 LLaVA-Pretrain 训练。
+本示例同时支持 **Megatron-Bridge 0.4.2 和 0.6.2**，在 MUSA 上运行 Qwen3-VL-32B 的 LLaVA-Pretrain 训练。
 本例展示适配器与上游训练入口的接入方式；固定使用 8 个 worker、TP=1、PP=8、BF16，
 不是任意模型和并行规模的通用启动器。
 
@@ -11,10 +11,20 @@
 | [pretrain_qwen3_vl.py](pretrain_qwen3_vl.py) | 显式安装适配器，用 Bridge 公开接口构造模型和训练配置 |
 | [run_qwen3_vl_bridge.sh](run_qwen3_vl_bridge.sh) | 设置运行环境，检查已安装的 Bridge / Core 并启动 worker |
 
+## 版本与最新实测
+
+- Bridge **0.4.2**：[安装与历史验收 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md)。
+- Bridge **0.6.2**：[安装、预检和 2026-11-04 实测 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-11-03.md)。
+- 两版分别适配，不混用安装步骤；0.6.2 普通训练按 SOP 手动卸载 `nvidia-modelopt`。
+
+最新 worker35012 / Bridge 0.6.2 结果：8 卡 TP1/PP8、first4/last6、optimizer offload0.6、GBS64、micro batch2、seq2048、加载 HF 权重。
+完成 20 步，首步 **128.267 s**，第 11–20 步中位数 **25.579 s**，lm loss **6.047277 → 3.649220**，skipped/NaN 均为 0。
+日志：`/home/bridge-work/runs/qwen3vl_32b_20261104_215451/train.log`。完整环境和统计口径见 0.6.2 SOP 第 6 节。
+
 ## 前提
 
-准备匹配的 MUSA 软件栈，按 [环境 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-11-03.md)
-安装 Megatron-Bridge、Megatron-Core 及其依赖，并准备完整本地模型文件和解压后的数据。
+准备匹配的 MUSA 软件栈，按上方对应版本的 SOP 安装 Megatron-Bridge、Megatron-Core 及其依赖，
+并准备完整本地模型文件和解压后的数据。
 历史记录使用 8 × MTT S5000（80 GB）；具体镜像、构建、源码 revision 和运行结果见
 [环境与验证记录](../../../docs/archive/MEGATRON_BRIDGE_EXAMPLE_2026-09-29.md)。
 这是特定栈的示例，不自动下载模型或数据，不安装驱动与框架。
@@ -26,7 +36,7 @@
 模型目录应包含配置、tokenizer / processor 文件、权重索引和索引引用的全部分片。
 用实际训练解释器安装本仓库，确认相关设备空闲并有足够输出空间。
 
-RC5 更新版镜像（2026-10-26；MATE 0.2.8、flash-attn 2.8.3.post2、TE 2.13.0+4d33acc2）按 [环境 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-11-03.md)
+历史 Bridge 0.4.2 的 RC5 更新版镜像（2026-10-26；MATE 0.2.8、flash-attn 2.8.3.post2、TE 2.13.0+4d33acc2）按 [0.4.2 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md)
 完成 20 步训练（加载 HF 权重，首步 loss 6.06，稳态约 26 s / 步，退出码 0）。
 此前 RC5 旧版的 Torch / torch_musa 2.9 + TE 2.13 组合已用本目录原始入口完成 8 卡 TP1 / PP8 的
 5 步 SFT（10-19）和 100 步从头预训练（10-21），退出码 0，NaN / 跳步均为 0；见上方两份记录。
@@ -50,7 +60,8 @@ TRAIN_ITERS=5 bash examples/megatron_bridge/qwen3_vl/run_qwen3_vl_bridge.sh
 worker35020 示例：
 
 ```bash
-export WORKDIR=/ipfs/jingyuan/megatron_bridge_training_suit
+export ADAPTOR=/home/training-musa-adaptor
+export WORKDIR=/home/training-suite-adaptor
 export MODEL_PATH=/mnt/his_test/models/Qwen3-VL-32B-Instruct
 export DATASET_ROOT=/mnt/his_test/datasets/LLaVA-Pretrain
 export OUT="$WORKDIR/runs/qwen3_vl_32b_$(date +%Y%m%d_%H%M%S)"
@@ -97,8 +108,8 @@ bash examples/megatron_bridge/qwen3_vl/run_qwen3_vl_bridge.sh train.global_batch
 ## 检查结果
 
 输出目录中的 `train.log` 包含实际 Core 源码版本、训练前 patch 状态和各步 loss。
-冷 TileLang 缓存下首步约 80 s，稳态约 26 s / 步；看门程序以 iteration 编号是否推进判断停滞，
-阈值长于首步耗时。加载 HF 权重时首步 LM loss 约 6，随机初始化约 13。
+本次 0.6.2 首步 128.267 s，稳态 25.579 s / 步（第 11–20 步中位数）；看门程序以 iteration 编号是否推进判断停滞。
+加载 HF 权重时首步 LM loss 6.047277，末步 3.649220；随机初始化历史值约 13，不能混作同一实验。
 先检查 launcher 退出码、失败 ID 和原始异常，再检查 loss / 梯度是否有限以及所需训练行为。
 `pending` 可表示未使用框架；`failed` 必须按目标与触发路径解释，不能沿用历史失败数量作为通过标准。
 

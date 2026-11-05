@@ -87,6 +87,8 @@ tma.install()  # 自动加载关闭时也可用
 # 随后导入并使用目标框架。
 ```
 
+Megatron-Bridge 示例同时支持 **0.4.2 和 0.6.2**，安装分别使用 [0.4.2 SOP](docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md) 和 [0.6.2 SOP](docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-11-03.md)。
+
 框架接入和训练边界见[Transformers 指南](docs/guides/transformers.md)及
 [Megatron-Bridge Qwen3-VL 示例](examples/megatron_bridge/qwen3_vl/README.md)及
 [Qwen3.5 系列专用训练示例](examples/megatron_bridge/qwen35_vl/README.md)。

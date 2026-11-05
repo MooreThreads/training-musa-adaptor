@@ -9,9 +9,9 @@
 | 开启、排除补丁或选择 attention 实现 | [配置参考](configuration.md)、[TOML 样例](../examples/configs/training-musa-adaptor.toml) |
 | 在 Transformers / Trainer 中使用 | [Transformers 指南](guides/transformers.md) |
 | 运行 Megatron-Bridge 多模态示例 | [Qwen3-VL 示例](../examples/megatron_bridge/qwen3_vl/README.md)、[Qwen3.5 系列专用 Python / bash 入口](../examples/megatron_bridge/qwen35_vl/README.md) |
-| 补依赖并拉起 Qwen 系列（RC5 更新版，2026-10-26） | [环境与训练 SOP](archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md) |
+| Bridge 0.4.2：历史 RC5 安装与 Qwen 训练 | [环境与训练 SOP](archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md) |
 | Bridge 0.6.2 + Core 0.19 适配验收（2026-11-03） | [适配验证记录](archive/MEGATRON_BRIDGE_0.6.2_ADAPTATION_2026-11-03.md) |
-| Bridge 0.6.2 四模型实测训练 SOP（2026-11-03） | [实测 SOP](archive/MEGATRON_BRIDGE_QWEN_SOP_2026-11-03.md) |
+| Bridge 0.6.2：环境安装与 2026-11-04 三模型实测 | [实测 SOP](archive/MEGATRON_BRIDGE_QWEN_SOP_2026-11-03.md) |
 | RC5 旧版镜像（2026-10-16）的拉起记录（已不支持） | [RC5 SOP](archive/MEGATRON_BRIDGE_RC5_QWEN_EXAMPLE_2026-10-19.md) |
 | 理解补丁为何生效、何时生效和如何撤销 | [架构与生命周期](design.md) |
 | 判断补丁是否应用、定位错误 | [诊断与排障](troubleshooting.md) |

@@ -14,7 +14,7 @@
 | Transformers | attention 探针及本地 FA3 接入，模型数值修复、设备映射、offload、ZeRO 初始化、量化和音频加载 | 模型类、框架版本、加载方式和所选 kernel；见[框架指南](guides/transformers.md) |
 | Megatron-Core / TE | attention、norm、RoPE、MoE、GEMM、SSM，以及通信、checkpoint、图接口和训练系统适配 | Core / TE 版本组合、并行配置、dropout、重算和恢复语义 |
 | DeepSpeed / PEFT | 指定调度器、优化器、ZeRO 及 PEFT 调用点 | provider 的真实实现、参数分片、优化器状态和多 rank 验证 |
-| Megatron-Bridge | 训练接口及 Qwen3-VL 多模态接入 | 记录中的 0.4.2 源码契约和输入数据；见[示例](../examples/megatron_bridge/qwen3_vl/README.md) |
+| Megatron-Bridge | 训练接口及 Qwen3-VL 多模态接入 | 分别适配 **0.4.2 和 0.6.2** 的源码契约和输入数据；见[示例](../examples/megatron_bridge/qwen3_vl/README.md) |
 | mcore-bridge | 独立 SSM 调用点接入共享 GDN 实现 | 与 Megatron-Bridge 是不同项目；不能共用验证结论 |
 | MATE | 指定本地构建的 attention sink 梯度修复 | 安装包的源码契约与该调用路径 |
 
@@ -22,7 +22,7 @@
 
 台账中的主要历史设备记录对应 `torch / torch_musa 2.7.1`、
 `Transformer Engine 2.0.0+651a47b7`、`Megatron Core 0.16.1` 和 `transformers 5.16.1`，
-另有 Core 0.19 与 Bridge 0.4.2 专项记录。具体 build、源码、设备和运行条件应查对应证据。
+另有 Core 0.19 与 Bridge 0.4.2 / 0.6.2 专项记录；安装分别见 [0.4.2 SOP](archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md) 和 [0.6.2 SOP](archive/MEGATRON_BRIDGE_QWEN_SOP_2026-11-03.md)。具体 build、源码、设备和运行条件应查对应证据。
 这些记录不是自动选择依赖的安装清单，也不是对门控范围内全部版本的兼容承诺。
 
 RC5（Torch / torch_musa 2.9.0.post1、TE 2.13.0+213a232e）的指定 Qwen 训练配置、

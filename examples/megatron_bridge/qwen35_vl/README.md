@@ -1,8 +1,8 @@
 # Qwen3.5 系列训练示例
 
-[项目首页](../../../README.md) · [兼容性](../../../docs/compatibility.md) · [环境 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-11-03.md) · [0.6.2 验证](../../../docs/archive/MEGATRON_BRIDGE_0.6.2_ADAPTATION_2026-11-03.md)
+[项目首页](../../../README.md) · [兼容性](../../../docs/compatibility.md) · [0.6.2 环境 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-11-03.md) · [0.6.2 验证](../../../docs/archive/MEGATRON_BRIDGE_0.6.2_ADAPTATION_2026-11-03.md)
 
-使用 Megatron-Core `core_v0.19.0`、Megatron-Bridge `0.6.2` 和 training-musa-adaptor，
+本示例同时支持 **Megatron-Bridge 0.4.2 和 0.6.2**，配合 Megatron-Core `core_v0.19.0` 与 training-musa-adaptor，
 在 8 × MTT S5000 上运行 LLaVA-Pretrain 多模态训练。
 本目录提供专用入口，默认 **Qwen3.5-4B、TP=2、PP=1、DP=4、BF16**；
 AutoBridge 从本地 HF 配置识别模型结构。Qwen3.8-27B 和 Qwen3.5-35B-A3B 的配置见下文。
@@ -12,10 +12,24 @@ AutoBridge 从本地 HF 配置识别模型结构。Qwen3.8-27B 和 Qwen3.5-35B-A
 | [pretrain_qwen35_vl.py](pretrain_qwen35_vl.py) | 显式安装适配器，通过 Bridge 公开 API 构造模型、数据和训练配置 |
 | [run_qwen35_vl_bridge.sh](run_qwen35_vl_bridge.sh) | 设置运行环境，检查已安装的 Bridge / Core，启动 8 个 worker |
 
+## 版本与最新实测
+
+- Bridge **0.4.2**：[安装与历史验收 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md)。
+- Bridge **0.6.2**：[安装、依赖预检和 2026-11-04 实测 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-11-03.md)。
+- 版本分别适配；不要将 0.6.2 的安装段覆盖到 0.4.2。0.6.2 普通训练按 SOP 手动卸载 `nvidia-modelopt`，并固定 NumPy 1.26.1、FLA/fla-core 0.5.2。
+
+worker35012 的 Bridge 0.6.2，8 卡、GBS64、micro batch2、seq2048、加载 HF 权重，均完成 20 步：
+
+| 模型 | 并行 / optimizer offload | 首步时间 | 11–20 步中位数 | 首步 → 第 20 步 lm loss |
+|---|---|---:|---:|---|
+| Qwen3.5-4B | TP2/PP1/DP4，0.4 | 35.603 s | 5.933 s | 3.058109 → 2.041883 |
+| Qwen3.5-35B-A3B | TP1/PP1/EP8/ETP1，1.0 | 50.582 s | 17.512 s | 3.567537 → 2.139151 |
+
+原始日志目录和统计口径见 0.6.2 SOP 第 6 节。27B 沿用明确标注的旧节点记录，本次没有复测；以下随机初始化实验也是独立历史结果。
+
 ## 前提
 
-- 环境已按 [环境 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-11-03.md)
-  第 1–4 节安装 Bridge / Core 与依赖并通过预检；适配器须包含当前 0.6.2 的 MATE 0.2.8 / flash-attn 2.8.3.post2 适配。
+- 按上方对应版本的 SOP 安装 Bridge / Core 与依赖并通过预检；0.6.2 的完整环境步骤见其 SOP 第 1–4 节。适配器需包含所用 MATE / flash-attn 构建的适配。
 - 8 张卡空闲。
 - 本地有完整的 HF 权重、tokenizer / processor、LLaVA JSON 和解压后的图片。脚本不下载模型、数据，也不安装依赖；
   从 ModelScope 下载的步骤见 [环境 SOP 第 4 节](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-11-03.md)。
@@ -45,8 +59,8 @@ TRAIN_ITERS=5 GLOBAL_BATCH_SIZE=64 bash \
 worker35020 示例（`WORKDIR` 中的 `training_suit` 与 `ADAPTOR` 中的 `training_suite` 是两个不同目录）：
 
 ```bash
-export ADAPTOR=/ipfs/jingyuan/megatron_bridge_training_suite/training-musa-adaptor
-export WORKDIR=/ipfs/jingyuan/megatron_bridge_training_suit
+export ADAPTOR=/home/training-musa-adaptor
+export WORKDIR=/home/training-musa-adaptor
 export MODEL_PATH=/ipfs/models/Qwen3.5-4B
 export DATASET_ROOT=/mnt/his_test/datasets/LLaVA-Pretrain
 # export TORCH_MUSA_OP_EXTENSION_PATH=/ipfs/jingyuan/megatron_bridge_training_suite/torch_musa_op_extension
@@ -175,16 +189,16 @@ tail -20 "$OUT/launcher.log"
 
 每次启动按下面几项核对：
 
-1. **首步耗时**：TileLang 缓存为空时首步需要数分钟（RC5 更新版 4B 约 240–300 s；RC5 旧版上 27B 约 470 s，35B-A3B 约 350 s），
+1. **首步耗时**：TileLang 缓存为空时首步可能需要数分钟；本次 0.6.2 日志中 4B 为 35.603 s、35B-A3B 为 50.582 s，缓存状态不能仅由首步耗时确定，
    期间日志不更新。看门程序的停滞阈值要比这更长，并以 iteration 编号是否推进判断，而不是只找 Traceback。
-2. **首步 loss**：加载 HF 权重时 4B 约 4.3、35B-A3B 约 5.0；随机初始化见上表。加载权重时首步在 11–12，
+2. **首步 loss**：本次 0.6.2 加载 HF 权重时 4B 为 3.058109、35B-A3B 为 3.567537；随机初始化见上表。加载权重时首步在 11–12，
    或随机初始化时恰好等于 12.422（ln V）且 grad norm 约 0.1，说明适配器缺少 TE 2.13 zero-centered RMSNorm 修复。
 3. **GDN 路径**：设置了 `TORCH_MUSA_OP_EXTENSION_PATH` 时，日志中应出现
    `chunked gated delta rule dispatched to torch-musa-op-extension tilelang`；只装了 TileLang 或 import 成功，不代表实际走了这条路径。
    未设置时出现 `torch-musa-op-extension is unavailable ... keeps running on flash-linear-attention's kernels`，是预期提示。
-4. **稳态步时**（GBS 64）：4B 约 5.8 s（fla）/ 5.1 s（TileLang）；35B-A3B 约 17.3 s（offload 1.0）；27B 约 29 s（RC5 旧版值）。
+4. **稳态步时**（GBS 64）：本次 0.6.2 的第 11–20 步中位数为 4B 5.933 s、35B-A3B 17.512 s（offload 1.0）；27B 见 SOP 中独立保留的历史记录。
 5. **结束**：`train.exit_code` 为 0，`train.log` 中 LM / MTP loss、grad norm 有限，NaN / skipped 为 0。
-   没有出现退出码文件说明还没结束，不能当成退出 0。
+   退出码文件由看门脚本生成；直接运行入口时可能没有该文件，应结合进程状态和日志结束标记判断，不能仅凭缺文件判定仍在运行或退出 0。
 
 入口显式调用 `tma.install()`；bash 检查已安装的 Bridge / Core（设置 `MEGATRON_LM_PATH` 时生成 Core shim），并设置 MUSA / MCCL / TE 参数。
 Core tag `core_v0.19.0` 源码自报版本 `0.19.1`。
