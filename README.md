@@ -247,3 +247,7 @@ ASR 预处理会保留普通音频输入字典，支持重复调用；不复制�
 显式 Flash-only、head_dim=256 的 MUSA SDPA 已有本地 FA3 路径，覆盖限定 GQA/AMP 前反向及预热后图重放；无 mask/dropout、仅默认或正 scale，见[验收边界](docs/archive/TRANSFORMERS_MUSA_SDPA_FUSED_ASSESSMENT_2026-10-12.md)。
 
 原生图像处理器支持常见的整数 image_mean/image_std 参数，保留严格校验及调用方容器；见[验证范围](docs/archive/TRANSFORMERS_MUSA_IMAGE_NUMERIC_2026-10-12.md)。
+
+`torch_ops` suite 包含 checkpoint shard/plan 向量化元数据校验，替代训练入口的外部
+`hook`。当前精确门控 torch / torch_musa 2.9.0.post1，支持按 ID 禁用及撤销；
+源码核查、语义边界与验证见 [checkpoint 校验](docs/CHECKPOINT_VALIDATION.md)。

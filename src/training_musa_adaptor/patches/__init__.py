@@ -58,6 +58,7 @@ from .ms_swift import cli_cleanup as swift_cli_cleanup
 from .ms_swift import control_collectives as swift_control_collectives
 from .torch import bmm as torch_bmm
 from .torch import checkpoint as torch_checkpoint
+from .torch import checkpoint_validation as torch_checkpoint_validation
 from .torch import device as torch_device
 from .torch import distributed as distributed_backend
 from .torch import double as torch_double
@@ -160,6 +161,7 @@ MODULES = (
     megatron_bridge_training,
     megatron_bridge_modelopt_optional,
     torch_checkpoint,
+    torch_checkpoint_validation,
     torch_optimizer,
     torch_bmm,
     torch_double,
@@ -304,6 +306,7 @@ SUITES = {
     ),
     "torch_ops": (
         torch_checkpoint,
+        torch_checkpoint_validation,
         torch_optimizer,
         torch_bmm,
         torch_double,

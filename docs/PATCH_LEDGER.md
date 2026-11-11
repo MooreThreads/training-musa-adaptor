@@ -104,6 +104,17 @@ v4.6.0 审计纳入后、4.6.x 后续未获取源码的有说明保守边界，*
 硬件验证。⚠️ 首轮 12 个测试失败系 site-packages 旧拷贝（非 editable 安装残留）
 导入被测模块，按 AGENTS §5.2 重装 editable 后 59 项全部通过（含 4 个 musa
 双卡 lifecycle），教训记入审计记录 §8。
+## 2026-11-11 Checkpoint 元数据校验迁移
+
+从 SFT 工作区 `hook/` 迁入 `torch_ops` suite；精确门控 torch / torch_musa
+2.9.0.post1，并检查目标源码。源码审计、输入边界及 CPU 微基准见
+[checkpoint 校验](CHECKPOINT_VALIDATION.md)。
+
+| Patch ID | 行为 | 验证状态 |
+|---|---|---|
+| `torch.checkpoint.fast-shard-validation` | 多维 shard 元数据分块比较，保留一维排序、零尺寸语义及原始异常；修复两个调用方别名 | 真实 PyTorch 元数据对照、随机输入、分块边界、签名、版本门控及撤销所有权；多 rank 保存/续训未验收。 |
+| `torch.checkpoint.fast-plan-validation` | chunk bounds/overlap 向量化，保留单/多 plan 填充规则、Python 整数体积及原始诊断 | 真实 PyTorch 元数据结果和日志对照、CPU DCP roundtrip、Bridge 自动激活；多 rank 保存/续训未验收。 |
+
 ## 2026-10-29 ms-swift-adapted 性能迁移审计
 
 [实施指导](archive/MS_SWIFT_ADAPTED_OPTIMIZATION_MIGRATION_2026-10-29.md)记录了对

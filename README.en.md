@@ -249,3 +249,8 @@ ASR preprocessing preserves plain audio input dictionaries for reuse without cop
 Explicit Flash-only MUSA SDPA with head_dim=256 can use local FA3 for scoped GQA/AMP forward and backward and prewarmed graph replay. Masks, dropout and nonpositive scales delegate; see [validation limits](docs/archive/TRANSFORMERS_MUSA_SDPA_FUSED_ASSESSMENT_2026-10-12.md).
 
 Native image processors accept exactly representable integer image_mean/image_std values while preserving strict validation and caller containers; see [validation scope](docs/archive/TRANSFORMERS_MUSA_IMAGE_NUMERIC_2026-10-12.md).
+
+The `torch_ops` suite includes vectorized checkpoint shard/plan metadata
+validation, replacing external entrypoint hooks. It is gated to torch and
+torch_musa 2.9.0.post1 and supports per-ID disable and uninstall. See
+[checkpoint validation](docs/CHECKPOINT_VALIDATION.md) for source audits and tests.

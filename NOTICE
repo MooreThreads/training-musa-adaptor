@@ -44,3 +44,9 @@ Pillow and, for 16-bit color PNG, OpenCV through their CPU decoding APIs.
 Their codec implementations, binaries and licenses remain in their respective
 distributions. Reference contracts are torchvision/io/image.py and its PNG/JPEG
 implementations; no native codec source or binary is vendored by this package.
+
+The checkpoint metadata validators migrate the SFT workspace's
+hook/ckpt_fast_validation.py NumPy overlap implementation. Their contracts are
+checked against PyTorch (BSD-3-Clause), Copyright Meta Platforms, Inc. and
+affiliates. NumPy remains an optional runtime dependency supplied by the image;
+no NumPy or PyTorch implementation module is vendored.
