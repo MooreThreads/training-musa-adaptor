@@ -1,0 +1,132 @@
+model:
+  seq_length: 4096
+  tensor_model_parallel_size: 1
+  pipeline_model_parallel_size: 1
+  pipeline_model_parallel_layout: null
+  virtual_pipeline_model_parallel_size: null
+  context_parallel_size: 1
+  expert_model_parallel_size: 8
+  moe_token_dispatcher_type: flex
+  moe_flex_dispatcher_backend: deepep
+  moe_enable_deepep: true
+  moe_permute_fusion: true
+  moe_router_dtype: fp32
+  moe_deepep_num_sms: 20
+  moe_shared_expert_overlap: false
+  sequence_parallel: true
+  transformer_impl: transformer_engine
+  recompute_granularity: full
+  recompute_method: uniform
+  recompute_num_layers: 1
+  cuda_graph_impl: none
+  cross_entropy_loss_fusion: false
+
+train:
+  train_iters: 20
+  micro_batch_size: 2
+  global_batch_size: 16
+
+validation:
+  eval_iters: 0
+  eval_interval: 100
+
+optimizer:
+  # Muon 主优化器（2D 矩阵参数）；scalar 参数组自动走下面的 adam_* 配置。
+  optimizer: dist_muon
+  lr: 5.0e-5
+  min_lr: 5.0e-6
+  weight_decay: 0.1
+  clip_grad: 1.0
+  use_distributed_optimizer: true
+  # Muon 路径必须为 false：fp16 会直接报错，precision-aware 与 emerging optimizer 不兼容。
+  use_precision_aware_optimizer: false
+
+  # ---- Muon 超参（数值配方对齐 scripts/pretrain_1188B_formal_training.sh）----
+  muon_momentum: 0.95
+  # 1188B 脚本未开 nesterov（MCore 默认 false）。
+  muon_nesterov: false
+  # spectral：LR 可从 AdamW 迁移。
+  muon_scale_mode: spectral
+  # 1188B 用 0.2：更新幅度压到约 1/5，lr 需要相应重扫（见上面的 lr 注释）。
+  muon_extra_scale_factor: 0.2
+  # polar_express 每步收敛更快，1188B 配 8 步。
+  muon_num_ns_steps: 8
+  muon_coefficient_type: polar_express
+  # 1188B 用 high，比默认 medium 更精确、也更慢。
+  muon_fp32_matmul_prec: high
+  # TP=1 时无实际影响；TP>1 时决定 NS 的作用域。
+  muon_tp_mode: blockwise
+  # Qwen3 GQA 的 fused QKV 会按 q/k/v 拆开分别做 Newton-Schulz。
+  muon_split_qkv: true
+  # SwiGLU 的 fused linear_fc1（gate/up 拼在一起）按两半拆开做 NS，
+  # dense 层 12288 -> [6144, 6144]，每个 expert 的 weightN 1536 -> [768, 768]。
+  muon_split_glu: true
+  # MLA 的 linear_q_up_proj / linear_kv_up_proj 按 head 拆开；Qwen3 没有 MLA，置 false。
+  muon_split_mla: false
+  # scalar 参数（embedding/lm_head/norm/bias 等）用哪个优化器：adam 或 lion。
+  muon_scalar_optimizer: adam
+
+  # ---- 标量参数组的 Adam 超参 ----
+  adam_beta1: 0.9
+  adam_beta2: 0.95
+  # 1188B 用 1e-15（默认 1e-8）。
+  adam_eps: 1.0e-15
+
+scheduler:
+  lr_warmup_iters: 2
+  lr_decay_iters: ${train.train_iters}
+  lr_decay_style: cosine
+
+ddp:
+  use_distributed_optimizer: true
+  grad_reduce_in_fp32: true
+  check_for_nan_in_grad: true
+  overlap_grad_reduce: false
+  overlap_param_gather: false
+
+dataset:
+  seq_length: ${model.seq_length}
+  hf_processor_path: ${tokenizer.tokenizer_model}
+  hf_processor_kwargs:
+    local_files_only: true
+  preprocessing:
+    loss_mode: assistant
+  source:
+    path_or_dataset: parquet
+    split: "train"
+    load_kwargs:
+      data_files:
+        train: "${oc.env:SFT_DATA_PATH}/data/train-*.parquet"
+  dataloader_type: single
+  num_workers: 0
+  persistent_workers: false
+  pad_to_max_length: true
+  enable_in_batch_packing: false
+  do_validation: false
+  do_test: false
+
+tokenizer:
+  tokenizer_model: ${oc.env:SFT_MODEL_PATH}
+  hf_tokenizer_kwargs:
+    local_files_only: true
+
+checkpoint:
+  pretrained_checkpoint: ${tokenizer.tokenizer_model}
+  load: null
+  save: "${oc.env:CKPT_DIR}"
+  save_interval: 10
+  ckpt_format: torch_dist
+  async_save: true
+  async_strategy: mcore
+  dist_ckpt_optim_fully_reshardable: true # must be true while using MoE Model with EP>1
+  distrib_optim_fully_reshardable_mem_efficient: true
+
+logger:
+  log_interval: 1
+  tensorboard_dir: "${oc.env:TENSORBOARD_DIR}"
+
+rng:
+  seed: 5678
+
+mixed_precision: bf16_mixed
+peft: null

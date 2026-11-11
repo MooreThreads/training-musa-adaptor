@@ -93,7 +93,10 @@ tma.install()  # 自动加载关闭时也可用
 # 随后导入并使用目标框架。
 ```
 
-Megatron-Bridge 示例同时支持 **0.4.2 和 0.6.2**，预检分别使用 [0.4.2 SOP](docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md) 和 [0.6.2 SOP](docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-11-03.md)。
+Megatron-Bridge Qwen3-VL 示例支持 **0.4.2 和 0.6.2**，预检分别使用 [0.4.2 SOP](docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md) 和 [0.6.2 SOP](docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-11-03.md)。
+
+[Qwen3 文本 SFT 示例](examples/megatron_bridge/qwen3_sft/README.md)使用原始 Bridge **0.6.2**，
+提供 Qwen3-30B-A3B 的 Adam/Muon 配置、Tulu 3 清洗、单机/多机启动及权重 roundtrip 脚本。
 
 框架接入和训练边界见[Transformers 指南](docs/guides/transformers.md)及
 [Megatron-Bridge Qwen3-VL 示例](examples/megatron_bridge/qwen3_vl/README.md)及
