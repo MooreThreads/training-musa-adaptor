@@ -242,3 +242,7 @@ ASR 预处理会保留普通音频输入字典，支持重复调用；不复制�
 Bridge 0.6.2 的 Python Self、checkpoint 交叉校验和 layer-wise Muon patch 已纳入
 `megatron_bridge` suite；源码与安装版本必须一致。配置字段、源码门控和验证边界见
 [Bridge Muon](docs/BRIDGE_MUON.md)。
+
+`torch_ops` suite 包含 checkpoint shard/plan 向量化元数据校验，替代训练入口的外部
+`hook`。当前精确门控 torch / torch_musa 2.9.0.post1，支持按 ID 禁用及撤销；
+源码核查、语义边界与验证见 [checkpoint 校验](docs/CHECKPOINT_VALIDATION.md)。

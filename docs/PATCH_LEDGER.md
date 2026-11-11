@@ -14,6 +14,17 @@ core_v0.17/0.18/0.19 分支逐目标校准（接口在边界处明显变化的�
 目录重组不改变补丁 ID、版本门控、注册顺序或 suite 选择。Torch 实现在 `patches/torch/`，
 引擎在 `_engine/`；以下记录描述各自运行时的验证范围，不因整理文档升级为新的验收结论。
 
+## 2026-11-11 Checkpoint 元数据校验迁移
+
+从 SFT 工作区 `hook/` 迁入 `torch_ops` suite；精确门控 torch / torch_musa
+2.9.0.post1，并检查目标源码。源码审计、输入边界及 CPU 微基准见
+[checkpoint 校验](CHECKPOINT_VALIDATION.md)。
+
+| Patch ID | 行为 | 验证状态 |
+|---|---|---|
+| `torch.checkpoint.fast-shard-validation` | 多维 shard 元数据分块比较，保留一维排序、零尺寸语义及原始异常；修复两个调用方别名 | 真实 PyTorch 元数据对照、随机输入、分块边界、签名、版本门控及撤销所有权；多 rank 保存/续训未验收。 |
+| `torch.checkpoint.fast-plan-validation` | chunk bounds/overlap 向量化，保留单/多 plan 填充规则、Python 整数体积及原始诊断 | 真实 PyTorch 元数据结果和日志对照、CPU DCP roundtrip、Bridge 自动激活；多 rank 保存/续训未验收。 |
+
 ## 2026-11-11 Bridge 0.6.2 patch 系列迁移
 
 仅覆盖提供的 0001–0003 patch；精确版本门控与函数源码摘要双重检查。

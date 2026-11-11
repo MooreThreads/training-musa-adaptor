@@ -245,3 +245,8 @@ The `megatron_bridge` suite includes the Bridge 0.6.2 Self import, checkpoint
 validation, and layer-wise Muon patch series. Installed metadata must match the
 source checkout. See [Bridge Muon](docs/BRIDGE_MUON.md) for fields, source guards,
 and validation limits.
+
+The `torch_ops` suite includes vectorized checkpoint shard/plan metadata
+validation, replacing external entrypoint hooks. It is gated to torch and
+torch_musa 2.9.0.post1 and supports per-ID disable and uninstall. See
+[checkpoint validation](docs/CHECKPOINT_VALIDATION.md) for source audits and tests.
