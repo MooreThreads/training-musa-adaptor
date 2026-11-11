@@ -1,0 +1,98 @@
+model:
+  seq_length: 4096
+  tensor_model_parallel_size: 1
+  pipeline_model_parallel_size: 2
+  pipeline_model_parallel_layout: null
+  virtual_pipeline_model_parallel_size: null
+  context_parallel_size: 1
+  expert_model_parallel_size: 4
+  moe_token_dispatcher_type: flex
+  moe_flex_dispatcher_backend: deepep
+  moe_enable_deepep: true
+  moe_permute_fusion: true
+  moe_router_dtype: fp32
+  moe_deepep_num_sms: 20
+  moe_shared_expert_overlap: false
+  sequence_parallel: true
+  transformer_impl: transformer_engine
+  recompute_granularity: full
+  recompute_method: uniform
+  recompute_num_layers: 1
+  cuda_graph_impl: none
+  cross_entropy_loss_fusion: false
+
+train:
+  train_iters: 20
+  micro_batch_size: 1
+  global_batch_size: 16
+
+validation:
+  eval_iters: 0
+  eval_interval: 100
+
+optimizer:
+  lr: 5.0e-6
+  min_lr: 0.0
+  weight_decay: 0.0
+  clip_grad: 1.0
+  use_distributed_optimizer: true
+  use_precision_aware_optimizer: false
+
+scheduler:
+  lr_warmup_iters: 2
+  lr_decay_iters: ${train.train_iters}
+  lr_decay_style: cosine
+
+ddp:
+  use_distributed_optimizer: true
+  grad_reduce_in_fp32: true
+  check_for_nan_in_grad: true
+  overlap_grad_reduce: false
+  overlap_param_gather: false
+
+dataset:
+  seq_length: ${model.seq_length}
+  hf_processor_path: ${tokenizer.tokenizer_model}
+  hf_processor_kwargs:
+    local_files_only: true
+  preprocessing:
+    loss_mode: assistant
+  source:
+    path_or_dataset: parquet
+    split: "train"
+    load_kwargs:
+      data_files:
+        train: "${oc.env:SFT_DATA_PATH}/data/train-*.parquet"
+  dataloader_type: single
+  num_workers: 0
+  persistent_workers: false
+  pad_to_max_length: true
+  enable_in_batch_packing: false
+  do_validation: false
+  do_test: false
+
+tokenizer:
+  tokenizer_model: ${oc.env:SFT_MODEL_PATH}
+  hf_tokenizer_kwargs:
+    local_files_only: true
+
+checkpoint:
+  pretrained_checkpoint: ${tokenizer.tokenizer_model}
+  load: null
+  save: "${oc.env:CKPT_DIR}"
+  save_interval: 10
+  ckpt_format: torch_dist
+  async_save: true
+  async_strategy: mcore
+  dist_ckpt_optim_fully_reshardable: true # must be true while using MoE Model with EP>1
+  distrib_optim_fully_reshardable_mem_efficient: true
+
+logger:
+  log_interval: 1
+  tensorboard_dir: "${oc.env:TENSORBOARD_DIR}"
+
+rng:
+  seed: 5678
+
+mixed_precision: bf16_mixed
+peft: null
