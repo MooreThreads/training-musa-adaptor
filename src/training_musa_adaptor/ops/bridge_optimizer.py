@@ -1,0 +1,54 @@
+"""Resolve optimizer distribution independently of model and training setup."""
+
+from __future__ import annotations
+
+
+def uses_layer_wise_optimizer(config) -> bool:
+    """Return whether optimizer state is distributed by whole parameter tensors."""
+    return config.use_layer_wise_distributed_optimizer or config.optimizer.startswith(
+        "dist_"
+    )
+
+
+def uses_distributed_optimizer(config) -> bool:
+    """Return whether either distributed optimizer implementation is requested."""
+    return config.use_distributed_optimizer or uses_layer_wise_optimizer(config)
+
+
+def normalize_optimizer_config(
+    config, *, ddp_use_distributed_optimizer: bool = False
+) -> None:
+    """Resolve legacy aliases and distributed requests before model construction.
+
+    Emerging optimizers use layer-wise distribution, while Adam and SGD use
+    the ordinary distributed optimizer. Match Core's command-line normalization
+    for programmatically constructed Bridge configurations as well.
+    """
+    from megatron.core.optimizer.emerging_optimizers import _EMERGING_OPTIMIZERS
+
+    optimizer_name = config.optimizer
+    if optimizer_name.startswith("dist_"):
+        optimizer_name = optimizer_name.removeprefix("dist_")
+        config.optimizer = optimizer_name
+        config.use_layer_wise_distributed_optimizer = True
+    if optimizer_name in ("adam", "sgd"):
+        if config.use_layer_wise_distributed_optimizer:
+            raise ValueError(
+                "Layer-wise distribution requires an emerging optimizer such as muon, not Adam or SGD."
+            )
+        return
+
+    if optimizer_name not in _EMERGING_OPTIMIZERS:
+        supported = ", ".join(sorted(_EMERGING_OPTIMIZERS))
+        raise ValueError(
+            f"Unsupported optimizer {optimizer_name!r}. Supported emerging optimizers: {supported}."
+        )
+
+    if config.use_distributed_optimizer or ddp_use_distributed_optimizer:
+        config.use_layer_wise_distributed_optimizer = True
+    if config.use_layer_wise_distributed_optimizer:
+        config.use_distributed_optimizer = False
+        if config.overlap_param_gather_with_optimizer_step:
+            raise ValueError(
+                "Layer-wise optimizers do not support overlap_param_gather_with_optimizer_step."
+            )

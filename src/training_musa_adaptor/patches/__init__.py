@@ -20,8 +20,8 @@ __all__ = ["PATCHES", "MODULES", "SUITES", "PATCH_SUITES"]
 from . import deepspeed, flash_attn, mate, peft, platform, transformer_engine
 from .accelerate import data_loader as accelerate_data_loader
 from .accelerate import ddp as accelerate_ddp
-from .mcore_bridge import qwen_mlp_spec as mcore_bridge_qwen_mlp_spec
 from .mcore_bridge import qwen35_gdn_compile as mcore_bridge_qwen35_gdn_compile
+from .mcore_bridge import qwen_mlp_spec as mcore_bridge_qwen_mlp_spec
 from .mcore_bridge import ssm as mcore_bridge_ssm
 from .megatron import (
     attention,
@@ -44,6 +44,15 @@ from .megatron import (
     training,
 )
 from .megatron_bridge import energon as megatron_bridge_energon
+from .megatron_bridge import modelopt_optional as megatron_bridge_modelopt_optional
+from .megatron_bridge import muon_checkpointing as megatron_bridge_muon_checkpointing
+from .megatron_bridge import muon_comm_overlap as megatron_bridge_muon_comm_overlap
+from .megatron_bridge import muon_compat as megatron_bridge_muon_compat
+from .megatron_bridge import muon_config as megatron_bridge_muon_config
+from .megatron_bridge import muon_model_provider as megatron_bridge_muon_model_provider
+from .megatron_bridge import muon_optim as megatron_bridge_muon_optim
+from .megatron_bridge import muon_setup as megatron_bridge_muon_setup
+from .megatron_bridge import muon_train as megatron_bridge_muon_train
 from .megatron_bridge import qwen3_vl_data as megatron_bridge_qwen3_vl_data
 from .megatron_bridge import qwen3_vl_model as megatron_bridge_qwen3_vl_model
 from .megatron_bridge import (
@@ -53,7 +62,6 @@ from .megatron_bridge import qwen3_vl_rope as megatron_bridge_qwen3_vl_rope
 from .megatron_bridge import qwen3_vl_step as megatron_bridge_qwen3_vl_step
 from .megatron_bridge import qwen3_vl_vision as megatron_bridge_qwen3_vl_vision
 from .megatron_bridge import training as megatron_bridge_training
-from .megatron_bridge import modelopt_optional as megatron_bridge_modelopt_optional
 from .ms_swift import cli_cleanup as swift_cli_cleanup
 from .ms_swift import control_collectives as swift_control_collectives
 from .torch import bmm as torch_bmm
@@ -159,6 +167,14 @@ MODULES = (
     megatron_bridge_qwen3_vl_patch_embed,
     megatron_bridge_energon,
     megatron_bridge_training,
+    megatron_bridge_muon_compat,
+    megatron_bridge_muon_config,
+    megatron_bridge_muon_model_provider,
+    megatron_bridge_muon_optim,
+    megatron_bridge_muon_checkpointing,
+    megatron_bridge_muon_comm_overlap,
+    megatron_bridge_muon_setup,
+    megatron_bridge_muon_train,
     megatron_bridge_modelopt_optional,
     torch_checkpoint,
     torch_checkpoint_validation,
@@ -346,6 +362,14 @@ SUITES = {
         megatron_bridge_qwen3_vl_patch_embed,
         megatron_bridge_energon,
         megatron_bridge_training,
+        megatron_bridge_muon_compat,
+        megatron_bridge_muon_config,
+        megatron_bridge_muon_model_provider,
+        megatron_bridge_muon_optim,
+        megatron_bridge_muon_checkpointing,
+        megatron_bridge_muon_comm_overlap,
+        megatron_bridge_muon_setup,
+        megatron_bridge_muon_train,
         megatron_bridge_modelopt_optional,
     ),
 }

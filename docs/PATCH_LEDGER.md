@@ -27,7 +27,7 @@ core_v0.17/0.18/0.19 分支逐目标校准（接口在边界处明显变化的�
 | `torch.checkpoint.fast-shard-validation` / `.fast-plan-validation`（`_GATES` 常量） | `("torch ==2.9.0.post1", "torch_musa ==2.9.0.post1")` → `("torch_musa >=2.9.0,<2.10.0",)`。删 torch twin（vendor 配套只约束其一，优先 torch_musa）；`.postN` 点锁转 2.9 发行线区间（与 2026-11-12 PIN_MAP 同映射）。源码审计跨 v2.8.0/v2.9.0/v2.9.1（v2.9.1 契约保留，见 [checkpoint 校验](CHECKPOINT_VALIDATION.md)）；精确构建由 `_SHARDS_SHA`/`_PLAN_SHA` 工厂探针承担 | ✅单元：test_checkpoint_validation `test_version_scope` 重算（torch 列不再受约束，原拒绝行转放行）并补 musa 窗口边界行（2.8.0/2.9.0rc1 拒、2.9.0 及 `.postN`/2.9.1rc1 收、2.10.0rc1/2.10.0 拒）；`test_engine_rejects_other_build` 更名 `test_engine_rejects_out_of_line_version`，窗外锚点 2.9.1→2.10.0（2.9.1 已入窗）并断言拒绝原因 |
 
 muon 源文件无其他 gate-claim 措辞（仅 `upstream=` 证据范围句，保留）；
-BRIDGE_MUON.md / CHECKPOINT_VALIDATION.md 的 gate 表述同步为发行线+探针归属。
+Muon / Checkpoint 记录的 gate 表述同步为发行线+探针归属。
 期望重算基准为引擎实测边界表（预发布仅 base 严格落区间内部才接受、`.postN` 随
 base 放行），与本轮 gate 变更同批验证。
 
@@ -114,6 +114,35 @@ v4.6.0 审计纳入后、4.6.x 后续未获取源码的有说明保守边界，*
 |---|---|---|
 | `torch.checkpoint.fast-shard-validation` | 多维 shard 元数据分块比较，保留一维排序、零尺寸语义及原始异常；修复两个调用方别名 | 真实 PyTorch 元数据对照、随机输入、分块边界、签名、版本门控及撤销所有权；多 rank 保存/续训未验收。 |
 | `torch.checkpoint.fast-plan-validation` | chunk bounds/overlap 向量化，保留单/多 plan 填充规则、Python 整数体积及原始诊断 | 真实 PyTorch 元数据结果和日志对照、CPU DCP roundtrip、Bridge 自动激活；多 rank 保存/续训未验收。 |
+
+## 2026-11-11 Bridge 0.6.2 patch 系列迁移
+
+仅覆盖提供的 0001–0003 patch；精确版本门控与函数源码摘要双重检查。
+实现、源码对照及验收边界见下表。
+
+| Patch ID | 行为 | 本轮验证状态 |
+|---|---|---|
+| `megatron.bridge.python310.typing-self` | `megatron.bridge` | 单元与真实未修改源码 import/config smoke；多 rank 更新、保存恢复及性能未验收。 |
+| `megatron.bridge.muon.model-kwargs` | `models/model_provider:GetModelKwargs` | 源码摘要、TypedDict 可选字段及真实 import smoke；完整训练未验收。 |
+| `megatron.bridge.muon.optimizer-config` | `megatron.bridge.training.config:OptimizerConfig` | 单元与真实未修改源码 import/config smoke；多 rank 更新、保存恢复及性能未验收。 |
+| `megatron.bridge.muon.container-optimizer-annotation` | `megatron.bridge.training.config:ConfigContainer.__annotations__` | 单元与真实未修改源码 import/config smoke；多 rank 更新、保存恢复及性能未验收。 |
+| `megatron.bridge.muon.container-optimizer-field` | `megatron.bridge.training.config:ConfigContainer.__dataclass_fields__` | 单元与真实未修改源码 import/config smoke；多 rank 更新、保存恢复及性能未验收。 |
+| `megatron.bridge.muon.config.checkpoint-config.finalize` | `megatron.bridge.training.config:CheckpointConfig.finalize` | 单元与真实未修改源码 import/config smoke；多 rank 更新、保存恢复及性能未验收。 |
+| `megatron.bridge.muon.config.container.validate` | `megatron.bridge.training.config:ConfigContainer.validate` | 单元与真实未修改源码 import/config smoke；多 rank 更新、保存恢复及性能未验收。 |
+| `megatron.bridge.muon.config.validate-and-sync-distributed-optimizer-settings` | `megatron.bridge.training.config:_validate_and_sync_distributed_optimizer_settings` | 单元与真实未修改源码 import/config smoke；多 rank 更新、保存恢复及性能未验收。 |
+| `megatron.bridge.muon.model_provider.model-provider.provide-distributed-model` | `megatron.bridge.models.model_provider:ModelProviderMixin.provide_distributed_model` | 单元与真实未修改源码 import/config smoke；多 rank 更新、保存恢复及性能未验收。 |
+| `megatron.bridge.muon.model_provider.get-model` | `megatron.bridge.models.model_provider:get_model` | 单元与真实未修改源码 import/config smoke；多 rank 更新、保存恢复及性能未验收。 |
+| `megatron.bridge.muon.optim.setup-optimizer` | `megatron.bridge.training.optim:setup_optimizer` | 单元与真实未修改源码 import/config smoke；多 rank 更新、保存恢复及性能未验收。 |
+| `megatron.bridge.muon.optim.optimizer-state-is-fp32-adam` | `megatron.bridge.training.optim:_optimizer_state_is_fp32_adam` | 单元与真实未修改源码 import/config smoke；多 rank 更新、保存恢复及性能未验收。 |
+| `megatron.bridge.muon.optim.memory-efficient-fp32-optimizer-state-loading` | `megatron.bridge.training.optim:memory_efficient_fp32_optimizer_state_loading` | 单元与真实未修改源码 import/config smoke；多 rank 更新、保存恢复及性能未验收。 |
+| `megatron.bridge.muon.checkpointing.save-checkpoint` | `megatron.bridge.training.checkpointing:save_checkpoint`；NVRX 符号仅在受保护的 FSDP async 分支导入 | 真实源码保存分派回归：缺 NVRX 的 mcore/torch_dist、FSDP fallback、NVRX FSDP 分支；后端写盘/collective 被拦截，多 rank 保存恢复未验收。 |
+| `megatron.bridge.muon.checkpointing.load-checkpoint-from-path` | `megatron.bridge.training.checkpointing:_load_checkpoint_from_path` | 单元与真实未修改源码 import/config smoke；多 rank 更新、保存恢复及性能未验收。 |
+| `megatron.bridge.muon.comm_overlap.config.setup` | `megatron.bridge.training.comm_overlap:CommOverlapConfig.setup` | 单元与真实未修改源码 import/config smoke；多 rank 更新、保存恢复及性能未验收。 |
+| `megatron.bridge.muon.setup.setup` | `megatron.bridge.training.setup:setup` | 单元与真实未修改源码 import/config smoke；多 rank 更新、保存恢复及性能未验收。 |
+| `megatron.bridge.muon.setup.build-distributed-model` | `megatron.bridge.training.setup:_build_distributed_model` | 单元与真实未修改源码 import/config smoke；多 rank 更新、保存恢复及性能未验收。 |
+| `megatron.bridge.muon.train.train` | `megatron.bridge.training.train:train`；可选 CUDA graph/paged stashing 类型在各自条件分支导入 | 原 import/config smoke；补充缺可选类型时的真实函数入口回归，完整分布式训练未验收。 |
+| `megatron.bridge.muon.train.force-param-sync` | `megatron.bridge.training.train:force_param_sync` | 单元与真实未修改源码 import/config smoke；多 rank 更新、保存恢复及性能未验收。 |
+| `megatron.bridge.muon.train.save-checkpoint-and-time` | `megatron.bridge.training.train:save_checkpoint_and_time` | 单元与真实未修改源码 import/config smoke；多 rank 更新、保存恢复及性能未验收。 |
 
 ## 2026-10-29 ms-swift-adapted 性能迁移审计
 

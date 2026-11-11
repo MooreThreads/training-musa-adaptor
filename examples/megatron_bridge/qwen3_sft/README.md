@@ -1,6 +1,6 @@
 # Qwen3-30B-A3B 文本 SFT
 
-[项目首页](../../../README.md) · [运行说明](how_to_run_sft_with_megatron_bridge_on_musa_platform.md) · [Bridge Muon 补丁](../../../docs/BRIDGE_MUON.md) · [checkpoint 校验](../../../docs/CHECKPOINT_VALIDATION.md)
+[项目首页](../../../README.md) · [运行说明](how_to_run_sft_with_megatron_bridge_on_musa_platform.md) · [checkpoint 校验](../../../docs/CHECKPOINT_VALIDATION.md)
 
 使用 Megatron-Bridge v0.6.2 在 MUSA 上进行 Tulu 3 全参数 SFT。使用已配齐依赖并预装新版
 `training_musa_adaptor` 的镜像，使用原始 Bridge 源码；原物理 patch 和外部 `hook` 的功能由 adaptor 提供。
