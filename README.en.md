@@ -240,3 +240,8 @@ ASR preprocessing preserves plain audio input dictionaries for reuse without cop
 Explicit Flash-only MUSA SDPA with head_dim=256 can use local FA3 for scoped GQA/AMP forward and backward and prewarmed graph replay. Masks, dropout and nonpositive scales delegate; see [validation limits](docs/archive/TRANSFORMERS_MUSA_SDPA_FUSED_ASSESSMENT_2026-10-12.md).
 
 Native image processors accept exactly representable integer image_mean/image_std values while preserving strict validation and caller containers; see [validation scope](docs/archive/TRANSFORMERS_MUSA_IMAGE_NUMERIC_2026-10-12.md).
+
+The `megatron_bridge` suite includes the Bridge 0.6.2 Self import, checkpoint
+validation, and layer-wise Muon patch series. Installed metadata must match the
+source checkout. See [Bridge Muon](docs/BRIDGE_MUON.md) for fields, source guards,
+and validation limits.

@@ -14,6 +14,35 @@ core_v0.17/0.18/0.19 分支逐目标校准（接口在边界处明显变化的�
 目录重组不改变补丁 ID、版本门控、注册顺序或 suite 选择。Torch 实现在 `patches/torch/`，
 引擎在 `_engine/`；以下记录描述各自运行时的验证范围，不因整理文档升级为新的验收结论。
 
+## 2026-11-11 Bridge 0.6.2 patch 系列迁移
+
+仅覆盖提供的 0001–0003 patch；精确版本门控与函数源码摘要双重检查。
+实现、源码对照及验收边界见 [Bridge Muon](BRIDGE_MUON.md)。
+
+| Patch ID | 行为 | 本轮验证状态 |
+|---|---|---|
+| `megatron.bridge.python310.typing-self` | `megatron.bridge` | 单元与真实未修改源码 import/config smoke；多 rank 更新、保存恢复及性能未验收。 |
+| `megatron.bridge.muon.model-kwargs` | `models/model_provider:GetModelKwargs` | 源码摘要、TypedDict 可选字段及真实 import smoke；完整训练未验收。 |
+| `megatron.bridge.muon.optimizer-config` | `megatron.bridge.training.config:OptimizerConfig` | 单元与真实未修改源码 import/config smoke；多 rank 更新、保存恢复及性能未验收。 |
+| `megatron.bridge.muon.container-optimizer-annotation` | `megatron.bridge.training.config:ConfigContainer.__annotations__` | 单元与真实未修改源码 import/config smoke；多 rank 更新、保存恢复及性能未验收。 |
+| `megatron.bridge.muon.container-optimizer-field` | `megatron.bridge.training.config:ConfigContainer.__dataclass_fields__` | 单元与真实未修改源码 import/config smoke；多 rank 更新、保存恢复及性能未验收。 |
+| `megatron.bridge.muon.config.checkpoint-config.finalize` | `megatron.bridge.training.config:CheckpointConfig.finalize` | 单元与真实未修改源码 import/config smoke；多 rank 更新、保存恢复及性能未验收。 |
+| `megatron.bridge.muon.config.container.validate` | `megatron.bridge.training.config:ConfigContainer.validate` | 单元与真实未修改源码 import/config smoke；多 rank 更新、保存恢复及性能未验收。 |
+| `megatron.bridge.muon.config.validate-and-sync-distributed-optimizer-settings` | `megatron.bridge.training.config:_validate_and_sync_distributed_optimizer_settings` | 单元与真实未修改源码 import/config smoke；多 rank 更新、保存恢复及性能未验收。 |
+| `megatron.bridge.muon.model_provider.model-provider.provide-distributed-model` | `megatron.bridge.models.model_provider:ModelProviderMixin.provide_distributed_model` | 单元与真实未修改源码 import/config smoke；多 rank 更新、保存恢复及性能未验收。 |
+| `megatron.bridge.muon.model_provider.get-model` | `megatron.bridge.models.model_provider:get_model` | 单元与真实未修改源码 import/config smoke；多 rank 更新、保存恢复及性能未验收。 |
+| `megatron.bridge.muon.optim.setup-optimizer` | `megatron.bridge.training.optim:setup_optimizer` | 单元与真实未修改源码 import/config smoke；多 rank 更新、保存恢复及性能未验收。 |
+| `megatron.bridge.muon.optim.optimizer-state-is-fp32-adam` | `megatron.bridge.training.optim:_optimizer_state_is_fp32_adam` | 单元与真实未修改源码 import/config smoke；多 rank 更新、保存恢复及性能未验收。 |
+| `megatron.bridge.muon.optim.memory-efficient-fp32-optimizer-state-loading` | `megatron.bridge.training.optim:memory_efficient_fp32_optimizer_state_loading` | 单元与真实未修改源码 import/config smoke；多 rank 更新、保存恢复及性能未验收。 |
+| `megatron.bridge.muon.checkpointing.save-checkpoint` | `megatron.bridge.training.checkpointing:save_checkpoint`；NVRX 符号仅在受保护的 FSDP async 分支导入 | 真实源码保存分派回归：缺 NVRX 的 mcore/torch_dist、FSDP fallback、NVRX FSDP 分支；后端写盘/collective 被拦截，多 rank 保存恢复未验收。见 [记录](BRIDGE_MUON.md#2026-11-11-保存入口回归修复)。 |
+| `megatron.bridge.muon.checkpointing.load-checkpoint-from-path` | `megatron.bridge.training.checkpointing:_load_checkpoint_from_path` | 单元与真实未修改源码 import/config smoke；多 rank 更新、保存恢复及性能未验收。 |
+| `megatron.bridge.muon.comm_overlap.config.setup` | `megatron.bridge.training.comm_overlap:CommOverlapConfig.setup` | 单元与真实未修改源码 import/config smoke；多 rank 更新、保存恢复及性能未验收。 |
+| `megatron.bridge.muon.setup.setup` | `megatron.bridge.training.setup:setup` | 单元与真实未修改源码 import/config smoke；多 rank 更新、保存恢复及性能未验收。 |
+| `megatron.bridge.muon.setup.build-distributed-model` | `megatron.bridge.training.setup:_build_distributed_model` | 单元与真实未修改源码 import/config smoke；多 rank 更新、保存恢复及性能未验收。 |
+| `megatron.bridge.muon.train.train` | `megatron.bridge.training.train:train`；可选 CUDA graph/paged stashing 类型在各自条件分支导入 | 原 import/config smoke；补充缺可选类型时的真实函数入口回归，完整分布式训练未验收。 |
+| `megatron.bridge.muon.train.force-param-sync` | `megatron.bridge.training.train:force_param_sync` | 单元与真实未修改源码 import/config smoke；多 rank 更新、保存恢复及性能未验收。 |
+| `megatron.bridge.muon.train.save-checkpoint-and-time` | `megatron.bridge.training.train:save_checkpoint_and_time` | 单元与真实未修改源码 import/config smoke；多 rank 更新、保存恢复及性能未验收。 |
+
 ## 2026-10-29 ms-swift-adapted 性能迁移审计
 
 [实施指导](archive/MS_SWIFT_ADAPTED_OPTIMIZATION_MIGRATION_2026-10-29.md)记录了对

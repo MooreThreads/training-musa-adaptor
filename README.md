@@ -238,3 +238,7 @@ ASR 预处理会保留普通音频输入字典，支持重复调用；不复制�
 显式 Flash-only、head_dim=256 的 MUSA SDPA 已有本地 FA3 路径，覆盖限定 GQA/AMP 前反向及预热后图重放；无 mask/dropout、仅默认或正 scale，见[验收边界](docs/archive/TRANSFORMERS_MUSA_SDPA_FUSED_ASSESSMENT_2026-10-12.md)。
 
 原生图像处理器支持常见的整数 image_mean/image_std 参数，保留严格校验及调用方容器；见[验证范围](docs/archive/TRANSFORMERS_MUSA_IMAGE_NUMERIC_2026-10-12.md)。
+
+Bridge 0.6.2 的 Python Self、checkpoint 交叉校验和 layer-wise Muon patch 已纳入
+`megatron_bridge` suite；源码与安装版本必须一致。配置字段、源码门控和验证边界见
+[Bridge Muon](docs/BRIDGE_MUON.md)。
