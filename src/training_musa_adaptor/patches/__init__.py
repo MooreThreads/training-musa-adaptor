@@ -17,16 +17,9 @@ from __future__ import annotations
 
 __all__ = ["PATCHES", "MODULES", "SUITES", "PATCH_SUITES"]
 
-from . import (
-    accelerate,
-    accelerate_ddp,
-    deepspeed,
-    flash_attn,
-    mate,
-    peft,
-    platform,
-    transformer_engine,
-)
+from . import deepspeed, flash_attn, mate, peft, platform, transformer_engine
+from .accelerate import data_loader as accelerate_data_loader
+from .accelerate import ddp as accelerate_ddp
 from .mcore_bridge import qwen35_gdn_compile as mcore_bridge_qwen35_gdn_compile
 from .mcore_bridge import qwen_mlp_spec as mcore_bridge_qwen_mlp_spec
 from .mcore_bridge import ssm as mcore_bridge_ssm
@@ -248,7 +241,7 @@ MODULES = (
     qwen_vision_shape_cache,
     peft,
     deepspeed,
-    accelerate,
+    accelerate_data_loader,
     accelerate_ddp,
     mate,
 )
@@ -353,7 +346,7 @@ SUITES = {
     ),
     "peft": (peft,),
     "deepspeed": (deepspeed,),
-    "accelerate": (accelerate, accelerate_ddp),
+    "accelerate": (accelerate_data_loader, accelerate_ddp),
     "mate": (mate,),
     "mcore_bridge": (
         mcore_bridge_ssm,

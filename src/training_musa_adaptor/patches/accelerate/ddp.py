@@ -13,8 +13,8 @@ import textwrap
 from types import FunctionType
 from typing import Any
 
-from .._engine import AttrPatch
-from .._engine.compat import distribution_version
+from ..._engine import AttrPatch
+from ..._engine.compat import distribution_version
 
 
 def _musa_full_ddp(trainer) -> bool:

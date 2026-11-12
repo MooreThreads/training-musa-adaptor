@@ -8,7 +8,7 @@ import pytest
 import torch
 
 from training_musa_adaptor._engine import compat as _compat
-from training_musa_adaptor.patches import accelerate as patch
+from training_musa_adaptor.patches.accelerate import data_loader as patch
 
 PATCH_ID = "accelerate.seedable-random-sampler.cpu-generator-musa"
 

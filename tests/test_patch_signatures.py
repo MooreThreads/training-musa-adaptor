@@ -59,7 +59,7 @@ CONTRACTS = [
         "replace_do_bench.do_bench",
         'fn, warmup=25, rep=100, grad_to_none=None, quantiles=None, return_mode="mean", device_type=None',
     ),
-    ("accelerate", "replace_seedable_random_sampler_iter.__iter__", "self"),
+    ("accelerate.data_loader", "replace_seedable_random_sampler_iter.__iter__", "self"),
     ("megatron.frozen_linear", "replace_backward.backward", "ctx, grad_output"),
     ("ms_swift.cli_cleanup", "replace_cli_main.main", "args=None"),
     ("megatron.pipeline_control", "replace_initializer.init", "self, pp_group, config"),
