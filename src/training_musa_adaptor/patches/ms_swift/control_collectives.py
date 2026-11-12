@@ -39,8 +39,8 @@ class _DistributedProxy:
             if timeout is None:
                 import torch
 
-                # Torch 2.9's generic ProcessGroup does not expose options;
-                # its actual MCCL backend owns the configured timeout.
+                # A generic ProcessGroup does not expose options; its actual
+                # MCCL backend owns the configured timeout.
                 timeout = world._get_backend(torch.device("musa")).options._timeout
             group = dist.new_group(backend="gloo", timeout=timeout)
             self._world, self._group = world, group
@@ -99,18 +99,27 @@ def replace_safe_context(original: Any) -> Any:
     return safe_ddp_context
 
 
-_GATES = (
-    "ms-swift >=4.5.0,<4.5.4",
-    "torch >=2.9.0,<2.9.1",
-    "torch_musa >=2.9.0,<2.9.1",
-)
+_GATES = ("ms-swift >=4.0.0,<4.6.1",)
 _UPSTREAM = (
-    "swift/utils/torch_utils.py safe_ddp_context, init_process_group and the disable "
-    "context are AST-identical in v4.4.0 (0bf4560c), v4.5.0 (074cacc1), "
-    "v4.5.1 (7aebb021), v4.5.2 (ff512877) and v4.5.3 (faed594c). "
-    "Dataset/hub callers and Megatron initialization audited on 4.5.3. Initial "
-    "enablement is limited to the 4.5.0-4.5.3 release line and MUSA 2.9.0; "
-    "upper bounds exclude unvalidated releases, not proven incompatibilities."
+    "swift/utils/torch_utils.py: safe_ddp_context, init_process_group, the disable "
+    "context, the _DISABLE_USE_BARRIER assign and the .env is_dist import are "
+    "AST-identical in every tag v4.0.0 (5e853413) through v4.5.3 (faed594c). "
+    "v4.6.0 (ad818a2c) only adds an is_torch_musa_available mccl default-backend "
+    "branch in init_process_group, which the proxied dist forwards untouched; "
+    "safe_ddp_context is unchanged. Every safe_ddp_context importer across "
+    "v4.0.0-v4.6.0 lives under swift.utils, swift.dataset or swift.model, inside "
+    "rebind_prefixes. v3.x is excluded: the same function ASTs and the "
+    "_DISABLE_USE_BARRIER=False assign already exist from v3.9.3 (aa368293) "
+    "through the v3 tail v3.12.6 (8773ecd0), but every safe_ddp_context caller "
+    "there lives in swift.llm.* or swift.megatron.*, outside the prefixes, so "
+    "stale from-imports keep the unwrapped context; v3.0.0 (6a34e967) lacks the "
+    "contract. "
+    "<4.6.1 is an unaudited conservative boundary, not a proven incompatibility. "
+    "torch/torch_musa gates removed 2026-11-11: the initialized + MCCL-backend "
+    "runtime probes gate behavior, and both ProcessGroup timeout API shapes are "
+    "handled; hardware validation stays tied to the torch/torch_musa 2.9.0.post1 "
+    "stack. Full comparison table in the ledger's 2026-11-11 ms-swift "
+    "gate-extension record."
 )
 
 PATCHES = (

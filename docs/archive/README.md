@@ -171,6 +171,7 @@
 
 ## 结构化源码审计
 
+- [ms-swift 版本门控扩展 v4.0.0–v4.6.0 与 torch 门控移除（2026-11-11）](MS_SWIFT_GATE_EXTENSION_2026-11-11.md)
 - [ms-swift P01–P04 与 NeXTVideo 训练修复（2026-10-20/21）](SWIFT_NEXTVIDEO_FIX_2026-10-20.md)
 - [ms-swift Trainer CLI 进程组清理（2026-10-21）](SWIFT_CLI_CLEANUP_2026-10-21.md)
 - [12 个 ms-swift 启动脚本检查与整理（2026-10-21）](NEXTVIDEO_LAUNCHER_REVIEW_2026-10-21.md)

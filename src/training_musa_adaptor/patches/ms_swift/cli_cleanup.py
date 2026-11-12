@@ -83,20 +83,36 @@ def replace_cli_main(original: Any) -> Any:
     return main
 
 
+_GATES = ("ms-swift >=4.0.0,<4.6.1",)
+_UPSTREAM = (
+    "Audited swift/cli/{sft,pt,rlhf}.py module bodies and the "
+    "swift.pipelines.train.{sft,pretrain,rlhf} *_main entries across every v4 tag "
+    "v4.0.0 (5e853413) through v4.6.0 (ad818a2c): cli/pt.py (f0b77e14) and "
+    "cli/rlhf.py (4baedb75) are byte-identical over the whole line, cli/sft.py "
+    "differs only in the try_init_ray import (swift.ray before v4.3.0, "
+    "swift.ray_utils after), and the module-body 'from swift.pipelines import "
+    "*_main; *_main()' route matches the caller contract in all of them. v3.x is "
+    "excluded: through the v3 tail v3.12.6 (8773ecd0) swift.pipelines does not "
+    "exist and swift/cli/{sft,pt,rlhf}.py call swift.llm entries instead. "
+    "<4.6.1 is an unaudited conservative boundary, not a "
+    "proven incompatibility. torch/torch_musa gates removed 2026-11-11: cleanup is "
+    "decided at runtime by world ownership, MCCL backend and torch.musa "
+    "availability, and the distribution presence check above is retained; hardware "
+    "validation stays tied to the torch/torch_musa 2.9.0.post1 stack. Megatron "
+    "already cleans up and is not targeted. Full comparison table in the ledger's "
+    "2026-11-11 ms-swift gate-extension record."
+)
+
 PATCHES = tuple(
     AttrPatch(
         id=f"ms-swift.{cli}.cli-mccl-cleanup",
         target=f"swift.pipelines.train.{module}:{name}",
         replace=replace_cli_main,
         rebind_prefixes=("swift.pipelines",),
-        version_gates=(
-            "ms-swift >=4.5.0,<4.5.4",
-            "torch >=2.9.0,<2.9.1",
-            "torch_musa >=2.9.0,<2.9.1",
-        ),
+        version_gates=_GATES,
         rationale="Trainer CLI entrypoints return without releasing their MCCL world; leaving teardown to interpreter shutdown can abort an otherwise completed MUSA job.",
         strategy="Match only the direct module-body call from this installation's CLI running as the process main module. After successful pipeline completion, synchronize MUSA and destroy groups only when no world existed at entry and the resulting backend is MCCL. Preserve API callers, borrowed worlds, other backends, return values and exceptions.",
-        upstream="Audited CLI bodies, launcher routes and pipeline entry functions in ms-swift v4.4.0/v4.4.3 and every v4.5.0-v4.5.3 tag; contracts are identical. Enable the audited 4.5 line and Torch/MUSA 2.9.0 stack only; upper bounds exclude unverified releases. Megatron already cleans up and is not targeted.",
+        upstream=_UPSTREAM,
         remove_when="Remove when upstream Trainer CLI owns successful distributed teardown and raw MUSA CLI normal/error exits pass without this patch; never transfer cleanup to general Python API calls.",
     )
     for cli, module, name in _ENTRIES

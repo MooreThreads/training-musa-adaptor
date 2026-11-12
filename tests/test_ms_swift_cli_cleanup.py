@@ -179,14 +179,17 @@ def test_foreign_function_declines(runtime):
 @pytest.mark.parametrize(
     "distribution,version,allowed",
     [
-        ("ms-swift", "4.4.3", False),
-        ("ms-swift", "4.5.0", True),
+        ("ms-swift", "3.12.6", False),
+        ("ms-swift", "4.0.0", True),
         ("ms-swift", "4.5.3", True),
-        ("ms-swift", "4.5.4", False),
-        ("torch", "2.8.0", False),
-        ("torch", "2.9.1", False),
-        ("torch-musa", "2.9.0.post1", True),
-        ("torch-musa", "2.9.1", False),
+        ("ms-swift", "4.6.0", True),
+        ("ms-swift", "4.6.1", False),
+        ("ms-swift", "4.0.0rc0", False),
+        ("ms-swift", "4.6.0rc1", True),
+        ("ms-swift", "4.5.3+musa", True),
+        ("torch", "2.8.0", True),
+        ("torch", "3.1.0", True),
+        ("torch-musa", "2.7.1", True),
     ],
 )
 def test_gates_and_undo(

@@ -14,6 +14,29 @@ core_v0.17/0.18/0.19 分支逐目标校准（接口在边界处明显变化的�
 目录重组不改变补丁 ID、版本门控、注册顺序或 suite 选择。Torch 实现在 `patches/torch/`，
 引擎在 `_engine/`；以下记录描述各自运行时的验证范围，不因整理文档升级为新的验收结论。
 
+## 2026-11-11 ms-swift 版本门控扩展（v4.0.0–v4.6.0，移除 torch/torch_musa 门控）
+
+对照外部官方开源 modelscope/ms-swift 的 29 个发行 tag 源码（tag/SHA 对照表、逐函数
+AST 证据与 v3.x 排除分析见[审计记录](archive/MS_SWIFT_GATE_EXTENSION_2026-11-11.md)），
+5 个 ms-swift 补丁 ID 的 version_gates 从 `ms-swift >=4.5.0,<4.5.4` +
+torch/torch_musa `>=2.9.0,<2.9.1` 改为仅 `ms-swift >=4.0.0,<4.6.1`。
+验证记号：✅硬件 = 真实 MUSA 栈验证；✅单元 = 单元/桩测试通过；⚠️ = 已知限制。
+
+| Patch ID | 变更 | 验证 |
+|---|---|---|
+| `ms-swift.safe-ddp.host-barrier-proxy` / `.host-barrier-context` | ms-swift 下界降至 v4.0.0（契约首次成立），上界 `<4.6.1` 为保守核查边界；移除 torch/torch_musa 门控（行为由运行时探针决定，非发行版版本） | ✅单元：11 组门控边界（v3 尾 3.12.6 拒绝、下界 4.0.0 放行、4.6.1 拒绝、预发布/local 后缀、torch 2.8.0/3.1.0 与 torch-musa 2.7.1 放行）经真实引擎 register/install/uninstall，拒绝分支断言未替换与原因；✅硬件：既有双 rank 主机等待与 109 步训练结论不受影响（本轮行为代码未改，栈 ms-swift 4.5.3 在新区间内）。源码证据：v4.0.0–v4.5.3 三个契约函数 AST 逐 tag 一致，v4.6.0 仅 `init_process_group` 增 mccl 默认后端分支（经代理 dist 透传，非包装目标）；v4 全线 `safe_ddp_context` 调用方全部在 rebind 前缀内 |
+| `ms-swift.{sft,pt,rlhf}.cli-mccl-cleanup` | 同上门控变更；`swift.pipelines.train` 入口在 25 个 v4 tag 全部存在，cli/pt.py、cli/rlhf.py 全线字节一致，cli/sft.py 仅 try_init_ray import 变化（v4.3.0 处），调用路由不变 | ✅单元：同一 11 组门控边界 + 契约回归；✅硬件：4 个 musa 双卡 CLI lifecycle 子进程用例（真实 torch/torch_musa 2.9.0.post1 栈，sft/pt/rlhf 三路由 + rank 错误传播）通过；既有 2026-10-21 双 rank CLI 验收不受影响 |
+
+上下界与排除理由：下界 v4.0.0 = `swift.pipelines.train` 入口 + CLI 模块体调用路由 +
+torch_utils 契约 + safe_ddp_context 调用方全部落入 rebind 前缀的首次同时成立；
+v3.9.3–v3.12.6 的目标函数 AST 与 v4 相同，排除依据是**调用方拓扑**（swift.llm.\*/
+swift.megatron.\* 在前缀外，stale from-import 保住未包装上下文）与
+`swift.pipelines` 不存在，非函数契约差异；v3.0.0 另缺契约本身。`<4.6.1` 是
+v4.6.0 审计纳入后、4.6.x 后续未获取源码的有说明保守边界，**不是已证实的
+不兼容点**。源码审计范围 ≠ 硬件验证范围：本轮除 v4.5.3（本机栈）外未做逐版本
+硬件验证。⚠️ 首轮 12 个测试失败系 site-packages 旧拷贝（非 editable 安装残留）
+导入被测模块，按 AGENTS §5.2 重装 editable 后 59 项全部通过（含 4 个 musa
+双卡 lifecycle），教训记入审计记录 §8。
 ## 2026-10-29 ms-swift-adapted 性能迁移审计
 
 [实施指导](archive/MS_SWIFT_ADAPTED_OPTIMIZATION_MIGRATION_2026-10-29.md)记录了对

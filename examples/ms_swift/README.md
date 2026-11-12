@@ -1,6 +1,6 @@
-# ms-swift 视频 SFT、文本 CPT / DPO 快速开始
+# ms-swift 视频 SFT / LoRA、文本 CPT / DPO 快速开始
 
-本目录提供 **4 个模型 × 3 个任务，共 12 个训练脚本**。以下命令均在
+本目录提供 **4 个模型 × 4 类任务，共 16 个训练脚本**。以下命令均在
 `training-musa-adaptor` 仓库根目录、同一个 Bash 会话中执行。
 
 ## 1. 准备运行环境
@@ -38,17 +38,21 @@ python3 -m pip install --no-deps --only-binary=:all: \
 
 ## 2. 选择训练脚本
 
-| 模型 | 视频全参数 SFT | 文本继续预训练（CPT） | 文本偏好优化（DPO） | 后端 |
-|---|---|---|---|---|
-| Qwen3.5-9B | [run_qwen3_5_9b_full_sft.sh](run_qwen3_5_9b_full_sft.sh) | [run_qwen3_5_9b_continued_pretrain.sh](run_qwen3_5_9b_continued_pretrain.sh) | [run_qwen3_5_9b_dpo.sh](run_qwen3_5_9b_dpo.sh) | Trainer + ZeRO-3 |
-| Qwen3-VL-32B-Instruct | [run_qwen3_vl_32b_full_sft.sh](run_qwen3_vl_32b_full_sft.sh) | [run_qwen3_vl_32b_continued_pretrain.sh](run_qwen3_vl_32b_continued_pretrain.sh) | [run_qwen3_vl_32b_dpo.sh](run_qwen3_vl_32b_dpo.sh) | Megatron |
-| Qwen3.5-35B-A3B | [run_qwen3_5_35b_full_sft.sh](run_qwen3_5_35b_full_sft.sh) | [run_qwen3_5_35b_continued_pretrain.sh](run_qwen3_5_35b_continued_pretrain.sh) | [run_qwen3_5_35b_dpo.sh](run_qwen3_5_35b_dpo.sh) | Megatron |
-| Qwen3.8-27B | [run_qwen3_8_27b_full_sft.sh](run_qwen3_8_27b_full_sft.sh) | [run_qwen3_8_27b_continued_pretrain.sh](run_qwen3_8_27b_continued_pretrain.sh) | [run_qwen3_8_27b_dpo.sh](run_qwen3_8_27b_dpo.sh) | Megatron |
+| 模型 | 视频全参数 SFT | 视频 LoRA SFT | 文本继续预训练（CPT） | 文本偏好优化（DPO） | 后端 |
+|---|---|---|---|---|---|
+| Qwen3.5-9B | [run_qwen3_5_9b_full_sft.sh](run_qwen3_5_9b_full_sft.sh) | [run_qwen3_5_9b_lora_sft.sh](run_qwen3_5_9b_lora_sft.sh) | [run_qwen3_5_9b_continued_pretrain.sh](run_qwen3_5_9b_continued_pretrain.sh) | [run_qwen3_5_9b_dpo.sh](run_qwen3_5_9b_dpo.sh) | Trainer + ZeRO-3 |
+| Qwen3-VL-32B-Instruct | [run_qwen3_vl_32b_full_sft.sh](run_qwen3_vl_32b_full_sft.sh) | [run_qwen3_vl_32b_lora_sft.sh](run_qwen3_vl_32b_lora_sft.sh) | [run_qwen3_vl_32b_continued_pretrain.sh](run_qwen3_vl_32b_continued_pretrain.sh) | [run_qwen3_vl_32b_dpo.sh](run_qwen3_vl_32b_dpo.sh) | Megatron |
+| Qwen3.5-35B-A3B | [run_qwen3_5_35b_full_sft.sh](run_qwen3_5_35b_full_sft.sh) | [run_qwen3_5_35b_lora_sft.sh](run_qwen3_5_35b_lora_sft.sh) | [run_qwen3_5_35b_continued_pretrain.sh](run_qwen3_5_35b_continued_pretrain.sh) | [run_qwen3_5_35b_dpo.sh](run_qwen3_5_35b_dpo.sh) | Megatron |
+| Qwen3.8-27B | [run_qwen3_8_27b_full_sft.sh](run_qwen3_8_27b_full_sft.sh) | [run_qwen3_8_27b_lora_sft.sh](run_qwen3_8_27b_lora_sft.sh) | [run_qwen3_8_27b_continued_pretrain.sh](run_qwen3_8_27b_continued_pretrain.sh) | [run_qwen3_8_27b_dpo.sh](run_qwen3_8_27b_dpo.sh) | Megatron |
 
 默认训练 **30 步**、BF16、8 卡；Megatron 默认 TP=1 / PP=8，使用 `mcore-bridge`。
 Qwen3.8-27B 的脚本已设置 `model_type=qwen3_5` 和 `template=qwen3_8`，无需手动修改。
 SFT 使用视频问答，CPT 使用 WikiText-2，DPO 使用 UltraFeedback 的真实 chosen/rejected 对，
 并额外加载 reference model。CPT/DPO 默认取 256 条，可用 `DATA_LIMIT` 调整。
+LoRA SFT 与视频全参数 SFT 使用相同的数据、并行配置和 DRY_RUN / CHECK_ONLY 入口，
+仅把 tuner 换成 LoRA：`--tuner_type lora --target_modules all-linear`，并保持
+`--freeze_llm false --freeze_vit true --freeze_aligner true`，即 LoRA 只加在语言模型线性层，
+视觉塔与 aligner 冻结。LoRA 脚本已于 2026-11-10 完成同规格真机验收（见第 6 节）。
 
 ## 3. 准备权重和数据
 
@@ -173,7 +177,7 @@ DRY_RUN=1 bash "$SCRIPT"
 MAX_STEPS=1 MASTER_PORT=29673 bash "$SCRIPT" --logging_steps 1
 ```
 
-9B 的三个脚本使用 ms-swift 官方 Trainer CLI，正常返回后的 MUSA/MCCL
+9B 的四个脚本使用 ms-swift 官方 Trainer CLI，正常返回后的 MUSA/MCCL
 清理由 adaptor 的入口补丁处理；普通 Python API 调用仍由调用方管理进程组。
 默认设备为 `MUSA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7`，同一组设备上的任务应顺序运行。
 启动前用 `mthreads-gmi` 确认设备空闲；并行审计使用独立 `MASTER_PORT` 和新 `RUN_DIR`。
@@ -181,6 +185,10 @@ MAX_STEPS=1 MASTER_PORT=29673 bash "$SCRIPT" --logging_steps 1
 挂起；应同时核对调用栈、编译进度和 step。保留 TileLang 静态检查警告，不关闭检查来获得通过。
 输出日志为 `$RUN_DIR/train.log`，checkpoint 位于 `$RUN_DIR/checkpoints/`；预留权重、
 保存峰值和 CPU offload 所需空间。Trainer 保存 HF 格式，Megatron 默认保存 MCore 分片。
+LoRA SFT 只保存 adapter：Trainer 写出 HF 格式 PEFT adapter（`adapter_model.safetensors` +
+`adapter_config.json`）；Megatron 在 MCore checkpoint 目录内保存 adapter 的 `distcp` 分片，
+不含底座权重（恢复训练需另备原模型目录；`merge_lora` 跟随 `--save_safetensors`，
+脚本默认 false，不合并）。
 35B CPT 脚本的 `SAVE_ONLY_MODEL=true` 默认不保存 optimizer / RNG；正式可恢复训练应显式
 设置 `SAVE_ONLY_MODEL=false`，并另做恢复验收。CPT 默认冻结视觉编码器与 aligner，更新语言模型。
 `MAX_LENGTH=4096` 是上限，默认 256 条文本切片不等于有效 4k 满负载验证。
@@ -189,12 +197,13 @@ MAX_STEPS=1 MASTER_PORT=29673 bash "$SCRIPT" --logging_steps 1
 |---|---|
 | `MAX_STEPS` | 默认 `30`；设为 `-1` 按 epoch，正整数限制训练步数；Megatron 同时设置训练与学习率衰减步数 |
 | `NUM_TRAIN_EPOCHS` | 默认 9B 文本 CPT/DPO 为 3，其余为 1；正的 `MAX_STEPS` 优先 |
-| `MICRO_BATCH_SIZE` / `MAX_LENGTH` / `LEARNING_RATE` | 默认 `1` / `4096` / `1e-5` |
+| `MICRO_BATCH_SIZE` / `MAX_LENGTH` / `LEARNING_RATE` | 默认 `1` / `4096` / `1e-5`；LoRA SFT 学习率默认 `1e-4` |
 | `TP` / `PP` / `GLOBAL_BATCH_SIZE` | Megatron 默认 `1` / `8` / `8`，脚本先检查 worker 与 batch 整除关系 |
 | `OPTIMIZER_OFFLOAD_FRACTION` | Megatron 默认 `0.5`；VL 视频 SFT 为 `0.25`，VL DPO 为 `0.75`（50% 在本轮 80 GiB 卡上 OOM） |
 | `REF_MODEL_DIR` / `BETA` / `RPO_ALPHA` | DPO 默认与 MODEL_DIR 相同 / `0.1` / `0.1` |
+| `LORA_RANK` / `LORA_ALPHA` / `LORA_DROPOUT` | LoRA SFT 默认 `8` / `32` / `0.05`，只校验数值范围 |
 
-12 个脚本均支持在命令末尾追加对应后端的 CLI 参数；并行和 batch 优先通过环境变量设置，
+16 个脚本均支持在命令末尾追加对应后端的 CLI 参数；并行和 batch 优先通过环境变量设置，
 使脚本校验与实际运行一致。DPO 会跳过空、无效或相同的 chosen/rejected 响应，
 `DATA_LIMIT` 统计过滤后保留的有效对，实际取样可能与旧脚本不同。
 
@@ -213,9 +222,10 @@ Qwen3.5 的基础训练先使用环境原有 MATE、FlashAttention、TileLang �
 升级镜像的基础环境范围见 [2026-10-26 验证记录](../../docs/archive/SWIFT_QWEN35_CPT_UPDATED_RC5_2026-10-26.md)。
 
 
-## 6. 30 步性能结果（2026-11-01—02）
+## 6. 30 步性能结果（2026-11-01—02 全参数/CPT/DPO；2026-11-10 LoRA）
 
-12 个脚本均完成 30 步并退出 0，下表每项取一轮完整的逐步日志。
+12 个脚本均完成 30 步并退出 0（该轮尚无 LoRA SFT 脚本，LoRA 见下方 2026-11-10 轮次），
+下表每项取一轮完整的逐步日志。
 35B/9B 的 CPT、DPO 首轮日志间隔为 5，另以间隔 1 补测；其他重试见下方失败记录。
 本轮使用上述脚本的最终默认训练配置，单机 8 × MTT S5000（每卡 80 GiB），
 驱动 3.3.5-server、Torch 2.9.0.post1、Torch-MUSA 2.9.0.post1+f021653、
@@ -269,8 +279,40 @@ VL DPO 首次完成第 1 步后在 rank 0 反向申请 1.45 GiB 时 OOM（退出
 结果目录为 `<模型键>_<sft|cpt|dpo>`；模型键为 `qwen3_5_35b`、`qwen3_5_9b`、
 `qwen3_8_27b`、`qwen3_vl_32b`。35B/9B 的 CPT/DPO 取 `_logging1` 后缀，
 27B CPT 取 `_retry1`，VL DPO 取 `_offload75`，其余无后缀。
-部分已完成作业的临时权重分片已清理以释放空间，
-保存记录及分片清单保留，目录不作为可恢复 checkpoint 发布。
+部分已完成作业的临时权重分片已清理以释放空间，目录不作为可恢复 checkpoint 发布。
+该目录此后已从本机移除，不再可访问（2026-11-10 确认）；数值仅保留在本节与本仓库交付记录中。
+
+**LoRA SFT 轮次（2026-11-10）。** 4 个 LoRA 脚本以相同方法完成真机验收：单机 8 × MTT S5000（每卡 80 GiB），
+驱动 3.3.5-server、Torch/Torch-MUSA 2.9.0.post1、ms-swift 4.5.3、Transformers 5.16.1。
+数据、并行与训练口径与上表 SFT 行一致（完整 NeXTVideo 34,132 条、BF16、最大长度 4096、
+micro batch 1、全局 batch 8；9B ZeRO-3/梯度累积 1，其余 TP=1/PP=8），tuner 换为 LoRA
+（r=8/α=32/dropout 0.05，`all-linear` 仅语言模型线性层，ViT/aligner 冻结），学习率默认 `1e-4`；
+adaptor 基线为 `1d94ecc`（4 个 LoRA 脚本为本轮未提交的新文件）。四项均通过 30 步并退出 0：
+
+| 模型 / LoRA SFT | 第 11–30 步窗口 samples/sec | 单卡采样峰值 GiB | 可训练参数（按 rank 日志口径） | 状态 |
+|---|---:|---:|---|---:|
+| Qwen3.5-9B | 2.1766 | 22.655 | 21.639 M（0.229%） | 30 步、退出 0 |
+| Qwen3-VL-32B-Instruct | 0.6226 | 19.307 | 每 stage 5.554–8.331 M（0.129–0.190%） | 30 步、退出 0 |
+| Qwen3.5-35B-A3B | 0.2963 | 27.236 | 每 stage 58.669–58.694 M（1.124–1.377%） | 30 步、退出 0 |
+| Qwen3.8-27B | 0.5669 | 25.729 | 每 stage 6.067 M（0.127–0.199%） | 30 步、退出 0 |
+
+Megatron 各 rank 只看见本 stage 的参数分片，可训练参数为逐 rank 日志口径，非全模型汇总；
+9B 数值为保存的 HF PEFT adapter 全部 LoRA 张量求和（与日志一致）。LoRA 与同模型全参数 SFT 的
+吞吐/显存差异未做同条件对照分析，不作因果解读。
+
+9B 首次尝试在数据准备完成后的 import 阶段退出 1：8 个 rank 同报
+`ImportError: pyarrow requires NumPy 2.0 or newer, found 1.26.1`（`swift.cli.sft` 无条件导入
+datasets→pyarrow）。该问题源于 2026-11-05 的外部环境变动：pyarrow 升至 26.0.1，而 numpy
+被钉在 1.26.1（vllm 要求 `==1.26.1`，llamafactory 与 tilelang_musa 要求 `<2`，numpy 无法升级）。
+分类为外部条件、非本轮回归；numpy 不能动，故将 pyarrow 降回 datasets 4.8.4 声明下限 `21.0.0`
+（同时满足 mlflow/verl/pandas 等约束）后恢复，变更与验证记录在证据目录 `environment.json` 的
+`environment_changes` 中；首轮现场保留为 `qwen3_5_9b_lora_fail1`。
+vllm_musa 声明的 `pyarrow==20.0.0` 与 datasets 的 `>=21` 相互冲突属既有问题，本轮不处理。
+
+LoRA 只保存 adapter：9B（Trainer）为 HF PEFT adapter；三个 Megatron 模型为 adapter-only
+MCore `distcp` 分片（VL 115 MB、35B 1.1 GB、27B 95 MB，不含底座权重）。LoRA 轮次原始证据目录
+（本机路径）：`/mnt/his_test/sam.chen/runs/ms_swift_lora_30step_20261110/`，结构与上轮相同
+（`<模型键>_lora`、`environment.json`、`performance-summary.json`、`final-audit.json`）。
 
 确认退出码为 0 后，可用以下命令复核完整逐步日志（脚本拒绝缺步、重复步和非有限 loss/梯度）：
 
