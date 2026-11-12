@@ -237,29 +237,33 @@ def _install_jit_script_compat() -> bool:
     global _jit_script_owned
     if _jit_script_owned is not None:
         return False
-    if not any(
-        _compat.module_source_contains(
-            module,
-            "original_arange = torch.arange",
-            "torch.arange = patched_arange",
-            "original_empty = torch.empty",
-            "torch.empty = patched_empty",
-        )
-        is True
-        for module in _FACTORY_MODULES
-    ):
-        # Require a known source layout before owning torch.jit.script. The
-        # live closure/ATen identity checks below still apply at each compile.
+    import types
+
+    import torch
+
+    # Install only when a TE fork actually rebinds torch's factory functions
+    # to Python wrappers: the same identity ``_script_factory_aliases`` acts
+    # on, probed live on torch instead of via source sentinels. TE
+    # 2.13.0+2f2df9fb ships no factory wrappers at all — torchada's persistent
+    # JIT builtin aliases cover the scripting there — and torchada's own
+    # wrappers name their own module, so both decline without this shim ever
+    # owning torch.jit.script.
+    owned = [
+        name
+        for name in _FACTORY_NAMES
+        if (wrapper := getattr(torch, name, None)) is not None
+        and type(wrapper) is types.FunctionType
+        and wrapper.__module__ in _FACTORY_MODULES
+    ]
+    if not owned:
         logger.info(
-            "factory-shim skipped: no verified TE factory wrapper source "
+            "factory-shim skipped: no TE-owned factory rebinding on torch "
             "(te=%s torch_musa=%s)",
             _compat.distribution_version("transformer-engine"),
             _compat.distribution_version("torch-musa"),
         )
         return False
     import inspect
-
-    import torch
 
     original = torch.jit.script
     signature = inspect.signature(original)
@@ -981,10 +985,12 @@ PATCHES: tuple[AttrPatch | HookPatch, ...] = (
             "caller-frame resolution and restore script only by exact "
             "identity on undo. Scripted devices retain ATen semantics: use "
             "actual device objects, not CUDA string literals expecting eager "
-            "translation. Declines when the installed TE no longer wraps "
-            "factory functions (source probe)."
+            "translation. Declines when no TE-owned factory rebinding is live "
+            "on torch -- probed from the rebound attributes themselves, not "
+            "source sentinels; the installed 2.13.0+2f2df9fb fork ships "
+            "none, so the shim never owns torch.jit.script there."
         ),
-        upstream="MUSA TE 2.0 (651a47b7) transformer_engine/musa/__init__.py and TE 2.13 (213a232e) transformer_engine/__init__.py:patch_after_import_torch; all seven patched factory bodies are AST-identical, including original_<name> closure capture. Torch 2.9 / torchada 0.1.97 / ms-swift 4.5.3 Trainer import regression.",
+        upstream="MUSA TE 2.0 (651a47b7) transformer_engine/musa/__init__.py and TE 2.13 (213a232e) transformer_engine/__init__.py:patch_after_import_torch; all seven patched factory bodies are AST-identical, including original_<name> closure capture. Torch 2.9 / torchada 0.1.97 / ms-swift 4.5.3 Trainer import regression. Installed vendor 2.13.0+2f2df9fb removes the factory rebindings (patch_after_import_torch only overrides torch.cuda.is_available and torch._utils._get_available_device_type via a module-level getter helper), so the live probe declines there.",
         remove_when=(
             "Remove when MT-TE stops rebinding torch factory functions with "
             "untyped wrappers or ships scriptable typed wrappers: disable this "

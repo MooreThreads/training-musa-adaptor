@@ -579,18 +579,43 @@ def _install_native_musa_fallback(torch: Any, musa: Any) -> None:
 
     # torch.amp.autocast is used by newer Transformers; its device_type is a
     # string and therefore needs the same translation as tensor factories.
+    # Keep the replacement a subclass of the original when it is a class:
+    # torchada (imported at the root by the TE vendor build) subclasses
+    # torch.amp.autocast on import, and subclassing a plain function breaks
+    # that import. Arguments pass through except the translated first one,
+    # so the original signature still rejects illegal calls; the passthrough
+    # covers the two verified bases (torch's original class and torchada's
+    # subclass), reached only via super().__init__.
     amp = getattr(torch, "amp", None)
     autocast = vars(amp).get("autocast") if amp is not None else None
     if autocast is not None and not hasattr(autocast, "__tma_native_fallback__"):
+        if isinstance(autocast, type):
+            # mypy cannot statically check a dynamic base class expression
+            # (mypy#1080); the isinstance branch guarantees a class at runtime.
 
-        @functools.wraps(autocast)
-        def autocast_wrapper(device_type, *args, **kwargs):
-            if device_type == "cuda":
-                device_type = "musa"
-            return autocast(device_type, *args, **kwargs)
+            class autocast_musa(cast(Any, autocast)):  # type: ignore[misc]
+                """torch.amp.autocast that maps a 'cuda' device_type to 'musa'."""
 
-        cast(Any, autocast_wrapper).__tma_native_fallback__ = True
-        _set_attr(amp, "autocast", autocast_wrapper)
+                __tma_native_fallback__ = True
+
+                def __init__(self, device_type, *args, **kwargs):
+                    if device_type == "cuda":
+                        device_type = "musa"
+                    super().__init__(device_type, *args, **kwargs)
+
+            autocast_musa.__module__ = autocast.__module__
+            _set_attr(amp, "autocast", autocast_musa)
+
+        else:
+
+            @functools.wraps(autocast)
+            def autocast_wrapper(device_type, *args, **kwargs):
+                if device_type == "cuda":
+                    device_type = "musa"
+                return autocast(device_type, *args, **kwargs)
+
+            cast(Any, autocast_wrapper).__tma_native_fallback__ = True
+            _set_attr(amp, "autocast", autocast_wrapper)
 
 
 _MEMORY_FAMILY = (

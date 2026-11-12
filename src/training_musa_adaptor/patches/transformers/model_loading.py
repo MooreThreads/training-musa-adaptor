@@ -247,12 +247,12 @@ PATCHES += (
         rebind_prefixes=("transformers.modeling_utils",),
         version_gates=(
             "transformers >=5.16.1,<5.20",
-            "accelerate ==1.12.0",
+            "accelerate >=1.12,<1.16",
             "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         ),
         rationale="HF's sequential planner spills Qwen4 entirely to CPU/disk when its first projection plus reserve cannot fit, despite a later smaller module fitting within the same budget.",
         strategy="After a successful all-CPU/disk auto/balanced plan in the MUSA stack (never explicit sequential or dictionary maps), use Accelerate's existing BFS fallback only with explicit accelerator budgets, no quantizer/active no-placement special case, identical size accounting and equivalent tied groups. Preserve budgets, no-split classes and buffer policy; retain the original plan unless a complete size-tree candidate stays within normalized budgets and has a positive-sized accelerator placement. Do not change model modules or fabricate device metadata.",
-        upstream="HF integrations/accelerate.py infer_auto_device_map and Accelerate 1.12.0 fallback_allocation; source audit and actual Qwen CPU/disk hooks in the 2026-10-09 offload report.",
+        upstream="HF integrations/accelerate.py infer_auto_device_map and Accelerate fallback_allocation; the BFS fallback target infer_auto_device_map is source-identical through accelerate 1.15.0 (wheels 1.12.0-1.15.0 diffed); source audit and actual Qwen CPU/disk hooks in the 2026-10-09 offload report.",
         remove_when="Remove when HF's own planner finds the same feasible placement under the original budgets; verify CPU/disk output parity, tied weights, buffers and the original offload nodes without the fallback.",
     ),
 )
@@ -357,12 +357,12 @@ PATCHES += (
         replace=replace_timm_offload_device,
         version_gates=(
             "transformers >=5.16.1,<5.20",
-            "accelerate ==1.12.0",
+            "accelerate >=1.12,<1.16",
             "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         ),
         rationale="Timm wrapper moves pixels to self.device, which reads a meta child parameter under Accelerate offload; the next execution hook cannot recover the discarded input data.",
         strategy="Only when Timm's original device is meta and its real AlignDevicesHook specifies MUSA execution, report that execution device for the wrapper. Preserve original physical parameter placement, budgets, hook lifecycle, dtype and unhooked meta/CPU behavior; leave other model classes untouched.",
-        upstream="TimmWrapperModel/ForImageClassification.forward and ModuleUtilsMixin.device are identical in HF v5.15.1/v5.16.0/v5.16.1/v5.17.0. AlignDevicesHook.execution_device is the dispatcher destination; scope is the device-tested HF5.16.1/Accelerate1.12/MUSA2.7.1 stack.",
+        upstream="TimmWrapperModel/ForImageClassification.forward and ModuleUtilsMixin.device are identical in HF v5.15.1/v5.16.0/v5.16.1/v5.17.0. AlignDevicesHook.execution_device is the dispatcher destination. Accelerate hooks.py 1.13 only adds lazy @_compiler_disable wrappers and 1.14 only extracts int8 SCB statistics (1.14→1.15 identical); big_modeling 1.14 is identical to 1.13 and 1.15's dispatch_model picks the same non-cpu/disk main device via a set difference — execution_device and cpu-offload semantics are unchanged across 1.12–1.15 (wheels v1.12.0/v1.13.0/v1.14.0/v1.15.0 diffed). <1.16 is a conservative unaudited boundary, not a proven incompatibility; scope is the device-tested HF5.16.1/Accelerate1.12/MUSA2.7.1 stack.",
         remove_when="Remove when offloaded Timm forwarding no longer sends real inputs to meta; verify original PE AudioVideo CPU/disk nodes and hook removal, CPU/meta construction and unchanged weight placement without the property override.",
     ),
 )
@@ -472,12 +472,12 @@ PATCHES += (
         rebind_prefixes=("transformers.modeling_utils",),
         version_gates=(
             "transformers >=5.16.1,<5.20",
-            "accelerate ==1.12.0",
+            "accelerate >=1.12,<1.16",
             "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         ),
         rationale="Bin checkpoint conversion offloads only the canonical tied tensor, but dispatch later looks up its lm_head alias and raises KeyError; the safetensors preparation path already creates such aliases.",
         strategy="Before the captured dispatcher, copy the index and fill only missing declared aliases that are actually the same Parameter and both mapped to disk, using the existing safetensors file and weight_name metadata. Preserve existing entries, caller index, device map and original dispatcher; decline quantized and raw-memmap entries. Do not write or duplicate tensor files.",
-        upstream="HF accelerate_dispatch/accelerate_disk_offload/offload_weight audited across v5.15.1/v5.16.0/v5.16.1/v5.17.0; finalizer ties parameters before dispatch; runtime restricted to tested HF5.16.1/Accelerate1.12/MUSA2.7.1.",
+        upstream="HF accelerate_dispatch/accelerate_disk_offload/offload_weight audited across v5.15.1/v5.16.0/v5.16.1/v5.17.0; accelerate 1.15.0 offload.py changes are FP8-only branches (disk-index format unchanged); finalizer ties parameters before dispatch; runtime restricted to tested HF5.16.1/Accelerate1.12/MUSA2.7.1.",
         remove_when="Remove when bin loading produces complete tied disk indices; verify canonical shard reuse, actual ties, missing-source/existing-entry behavior and original GLM4V-MoE disk output parity without the patch.",
     ),
 )

@@ -138,7 +138,7 @@ def test_writer_requires_reader(engine, stub_module, monkeypatch):
     "package,version",
     [
         ("accelerate", "1.11.0"),
-        ("accelerate", "1.13.0"),
+        ("accelerate", "1.15.0"),
         ("torch", "2.8.0"),
         ("torch-musa", "2.8.0"),
     ],
@@ -164,6 +164,29 @@ def test_gate_refuses_both_io_patches(
     assert all(r["status"] == "skipped" for r in engine.report()["patches"])
     assert (target.read, target.write) == before
     factory.assert_not_called()
+
+
+@pytest.mark.parametrize("version", ["1.12.0", "1.13.0", "1.14.0"])
+def test_gate_applies_both_io_patches(engine, stub_module, monkeypatch, version):
+    from training_musa_adaptor._engine import compat
+
+    versions = {"accelerate": version, "torch": "2.7.1", "torch-musa": "2.7.1"}
+    monkeypatch.setattr(compat, "distribution_version", lambda name: versions[name])
+    target = stub_module("fp8_io_gate_ok", read=object(), write=object())
+    old = (target.read, target.write)
+    new = (object(), object())
+    factory = Mock(side_effect=list(new))
+    engine.register(
+        [
+            replace(patch.PATCHES[0], target="fp8_io_gate_ok:read", replace=factory),
+            replace(patch.PATCHES[1], target="fp8_io_gate_ok:write", replace=factory),
+        ]
+    )
+    engine.install()
+    records = engine.report()["patches"]
+    assert [r["status"] for r in records] == ["applied", "applied"]
+    assert (target.read, target.write) == new
+    assert [call.args[0] for call in factory.call_args_list] == list(old)
 
 
 @pytest.mark.skip(

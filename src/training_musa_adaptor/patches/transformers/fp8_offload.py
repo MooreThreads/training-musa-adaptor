@@ -7,8 +7,10 @@ from typing import Any
 
 from ..._engine import AttrPatch
 
-# Accelerate remains 1.12.0; byte views and offload callers also audited on
-# torch/MUSA 2.9.0.post1 (IMAGE_VERSION_GATE_AUDIT_2026-10-19.md).
+# Accelerate offload.py is byte-identical in wheels 1.12.0-1.14.0; 1.15.0 adds
+# native FP8 branches (uint8 view + dtype-name restore) that fix the original
+# problem, so >=1.15 is excluded with cause. Byte views and offload callers
+# are also audited on torch/MUSA 2.9.0.post1 (IMAGE_VERSION_GATE_AUDIT_2026-10-19.md).
 _NAMES = (
     "float8_e4m3fn",
     "float8_e5m2",
@@ -75,13 +77,13 @@ PATCHES = (
         replace=replace_reader,
         rebind_prefixes=("accelerate.utils",),
         version_gates=(
-            "accelerate ==1.12.0",
+            "accelerate >=1.12,<1.15",
             "torch >=2.7.1,<2.9.1,!=2.8.*",
             "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         ),
         rationale="NumPy cannot map FP8 dtype names, preventing Accelerate from restoring byte-backed FP8 .dat weights.",
         strategy="For a plain FP8 metadata dict, call the captured reader with a copied uint8 dtype descriptor and reinterpret its result as the real FP8 dtype. Preserve scalar shape, payload bits, caller metadata and I/O errors. Other metadata/dtypes delegate.",
-        upstream="Accelerate offload_weight/load_offloaded_weight and utility import aliases; adjacent-version source audit and all-byte round trips in FP8 .dat record.",
+        upstream="Accelerate offload_weight/load_offloaded_weight and utility import aliases; offload.py byte-identical in wheels 1.12.0-1.14.0, 1.15.0 restores FP8 natively (excluded with cause); all-byte round trips in FP8 .dat record.",
         remove_when="Remove when native Accelerate .dat FP8 round trips preserve all payload bits and metadata without the uint8 bridge.",
     ),
     AttrPatch(
@@ -91,7 +93,7 @@ PATCHES = (
         requires=("transformers.fp8.offload-read-bytes",),
         rebind_prefixes=("accelerate.utils",),
         version_gates=(
-            "accelerate ==1.12.0",
+            "accelerate >=1.12,<1.15",
             "torch >=2.7.1,<2.9.1,!=2.8.*",
             "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         ),

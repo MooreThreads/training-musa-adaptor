@@ -206,6 +206,9 @@ def test_reviewed_stack_boundaries(monkeypatch, version, accepted, package):
         ("0.1.103", True),
         ("0.1.104rc1", False),
         ("0.1.104", False),
+        ("0.1.104.post1", False),
+        ("0.1.105", True),
+        ("0.1.106", False),
     ],
 )
 def test_torchada_loader_gate_precedes_factory(

@@ -21,16 +21,19 @@ if args.mode == "vendor_hook":
     import ast
     import importlib.util
 
-    # Locate the installed package source without executing it.
+    # Locate the installed package source without executing it. The entry
+    # installs the module-level getter helper defined beside it in the
+    # 2.13.0+2f2df9fb fork layout, so both definitions must be extracted.
     source = importlib.util.find_spec("transformer_engine").origin
     namespace = {"torch": torch}
-    function = next(
+    wanted = {"patch_after_import_torch", "_get_available_device_type"}
+    functions = [
         node
         for node in ast.parse(open(source).read()).body
-        if isinstance(node, ast.FunctionDef) and node.name == "patch_after_import_torch"
-    )
+        if isinstance(node, ast.FunctionDef) and node.name in wanted
+    ]
     exec(
-        compile(ast.Module(body=[function], type_ignores=[]), source, "exec"),
+        compile(ast.Module(body=functions, type_ignores=[]), source, "exec"),
         namespace,
     )
     namespace["patch_after_import_torch"]()

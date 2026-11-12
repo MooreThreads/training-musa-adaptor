@@ -3,6 +3,7 @@
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -31,7 +32,32 @@ def inputs(tmp_path):
     data = tmp_path / "data inputs"
     (data / "raw").mkdir(parents=True)
     (data / "raw_hf2/data").mkdir(parents=True)
-    (data / "video.mp4").write_bytes(b"path validation only")
+    # CHECK_ONLY launches run prepare_dataset.py --check-video, which decodes
+    # annotated videos via torchcodec; encode a tiny real clip for it.
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None:
+        # Without ffmpeg the video-check tests fail at decode time, while the
+        # remaining launchers still exercise path handling.
+        (data / "video.mp4").write_bytes(b"path validation only")
+    else:
+        subprocess.run(
+            [
+                ffmpeg,
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=duration=1:size=64x64:rate=8",
+                "-pix_fmt",
+                "yuv420p",
+                "-y",
+                str(data / "video.mp4"),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
     (data / "train.jsonl").write_text(
         json.dumps(
             {

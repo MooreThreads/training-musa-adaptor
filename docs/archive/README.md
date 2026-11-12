@@ -171,6 +171,8 @@
 
 ## 结构化源码审计
 
+- [torchada multinomial 门控扩展至 0.1.105 与五项单元失败分诊（2026-11-12）](TORCHADA_MULTINOMIAL_GATE_EXTENSION_2026-11-12.md)
+- [accelerate 版本门控扩展 1.12.0–1.15.0（2026-11-11）](ACCELERATE_GATE_EXTENSION_2026-11-11.md)
 - [ms-swift 版本门控扩展 v4.0.0–v4.6.0 与 torch 门控移除（2026-11-11）](MS_SWIFT_GATE_EXTENSION_2026-11-11.md)
 - [ms-swift P01–P04 与 NeXTVideo 训练修复（2026-10-20/21）](SWIFT_NEXTVIDEO_FIX_2026-10-20.md)
 - [ms-swift Trainer CLI 进程组清理（2026-10-21）](SWIFT_CLI_CLEANUP_2026-10-21.md)

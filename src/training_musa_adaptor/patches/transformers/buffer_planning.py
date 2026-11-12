@@ -167,13 +167,13 @@ PATCHES: tuple[AttrPatch, ...] = (
         replace=replace_hf_init,
         version_gates=(
             "transformers >=5.16.1,<5.20",
-            "accelerate ==1.12.0",
+            "accelerate >=1.12,<1.16",
             "torch >=2.7.1,<2.9.1,!=2.8.*",
             "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         ),
         rationale="Native auto placement loses direct buffers when splitting nested modules and can exceed explicit memory budgets.",
         strategy="For ordinary unquantized module trees, expand splittable queue entries into parameters, children and buffers before native planning; retain no-split modules and all original metadata. Reject a nonpersistent buffer larger than every normalized execution-device budget. Shared buffers/modules, custom enumeration, existing dispatch hooks and no-placement policies retain the original path. No model/tensor copies or mutation and no budget increases.",
-        upstream="HF5.15.1/5.16.1/5.17.0 initializer/recursive-split contracts and actual GPTBigCode budget counterexample; exact tested stack only.",
+        upstream="HF5.15.1/5.16.1/5.17.0 initializer/recursive-split contracts and actual GPTBigCode budget counterexample; accelerate initializer signature stable through 1.15.0 (wheels 1.12.0-1.14.0; installed 1.15.0).",
         remove_when="Remove when native planning retains nested buffers and original GPTBigCode loading respects real CPU/GPU residency and infeasible-budget rejection without queue completion.",
     ),
     AttrPatch(
@@ -181,13 +181,13 @@ PATCHES: tuple[AttrPatch, ...] = (
         target="accelerate.utils.modeling:_init_infer_auto_device_map",
         replace=replace_accelerate_init,
         version_gates=(
-            "accelerate ==1.12.0",
+            "accelerate >=1.12,<1.16",
             "torch >=2.7.1,<2.9.1,!=2.8.*",
             "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         ),
         rationale="Accelerate's planner used by the existing BFS fallback has the same nested-buffer omission.",
         strategy="Apply the same stateless queue completion at Accelerate's own initializer; preserve dtype/special_dtypes sizing, native tie groups, fallback allocation and original errors. Independently selectable; no hidden dependency on the HF patch.",
-        upstream="Accelerate1.10/1.11/1.12 initializer and recursive-split source audit; MUSA2.7.1 runtime validation.",
+        upstream="Accelerate1.10-1.12 initializer and recursive-split source audit; signature identical through 1.15.0 (wheels 1.12.0-1.14.0; installed 1.15.0; 1.14 normalizes no-split entries internally while the wrapper still calls the original); MUSA2.7.1 runtime validation.",
         remove_when="Remove when Accelerate natively includes nested buffers with equivalent residency, alias and budget contracts.",
     ),
 )
@@ -218,13 +218,13 @@ PATCHES += (
         replace=replace_bool_size,
         rebind_prefixes=("accelerate.utils",),
         version_gates=(
-            "accelerate ==1.12.0",
+            "accelerate >=1.12,<1.16",
             "torch >=2.7.1,<2.9.1,!=2.8.*",
             "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         ),
         rationale="Accelerate estimates torch.bool as one eighth of a byte although Torch bool tensors occupy one byte per element, undercounting causal-mask buffers.",
         strategy="Return the real byte size for the exact torch.bool dtype; delegate every other dtype and error to the captured function. Do not change packed INT2/INT4 or FP8 accounting.",
-        upstream="Accelerate1.10/1.11/1.12 dtype_byte_size returns 1/8 for bool; actual Torch2.7.1 bool element_size is 1. Exact tested stack only.",
+        upstream="Accelerate1.10/1.11/1.12 dtype_byte_size returns 1/8 for bool; actual Torch2.7.1 bool element_size is 1. Bool branch unchanged through 1.15.0 (only the float8 size list widened in 1.14).",
         remove_when="Remove when native Accelerate bool sizing agrees with Tensor.element_size and the recorded placement budgets remain respected without the repair.",
     ),
 )
