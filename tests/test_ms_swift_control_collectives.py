@@ -175,11 +175,23 @@ def test_wrapper_alone_and_invalid_barrier_calls():
 
 
 @pytest.mark.parametrize(
-    "version,allowed",
-    [("4.4.0", False), ("4.5.0", True), ("4.5.3", True), ("4.5.4", False)],
+    "distribution,version,allowed",
+    [
+        ("ms-swift", "3.12.6", False),
+        ("ms-swift", "4.0.0", True),
+        ("ms-swift", "4.5.3", True),
+        ("ms-swift", "4.6.0", True),
+        ("ms-swift", "4.6.1", False),
+        ("ms-swift", "4.0.0rc0", False),
+        ("ms-swift", "4.6.0rc1", True),
+        ("ms-swift", "4.5.3+musa", True),
+        ("torch", "2.8.0", True),
+        ("torch", "3.1.0", True),
+        ("torch-musa", "2.7.1", True),
+    ],
 )
 def test_registration_gate_and_reversible_bindings(
-    engine, stub_module, monkeypatch, version, allowed
+    engine, stub_module, monkeypatch, distribution, version, allowed
 ):
     from training_musa_adaptor._engine import compat
 
@@ -187,10 +199,11 @@ def test_registration_gate_and_reversible_bindings(
     ns["dist"] = dist
     module = stub_module("swift_context_gate", dist=dist, safe_ddp_context=original)
     versions = {
-        "ms-swift": version,
+        "ms-swift": "4.5.3",
         "torch": "2.9.0.post1",
         "torch-musa": "2.9.0.post1",
     }
+    versions[distribution] = version
     monkeypatch.setattr(compat, "distribution_version", versions.get)
     engine.register(
         [
