@@ -377,12 +377,16 @@ def test_real_mate_reduction_gradients():
     env["PYTHONPATH"] = (
         str(script.parents[1] / "src") + os.pathsep + env.get("PYTHONPATH", "")
     )
+    # Cold TileLang JIT for MATE backward kernels exceeds 3 minutes on a fresh
+    # cache (2026-11-11: two runs timed out at 180s mid-compile with kernels
+    # still completing; a warm-cache run finishes in 24s). Budget like the GDN
+    # hardware smoke instead of guessing a cold-compile deadline.
     result = subprocess.run(
         [sys.executable, str(script)],
         env=env,
         capture_output=True,
         text=True,
-        timeout=180,
+        timeout=1800,
     )
     if result.returncode == 77:
         pytest.skip("no visible MUSA device")

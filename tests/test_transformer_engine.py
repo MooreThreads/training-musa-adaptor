@@ -669,7 +669,10 @@ def test_factory_shim_compat_end_to_end_subprocess():
         "x = torch.empty(4, device='cuda')\n"
         "assert x.device.type == 'musa', x.device\n"
         "statuses = {r['id']: r['status'] for r in report()['patches']}\n"
-        "assert statuses.get('megatron.te.factory-shim.torchscript-compat') == 'applied', statuses\n"
+        # TE 2.13.0+2f2df9fb no longer rebinds torch's factories (the shim's
+        # precondition is absent), so the adaptor declines; the compiled probe
+        # above proves scripting still succeeds via torchada's JIT aliases.
+        "assert statuses.get('megatron.te.factory-shim.torchscript-compat') == 'skipped', statuses\n"
         "print('FACTORY_SHIM_OK')\n"
     )
     import tempfile
@@ -718,9 +721,7 @@ def test_peft_te_import_uses_safe_utils_subprocess(tmp_path, torch_first):
     ):
         pytest.skip("requires the vendor utils module with the unsafe scan")
 
-    code = (
-        ("import torch\n" if torch_first else "")
-        + """
+    code = ("import torch\n" if torch_first else "") + """
 from peft.import_utils import is_te_pytorch_available
 from peft.tuners.lora.te import dispatch_transformer_engine
 from training_musa_adaptor import report
@@ -731,7 +732,6 @@ patch = next(p for p in report()['patches']
 assert patch['status'] == 'applied', patch
 print('PEFT_TE_IMPORT_OK')
 """
-    )
     result = subprocess.run(
         [sys.executable, "-c", code],
         cwd=tmp_path,
@@ -745,10 +745,24 @@ print('PEFT_TE_IMPORT_OK')
 
 
 def test_jit_uninstall_preserves_foreign_wrapper(monkeypatch, factory_module):
+    """Undo must leave a third-party script wrapper installed after ours."""
     import functools
 
     import torch
 
+    # The live-binding gate installs only for a TE-owned factory wrapper; the
+    # fixture names the vendor module and the vendor pattern (closure over
+    # the builtin, round-trip test style) provides the live identity.
+    builtin = torch._C._VariableFunctions.arange
+    original_arange = builtin
+
+    def patched_arange(*args, **kwargs):
+        return original_arange(*args, **kwargs)
+
+    wrapper = patched_arange
+    wrapper.__module__ = factory_module
+    previous = torch.arange
+    monkeypatch.setattr(torch, "arange", wrapper)
     before = torch.jit.script
     try:
         assert _transformer_engine._install_jit_script_compat()
@@ -764,6 +778,7 @@ def test_jit_uninstall_preserves_foreign_wrapper(monkeypatch, factory_module):
     finally:
         _transformer_engine._uninstall_jit_script_compat()
         torch.jit.script = before
+        monkeypatch.setattr(torch, "arange", previous)
 
 
 def test_jit_compile_keeps_eager_factory_binding(monkeypatch, factory_module):
@@ -857,28 +872,34 @@ def test_safe_utils_lifecycle_preserves_module_ownership(monkeypatch, foreign):
         _transformer_engine._uninstall_safe_te_utils_module()
 
 
-@pytest.mark.parametrize("probe", [False, None])
-def test_factory_shim_skips_when_vendor_shim_removed(monkeypatch, probe):
-    """A TE build without factory wrappers no longer owns torch.jit.script."""
+@pytest.mark.parametrize(
+    "owner",
+    [None, "torchada._patch"],
+    ids=["native-builtin", "foreign-device-wrapper"],
+)
+def test_factory_shim_skips_without_te_owned_factory(monkeypatch, owner):
+    """Only a live TE-owned factory rebinding may hand torch.jit.script over.
+
+    The gate reads the live bindings: native torch factories are C builtins
+    and other device adapters (torchada) rebind the same names from their own
+    modules. Neither is the vendor contract this shim exists for, and neither
+    may take script ownership. The install-accept path needs no separate gate
+    test — the round-trip and chained-shim tests install TE-owned wrappers
+    through the same probe.
+    """
     import torch
 
+    if owner is None:
+        monkeypatch.setattr(torch, "arange", len)  # builtin: not a Python function
+    else:
+
+        def foreign_wrapper(*args, **kwargs):
+            raise AssertionError("foreign wrapper must not execute")
+
+        foreign_wrapper.__module__ = owner
+        monkeypatch.setattr(torch, "arange", foreign_wrapper)
     script_before = torch.jit.script
-    monkeypatch.setattr(_compat, "module_source_contains", lambda name, *m: probe)
     assert _transformer_engine._install_jit_script_compat() is False
-    assert torch.jit.script is script_before
-
-
-@pytest.mark.usefixtures("legacy_te_layout")
-def test_factory_shim_installs_when_shim_marker_present(monkeypatch):
-    import torch
-
-    monkeypatch.setattr(_compat, "module_source_contains", lambda name, *m: True)
-    script_before = torch.jit.script
-    try:
-        assert _transformer_engine._install_jit_script_compat() is True
-        assert torch.jit.script is not script_before
-    finally:
-        _transformer_engine._uninstall_jit_script_compat()
     assert torch.jit.script is script_before
 
 

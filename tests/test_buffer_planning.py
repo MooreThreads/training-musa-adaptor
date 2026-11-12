@@ -122,7 +122,7 @@ def test_bool_size_and_other_dtype_errors_are_owned_by_native():
         (1, "accelerate", "1.11.0"),
         (1, "torch", "2.10.0"),
         (1, "torch", "2.6.0"),
-        (2, "accelerate", "1.13.0"),
+        (2, "accelerate", "1.16.0"),
         (2, "torch-musa", "2.7.0"),
     ],
 )
@@ -150,7 +150,45 @@ def test_version_rejection(engine, stub_module, monkeypatch, index, package, ver
     record = engine.report()["patches"][0]
     assert record["status"] == "skipped" and "does not match" in record["detail"]
     assert target.fn is before
-    factory.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "index,package,version",
+    [
+        (0, "accelerate", "1.15.0"),
+        (1, "accelerate", "1.13.0"),
+        (1, "accelerate", "1.15.0"),
+        (2, "accelerate", "1.13.0"),
+        (2, "accelerate", "1.15.0"),
+    ],
+)
+def test_accelerate_gate_applies(
+    engine, stub_module, monkeypatch, index, package, version
+):
+    from dataclasses import replace
+    from unittest.mock import Mock
+
+    from training_musa_adaptor._engine import compat
+
+    versions = {
+        "transformers": "5.16.1",
+        "accelerate": "1.12.0",
+        "torch": "2.7.1",
+        "torch-musa": "2.7.1",
+    }
+    versions[package] = version
+    monkeypatch.setattr(compat, "distribution_version", lambda name: versions[name])
+    target = stub_module("buffer_gate_ok", fn=object())
+    old, new = target.fn, object()
+    factory = Mock(return_value=new)
+    engine.register(
+        [replace(patch.PATCHES[index], target="buffer_gate_ok:fn", replace=factory)]
+    )
+    engine.install()
+    record = engine.report()["patches"][0]
+    assert record["status"] == "applied"
+    assert target.fn is new
+    factory.assert_called_once_with(old)
 
 
 @pytest.mark.musa

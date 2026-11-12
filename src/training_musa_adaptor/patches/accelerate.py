@@ -18,10 +18,12 @@ the torch-level patch remains the fallback for samplers that arrive with a
 MUSA generator already attached. Both boundaries use the exact zero-length
 randperm/randint factory, not a generic ``torch.empty`` allocation.
 
-Version gates: ``SeedableRandomSampler.__iter__`` is source-identical in
-accelerate v1.11.0 and v1.12.0; the >=1.12 lower bound follows the audited
-container stack, not a contract change.  <1.13 is a conservative review
-boundary, not an observed incompatibility. Torch-MUSA is limited to the
+Version gates: ``SeedableRandomSampler.__iter__`` is source-identical from
+accelerate v1.11.0 through v1.15.0 (wheels v1.12.0-v1.14.0 diffed, plus
+the installed v1.15.0 distribution; the class body is byte-identical); the
+>=1.12 lower bound follows the audited container stack, not a contract
+change, and <1.16 is a conservative review boundary, not an observed
+incompatibility. Torch-MUSA is limited to the
 validated 2.9.0 line; 2.9.1 and later stacks need separate device checks.
 """
 
@@ -73,7 +75,7 @@ PATCHES = (
         id="accelerate.seedable-random-sampler.cpu-generator-musa",
         target="accelerate.data_loader:SeedableRandomSampler.__iter__",
         replace=replace_seedable_random_sampler_iter,
-        version_gates=("accelerate >=1.12,<1.13", "torch_musa >=2.9.0,<2.9.1"),
+        version_gates=("accelerate >=1.12,<1.16", "torch_musa >=2.9.0,<2.9.1"),
         rationale=(
             "SeedableRandomSampler.__iter__ builds its generator on "
             "torch.get_default_device() when none was passed; with a musa "
@@ -100,8 +102,9 @@ PATCHES = (
         upstream=(
             "huggingface/accelerate "
             "src/accelerate/data_loader.py:SeedableRandomSampler.__iter__, "
-            "source-identical in v1.11.0 and v1.12.0 (audited container "
-            "pins 1.12.0); torch_musa audited at 2.9.0.post1+08d66e7. "
+            "source-identical from v1.11.0 through v1.15.0 (wheel diffs "
+            "v1.12.0-v1.14.0; installed distribution 1.15.0); torch_musa audited "
+            "at 2.9.0.post1+08d66e7. "
             "The queried Torch APIs are get_default_device and CPU Generator; "
             "the 2.9.1 upper bound conservatively excludes unvalidated vendor "
             "stacks, not a demonstrated API break. Migrated from "

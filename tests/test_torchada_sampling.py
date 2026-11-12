@@ -85,6 +85,8 @@ def test_loaded_extension_and_unavailable_device_decline(loader, monkeypatch):
         ("0.1.97", True),
         ("0.1.103", True),
         ("0.1.104", False),
+        ("0.1.105", True),
+        ("0.1.106", False),
     ],
 )
 def test_loader_version_gate(engine, stub_module, monkeypatch, version, allowed):

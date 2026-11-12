@@ -146,10 +146,13 @@ PATCHES = (
         # The constructor call appears in HF v5.3.0 (absent v5.2.0). All published 5.3–5.17
         # patch tags were inspected. Later release-line acceptance is pending.
         # Accelerate >=1.1 matches HF's minimum dependency, not introduction of
-        # the gradient view option. <1.13 is a conservative integration boundary.
+        # the gradient view option. DistributedDataParallelKwargs (with
+        # to_kwargs and gradient_as_bucket_view) is class-identical in wheels
+        # 1.12.0-1.14.0 and the installed 1.15.0 distribution (RECORD hashes
+        # matched); <1.16 is a conservative review boundary.
         version_gates=(
             "transformers >=5.3,<5.18",
-            "accelerate >=1.1,<1.13",
+            "accelerate >=1.1,<1.16",
             "torch_musa >=2.9.0,<2.9.1",
         ),
         rationale="HF Trainer constructs Accelerate's DDP kwargs without gradient_as_bucket_view; bucket-backed gradients can avoid duplicate storage for full-parameter MUSA DDP.",
