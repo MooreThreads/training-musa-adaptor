@@ -149,6 +149,7 @@ def test_pad_and_pack_062_matches_upstream_values_without_host_sync(
 # data: JSON/HF null media normalization
 # ---------------------------------------------------------------------------
 
+
 def test_strip_null_media_fields_removes_only_schema_nulls():
     examples = [
         {
@@ -298,8 +299,7 @@ def test_forward_062_is_marked_for_vision_token_positions():
 # ---------------------------------------------------------------------------
 # real Megatron-Bridge 0.6.2: encode_batch output survives worker pickling
 # ---------------------------------------------------------------------------
-VISUAL_062_SCRIPT = textwrap.dedent(
-    """
+VISUAL_062_SCRIPT = textwrap.dedent("""
     import pickle
     import torch
     import training_musa_adaptor as tma
@@ -329,8 +329,7 @@ VISUAL_062_SCRIPT = textwrap.dedent(
     kwargs = visual.normalized_for_model()
     assert torch.equal(kwargs["vision_token_positions"], visual.vision_token_positions)
     print("VISUAL062_OK")
-"""
-)
+""")
 
 
 def test_encode_batch_062_on_real_bridge():

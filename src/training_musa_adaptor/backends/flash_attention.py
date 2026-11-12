@@ -9,6 +9,7 @@ The adapter checks tensor/option metadata before selecting this backend. Packed
 cumulative lengths and their maxima must satisfy the native FA2 data contract.
 Inputs are made contiguous locally; offsets remain device resident.
 """
+
 import torch
 import triton as tr
 import triton.language as tl

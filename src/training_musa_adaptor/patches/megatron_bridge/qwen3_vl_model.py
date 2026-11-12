@@ -1435,9 +1435,13 @@ def qwen3_vl_forward_062(
     torch.cuda.nvtx.range_pop()
     if self.use_dist_train:
         if not up.is_pp_last_stage(self.pg_collection.pp):
-            return {"language_module": output}
+            # Upstream 0.6.2 annotates ``-> torch.Tensor`` and returns this
+            # stage dict on non-last PP stages all the same (its forward
+            # docstring documents Tensor/tuple/dict shapes); keep the target
+            # annotation and silence the known upstream mismatch.
+            return {"language_module": output}  # type: ignore[return-value]
     if return_sliced_loss_mask:
-        return output, loss_mask
+        return output, loss_mask  # type: ignore[return-value]
     return output
 
 

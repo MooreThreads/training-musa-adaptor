@@ -156,8 +156,7 @@ def _replace_step_allocation(original, expected_sha, constructor, validate_steps
     if validate_steps:
         if not isinstance(definition.body[-1], ast.Return):
             return None
-        guard = ast.parse(
-            """
+        guard = ast.parse("""
 for _musa_step in state_steps:
     if isinstance(_musa_step, torch.Tensor) and (
         _musa_step.device.type != "cpu"
@@ -166,8 +165,7 @@ for _musa_step in state_steps:
         or _musa_step.numel() != 1
     ):
         raise RuntimeError("MUSA FusedAdamW requires each step counter to be a single CPU float32 strided tensor; checkpoint counters are not implicitly migrated")
-"""
-        ).body[0]
+""").body[0]
         ast.increment_lineno(guard, definition.body[-1].lineno - 1)
         definition.body.insert(-1, guard)
     ast.fix_missing_locations(tree)

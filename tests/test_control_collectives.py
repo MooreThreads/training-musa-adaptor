@@ -312,7 +312,10 @@ def test_two_rank_control_collectives():
         env=env,
         capture_output=True,
         text=True,
-        timeout=180,
+        # First-use JIT on a cold cache pushed a two-rank launch past 3 minutes
+        # (2026-11-11 integration round timed out at 180s; the warm-cache
+        # two-rank run finishes in 27s with both CONTROL_PASS lines).
+        timeout=1800,
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout.count("CONTROL_PASS") == 2

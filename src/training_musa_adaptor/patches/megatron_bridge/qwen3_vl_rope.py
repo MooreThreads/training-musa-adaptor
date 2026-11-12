@@ -90,6 +90,7 @@ def _preserve_mrope_fusion(original):
     dense, non-packed, CP=1 mRoPE combination; disable this patch when
     the upstream behavior is required.
     """
+
     @functools.wraps(original)
     def get_mcore_model_config(args, hf_config):
         config = original(args, hf_config)

@@ -742,6 +742,8 @@ def _restore_variadic_lcm() -> bool:
     # A fresh instance of the (multi-phase init) math extension module carries
     # the original builtin; the shared module object only has TE's function now.
     spec = importlib.util.find_spec("math")
+    if spec is None:  # Unreachable for a stdlib module; narrows for type checks.
+        return False
     fresh = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(fresh)
     builtin = fresh.lcm
@@ -1303,20 +1305,35 @@ def replace_musa_autocast_dtype(original: Any) -> Any:
     return torch_get_autocast_gpu_dtype
 
 
+# The 4d33acc2 exact pin rejected the installed 2.13.0+2f2df9fb vendor build
+# even though its helper source is AST-identical (only the gate kept the patch
+# off). The gate now covers the audited 2.13 vendor line: the factory AST
+# comparison stays the per-build applicability proof, and <2.14 is a
+# conservative audit boundary (no 2.14 source fetched, not a proven
+# incompatibility).
 PATCHES += (
     AttrPatch(
         id="te.musa.autocast-dtype.te2134d33",
         target="transformer_engine.pytorch.utils:torch_get_autocast_gpu_dtype",
         replace=replace_musa_autocast_dtype,
         version_gates=(
-            "transformer-engine==2.13.0+4d33acc2",
+            "transformer-engine>=2.13,<2.14",
             "torch>=2.9.0,<2.9.1",
             "torch_musa>=2.9.0,<2.9.1",
         ),
         rebind_prefixes=("transformer_engine.pytorch",),
         rationale="The MUSA TE fork still reads CUDA autocast dtype, so a BF16 MUSA context selects CUDA's default FP16 in TE linear layers.",
         strategy="Replace only the audited no-argument TE GPU dtype helper and its direct pytorch aliases with the captured MUSA dtype query. Preserve native query errors and CPU/CUDA autocast state; no global dtype setter or query override.",
-        upstream="MUSA TE 4d33acc2 pytorch/utils.py and direct imports in pytorch/module/base.py, pytorch/ops/_common.py and fused/basic operators; helper unchanged at 1fa7f46e and 816c5998.",
+        upstream=(
+            "MUSA TE 4d33acc2 pytorch/utils.py (full audit, "
+            "QWEN35_GDN_COMPILE_2026-10-30.md: helper plus direct imports in "
+            "pytorch/module/base.py, pytorch/ops/_common.py and fused/basic "
+            "operators); installed 2.13.0+2f2df9fb audited in place: helper body "
+            "AST-identical, callers pytorch/module/base.py and "
+            "pytorch/transformer.py under the rebind prefix (ops/fused import "
+            "sites absent on that build); helper unchanged at 1fa7f46e and "
+            "816c5998."
+        ),
         remove_when="Remove when vendor TE reads the MUSA dtype and BF16/FP16 mixed precision plus checkpoint tests pass with the patch disabled.",
     ),
 )

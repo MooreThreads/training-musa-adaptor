@@ -41,15 +41,18 @@ def main():
         moments = [
             optimizer.state[parameter][key].clone() for key in ("exp_avg", "exp_avg_sq")
         ]
-        with mock_patch.object(
-            module,
-            "_fused_adamw",
-            side_effect=AssertionError("invalid counter reached kernel"),
-        ) as scalar_call, mock_patch.object(
-            module,
-            "_fused_adamw_tensor_lr",
-            side_effect=AssertionError("invalid counter reached tensor-lr kernel"),
-        ) as tensor_call:
+        with (
+            mock_patch.object(
+                module,
+                "_fused_adamw",
+                side_effect=AssertionError("invalid counter reached kernel"),
+            ) as scalar_call,
+            mock_patch.object(
+                module,
+                "_fused_adamw_tensor_lr",
+                side_effect=AssertionError("invalid counter reached tensor-lr kernel"),
+            ) as tensor_call,
+        ):
             try:
                 optimizer.step()
             except RuntimeError as error:

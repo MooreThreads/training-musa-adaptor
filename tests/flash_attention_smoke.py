@@ -133,9 +133,7 @@ def main():
             flush=True,
         )
         torch.testing.assert_close(a.cpu().double(), b, atol=tol, rtol=tol)
-    again = Flash.apply(
-        *dev, *cu, max(qs), max(ks), width**-0.5, cap, causal, *window
-    )
+    again = Flash.apply(*dev, *cu, max(qs), max(ks), width**-0.5, cap, causal, *window)
     gs = torch.autograd.grad(again, dev, incoming)
     for a, b in zip(gs, dev, strict=True):
         torch.testing.assert_close(a, b.grad, atol=0, rtol=0)

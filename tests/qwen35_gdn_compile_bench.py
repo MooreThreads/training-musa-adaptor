@@ -97,8 +97,9 @@ def main():
         peaks = {label: [] for label in paths}
         cold = {}
         for label, (forward, norm) in paths.items():
-            with patch.object(model_cls, "forward", forward), patch.object(
-                type(model.norm), "forward", norm
+            with (
+                patch.object(model_cls, "forward", forward),
+                patch.object(type(model.norm), "forward", norm),
             ):
                 cold[label] = sum(step())
                 for _ in range(5):
@@ -106,8 +107,9 @@ def main():
         for block in range(args.blocks):
             for label in tuple(paths) if block % 2 == 0 else tuple(reversed(paths)):
                 forward, norm = paths[label]
-                with patch.object(model_cls, "forward", forward), patch.object(
-                    type(model.norm), "forward", norm
+                with (
+                    patch.object(model_cls, "forward", forward),
+                    patch.object(type(model.norm), "forward", norm),
                 ):
                     torch.musa.reset_peak_memory_stats()
                     values = [step() for _ in range(args.repeats)]

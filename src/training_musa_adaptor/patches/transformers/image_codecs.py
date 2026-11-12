@@ -159,9 +159,7 @@ def _decoder(original: Any) -> Any:
         codec = (
             "PNG"
             if raw.startswith(b"\x89PNG\r\n\x1a\n")
-            else "JPEG"
-            if raw.startswith(b"\xff\xd8\xff")
-            else None
+            else "JPEG" if raw.startswith(b"\xff\xd8\xff") else None
         )
         if codec not in missing:
             return original(encoded, mode, apply_exif_orientation)

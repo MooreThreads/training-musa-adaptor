@@ -243,9 +243,9 @@ def wrap_batch(original):
         result = original(self, samples)
         try:
             if "_training_musa_adaptor_vision_start" not in self.__dict__:
-                self.__dict__[
-                    "_training_musa_adaptor_vision_start"
-                ] = _vision_start_token_id(self.hf_tokenizer)
+                self.__dict__["_training_musa_adaptor_vision_start"] = (
+                    _vision_start_token_id(self.hf_tokenizer)
+                )
             position_ids = build_batch_position_ids(
                 result.input_ids.numpy(),
                 result.image_grid_thw,
@@ -388,9 +388,9 @@ def wrap_batch_062(original):
         visual = result.visual_inputs
         try:
             if "_training_musa_adaptor_vision_start" not in self.__dict__:
-                self.__dict__[
-                    "_training_musa_adaptor_vision_start"
-                ] = _vision_start_token_id(self.hf_tokenizer)
+                self.__dict__["_training_musa_adaptor_vision_start"] = (
+                    _vision_start_token_id(self.hf_tokenizer)
+                )
             position_ids = build_batch_position_ids(
                 result.input_ids.numpy(),
                 getattr(visual, "image_grid_thw", None),
@@ -451,6 +451,7 @@ def wrap_encode_batch_062(original):
 # Bridge 0.6.2 JSON/HF media normalization
 # ---------------------------------------------------------------------------
 
+
 def _strip_null_media_fields(examples):
     """Remove JSON-schema null media keys before qwen_vl_utils sees conversations.
 
@@ -472,7 +473,9 @@ def _strip_null_media_fields(examples):
             continue
         turns = []
         for turn in conversation:
-            if not isinstance(turn, Mapping) or not isinstance(turn.get("content"), list):
+            if not isinstance(turn, Mapping) or not isinstance(
+                turn.get("content"), list
+            ):
                 turns.append(turn)
                 continue
             content = []

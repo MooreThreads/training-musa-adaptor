@@ -106,8 +106,7 @@ def _rewrite(original, prepare_decay):
     definition = tree.body[0]
     if not isinstance(definition, ast.FunctionDef):
         return None
-    expected = ast.parse(
-        """
+    expected = ast.parse("""
 query, key, value = torch.split(mixed_qkv, [self.key_dim, self.key_dim, self.value_dim], dim=-1)
 query = query.reshape(batch_size, seq_len, -1, self.head_k_dim)
 key = key.reshape(batch_size, seq_len, -1, self.head_k_dim)
@@ -117,8 +116,7 @@ g = -self.A_log.float().exp() * F.softplus(a.float() + self.dt_bias)
 if self.num_v_heads // self.num_k_heads > 1:
     query = query.repeat_interleave(self.num_v_heads // self.num_k_heads, dim=2)
     key = key.repeat_interleave(self.num_v_heads // self.num_k_heads, dim=2)
-"""
-    ).body
+""").body
     count = len(expected)
     matches = [
         i
@@ -131,11 +129,9 @@ if self.num_v_heads // self.num_k_heads > 1:
     if len(matches) != 1:
         return None
     index = matches[0]
-    new = ast.parse(
-        """
+    new = ast.parse("""
 query, key, value, g, beta = _tma_prepare_decay_gdn(mixed_qkv, self.A_log, self.dt_bias, a, b)
-"""
-    ).body
+""").body
     for n in new:
         ast.copy_location(n, definition.body[index])
     definition.body[index : index + count] = new
@@ -289,8 +285,7 @@ def replace_norm(original: Any) -> Any:
         source = ast.parse(textwrap.dedent(inspect.getsource(original)))
     except (OSError, TypeError):
         return None
-    expected = ast.parse(
-        """
+    expected = ast.parse("""
 input_dtype = hidden_states.dtype
 hidden_states = hidden_states.to(torch.float32)
 variance = hidden_states.pow(2).mean(-1, keepdim=True)
@@ -298,8 +293,7 @@ hidden_states = hidden_states * torch.rsqrt(variance + self.variance_epsilon)
 hidden_states = self.weight * hidden_states.to(input_dtype)
 hidden_states = hidden_states * ACT2FN[self.activation](gate.to(torch.float32))
 return hidden_states.to(input_dtype)
-"""
-    ).body
+""").body
     definition = source.body[0]
     if not isinstance(definition, ast.FunctionDef):
         return None

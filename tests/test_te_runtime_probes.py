@@ -205,6 +205,111 @@ def test_runtime_build_variants_are_exclusive(engine, fake_package, monkeypatch,
             runs[record["id"]].assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "package,version,allowed",
+    [
+        ("transformer-engine", "2.13.0+4d33acc2", True),
+        ("transformer-engine", "2.13.0+2f2df9fb", True),
+        ("transformer-engine", "2.13.0", True),
+        ("transformer-engine", "2.13.0+aaaabbbb", True),
+        ("transformer-engine", "2.12.1", False),
+        ("transformer-engine", "2.14.0", False),
+        ("torch", "2.8.0", False),
+        ("torch", "2.9.1", False),
+        ("torch-musa", "2.8.0", False),
+    ],
+)
+def test_autocast_dtype_version_gate(
+    engine, fake_package, monkeypatch, package, version, allowed
+):
+    import importlib
+    import sys
+
+    # An unknown in-range vendor build stays gated in by version (the former
+    # exact 4d33acc2 pin rejected it while its helper source was identical);
+    # the factory AST comparison remains the per-build applicability proof.
+    versions = {
+        "transformer-engine": "2.13.0+2f2df9fb",
+        "torch": "2.9.0.post1",
+        "torch-musa": "2.9.0.post1",
+    }
+    versions[package] = version
+    monkeypatch.setattr(patch._compat, "distribution_version", versions.get)
+    name = fake_package(
+        "te_autocast_gate",
+        """
+import torch
+
+def torch_get_autocast_gpu_dtype() -> torch.dtype:
+    return torch.get_autocast_dtype("cuda")
+""",
+    )
+    declaration = next(
+        p for p in patch.PATCHES if p.id == "te.musa.autocast-dtype.te2134d33"
+    )
+    replacement = Mock(return_value=torch.bfloat16)
+    factory = Mock(return_value=replacement)
+    engine.register(
+        [
+            replace(
+                declaration,
+                target=f"{name}:torch_get_autocast_gpu_dtype",
+                replace=factory,
+            )
+        ]
+    )
+    engine.install()
+    importlib.import_module(name)
+    record = engine.report()["patches"][0]
+    attr = sys.modules[name].torch_get_autocast_gpu_dtype
+    if allowed:
+        assert record["status"] == "applied"
+        original = factory.call_args[0][0]
+        assert original.__module__ == name
+        assert original.__name__ == "torch_get_autocast_gpu_dtype"
+        assert attr is replacement
+    else:
+        assert record["status"] == "skipped" and "does not match" in record["detail"]
+        factory.assert_not_called()
+        assert attr is not replacement
+        assert attr.__module__ == name
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["te_dtype_body_drift", "te_dtype_widened"],
+)
+def test_dtype_helper_declines_unaudited_vendor_bodies(fake_package, name):
+    import importlib
+
+    sources = {
+        # Version boundary moved: the audited helper body no longer matches.
+        "te_dtype_body_drift": """
+import torch
+
+def torch_version():
+    return (2, 9, 0)
+
+def torch_get_autocast_gpu_dtype() -> torch.dtype:
+    if torch_version() >= (2, 6, 0):
+        return torch.get_autocast_dtype("cuda")
+    return torch.get_autocast_gpu_dtype()
+""",
+        # Vendor helper grew a parameter: the no-argument contract is gone.
+        "te_dtype_widened": """
+import torch
+
+def torch_get_autocast_gpu_dtype(device_type: str = "cuda") -> torch.dtype:
+    return torch.get_autocast_dtype(device_type)
+""",
+    }
+    candidate = importlib.import_module(fake_package(name, sources[name])).__dict__[
+        "torch_get_autocast_gpu_dtype"
+    ]
+    candidate.__module__ = "transformer_engine.pytorch.utils"
+    assert patch.replace_musa_autocast_dtype(candidate) is None
+
+
 def test_dtype_helper_uses_musa_and_preserves_signature(fake_package, monkeypatch):
     import importlib
     import inspect

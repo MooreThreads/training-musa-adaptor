@@ -86,9 +86,7 @@ def replace_sdpa(original: Any) -> Any:
         dtype = (
             torch.get_autocast_dtype("musa")
             if supported and torch.is_autocast_enabled("musa")
-            else query.dtype
-            if supported
-            else None
+            else query.dtype if supported else None
         )
         if not supported or dtype not in (torch.float16, torch.bfloat16):
             return original(

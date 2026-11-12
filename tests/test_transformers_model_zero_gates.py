@@ -43,9 +43,11 @@ def test_declared_pins_match_audited_deployment():
     for item in model_initialization.PATCHES + moe_counts.PATCHES:
         assert item.version_gates == (
             "transformers >=5.16.1,<5.20",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*"
-            if item.id in extended
-            else "torch_musa >=2.7.1,<2.7.2",
+            (
+                "torch_musa >=2.7.1,<2.9.1,!=2.8.*"
+                if item.id in extended
+                else "torch_musa >=2.7.1,<2.7.2"
+            ),
         )
     selected = [item for item in zero_init.PATCHES if item.id in NEW_ZERO_IDS]
     assert len(selected) == 8

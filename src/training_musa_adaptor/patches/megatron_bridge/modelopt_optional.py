@@ -3,46 +3,58 @@
 Only each target module's builtins mapping is changed. No global import hook,
 fake modelopt package, or on-disk upstream source modification is involved.
 """
+
 from __future__ import annotations
 
 import builtins
-import importlib
-import importlib.util
-import importlib.metadata
 import functools
+import importlib
+import importlib.metadata
+import importlib.util
 import sys
 import types
 
 from ..._engine import HookPatch
 
-_BRIDGE = 'megatron.bridge.'
+_BRIDGE = "megatron.bridge."
 _TARGETS = (
-    'models.conversion.auto_bridge', 'models.distillation_provider',
-    'training.checkpointing', 'training.train', 'training.eval',
-    'training.gpt_step', 'training.post_training.checkpointing',
+    "models.conversion.auto_bridge",
+    "models.distillation_provider",
+    "training.checkpointing",
+    "training.train",
+    "training.eval",
+    "training.gpt_step",
+    "training.post_training.checkpointing",
 )
 _MODULES = {
-    'modelopt', 'modelopt.torch', 'modelopt.torch.distill',
-    'modelopt.torch.distill.plugins', 'modelopt.torch.distill.plugins.megatron',
-    'modelopt.torch.opt', 'modelopt.torch.opt.plugins',
-    'modelopt.torch.opt.plugins.mcore_dist_checkpointing',
-    'modelopt.torch.quantization', 'modelopt.torch.quantization.utils',
+    "modelopt",
+    "modelopt.torch",
+    "modelopt.torch.distill",
+    "modelopt.torch.distill.plugins",
+    "modelopt.torch.distill.plugins.megatron",
+    "modelopt.torch.opt",
+    "modelopt.torch.opt.plugins",
+    "modelopt.torch.opt.plugins.mcore_dist_checkpointing",
+    "modelopt.torch.quantization",
+    "modelopt.torch.quantization.utils",
 }
-_MESSAGE = ('This operation requires optional dependency nvidia-modelopt[torch]. '
-            'Install a version compatible with this Bridge/Core stack before '
-            'using ModelOpt quantization, distillation, or checkpoint state.')
+_MESSAGE = (
+    "This operation requires optional dependency nvidia-modelopt[torch]. "
+    "Install a version compatible with this Bridge/Core stack before "
+    "using ModelOpt quantization, distillation, or checkpoint state."
+)
 
 
 def _available():
     # Do not catch broken installations or transitive import failures.
-    if 'modelopt' in sys.modules:
-        return sys.modules['modelopt'] is not None
-    return importlib.util.find_spec('modelopt') is not None
+    if "modelopt" in sys.modules:
+        return sys.modules["modelopt"] is not None
+    return importlib.util.find_spec("modelopt") is not None
 
 
 def _resolve(module, name):
     if not _available():
-        raise ModuleNotFoundError(_MESSAGE, name='modelopt')
+        raise ModuleNotFoundError(_MESSAGE, name="modelopt")
     return getattr(importlib.import_module(module), name)
 
 
@@ -52,9 +64,11 @@ def _has_modelopt_state(models):
         if modules is None:
             continue
         for child in modules():
-            if any(cls.__module__.startswith('modelopt.') for cls in type(child).__mro__):
+            if any(
+                cls.__module__.startswith("modelopt.") for cls in type(child).__mro__
+            ):
                 return True
-            if any('modelopt' in key.lower() for key in vars(child)):
+            if any("modelopt" in key.lower() for key in vars(child)):
                 return True
     return False
 
@@ -63,33 +77,41 @@ def _optional_call(module, name, args, kwargs):
     if _available():
         return _resolve(module, name)(*args, **kwargs)
     # Only audited normal-training probes are allowed to return neutral values.
-    if name == 'is_quantized':
-        model = args[0] if args else kwargs['module']
+    if name == "is_quantized":
+        model = args[0] if args else kwargs["module"]
         if not _has_modelopt_state([model]):
             return False
-    elif name == 'get_tensor_shapes_adjust_fn_for_distillation':
-        models = args[0] if args else kwargs['model']
+    elif name == "get_tensor_shapes_adjust_fn_for_distillation":
+        models = args[0] if args else kwargs["model"]
         if not _has_modelopt_state(models):
             return None
-    elif name in ('save_modelopt_state', 'save_sharded_modelopt_state', 'restore_modelopt_state'):
-        models = args[0] if args else kwargs['model']
-        state = args[1] if len(args) > 1 else kwargs.get('state_dict', {})
-        has_state = isinstance(state, dict) and any(k.startswith('modelopt_state') for k in state)
+    elif name in (
+        "save_modelopt_state",
+        "save_sharded_modelopt_state",
+        "restore_modelopt_state",
+    ):
+        models = args[0] if args else kwargs["model"]
+        state = args[1] if len(args) > 1 else kwargs.get("state_dict", {})
+        has_state = isinstance(state, dict) and any(
+            k.startswith("modelopt_state") for k in state
+        )
         if not has_state and not _has_modelopt_state(models):
             return None
-    raise ModuleNotFoundError(_MESSAGE, name='modelopt')
+    raise ModuleNotFoundError(_MESSAGE, name="modelopt")
 
 
 class _DistillationType(type):
     def __instancecheck__(cls, instance):
         if _available():
-            return isinstance(instance, _resolve('modelopt.torch.distill', 'DistillationModel'))
+            return isinstance(
+                instance, _resolve("modelopt.torch.distill", "DistillationModel")
+            )
         if _has_modelopt_state([instance]):
-            raise ModuleNotFoundError(_MESSAGE, name='modelopt')
+            raise ModuleNotFoundError(_MESSAGE, name="modelopt")
         return False
 
     def __call__(cls, *args, **kwargs):
-        return _resolve('modelopt.torch.distill', 'DistillationModel')(*args, **kwargs)
+        return _resolve("modelopt.torch.distill", "DistillationModel")(*args, **kwargs)
 
 
 class _DistillationModel(metaclass=_DistillationType):
@@ -101,30 +123,43 @@ class _LazyModule:
         self._name = name
 
     def __getattr__(self, name):
-        if name.startswith('__'):
+        if name.startswith("__"):
             raise AttributeError(name)
-        full = self._name + '.' + name
+        full = self._name + "." + name
         if full in _MODULES:
             return _LazyModule(full)
-        if full == 'modelopt.torch.distill.DistillationModel':
+        if full == "modelopt.torch.distill.DistillationModel":
             return _DistillationModel
-        if name in ('get_tensor_shapes_adjust_fn_for_distillation', 'is_quantized',
-                    'restore_modelopt_state', 'save_modelopt_state', 'save_sharded_modelopt_state'):
+        if name in (
+            "get_tensor_shapes_adjust_fn_for_distillation",
+            "is_quantized",
+            "restore_modelopt_state",
+            "save_modelopt_state",
+            "save_sharded_modelopt_state",
+        ):
+
             def optional(*args, **kwargs):
                 return _optional_call(self._name, name, args, kwargs)
+
             return optional
+
         # All other symbols resolve only on use; no absent-package fallback.
         def required(*args, **kwargs):
             return _resolve(self._name, name)(*args, **kwargs)
+
         return required
 
 
 def _scoped_import(name, globals=None, locals=None, fromlist=(), level=0):
-    if level == 0 and (name == 'modelopt' or name.startswith('modelopt.')):
-        return _LazyModule(name if fromlist else name.split('.')[0])
-    if name == _BRIDGE + 'training.post_training.distillation' and fromlist == ('loss_func_kd',):
+    if level == 0 and (name == "modelopt" or name.startswith("modelopt.")):
+        return _LazyModule(name if fromlist else name.split(".")[0])
+    if name == _BRIDGE + "training.post_training.distillation" and fromlist == (
+        "loss_func_kd",
+    ):
+
         def loss_func_kd(*args, **kwargs):
-            return _resolve(name, 'loss_func_kd')(*args, **kwargs)
+            return _resolve(name, "loss_func_kd")(*args, **kwargs)
+
         return types.SimpleNamespace(loss_func_kd=loss_func_kd)
     return builtins.__import__(name, globals, locals, fromlist, level)
 
@@ -133,23 +168,24 @@ def _install(target):
     if importlib.metadata.version("megatron-bridge") not in ("0.4.2", "0.6.2"):
         return False
     module = sys.modules[_BRIDGE + target]
-    original = module.__dict__.get('__builtins__', builtins.__dict__)
+    original = module.__dict__.get("__builtins__", builtins.__dict__)
     mapping = dict(original if isinstance(original, dict) else vars(original))
-    mapping['__import__'] = _scoped_import
-    module.__dict__['__builtins__'] = mapping
+    mapping["__import__"] = _scoped_import
+    module.__dict__["__builtins__"] = mapping
 
 
 PATCHES = tuple(
     HookPatch(
-        id='megatron.bridge.modelopt-optional.' + target,
+        id="megatron.bridge.modelopt-optional." + target,
         trigger=_BRIDGE + target,
         run=functools.partial(_install, target),
-        version_gates=('megatron-bridge >=0.4.2,<0.6.3',),
-        rationale='Ordinary Bridge training eagerly imports optional NVIDIA ModelOpt modules.',
-        strategy='Scope lazy import bindings to audited Bridge modules; absent ordinary probes are neutral, ModelOpt state/features fail explicitly.',
-        upstream='Megatron-Bridge 0.4.2 and 0.6.2: ' + target,
-        remove_when='Bridge lazily imports ModelOpt and guards ordinary-training probes upstream.',
-    ) for target in _TARGETS
+        version_gates=("megatron-bridge >=0.4.2,<0.6.3",),
+        rationale="Ordinary Bridge training eagerly imports optional NVIDIA ModelOpt modules.",
+        strategy="Scope lazy import bindings to audited Bridge modules; absent ordinary probes are neutral, ModelOpt state/features fail explicitly.",
+        upstream="Megatron-Bridge 0.4.2 and 0.6.2: " + target,
+        remove_when="Bridge lazily imports ModelOpt and guards ordinary-training probes upstream.",
+    )
+    for target in _TARGETS
 )
 
 
@@ -167,32 +203,38 @@ def optionalize_pyproject(text: str) -> tuple[str, str]:
     optional_section = None
     in_uv_overrides = False
     for i, line in enumerate(lines):
-        header = re.match(r'^\s*\[([^]]+)\]', line)
+        header = re.match(r"^\s*\[([^]]+)\]", line)
         if header:
             active = header.group(1)
-            if active == 'project.optional-dependencies':
+            if active == "project.optional-dependencies":
                 optional_section = i
             in_uv_overrides = False
             continue
-        if active == 'tool.uv' and re.match(r'^\s*override-dependencies\s*=\s*\[', line):
+        if active == "tool.uv" and re.match(
+            r"^\s*override-dependencies\s*=\s*\[", line
+        ):
             in_uv_overrides = True
             continue
-        if in_uv_overrides and re.match(r'^\s*\]\s*(#.*)?$', line):
+        if in_uv_overrides and re.match(r"^\s*\]\s*(#.*)?$", line):
             in_uv_overrides = False
             continue
-        if (active == 'project' or active == 'tool.uv.override-dependencies' or in_uv_overrides) and 'nvidia-modelopt' in line:
+        if (
+            active == "project"
+            or active == "tool.uv.override-dependencies"
+            or in_uv_overrides
+        ) and "nvidia-modelopt" in line:
             match = re.search(r'"(nvidia-modelopt[^"\\]*)"', line)
             if not match:
-                raise ValueError('cannot parse nvidia-modelopt dependency')
+                raise ValueError("cannot parse nvidia-modelopt dependency")
             if modelopt_line is not None:
-                raise ValueError('multiple nvidia-modelopt dependencies')
+                raise ValueError("multiple nvidia-modelopt dependencies")
             modelopt_line = match.group(1)
-            lines[i] = ''
+            lines[i] = ""
     if modelopt_line is None:
-        raise ValueError('nvidia-modelopt dependency or uv override not found')
+        raise ValueError("nvidia-modelopt dependency or uv override not found")
     if optional_section is None:
-        raise ValueError('[project.optional-dependencies] section not found')
-    if any(re.match(r'^\s*modelopt\s*=', line) for line in lines):
-        raise ValueError('modelopt extra already exists')
+        raise ValueError("[project.optional-dependencies] section not found")
+    if any(re.match(r"^\s*modelopt\s*=", line) for line in lines):
+        raise ValueError("modelopt extra already exists")
     lines.insert(optional_section + 1, f'modelopt = ["{modelopt_line}"]\n')
-    return ''.join(lines), modelopt_line
+    return "".join(lines), modelopt_line

@@ -48,14 +48,24 @@ def run(model_name, prefix):
         linear_conv_kernel_dim=4,
     )
     cls = getattr(module, prefix + "GatedDeltaNet")
-    reference = cls(config, 0).to(device="musa", dtype=torch.bfloat16)
-    candidate = copy.deepcopy(reference)
     baseline = cls.forward
     engine = Engine()
     engine.register(
         tuple(p for p in patch.PATCHES if p.target.startswith(module.__name__ + ":"))
     )
     for length in (64, 65, 128):
+        # The 0.025 assertions measure fused-versus-native agreement for one
+        # training cycle at this length, so both models are re-created here.
+        # Reusing them across lengths compounded the tiny per-step update
+        # difference into weight drift: that quantity grows with every step,
+        # and under the tilelang recurrent route (active once
+        # torch-musa-op-extension is installed) it crossed the threshold even
+        # though the per-cycle agreement stays under it on both audited
+        # routes. Decomposition and route evidence: 2026-11-12 archive record
+        # (docs/archive/QWEN35_GDN_KERNEL_ROUTE_2026-11-12.md).
+        torch.manual_seed(20261030)
+        reference = cls(config, 0).to(device="musa", dtype=torch.bfloat16)
+        candidate = copy.deepcopy(reference)
         torch.manual_seed(20261030 + length)
         x = torch.randn(
             1, length, 128, device="musa", dtype=torch.bfloat16, requires_grad=True

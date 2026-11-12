@@ -254,8 +254,7 @@ def _rewrite(original, helper):
     definition = tree.body[0]
     if not isinstance(definition, ast.FunctionDef) or definition.decorator_list:
         return None
-    prepare = ast.parse(
-        """
+    prepare = ast.parse("""
 qkv = qkv.view(qkv.shape[:-1] + (num_key_heads_per_device, qkv.shape[-1] // num_key_heads_per_device))
 query, key, value = torch.split(qkv, [self.qk_dim // self.num_key_heads, self.qk_dim // self.num_key_heads, self.v_dim // self.num_key_heads], dim=-1)
 query = query.reshape(batch, seq_len, -1, self.key_head_dim)
@@ -273,14 +272,11 @@ value = value.contiguous()
 gate = gate.contiguous()
 beta = beta.contiguous()
 alpha = alpha.contiguous()
-"""
-    ).body
-    decay = ast.parse(
-        """
+""").body
+    decay = ast.parse("""
 g = -A_log_local_cp.exp() * F.softplus(alpha.float() + dt_bias_local_cp)
 beta = beta.sigmoid()
-"""
-    ).body
+""").body
     prepared = ast.parse("gate = gate.contiguous()").body
     combined = ast.parse(
         "query, key, value, g, beta = _tma_prepare_decay(qkv, A_log_local_cp, dt_bias_local_cp, alpha, beta)"
