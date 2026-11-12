@@ -104,11 +104,14 @@ def check(module_name, class_name, combined):
     build = patch._Cache.put
     attach = patch._Cache.attach
     try:
-        with mock_patch.object(
-            patch._Cache, "put", autospec=True, side_effect=build
-        ) as builds, mock_patch.object(
-            patch._Cache, "attach", autospec=True, side_effect=attach
-        ) as attachments:
+        with (
+            mock_patch.object(
+                patch._Cache, "put", autospec=True, side_effect=build
+            ) as builds,
+            mock_patch.object(
+                patch._Cache, "attach", autospec=True, side_effect=attach
+            ) as attachments,
+        ):
             engine.install()
             rows = engine.report()["patches"]
             assert all(row["status"] == "applied" for row in rows), rows

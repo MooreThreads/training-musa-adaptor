@@ -48,9 +48,12 @@ def check_initializers():
         recorded.lazy_initialization(conv_states=key)
         assert not hasattr(recorded.conv_states[0], "_dynamo_static_input_type")
 
-    with torch._dynamo.config.patch(
-        inline_inbuilt_nn_modules=False
-    ), torch._inductor.config.patch({"triton.cudagraph_support_input_mutation": False}):
+    with (
+        torch._dynamo.config.patch(inline_inbuilt_nn_modules=False),
+        torch._inductor.config.patch(
+            {"triton.cudagraph_support_input_mutation": False}
+        ),
+    ):
         cache = StaticLayer(max_cache_len=8)
         cache.lazy_initialization(key, key)
         assert cache.keys._dynamo_static_input_type == "guarded"
@@ -79,9 +82,12 @@ def check_initializers():
         left.reorder_cache(torch.tensor([1, 0], device=device))
         torch.testing.assert_close(left.idx_keys[:, :, :2], index.flip(0))
         torch.testing.assert_close(right.idx_keys, saved)
-    with torch._dynamo.config.patch(
-        inline_inbuilt_nn_modules=False
-    ), torch._inductor.config.patch({"triton.cudagraph_support_input_mutation": False}):
+    with (
+        torch._dynamo.config.patch(inline_inbuilt_nn_modules=False),
+        torch._inductor.config.patch(
+            {"triton.cudagraph_support_input_mutation": False}
+        ),
+    ):
         index = torch.ones(1, 1, 2, 4, device="musa")
         layer = MiniMaxM3VLSparseStaticCacheLayer(max_cache_len=8)
         layer.update_index(index)

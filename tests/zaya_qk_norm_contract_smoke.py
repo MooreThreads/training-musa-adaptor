@@ -1,4 +1,5 @@
 """Formal Zaya entry: derivatives, function transforms and device profiler."""
+
 import math
 
 import torch
@@ -54,13 +55,13 @@ def main():
             assert torch.isfinite(a).all() and torch.isfinite(b).all()
             torch.testing.assert_close(a.cpu(), b)
         print("PASS derivative order", order, flush=True)
-        (y, yr) = (yg, rg)
+        y, yr = (yg, rg)
         g = tuple(torch.randn_like(v) for v in rg)
     primals = tuple(x.detach() for x in gpu)
     pr = tuple(x.detach() for x in cpu)
     tangents = tuple(torch.randn_like(x) for x in pr)
-    (_, ja) = torch.func.jvp(actual, primals, tuple(v.to("musa") for v in tangents))
-    (_, jr) = torch.func.jvp(reference, pr, tangents)
+    _, ja = torch.func.jvp(actual, primals, tuple(v.to("musa") for v in tangents))
+    _, jr = torch.func.jvp(reference, pr, tangents)
     for a, b in zip(ja, jr, strict=True):
         torch.testing.assert_close(a.cpu(), b)
     print("PASS forward AD", flush=True)
@@ -128,7 +129,7 @@ def main():
         len(metadata),
         flush=True,
     )
-    (q, k, t) = tuple(x.detach().requires_grad_() for x in gpu)
+    q, k, t = tuple(x.detach().requires_grad_() for x in gpu)
     y = actual(q, k, t)
     g = torch.autograd.grad(y[0].sum(), (q, k, t), allow_unused=True)
     assert g[0] is not None and g[1] is None and (g[2] is None)

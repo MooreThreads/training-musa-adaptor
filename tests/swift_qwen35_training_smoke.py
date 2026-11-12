@@ -253,9 +253,11 @@ def main():
                 "--gradient_accumulation_steps",
                 "2" if options.checkpoint_roundtrip else "1",
                 "--gradient_checkpointing",
-                "false"
-                if options.disable_gradient_checkpointing
-                else ("true" if options.checkpoint_roundtrip else "false"),
+                (
+                    "false"
+                    if options.disable_gradient_checkpointing
+                    else ("true" if options.checkpoint_roundtrip else "false")
+                ),
                 "--save_strategy",
                 "steps" if options.checkpoint_roundtrip else "no",
                 "--eval_strategy",

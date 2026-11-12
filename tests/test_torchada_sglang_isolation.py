@@ -51,16 +51,11 @@ def _run(tmp_path, body, packages=("torchada", "sgl_kernel", "sglang"), torchada
         package = tmp_path / name
         package.mkdir()
         (package / "__init__.py").write_text(sources[name])
-    script = (
-        textwrap.dedent(
-            """
+    script = textwrap.dedent("""
         import sys
         sys.path[:0] = [{tmp!r}, {src!r}]
         from training_musa_adaptor.backends import torch_cuda
-        """
-        ).format(tmp=str(tmp_path), src=SRC)
-        + textwrap.dedent(body)
-    )
+        """).format(tmp=str(tmp_path), src=SRC) + textwrap.dedent(body)
     run = subprocess.run(
         [sys.executable, "-c", script], capture_output=True, text=True, timeout=120
     )

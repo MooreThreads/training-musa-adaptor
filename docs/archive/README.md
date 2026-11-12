@@ -80,6 +80,7 @@
 
 ## Transformers
 
+- [HF GDN compile 冒烟：tilelang 路由激活与断言结构修正（2026-11-12）](QWEN35_GDN_KERNEL_ROUTE_2026-11-12.md)
 - [Transformers / MUSA 2.9 补丁实施进度（2026-10-19）](HF29_PATCH_IMPLEMENTATION_2026-10-19.md)
 
 - [FP8 .dat 字节卸载与恢复](TRANSFORMERS_MUSA_FP8_DAT_2026-10-11.md)
@@ -172,6 +173,7 @@
 ## 结构化源码审计
 
 - [torchada multinomial 门控扩展至 0.1.105 与五项单元失败分诊（2026-11-12）](TORCHADA_MULTINOMIAL_GATE_EXTENSION_2026-11-12.md)
+- [TE autocast-dtype 版本门控扩展 2.13 全线（2026-11-12）](TE_AUTOCAST_GATE_EXTENSION_2026-11-12.md)
 - [accelerate 版本门控扩展 1.12.0–1.15.0（2026-11-11）](ACCELERATE_GATE_EXTENSION_2026-11-11.md)
 - [ms-swift 版本门控扩展 v4.0.0–v4.6.0 与 torch 门控移除（2026-11-11）](MS_SWIFT_GATE_EXTENSION_2026-11-11.md)
 - [ms-swift P01–P04 与 NeXTVideo 训练修复（2026-10-20/21）](SWIFT_NEXTVIDEO_FIX_2026-10-20.md)

@@ -286,8 +286,7 @@ def test_sort_output_contract_on_real_musa():
     import textwrap
     from pathlib import Path
 
-    code = textwrap.dedent(
-        """
+    code = textwrap.dedent("""
         import torch
         import torch_musa
         from training_musa_adaptor.patches.torch import sort as patch
@@ -326,8 +325,7 @@ def test_sort_output_contract_on_real_musa():
                             torch.testing.assert_close(indices.cpu(), expected.indices)
                         cases += 1
         print("MUSA_SORT_CONTRACT_PASSED", cases, torch.musa.get_device_name(0))
-    """
-    )
+    """)
     env = dict(
         os.environ,
         TORCH_DEVICE_BACKEND_AUTOLOAD="0",

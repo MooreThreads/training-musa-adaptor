@@ -369,7 +369,10 @@ def get_batch_from_iterator_062(
     Returns:
         dict[str, torch.Tensor]: A dictionary containing the batch data.
     """
-    batch = next(data_iterator)
+    # Upstream 0.6.2 annotates the parameter ``Iterable`` and calls ``next()``
+    # on it directly (the runtime contract is an iterator); keep both the
+    # annotation and the call identical to the reviewed source.
+    batch = next(data_iterator)  # type: ignore[call-overload]
     if batch.get("cu_seqlens_q") is not None or batch.get("cu_seqlens") is not None:
         raise ValueError(
             "qwen3_vl_step does not support collate-time in-batch packing. "
@@ -603,9 +606,11 @@ def forward_step_062(
         state,
         tokens,
         vp_stage=up.get_model_chunk_vp_stage(model),
-        cu_seqlens=getattr(packed_seq_params, "cu_seqlens_q", None)
-        if packed_seq_params is not None
-        else None,
+        cu_seqlens=(
+            getattr(packed_seq_params, "cu_seqlens_q", None)
+            if packed_seq_params is not None
+            else None
+        ),
         num_vision_patches=num_vision_patches,
     )
 
@@ -616,9 +621,9 @@ def forward_step_062(
         "attention_mask": attention_mask,
         # Only 2D ids have the [B, S] layout the CP split expects; 3D MRoPE ids
         # ([3, B, S], e.g. from the task encoder) reach the model unsplit below.
-        "position_ids": position_ids
-        if position_ids is None or position_ids.dim() == 2
-        else None,
+        "position_ids": (
+            position_ids if position_ids is None or position_ids.dim() == 2 else None
+        ),
     }
 
     # The CP split returns new tensors and the model never writes input_ids, so the

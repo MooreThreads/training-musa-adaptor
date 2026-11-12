@@ -276,8 +276,7 @@ def test_digest_guard_logs_and_declines(caplog):
 # ---------------------------------------------------------------------------
 # real Megatron-Bridge
 # ---------------------------------------------------------------------------
-BRIDGE_SCRIPT = textwrap.dedent(
-    """
+BRIDGE_SCRIPT = textwrap.dedent("""
     import importlib
     import json
     import training_musa_adaptor as tma
@@ -334,8 +333,7 @@ BRIDGE_SCRIPT = textwrap.dedent(
         "energon_target": energon_provider.EnergonProvider.__module__ + "."
         + energon_provider.EnergonProvider.__qualname__ if energon_provider else None,
     }))
-"""
-)
+""")
 
 
 def _bridge_env():
@@ -423,8 +421,7 @@ def test_energon_provider_keeps_upstream_identity(bridge_result):
 # ---------------------------------------------------------------------------
 # vision shape caches: parity with the upstream methods on real Bridge
 # ---------------------------------------------------------------------------
-VISION_SCRIPT = textwrap.dedent(
-    """
+VISION_SCRIPT = textwrap.dedent("""
     import sys, types
     import torch
     import training_musa_adaptor  # noqa: F401  (activation; ids may be disabled by env)
@@ -454,8 +451,7 @@ VISION_SCRIPT = textwrap.dedent(
         out[f"max{call}"] = torch.tensor(int(params.max_seqlen_q))
         assert params.cu_seqlens_kv is params.cu_seqlens_q
     torch.save({k: v.detach().cpu() for k, v in out.items()}, sys.argv[1])
-"""
-)
+""")
 
 _VISION_IDS = [
     p.id
@@ -487,8 +483,7 @@ def test_vision_shape_caches_match_upstream_bit_exactly(tmp_path, bridge_result)
 # ---------------------------------------------------------------------------
 # data side: CPU MRoPE ids against Bridge's get_rope_index
 # ---------------------------------------------------------------------------
-ROPE_SCRIPT = textwrap.dedent(
-    """
+ROPE_SCRIPT = textwrap.dedent("""
     import random
     import numpy as np
     import torch
@@ -546,8 +541,7 @@ ROPE_SCRIPT = textwrap.dedent(
             checked += 1
     print("CHECKED", checked, "REJECTED", rejected)
     assert checked >= 50 and rejected >= 1, (checked, rejected)
-"""
-)
+""")
 
 
 def test_cpu_mrope_ids_match_get_rope_index(bridge_result):
@@ -631,8 +625,7 @@ def test_vision_start_id_resolution_matches_upstream_style():
     assert _vision_start_token_id(object()) == 151652
 
 
-VISUAL_SCRIPT = textwrap.dedent(
-    """
+VISUAL_SCRIPT = textwrap.dedent("""
     import pickle, types
     import torch
     import training_musa_adaptor  # noqa: F401
@@ -658,8 +651,7 @@ VISUAL_SCRIPT = textwrap.dedent(
     assert wrap_encode_batch(upstream)(None, float_batch)["visual_inputs"].vision_token_positions is None
     assert hasattr(QwenVLTaskEncoder.encode_batch, "__wrapped__")
     print("VISUAL_OK")
-"""
-)
+""")
 
 
 def test_visual_inputs_carry_videos_and_positions_and_pickle(bridge_result):
@@ -805,7 +797,10 @@ def test_mcore_mrope_config_restores_audited_dense_fusion(monkeypatch):
     )
     wrapped = _preserve_mrope_fusion(original)
     args = types.SimpleNamespace(
-        packing=False, padding_free=False, context_parallel_size=1, apply_rope_fusion=True
+        packing=False,
+        padding_free=False,
+        context_parallel_size=1,
+        apply_rope_fusion=True,
     )
     monkeypatch.delenv("SWIFT_EXPERIMENTAL_MROPE_ROPE_FUSION", raising=False)
     assert wrapped(args, object()).apply_rope_fusion is True
@@ -826,8 +821,10 @@ def test_mrope_uses_standard_disable(
 
     spec = qwen3_vl_rope.PATCHES[0]
     versions = {
-        "mcore-bridge": "1.6.5", "megatron-core": "0.19.2",
-        "transformers": "5.16.1", "torch-musa": "2.9.0.post1",
+        "mcore-bridge": "1.6.5",
+        "megatron-core": "0.19.2",
+        "transformers": "5.16.1",
+        "torch-musa": "2.9.0.post1",
     }
     monkeypatch.setattr(_compat, "distribution_version", versions.get)
     if legacy_value is None:
@@ -839,18 +836,19 @@ def test_mrope_uses_standard_disable(
 
     def original(args, hf_config):
         return types.SimpleNamespace(
-            position_embedding_type="mrope", apply_rope_fusion=False,
+            position_embedding_type="mrope",
+            apply_rope_fusion=False,
             attention_scaling=1,
         )
 
-    module = stub_module(
-        "swift.megatron.model.utils", get_mcore_model_config=original
-    )
+    module = stub_module("swift.megatron.model.utils", get_mcore_model_config=original)
     engine.register((spec,))
     engine.install()
     row = engine.report()["patches"][0]
     args = types.SimpleNamespace(
-        packing=False, padding_free=False, context_parallel_size=1,
+        packing=False,
+        padding_free=False,
+        context_parallel_size=1,
         apply_rope_fusion=True,
     )
     assert module.get_mcore_model_config(args, None).apply_rope_fusion is not disabled
@@ -861,8 +859,7 @@ def test_mrope_uses_standard_disable(
     assert module.get_mcore_model_config is original
 
 
-ROPE_DEVICE_SCRIPT = textwrap.dedent(
-    """
+ROPE_DEVICE_SCRIPT = textwrap.dedent("""
     import types
     import torch
     import training_musa_adaptor  # noqa: F401
@@ -900,8 +897,7 @@ ROPE_DEVICE_SCRIPT = textwrap.dedent(
         print(f"ROPE {name} fused={fused_used} dtype={yb.dtype} fwd_rel={fwd:.3e} bwd_rel={bwd:.3e}")
         assert yb.dtype == ya.dtype and yb.shape == ya.shape
         assert fwd <= 1e-2 and bwd <= 1e-2, name
-"""
-)
+""")
 
 
 def test_musa_rope_matches_upstream_on_device(bridge_result):
@@ -977,8 +973,7 @@ def test_video_handler_reads_paths_and_nearby_zip(tmp_path):
         sys.modules.pop(stub.__name__, None)
 
 
-CHATML_SCRIPT = textwrap.dedent(
-    """
+CHATML_SCRIPT = textwrap.dedent("""
     import inspect
     import training_musa_adaptor  # noqa: F401
     import megatron.bridge.data.energon.task_encoder_utils as u
@@ -1004,8 +999,7 @@ CHATML_SCRIPT = textwrap.dedent(
     out = rp._default_pytorch_profiler_converter(args)
     assert "profiling.record_shapes=true" in out and out[-1] == "profiling.pytorch_profiler_collect_shapes=true"
     print("CHATML_OK")
-"""
-)
+""")
 
 
 def test_chatml_vision_root_and_profiler_shapes_on_bridge(bridge_result):
@@ -1121,8 +1115,7 @@ def test_patch_embed_init_wrapper_keeps_module_hooks_state_and_pickling():
     assert fired == [embed.proj]
 
 
-PATCH_EMBED_SCRIPT = textwrap.dedent(
-    """
+PATCH_EMBED_SCRIPT = textwrap.dedent("""
     import types
     import torch
     import training_musa_adaptor  # noqa: F401
@@ -1154,8 +1147,7 @@ PATCH_EMBED_SCRIPT = textwrap.dedent(
         tol = 1e-5 if dtype == torch.float32 else 2e-2
         assert yb.dtype == ya.dtype and yb.shape == ya.shape
         assert max(rel(yb, ya), rel(b.grad, a.grad), rel(embed.proj.weight.grad, gw)) < tol
-"""
-)
+""")
 
 
 def test_patch_embed_matches_conv3d_on_bridge(bridge_result):

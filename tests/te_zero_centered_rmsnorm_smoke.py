@@ -11,16 +11,16 @@ def close(actual, expected, dtype):
     torch.testing.assert_close(
         actual.detach().float().cpu(),
         expected.detach().float().cpu(),
-        rtol=2e-2
-        if dtype == torch.bfloat16
-        else 2e-3
-        if dtype == torch.float16
-        else 2e-5,
-        atol=2e-3
-        if dtype == torch.bfloat16
-        else 3e-4
-        if dtype == torch.float16
-        else 2e-6,
+        rtol=(
+            2e-2
+            if dtype == torch.bfloat16
+            else 2e-3 if dtype == torch.float16 else 2e-5
+        ),
+        atol=(
+            2e-3
+            if dtype == torch.bfloat16
+            else 3e-4 if dtype == torch.float16 else 2e-6
+        ),
     )
 
 

@@ -236,8 +236,7 @@ def test_native_musa_real_import_order(imports):
         [
             sys.executable,
             "-c",
-            imports
-            + """
+            imports + """
 from transformers.utils import is_flash_attn_2_available
 from transformers.utils import import_utils
 assert import_utils.is_flash_attn_2_available() is True
