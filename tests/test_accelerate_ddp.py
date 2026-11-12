@@ -9,7 +9,7 @@ from unittest.mock import Mock
 import pytest
 import torch
 
-from training_musa_adaptor.patches import accelerate_ddp as patch
+from training_musa_adaptor.patches.accelerate import ddp as patch
 
 
 def test_explicit_and_caller_values_preserved_before_capability_check(monkeypatch):

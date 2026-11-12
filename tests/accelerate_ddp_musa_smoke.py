@@ -15,7 +15,7 @@ from accelerate.utils import DistributedDataParallelKwargs
 from transformers import Trainer, TrainingArguments
 
 from training_musa_adaptor._engine import Engine
-from training_musa_adaptor.patches import accelerate_ddp as patch
+from training_musa_adaptor.patches.accelerate import ddp as patch
 
 
 class Network(torch.nn.Module):
