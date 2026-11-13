@@ -189,7 +189,8 @@ MODEL_PATH="$MODEL4B" OUT="$RUN_ROOT/qwen35_4b" TRAIN_ITERS=20 GLOBAL_BATCH_SIZE
 # Qwen3.5-35B-A3B：TP1 / PP1 / EP8 / ETP1，optimizer offload=1.0
 MODEL_PATH="$MODEL35B" OUT="$RUN_ROOT/qwen35_35b_a3b" TRAIN_ITERS=20 GLOBAL_BATCH_SIZE=64 \
   PYTHON_BIN="$PYTHON_BIN" bash "$S/qwen35_vl/run_qwen35_vl_bridge.sh" \
-  --tp 1 --pp 1 --ep 8 --etp 1 --optimizer-offload-fraction 1.0
+  --tp 1 --pp 1 --optimizer-offload-fraction 1.0 \
+  model.expert_model_parallel_size=8 model.expert_tensor_parallel_size=1
 
 # Qwen3-VL-32B：TP1 / PP8，first4 / last6，optimizer offload=0.6
 MODEL_PATH="$MODEL32B" OUT="$RUN_ROOT/qwen3vl_32b" TRAIN_ITERS=20 GLOBAL_BATCH_SIZE=64 \
