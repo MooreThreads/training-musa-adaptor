@@ -139,6 +139,11 @@ def torch_backend_autoload() -> None:
     is then raised.
     """
     try:
+        # Explicit install may precede import torch. Its backend entry point
+        # must not add a detector beside the already-active import watcher:
+        # their delegated spec lookups would recursively call each other.
+        if ENGINE._installed:
+            return
         mode = ENGINE.config.autoload_mode()
         if mode == "off":
             logger.debug("TRAINING_MUSA_ADAPTOR_AUTOLOAD=0 -- automatic channel off")

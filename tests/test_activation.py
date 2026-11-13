@@ -91,6 +91,48 @@ def test_suite_discovery_does_not_load_runtime_dependencies():
     """)
 
 
+@pytest.mark.parametrize("detector_first", [False, True])
+def test_explicit_install_then_autoload_keeps_only_active_watcher(detector_first):
+    _run(
+        f"""
+        import importlib.util
+        import pathlib
+        import sys
+        import tempfile
+        import training_musa_adaptor as m
+        from training_musa_adaptor import activation
+
+        if {detector_first!r}:
+            m.torch_backend_autoload()
+        m.install()
+        watcher = activation.ENGINE._watcher
+        # Models the torch.backends entry point after explicit install().
+        m.torch_backend_autoload()
+        m.torch_backend_autoload()
+        assert activation.ENGINE._installed
+        assert sys.meta_path.count(watcher) == 1
+        assert not any(
+            getattr(f, '__training_musa_adaptor_framework_detector__', False)
+            for f in sys.meta_path
+        )
+        assert not activation.bootstrap_errors
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            bridge = root / 'megatron' / 'bridge'
+            bridge.mkdir(parents=True)
+            (root / 'megatron' / '__init__.py').write_text('')
+            (bridge / '__init__.py').write_text('value = 23\\n')
+            sys.path.insert(0, directory)
+            assert importlib.util.find_spec('megatron.bridge') is not None
+            import megatron.bridge
+            assert megatron.bridge.value == 23
+        m.uninstall()
+        assert watcher not in sys.meta_path
+        """
+    )
+
+
 def test_autoload_detects_ms_swift_at_real_module_boundary():
     _run("""
         import pathlib
