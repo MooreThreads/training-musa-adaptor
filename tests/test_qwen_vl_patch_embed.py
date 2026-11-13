@@ -93,15 +93,16 @@ def test_factory_declines_changed_signature(monkeypatch):
 @pytest.mark.parametrize(
     "hf_version,musa_version,allowed",
     [
+        # Only transformers is gated; the vendor stack is not part of this
+        # patch's contract (2026-11-12 minimalism round). musa_version is
+        # kept as an axis because the factory path below still consults it.
         ("5.15.1", "2.9.0", False),
         ("5.16.0rc1", "2.9.0", False),
         ("5.16.0", "2.9.0", True),
         ("5.16.1+vendor", "2.9.0.post1", True),
         ("5.17.0rc1", "2.9.0", False),
         ("5.17.0", "2.9.0", False),
-        ("5.16.1", "2.8.0", False),
-        ("5.16.1", "2.9.0rc1", False),
-        ("5.16.1", "2.9.1", False),
+        ("5.16.1", "2.9.1", True),
         ("5.16.1", None, False),
     ],
 )

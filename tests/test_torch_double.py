@@ -55,16 +55,16 @@ def test_ordinary_reductions_keep_fullgraph_contract():
 @pytest.mark.parametrize(
     "torch_version,musa_version,allowed",
     [
+        # Gate minimalism (2026-11-12) retired the bare-torch clause; the
+        # vendor window is carried by torch_musa alone, so only the musa
+        # axis still distinguishes rows.
         ("2.7.1", "2.7.1", True),
         ("2.7.1+vendor", "2.7.1+vendor", True),
-        ("2.7.0", "2.7.1", False),
-        ("2.9.1", "2.7.1", False),
-        ("2.7.1rc1", "2.7.1", False),
         ("2.7.1", "2.7.0", False),
+        ("2.7.1", "2.7.1rc1", False),
         ("2.9.0.post1", "2.9.0.post1", True),
-        ("2.9.0.post1", "2.9.1", False),
+        ("2.9.0.post1", "2.9.1", True),
         ("2.9.0.post1", "2.10.0", False),
-        ("2.8.0", "2.9.0.post1", False),
     ],
 )
 def test_gates(

@@ -114,16 +114,11 @@ def test_nested_attribute_install_and_undo(
 @pytest.mark.parametrize(
     "package,version,allowed",
     [
-        ("torch", "2.9.0rc1", False),
-        ("torch", "2.9.0", True),
-        ("torch", "2.8.0", False),
-        ("torch", "2.9.0.post1", True),
-        ("torch", "2.9.1", False),
         ("torch-musa", "2.9.0rc1", False),
         ("torch-musa", "2.9.0", True),
         ("torch-musa", "2.8.0", False),
         ("torch-musa", "2.9.0.post1", True),
-        ("torch-musa", "2.9.1", False),
+        ("torch-musa", "2.9.1", True),
     ],
 )
 def test_gate(engine, stub_module, monkeypatch, package, version, allowed):

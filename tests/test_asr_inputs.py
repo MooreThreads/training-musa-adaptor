@@ -133,8 +133,6 @@ def test_custom_preprocessor_is_not_wrapped(processor):
     [
         ("transformers", "5.15.1"),
         ("transformers", "5.20.0"),
-        ("torch-musa", "2.7.0"),
-        ("torch-musa", "2.10.0"),
     ],
 )
 def test_version_rejection(engine, stub_module, monkeypatch, package, version):

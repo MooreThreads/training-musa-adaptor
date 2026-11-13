@@ -192,9 +192,7 @@ def replace_annotation_read(original: Any) -> Any:
 
 _GATES = (
     "transformers>=5.16.1,<5.20",
-    "torchvision==0.22.1+6b25dcc",
-    "torch>=2.9.0,<2.9.1",
-    "torch_musa>=2.9.0,<2.9.1",
+    "torchvision >=0.22,<0.23",
 )
 PATCHES = (
     AttrPatch(

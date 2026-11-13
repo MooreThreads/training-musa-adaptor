@@ -52,7 +52,6 @@ PATCHES = (
         replace=replace_wav2vec2_perplexity,
         version_gates=(
             "transformers >=5.16.1,<5.20",
-            "torch >=2.7.1,<2.7.2",
             "torch_musa >=2.7.1,<2.7.2",
         ),
         rationale="MUSA FP32 sum over the sample axis of positive [455,2,320] codebook probabilities produces negative marginal values, making xlogy and the pretraining diversity loss NaN.",

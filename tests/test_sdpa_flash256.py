@@ -128,8 +128,6 @@ def test_real_flash256():
 @pytest.mark.parametrize(
     "package,version",
     [
-        ("torch", "2.6.0"),
-        ("torch", "2.10.0"),
         ("torch-musa", "2.7.0"),
         ("torch-musa", "2.10.0"),
         ("flash-attn-3", "0.2.3+musa"),

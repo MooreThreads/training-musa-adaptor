@@ -91,8 +91,7 @@ PATCHES = (
         replace=replace_optimizer_selection,
         version_gates=(
             "transformers >=5.16.1,<5.20",
-            "torch >=2.9.0,<2.9.1",
-            "torch_musa >=2.9.0,<2.9.1",
+            "torch_musa >=2.9.0,<2.10.0",
         ),
         rationale="Torch/MUSA 2.9 rejects native torch.optim.AdamW(fused=True); the vendor exports a separate FusedAdamW optimizer with CPU step counters.",
         strategy="After ordinary Trainer selection, route only native AdamW/fused=True requested for MUSA to torch_musa.optim.FusedAdamW, copying kwargs and removing only the redundant fused flag. Preserve CPU/offload/custom optimizers and unknown options; do not promise capture or differentiable steps.",

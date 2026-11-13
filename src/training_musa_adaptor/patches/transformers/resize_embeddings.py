@@ -97,7 +97,6 @@ PATCHES: tuple[AttrPatch | HookPatch, ...] = (
         replace=replace_copy_lm_head,
         version_gates=(
             "transformers >=5.16.1,<5.20",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
             "deepspeed >=0.19.3,<0.20",
         ),
         rationale="Repeated ZeRO vocabulary resize can leave a decoder weight at the new logical row count while a separately tied parent bias still has the previous count; HF's exact row copy then slices beyond the bias.",
@@ -150,7 +149,6 @@ PATCHES += (
         undo=undo_before_partitioner,
         version_gates=(
             "transformers >=5.16.1,<5.20",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
             "deepspeed >=0.19.3,<0.20",
         ),
         rationale="Framework-first imports can complete modeling_utils before the resize AttrPatch is observed; the target must be prepared before the first ZeRO resize.",
@@ -237,7 +235,6 @@ PATCHES += (
         version_gates=(
             "transformers >=5.16.1,<5.20",
             "deepspeed >=0.19.3,<0.20",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         ),
         rationale="ZeRO resize replaces the encoder input Parameter, but DiffusionGemma's decoder is the canonical tie source. Subsequent tie_weights restores its old vocabulary, leaving config at 109 while all tied weights still have 99 rows.",
         strategy="For native MUSA ZeRO input embeddings only, remember the existing canonical decoder Parameter alias before upstream resize, then propagate its returned Parameter and embedding metadata to that alias if still owned by the old Parameter; leave output-head resize and final LM tying to upstream. Preserve module types, padding semantics, pre-resize trainability, explicit untied weights and original input initialization/RNG. Use ds_shape for implicit initial padding rather than local shard length.",

@@ -25,10 +25,6 @@ from training_musa_adaptor.patches.transformers import hub_kernels as patch
         ("transformers", "5.17.0", True),
         ("transformers", "5.19.0", True),
         ("transformers", "5.20.0", False),
-        ("torch", "2.6.0", False),
-        ("torch", "2.8.0", False),
-        ("torch-musa", "2.7.0", False),
-        ("torch-musa", "2.9.1", False),
     ],
 )
 def test_gate(engine, stub_module, monkeypatch, package, version, allowed, patch_id):

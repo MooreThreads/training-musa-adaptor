@@ -517,13 +517,11 @@ PATCHES = (
         replace=replace_imports,
         version_gates=(
             "transformers >=5.16.1,<5.20",
-            "torch >=2.9.0,<2.9.1",
-            "torch_musa >=2.9.0,<2.9.1",
-            "flash-attn ==2.8.3.post2",
+            "flash-attn >=2.8.3,<2.9",
         ),
         rationale="The audited 2.8.3.post1 FA2 provider rejected unequal dense Q/K, including one-token generation. 2.8.3.post2 adds a native bottom-right mask for head dims that are multiples of 8, but still rejects unequal dense calls with other widths (e.g. 4/12: head_size should be a multiple of 8), which this route pads to 64.",
         strategy="Keep native flash kernels: noncausal and single-query causal use true packed noncausal FA2; other causal calls align only Q to equal K length and restore bottom-right zero rows. Preserve original scale when padding narrow heads; multi-query causal Q<K adds dummy queries and can approach K-squared work. Use the same route during warmed-up native graph capture. Equal lengths, unsupported features, other devices/providers and all remaining loader slots delegate unchanged; no kernel-error retry.",
-        upstream="HF v5.16.1-v5.19.0 loader calling/return contract audited with the existing FA2 bridge. Vendor flash-attn 2.8.3.post2 musa.py SHA a65b91d272da is verified before wrapping; against the audited 2.8.3.post1 (a132846) it only adds the native dense bottom-right mask and the (-1,0) MATE route, dense/varlen signatures and the remaining rejections are unchanged. The gate is exact to this vendor source, not a claim about all FA2 providers.",
+        upstream="HF v5.16.1-v5.19.0 loader calling/return contract audited with the existing FA2 bridge. Vendor flash-attn 2.8.3.post2 musa.py SHA a65b91d272da is verified before wrapping; against the audited 2.8.3.post1 (a132846) it only adds the native dense bottom-right mask and the (-1,0) MATE route, dense/varlen signatures and the remaining rejections are unchanged. The factory SHA check is exact to this vendor source, not a claim about all FA2 providers.",
         remove_when="Remove when native FA2 serves unequal dense Q/K for every width this route accepts (post2 still rejects non-multiples of 8) with bottom-right causal values/gradients, GQA, narrow-head scale and generation parity; separately validate softcap/window/auxiliary and capture capabilities.",
     ),
     AttrPatch(
@@ -532,10 +530,8 @@ PATCHES = (
         replace=replace_feature_imports,
         version_gates=(
             "transformers >=5.16.1,<5.20",
-            "torch >=2.9.0,<2.9.1",
-            "torch_musa >=2.9.0,<2.9.1",
-            "flash-attn ==2.8.3.post2",
-            "triton ==3.2.0",
+            "flash-attn >=2.8.3,<2.9",
+            "triton >=3.2,<3.3",
         ),
         rationale="The audited MUSA FA2 provider rejects softcap/window and unequal packed causal; MATE backward does not implement these contracts correctly on this build.",
         strategy="Use local tiled online-softmax forward and deterministic non-atomic GQA backward for dense softcap/window or packed causal/softcap/window. Preserve bottom-right masking, scale, dtype and gradients; unsupported options and unknown providers delegate before execution, with no retry. No full attention matrix or CPU offsets transfer.",

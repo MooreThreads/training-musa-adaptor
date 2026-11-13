@@ -39,9 +39,8 @@ PATCHES: tuple[AttrPatch, ...] = (
         target="kernels.utils:_get_hf_api",
         replace=replace_api_factory,
         version_gates=(
-            "kernels ==0.16.2",
+            "kernels >=0.16,<0.17",
             "huggingface_hub >=1.31,<2.3",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         ),
         rationale="With telemetry disabled, the installed kernels/Hub pair creates a User-Agent with trailing whitespace and fails HTTP validation before publisher or build lookup.",
         strategy="Normalize only the empty optional user_agent on the returned HfApi to None on MUSA; preserve object identity, arguments, credentials, nonempty metadata, trust checks and all exceptions. Deployment is pinned to the reproduced dependency pair.",
@@ -75,8 +74,7 @@ PATCHES += (
         replace=replace_causal_conv_mapping,
         version_gates=(
             "transformers >=5.16.1,<5.20",
-            "kernels ==0.16.2",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
+            "kernels >=0.16,<0.17",
         ),
         rationale=(
             "Transformers 5.16.1's lazy loader and Mamba2 kernel callers still "
@@ -197,8 +195,7 @@ PATCHES += (
         replace=replace_fla_cpu_fallback,
         version_gates=(
             "transformers >=5.16.1,<5.20",
-            "kernels ==0.16.2",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
+            "kernels >=0.16,<0.17",
         ),
         rationale="In the MUSA/FLA stack the HF decorator chooses FLA once at import time, so CPU checkpoint loading and CPU training invoke Triton with CPU pointers instead of the existing Torch GDN/KDA fallback.",
         strategy="For the two GDN and two KDA FLA decorator names, route plain CPU queries with dense default-layout/scale arguments to the captured Torch function before dispatch. Preserve arguments, gradients, dtype, the generated Hub module class/instance/signature and explicit Hub kernel replacements. KDA permits only five core positional inputs, shared semantic keywords and the two audited GLM5 metadata keys; advanced or unknown options delegate. MUSA/CUDA/subclass and explicit packed/custom-scale requests keep the captured dispatch; no retry after kernel failure.",
@@ -232,11 +229,7 @@ PATCHES += (
         id="transformers.deepgemm.fp8-padding-bytes",
         target="transformers.integrations.deepgemm:_pad_for_deepgemm",
         replace=replace_deepgemm_fp8_padding,
-        version_gates=(
-            "transformers >=5.16.1,<5.20",
-            "torch >=2.7.1,<2.9.1,!=2.8.*",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
-        ),
+        version_gates=("transformers >=5.16.1,<5.20",),
         rationale="MUSA lacks FP8 IndexPut used by DeepGEMM's non-arithmetic padded-row routing helper; a real integration dispatch test stops before its mocked GEMM call.",
         strategy="For plain non-grad MUSA e4m3fn/e5m2 tensors, delegate the original padding helper on contiguous uint8 views, then restore the FP8 view. Preserve every payload bit, indices, shape, device and undefined padding bytes; retain CPU/subclass/grad and other dtype paths and all kernel capability checks.",
         upstream="HF _pad_for_deepgemm and deepgemm_fp8_fp4_experts_forward audited at 5.15.1/5.16.0/5.16.1/5.17.0/5.18.0/5.19.0; helper unchanged, dispatch removed to_local weight access at 5.16.0. Verified against the installed 5.19.0 module on the MUSA 2.7.1 stack.",

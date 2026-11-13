@@ -161,10 +161,6 @@ def test_no_improvement_and_errors(setup_planner):
         ("transformers", "5.17.0", True),
         ("transformers", "5.19.0", True),
         ("transformers", "5.20.0", False),
-        ("torch-musa", "2.7.2", True),
-        ("torch-musa", "2.8.0", False),
-        ("torch-musa", "2.9.0.post1", True),
-        ("torch-musa", "2.10.0", False),
     ],
 )
 def test_fallback_gate(engine, stub_module, monkeypatch, package, version, allowed):

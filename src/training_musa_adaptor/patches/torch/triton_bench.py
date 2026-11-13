@@ -95,10 +95,10 @@ PATCHES = (
         id="triton.musa.autotune-current-stream",
         target="triton.testing:do_bench",
         replace=replace_do_bench,
-        version_gates=("triton ==3.2.0", "torch_musa ==2.9.0.post1"),
+        version_gates=("triton >=3.2,<3.3", "torch_musa >=2.9.0,<2.10.0"),
         rationale="122B PP=2/EP=4 backward reaches FLA convolution autotuning while MCCL work is outstanding; do_bench's device-wide synchronize waits for communication that needs the blocked CPU to advance.",
         strategy="For the native MUSA driver, preserve warmup, repetition, L2 flush, gradient resets and timing statistics, but fence and record timing events on the caller's current stream. Other drivers use the captured original. No kernel selection, compiler or communication changes.",
-        upstream="Triton v3.1.0 cf34004b, v3.2.0 9641643d and v3.3.0 819e9c8c testing.py/autotuner.py compared with vendor 3.2.0 wheel e24cb4a7; only the installed vendor signature and Torch/MUSA 2.9.0.post1 enabled. See GDN_122B_AUTOTUNE_DEADLOCK_2026-10-29.md.",
+        upstream="Triton v3.1.0 cf34004b, v3.2.0 9641643d and v3.3.0 819e9c8c testing.py/autotuner.py compared with vendor 3.2.0 wheel e24cb4a7; the factory signature check selects the installed vendor build, hardware evidence is Torch/MUSA 2.9.0.post1. See GDN_122B_AUTOTUNE_DEADLOCK_2026-10-29.md.",
         remove_when="Remove after vendor Triton benchmarks avoid unrelated communication streams; verify the pending-MCCL regression and 122B TileLang-enabled full backward without the patch.",
     ),
 )

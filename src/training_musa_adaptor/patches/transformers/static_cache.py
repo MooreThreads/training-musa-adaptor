@@ -132,8 +132,7 @@ PATCHES = tuple(
         replace=replace,
         version_gates=(
             "transformers >=5.16.1,<5.20",
-            "torch >=2.9.0,<2.9.1",
-            "torch_musa >=2.9.0,<2.9.1",
+            "torch_musa >=2.9.0,<2.10.0",
         ),
         rationale="Generation creates fresh cache tensors, but Torch 2.9 turns guarded static addresses into identity-guarded graph constants and recompiles on the next generation.",
         strategy="After native initialization, retain the static-address marker but lift plain MUSA cache tensors as unguarded inputs when graph trees support pointer-change rerecording. Preserve fresh cache ownership, CPU, subclasses, tracing and unmarked recording states.",
@@ -162,8 +161,7 @@ PATCHES += (
         replace=replace_minimax_index_update,
         version_gates=(
             "transformers >=5.16.1,<5.20",
-            "torch >=2.9.0,<2.9.1",
-            "torch_musa >=2.9.0,<2.9.1",
+            "torch_musa >=2.9.0,<2.10.0",
         ),
         rationale="MiniMax's model-local static index cache marks idx_keys with object identity, recompiling the decoder when the next generation owns fresh cache tensors.",
         strategy="After the native first index update, retain plain MUSA buffer static addresses as unguarded graph inputs only when native graph pointer rerecording is supported. Preserve the native update result, reset/reorder semantics, CPU/subclasses, existing state, tracing and unsupported graph configurations.",

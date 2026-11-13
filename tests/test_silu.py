@@ -45,8 +45,6 @@ def test_original_exception_identity_no_retry(factory):
 @pytest.mark.parametrize(
     "package,version",
     [
-        ("torch", "2.7.0"),
-        ("torch", "2.10.0"),
         ("torch-musa", "2.7.0"),
         ("torch-musa", "2.10.0"),
     ],

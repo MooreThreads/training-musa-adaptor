@@ -180,11 +180,16 @@ def test_dense_mate_gate_rejects_unaudited_runtime(
 @pytest.mark.parametrize(
     "version,allowed",
     [
-        ("2.8.3", False),
-        ("2.8.3.post1", False),
+        # The flash-attn window spans the whole 2.8.3 release line (patch
+        # suffixes included); mate and torch_musa carry their own clauses.
+        ("2.8.2", False),
+        ("2.8.3rc1", False),
+        ("2.8.3", True),
+        ("2.8.3.post1", True),
         ("2.8.3.post2", True),
-        ("2.8.3.post3", False),
-        ("2.8.4", False),
+        ("2.8.3.post3", True),
+        ("2.8.4", True),
+        ("2.9.0", False),
     ],
 )
 def test_gate(engine, stub_module, monkeypatch, version, allowed):

@@ -103,10 +103,8 @@ def test_inherited_binding_undo_preserves_later_registration(
     [
         ("transformers", "5.15.1"),
         ("transformers", "5.20.0"),
-        ("torch", "2.8.0"),
-        ("torch-musa", "2.8.0"),
-        ("kernels", "0.16.1"),
-        ("kernels", "0.16.3"),
+        ("kernels", "0.15.9"),
+        ("kernels", "0.17.0"),
     ],
 )
 def test_gate_rejection(engine, stub_module, monkeypatch, package, version):

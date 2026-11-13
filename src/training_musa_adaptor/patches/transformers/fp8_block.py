@@ -327,9 +327,7 @@ PATCHES: tuple[AttrPatch, ...] = (
         replace=replace_linear,
         version_gates=(
             "transformers >=5.16.1,<5.20",
-            "torch >=2.7.1,<2.9.1,!=2.8.*",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
-            "kernels ==0.16.2",
+            "kernels >=0.16,<0.17",
         ),
         rationale="The current Hub v4 has no MUSA build for block FP8 linear, although MUSA supports the constituent E4M3 casts and FP32 matrix operations.",
         strategy="Select before execution for plain contiguous MUSA activations/E4M3 weights with FP32 or exactly decoded UE8M0 dynamic block scales, supported power-of-two blocks and no loaded/overridden provider. Quantize activations per row/K block, accumulate scaled FP32 products, cast before bias addition. Keep core backward rejection and bias-only autograd; delegate other formats, providers, layouts and tensor-wide/static routes. No retry after execution failure.",
@@ -346,9 +344,7 @@ PATCHES += (
         replace=replace_static_linear,
         version_gates=(
             "transformers >=5.16.1,<5.20",
-            "torch >=2.7.1,<2.9.1,!=2.8.*",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
-            "kernels ==0.16.2",
+            "kernels >=0.16,<0.17",
         ),
         rationale="The missing MUSA Hub build also blocks calibrated static-activation FP8 linears; static quantization differs from the dynamic block formula.",
         strategy="Select plain MUSA E4M3/block-FP32 inputs and a single FP16/BF16/FP32 activation scale before execution, respecting loaded/replaced providers. Saturate normalized activations to finite E4M3 range, accumulate per-block weight-scaled FP32 products, then multiply the static scale once before output casting and external bias. Preserve core backward rejection, bias gradients and unsupported-route delegation; no retry.",
@@ -369,9 +365,7 @@ PATCHES += (
         replace=replace_tensor_linear,
         version_gates=(
             "transformers >=5.16.1,<5.20",
-            "torch >=2.7.1,<2.9.1,!=2.8.*",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
-            "kernels ==0.16.2",
+            "kernels >=0.16,<0.17",
         ),
         rationale="The unavailable MUSA Hub build also blocks E4M3 linear layers with a single weight scale and per-token activation quantization.",
         strategy="For the audited plain MUSA inputs, one FP32 weight scale and None/full-weight block size without explicit activation_scale, quantize each full activation row once semantically, accumulate raw FP32 products in bounded weight tiles, then apply row and weight scales once. Preserve loaded/replaced providers, output/bias ordering and backward boundaries. Explicit activation scales and other formats delegate without retry.",
@@ -626,9 +620,7 @@ PATCHES += (
         replace=replace_expert_lookup,
         version_gates=(
             "transformers >=5.16.1,<5.20",
-            "torch >=2.7.1,<2.9.1,!=2.8.*",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
-            "kernels ==0.16.2",
+            "kernels >=0.16,<0.17",
         ),
         rationale="Native FP8 grouped/batched model dispatch has no matching MUSA Hub provider. Module functions are retained by the expert registry, so patching their names alone misses model execution.",
         strategy="Wrap only native registry selections; preserve local/global overrides and shared mapping ownership. Preflight plain MUSA dynamic E4M3 block-aligned tensors and delegate unsupported requests or loaded/replaced providers without probing or catching errors. Decode UE8M0 scale bytes to FP32 on device when needed, then compose fixed-shape per-expert FP32 block projections and native gating, ordering and reduction; preserve core backward rejection. Routing-weight gradients, tensor-wide/MX/FP4/static formats delegate. Direct helper calls remain native.",

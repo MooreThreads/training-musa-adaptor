@@ -118,38 +118,36 @@ def test_late_install_does_not_capture_broken_queries(vendor):
     "package,version,allowed",
     [
         ("transformer-engine", "2.13.0+213a232e", True),
-        ("transformer-engine", "2.13.0", False),
+        ("transformer-engine", "2.13.0+4d33acc2", True),
+        ("transformer-engine", "2.13.0+2f2df9fb", True),
+        ("transformer-engine", "2.13.0+aaaabbbb", True),
+        ("transformer-engine", "2.13.0", True),
+        ("transformer-engine", "2.13.0rc1", False),
+        ("transformer-engine", "2.12.1", False),
+        ("transformer-engine", "2.14.0rc1", False),
         ("transformer-engine", "2.14.0", False),
-        ("torch", "2.8.0", False),
-        ("torch", "2.9.0.post1", True),
-        ("torch", "2.9.1", False),
         ("torch-musa", "2.8.0", False),
         ("torch-musa", "2.9.0.post1", True),
-        ("torch-musa", "2.9.1", False),
+        ("torch-musa", "2.9.1", True),
+        ("torch-musa", "2.10.0", False),
     ],
 )
-@pytest.mark.parametrize("build,suffix", [("213a232e", ""), ("4d33acc2", ".te2134d33")])
-def test_version_gate(
-    engine, tmp_path, monkeypatch, package, version, allowed, build, suffix
-):
+def test_version_gate(engine, tmp_path, monkeypatch, package, version, allowed):
     import importlib
     import sys
 
     versions = {
-        "transformer-engine": "2.13.0+213a232e",
+        "transformer-engine": "2.13.0+2f2df9fb",
         "torch": "2.9.0.post1",
         "torch-musa": "2.9.0.post1",
     }
-    if package == "transformer-engine" and version == "2.13.0+213a232e":
-        version = "2.13.0+" + build
-    versions["transformer-engine"] = "2.13.0+" + build
     versions[package] = version
     monkeypatch.setattr(patch._compat, "distribution_version", versions.get)
     (tmp_path / "te_runtime_gate.py").write_text("executed = True\n")
     monkeypatch.syspath_prepend(str(tmp_path))
     run, undo = Mock(return_value=True), Mock()
     declaration = next(
-        p for p in patch.PATCHES if p.id == "te.musa.runtime-state-probes" + suffix
+        p for p in patch.PATCHES if p.id == "te.musa.runtime-state-probes"
     )
     engine.register(
         [replace(declaration, trigger="te_runtime_gate", run=run, undo=undo)]
@@ -168,8 +166,8 @@ def test_version_gate(
         run.assert_not_called()
 
 
-@pytest.mark.parametrize("build", ["213a232e", "4d33acc2", "unverified"])
-def test_runtime_build_variants_are_exclusive(engine, fake_package, monkeypatch, build):
+@pytest.mark.parametrize("build", ["213a232e", "4d33acc2", "2f2df9fb", "aaaabbbb"])
+def test_runtime_probe_declaration_is_single(engine, fake_package, monkeypatch, build):
     import importlib
 
     versions = {
@@ -182,27 +180,21 @@ def test_runtime_build_variants_are_exclusive(engine, fake_package, monkeypatch,
     declarations = [
         p for p in patch.PATCHES if p.id.startswith("te.musa.runtime-state-probes")
     ]
+    # The .te2134d33 build-suffix variant was retired when the gate stopped
+    # pinning a vendor git hash: one declaration serves every 2.13-line
+    # rebuild, and the factory's live source/identity probe adjudicates each
+    # build.  A resurrected variant would double-install the root probes.
+    assert [p.id for p in declarations] == ["te.musa.runtime-state-probes"]
     runs = {p.id: Mock(return_value=True) for p in declarations}
     engine.register(
         [replace(p, trigger=trigger, run=runs[p.id], undo=Mock()) for p in declarations]
     )
     engine.install()
     importlib.import_module(trigger)
-    expected = {
-        "213a232e": {"te.musa.runtime-state-probes"},
-        "4d33acc2": {"te.musa.runtime-state-probes.te2134d33"},
-        "unverified": set(),
-    }[build]
     records = engine.report()["patches"]
-    assert {r["id"] for r in records if r["status"] == "applied"} == expected
-    for record in records:
-        if record["id"] in expected:
-            runs[record["id"]].assert_called_once_with()
-        else:
-            assert (
-                record["status"] == "skipped" and "does not match" in record["detail"]
-            )
-            runs[record["id"]].assert_not_called()
+    assert [r["status"] for r in records] == ["applied"]
+    assert records[0]["id"] == "te.musa.runtime-state-probes"
+    runs["te.musa.runtime-state-probes"].assert_called_once_with()
 
 
 @pytest.mark.parametrize(
@@ -214,8 +206,6 @@ def test_runtime_build_variants_are_exclusive(engine, fake_package, monkeypatch,
         ("transformer-engine", "2.13.0+aaaabbbb", True),
         ("transformer-engine", "2.12.1", False),
         ("transformer-engine", "2.14.0", False),
-        ("torch", "2.8.0", False),
-        ("torch", "2.9.1", False),
         ("torch-musa", "2.8.0", False),
     ],
 )

@@ -20,7 +20,6 @@ from __future__ import annotations
 import functools
 import logging
 from contextlib import contextmanager
-from dataclasses import replace
 from threading import RLock
 from typing import Any
 
@@ -1241,30 +1240,13 @@ PATCHES += (
         run=_install_runtime_state_probes,
         undo=_uninstall_runtime_state_probes,
         version_gates=(
-            "transformer-engine==2.13.0+213a232e",
-            "torch>=2.9.0,<2.9.1",
-            "torch_musa>=2.9.0,<2.9.1",
+            "transformer-engine>=2.13,<2.14",
+            "torch_musa>=2.9.0,<2.10.0",
         ),
         rationale="MUSA TE replaces default-device, autocast and capture queries with constant answers, breaking meta/default-device detection, mixed precision and graph state checks.",
         strategy="At the child-module exec boundary before the root vendor patcher runs, wrap that patcher. Restore captured live default-device/autocast callables and the native MUSA capture API only when the assigned function has the exact nested vendor code/globals identity. Preserve all other CUDA-to-MUSA shims, original exceptions, and third-party replacements. Undo only owned identities; refuse late installs or unknown source.",
-        upstream="MUSA TE 651a47b7 musa/__init__.py and 213a232e root __init__.py contain the three same query shims. Only the latter's audited root-to-pytorch import ordering is enabled. Torch/MUSA 2.9 query implementations are retained by identity.",
+        upstream="Vendor TE is rebuilt under 2.13.0 without version bumps, so the gate tracks the audited 2.13 release line instead of build hashes (same policy as te.musa.autocast-dtype.te2134d33). Audited builds: 651a47b7 musa/__init__.py plus 213a232e and 4d33acc2 (unchanged from 1fa7f46e) root __init__.py contain the same three query shims, and both root builds import pytorch before invoking patch_after_import_torch (see QWEN35_GDN_COMPILE_2026-10-30.md). The installed 2.13.0+2f2df9fb removed the root clobbers and the factory declines there while native queries answer truthfully; the factory's live source/identity probe is the per-build applicability proof. Torch/MUSA 2.9 query implementations are retained by identity. <2.14 is a conservative review boundary (2.14 sources not obtained), not a proven incompatibility.",
         remove_when="Native TE preserves true default-device/autocast/capture state and import-order, context, AMP, graph and HF loading regressions pass with this hook disabled.",
-    ),
-)
-
-
-# The 4d33acc2 build retains the same root-to-pytorch import boundary and
-# query clobbers. Keep exact build variants: upstream TE 2.13 has no such shims.
-PATCHES += (
-    replace(
-        PATCHES[-1],
-        id="te.musa.runtime-state-probes.te2134d33",
-        version_gates=(
-            "transformer-engine==2.13.0+4d33acc2",
-            "torch>=2.9.0,<2.9.1",
-            "torch_musa>=2.9.0,<2.9.1",
-        ),
-        upstream="MUSA TE 4d33acc2a1db13570cb33def3bffce5aa2162d93 root __init__.py; unchanged from 1fa7f46ee8a8afcfce7b27665018835848d47605. Root imports pytorch before invoking patch_after_import_torch. See QWEN35_GDN_COMPILE_2026-10-30.md.",
     ),
 )
 
@@ -1318,8 +1300,7 @@ PATCHES += (
         replace=replace_musa_autocast_dtype,
         version_gates=(
             "transformer-engine>=2.13,<2.14",
-            "torch>=2.9.0,<2.9.1",
-            "torch_musa>=2.9.0,<2.9.1",
+            "torch_musa>=2.9.0,<2.10.0",
         ),
         rebind_prefixes=("transformer_engine.pytorch",),
         rationale="The MUSA TE fork still reads CUDA autocast dtype, so a BF16 MUSA context selects CUDA's default FP16 in TE linear layers.",

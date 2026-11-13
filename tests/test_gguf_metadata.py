@@ -74,7 +74,7 @@ def test_real_metadata_errors_propagate(metadata):
 
 @pytest.mark.parametrize(
     "package,value",
-    [("transformers", "5.17.0"), ("gguf", "0.18.0"), ("torch-musa", "2.8.0")],
+    [("transformers", "5.17.0"), ("gguf", "0.18.0")],
 )
 def test_outside_stack_declines_before_factory(
     engine, stub_module, monkeypatch, package, value

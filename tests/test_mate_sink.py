@@ -56,11 +56,6 @@ def test_cpu_signature_and_delegation():
         ("mate", "0.2.2", False),
         ("mate", "0.3.0", False),
         ("mate", "0.2.2rc1", False),
-        ("torch", "2.7.0", False),
-        ("torch", "2.9.1", False),
-        ("torch-musa", "2.7.0", False),
-        ("torch-musa", "2.9.1", False),
-        ("torch-musa", "2.7.1rc1", False),
     ],
 )
 def test_gate(engine, stub_module, monkeypatch, package, version, accepted):
@@ -132,10 +127,6 @@ def test_028_signature_passthrough_and_delegation(monkeypatch):
         ("mate", "0.2.8+musa", True),
         ("mate", "0.2.7", False),
         ("mate", "0.2.9", False),
-        ("torch", "2.7.1", False),
-        ("torch", "2.9.1", False),
-        ("torch-musa", "2.7.1", False),
-        ("torch-musa", "2.9.1", False),
     ],
 )
 def test_028_gate(engine, stub_module, monkeypatch, package, version, accepted):

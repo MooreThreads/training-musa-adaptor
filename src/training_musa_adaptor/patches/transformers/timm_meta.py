@@ -145,7 +145,7 @@ PATCHES: tuple[AttrPatch, ...] = (
         id="timm.eva.drop-path.cpu-plan",
         target="timm.models.eva:Eva.__init__",
         replace=replace_eva_drop_path_plan,
-        version_gates=("timm==1.0.16", "torch_musa>=2.9.0,<2.9.1"),
+        version_gates=("timm >=1.0.16,<1.0.17",),
         rationale="EVA converts its scalar linspace drop-path schedule to Python floats; an enclosing meta context otherwise makes item() fail.",
         strategy="Within the original constructor, recognize only its direct linspace call by code identity. If its native result is meta, regenerate only that scalar schedule on CPU. Preserve constructor signature, native errors, non-meta behavior, user layers, and all parameter/buffer allocation contexts.",
         upstream="EVA constructor audited against timm v1.0.15/v1.0.16/v1.0.17; this signature variant is pinned to 1.0.16. No copying of model construction or parameter initialization.",
@@ -201,8 +201,7 @@ PATCHES += (
         replace=replace_timm_rotary_buffer_init,
         version_gates=(
             "transformers>=5.16.1,<5.20",
-            "timm==1.0.16",
-            "torch_musa>=2.9.0,<2.9.1",
+            "timm >=1.0.16,<1.0.17",
         ),
         rationale="After EVA meta construction, to_empty leaves RotaryEmbeddingCat.pos_embed uninitialized; HF only recognizes reconstruction APIs absent in timm 1.0.16.",
         strategy="After native initialization, reconstruct only the exact old fixed-grid non-pixel rotary class's nonpersistent pos_embed with its native constructor formula. Copy into the existing buffer on its actual device and dtype; preserve original return, persistence, aliases, custom classes and newer native initialization APIs.",

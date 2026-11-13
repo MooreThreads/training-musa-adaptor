@@ -200,7 +200,7 @@ def replace_tensor_where(original: Any) -> Any:
 # Both audited Torch2.7.1 and2.9 export VariableFunctions after _tensor,
 # then execute _meta_registrations before backend autoload. Its torch alias
 # is ready in both explicit-before-torch and backend-autoload activation.
-_GATES = ("torch >=2.7.1,<2.9.1,!=2.8.*", "torch_musa >=2.7.1,<2.9.1,!=2.8.*")
+_GATES = ("torch_musa >=2.7.1,<2.10.0",)
 
 
 def _patch(patch_id, target, factory, rationale):

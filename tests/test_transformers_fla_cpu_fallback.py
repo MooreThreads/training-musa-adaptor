@@ -104,9 +104,10 @@ def test_other_packages_decline_and_exceptions(monkeypatch):
     [
         ("transformers", "5.16.0"),
         ("transformers", "5.20.0"),
-        ("kernels", "0.16.1"),
-        ("kernels", "0.16.3"),
-        ("torch-musa", "2.10.0"),
+        # The kernels window is ">=0.16,<0.17" after the 2026-11-12 gate
+        # minimalism round; boundaries are probed just outside that interval.
+        ("kernels", "0.15.9"),
+        ("kernels", "0.17.0"),
     ],
 )
 def test_fallback_gate_rejects_before_factory(

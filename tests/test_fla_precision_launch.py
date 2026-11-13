@@ -131,8 +131,8 @@ def test_explicit_environment_and_unknown_vendor_decline(launch_runtime, monkeyp
     [
         ("triton", "3.1.0"),
         ("triton", "3.3.0"),
-        ("fla-core", "0.5.1"),
-        ("fla-core", "0.5.3"),
+        ("fla-core", "0.4.9"),
+        ("fla-core", "0.6.0"),
         ("torch-musa", "2.10.0"),
     ],
 )
@@ -241,8 +241,9 @@ def test_torch29_routes_only_gdn_and_shared_kernels(launch_runtime):
         ("2.8.0", "2.8.0", None),
         ("2.9.0.post1", "2.9.0.post1", "triton.fla.fp32-chunk-ieee.torch29"),
         ("2.9.0", "2.7.2", None),
-        ("2.9.1", "2.9.0", None),
-        ("2.9.0", "2.9.1", None),
+        # torch metadata no longer participates: the musa 2.9 window picks torch29.
+        ("2.9.1", "2.9.0", "triton.fla.fp32-chunk-ieee.torch29"),
+        ("2.9.0", "2.9.1", "triton.fla.fp32-chunk-ieee.torch29"),
     ],
 )
 def test_precision_variants_do_not_overlap(

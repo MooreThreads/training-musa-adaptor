@@ -121,8 +121,10 @@ def test_decline_unknown_signature_or_metadata(bench, monkeypatch):
         ("3.2.0+musa", "2.9.0.post1", True),
         ("3.3.0", "2.9.0.post1", False),
         ("3.2.0", "2.7.1", False),
-        ("3.2.0", "2.9.0", False),
-        ("3.2.0", "2.9.1", False),
+        ("3.2.0", "2.8.0", False),
+        ("3.2.0", "2.9.0", True),
+        ("3.2.0", "2.9.1", True),
+        ("3.2.0", "2.10.0", False),
     ],
 )
 def test_gate_binding_and_restore(

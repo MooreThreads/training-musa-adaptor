@@ -23,11 +23,6 @@ PATCH_ID = "accelerate.seedable-random-sampler.cpu-generator-musa"
         ("accelerate", "1.14.0", True),
         ("accelerate", "1.15.0", True),
         ("accelerate", "1.16.0", False),
-        ("torch-musa", "2.8.0", False),
-        ("torch-musa", "2.9.0", True),
-        ("torch-musa", "2.9.0.post1+08d66e7", True),
-        ("torch-musa", "2.9.1", False),
-        ("torch-musa", "2.11.0.post2", False),
     ],
 )
 def test_gate(engine, stub_module, monkeypatch, package, version, allowed):
@@ -225,7 +220,7 @@ def test_real_distribution_metadata_gate():
     if _compat.distribution_version("torch-musa") is None:
         pytest.skip("torch_musa unavailable")
     assert version("torch-musa") == version("torch_musa")
-    blocked, detail = _compat.check_version_gate("torch_musa >=2.9.0,<2.9.1")
+    blocked, detail = _compat.check_version_gate("torch_musa >=2.9.0,<2.10.0")
     if blocked:
         pytest.skip(detail)
     assert not blocked, detail

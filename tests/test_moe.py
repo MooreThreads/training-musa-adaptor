@@ -430,7 +430,7 @@ def test_topk_factory_does_not_probe_device_or_consume_rng(monkeypatch):
         ("2.8.0", []),
         ("2.9.0rc1", []),
         ("2.9.0.post1", ["megatron.moe.topk.fp64-reference.torch29"]),
-        ("2.9.1", []),
+        ("2.9.1", ["megatron.moe.topk.fp64-reference.torch29"]),
     ],
 )
 def test_topk_vendor_ranges_are_disjoint(

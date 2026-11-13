@@ -169,8 +169,7 @@ PATCHES = (
         replace=replace_rope,
         version_gates=(
             "transformers >=5.16.1,<5.19",
-            "torch >=2.9.0,<2.9.1",
-            "torch_musa >=2.9.0,<2.9.1",
+            "torch_musa >=2.9.0,<2.10.0",
         ),
         rationale="Inductor lowers the RoPE K=1 product to MM with a zero singleton leading stride; native MUSA rejects ldb=0. The older TorchFunctionMode repair exposes an unrelated TensorBase.float graph break.",
         strategy="Verify the complete native RoPE AST and bytecode, replace its sole matmul with an equivalent broadcast multiply, and clone the existing no_grad/dynamic-RoPE closures without altering their state or globals. Select plain MUSA inputs only; preserve CPU, subclasses, unknown sources and invalid calls. No global matmul replacement or runtime kernel-error fallback.",

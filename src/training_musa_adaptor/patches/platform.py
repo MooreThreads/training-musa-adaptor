@@ -201,7 +201,7 @@ PATCHES += tuple(
         trigger=trigger,
         run=torch_cuda.ensure_cuda_compat,
         undo=torch_cuda.unapply,
-        version_gates=("deepspeed >=0.19.3,<0.20", "torch_musa >=2.7.1,<2.9.1,!=2.8.*"),
+        version_gates=("deepspeed >=0.19.3,<0.20",),
         rationale="DeepSpeed-first imports otherwise capture CPU tensor constructors before the MUSA device layer is installed, so later ZeRO broadcasts receive CPU tensors on an MCCL-only group.",
         strategy=_STRATEGY
         + " Boundary: before the DeepSpeed root or its real_accelerator module snapshots device and tensor-factory behavior.",

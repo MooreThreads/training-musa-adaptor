@@ -76,7 +76,7 @@ def replace_native_operator_rules(original: Any) -> Any:
 # compile acceptance here is restricted to the audited MUSA 2.9 build line.
 # v2.9.0 and vendor 0fabc3ba use CallFunctionNoArgsSource + EQUALS_MATCH for
 # this table. The second patch requires the first: never fold without guards.
-_GATES = ("torch >=2.9.0,<2.9.1", "torch_musa >=2.9.0,<2.9.1")
+_GATES = ("torch_musa >=2.9.0,<2.10.0",)
 PATCHES: tuple[AttrPatch, ...] = (
     AttrPatch(
         id="torch.dynamo.native-reduction-bindings",

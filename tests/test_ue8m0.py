@@ -151,10 +151,8 @@ def test_real_dtype_decode_only():
 @pytest.mark.parametrize(
     "package,version",
     [
-        ("torch", "2.7.0"),
-        ("torch", "2.8.0"),
         ("torch-musa", "2.7.0"),
-        ("torch-musa", "2.8.0"),
+        ("torch-musa", "2.10.0"),
     ],
 )
 @pytest.mark.parametrize(

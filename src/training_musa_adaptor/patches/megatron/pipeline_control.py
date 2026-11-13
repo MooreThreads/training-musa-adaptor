@@ -14,11 +14,7 @@ _MODULE = "megatron.core.pipeline_parallel.p2p_communication"
 # core_v0.19.2 (4b4acac9a1d2). <0.19.3 is an unreviewed-version boundary, not
 # a known incompatibility. See QWEN35_DPO_PIPELINE_2026-10-27.md for tag SHAs,
 # caller/config review and device evidence; retain the Torch/MUSA 2.9.0 gate.
-_GATES = (
-    "megatron-core >=0.16,<0.19.3",
-    "torch >=2.9.0,<2.9.1",
-    "torch_musa >=2.9.0,<2.9.1",
-)
+_GATES = ("megatron-core >=0.16,<0.19.3",)
 
 
 def _synchronous_pipeline(config: Any) -> bool:

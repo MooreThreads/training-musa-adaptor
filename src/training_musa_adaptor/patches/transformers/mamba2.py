@@ -13,7 +13,7 @@ from ..._engine import AttrPatch
 # a conservative review boundary; see IMAGE_VERSION_GATE_AUDIT_2026-10-19.md.
 
 
-_GATES = ("transformers >=5.16.1,<5.20", "torch_musa >=2.7.1,<2.9.1,!=2.8.*")
+_GATES = ("transformers >=5.16.1,<5.20",)
 
 
 def replace_mamba2_init(original: Any) -> Any:

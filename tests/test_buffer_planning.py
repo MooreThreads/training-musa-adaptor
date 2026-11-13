@@ -116,14 +116,12 @@ def test_bool_size_and_other_dtype_errors_are_owned_by_native():
 @pytest.mark.parametrize(
     "index,package,version",
     [
+        # Gates constrain only the framework packages; the vendor-stack
+        # clauses were retired in the 2026-11-12 minimalism round.
         (0, "transformers", "5.20.0"),
         (0, "transformers", "5.16.0"),
-        (0, "torch-musa", "2.10.0"),
         (1, "accelerate", "1.11.0"),
-        (1, "torch", "2.10.0"),
-        (1, "torch", "2.6.0"),
         (2, "accelerate", "1.16.0"),
-        (2, "torch-musa", "2.7.0"),
     ],
 )
 def test_version_rejection(engine, stub_module, monkeypatch, index, package, version):

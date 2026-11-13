@@ -82,7 +82,6 @@ PATCHES = tuple(
         version_gates=(
             "transformers >=5.16.1,<5.20",
             "deepspeed >=0.19.3,<0.20",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         ),
         rationale="Parent initializers access full child shapes or apply fan-in initialization after ZeRO partitions the child parameters, beyond the generic direct-parameter gather boundary.",
         strategy="Select only the explicit child weights/biases and pooling probe used by the audited original type branches, deduplicate and exclude outer-owned parameters, then delegate the entire initializer inside a rank-zero modifier gather. Preserve original formulas, initialization guards, RNG and non-ZeRO behavior; no recursive model gather or config-derived fake shapes.",
@@ -171,7 +170,6 @@ PATCHES += tuple(
         version_gates=(
             "transformers >=5.16.1,<5.20",
             "deepspeed >=0.19.3,<0.20",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         ),
         rationale="Audio weight_norm computes Conv1d.weight from nested originals after ZeRO partitions them, before the generic base initializer can use the property. Parent projection/quantizer/pretraining initializers also read child parameters outside the direct-parameter boundary.",
         strategy="Gather only the current Conv1d weight parametrization originals and bias, or the finite child parameters explicitly touched by an audited audio initializer branch. Never evaluate the computed weight before gathering. Deduplicate and preserve outer ownership, original initialization formulas and RNG, then broadcast rank zero and repartition.",
@@ -255,7 +253,6 @@ PATCHES += (
         version_gates=(
             "transformers >=5.16.1,<5.20",
             "deepspeed >=0.19.3,<0.20",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         ),
         rationale="Mamba's time-step projection is already partitioned when the mixer initializes its state parameters, both from its constructor and from the parent HF initializer.",
         strategy="Gather only A_log, D and dt_proj weight/bias that carry ds_id and are not outer-owned, then delegate the original S4D/time-step initialization and broadcast rank zero. Preserve parameter identity, metadata, initialization guards and RNG; do not access out_proj, which is not yet constructed on the direct constructor path.",
@@ -270,7 +267,6 @@ PATCHES += (
         version_gates=(
             "transformers >=5.16.1,<5.20",
             "deepspeed >=0.19.3,<0.20",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         ),
         rationale="After state initialization, the Mamba parent initializes its convolution and output projection and applies optional residual rescaling; those child weights are also partitioned.",
         strategy="Gather only conv1d weight/bias and out_proj weight, preserving outer ownership and delegating the complete original initializer. Require the separate state-method patch for its nested call; keep original RNG and residual-rescaling order and avoid gathering in_proj/x_proj or changing optimizer metadata.",
@@ -347,7 +343,6 @@ PATCHES += (
         version_gates=(
             "transformers >=5.16.1,<5.20",
             "deepspeed >=0.19.3,<0.20",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         ),
         rationale="OmDetTurbo reads child Linear output dimensions to choose uniform bounds after ZeRO partitions their weights, raising division by zero; decoder special initialization also writes selected child projections.",
         strategy="Gather only encoder fc1/fc2 and the exact decoder bbox/output/query/channel projection parameters touched by the original branches. Deduplicate and preserve outer ownership, then delegate the original initializer including its uniform-then-Xavier order and broadcast rank zero. Do not gather a whole detector or replace shape-dependent formulas.",
@@ -439,7 +434,6 @@ PATCHES += tuple(
         version_gates=(
             "transformers >=5.16.1,<5.20",
             "deepspeed >=0.19.3,<0.20",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         ),
         rationale="Grounding detector parent initializers apply fan-in/grid/head initialization to child projections after ZeRO partitions them, outside the generic direct-parameter boundary.",
         strategy="Gather only the exact position/attention/fusion/prediction/reference parameters touched by each original type branch, with the MM-only contrastive bias kept distinct. Deduplicate and preserve outer ownership; delegate all original formulas, flags and RNG, broadcast rank zero and repartition without recursively gathering a detector.",
@@ -537,7 +531,6 @@ PATCHES += tuple(
         version_gates=(
             "transformers >=5.16.1,<5.20",
             "deepspeed >=0.19.3,<0.20",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         ),
         rationale="MaskFormer's two parent initializer classes access partitioned child Conv/Linear/Embedding weights when applying special head and FPN initialization, beyond the direct-parameter gather boundary.",
         strategy="Keep the DETR and main-model branches separate; gather only the exact leaves visited by the original typed head/FPN/MLP branches, deduplicate and exclude outer ownership, then delegate the original formula/RNG and broadcast rank zero. Preserve input_projection=None, direct BatchNorm handling and loss-buffer initialization; no recursive whole-model gather.",
@@ -628,7 +621,6 @@ PATCHES += tuple(
         version_gates=(
             "transformers >=5.16.1,<5.20",
             "deepspeed >=0.19.3,<0.20",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         ),
         rationale="DETR-family parent initializers access nested mask/attention/position/head weights after ZeRO partitions them, beyond the generic direct-parameter gather boundary.",
         strategy="Select only original typed branches; keep DAB's q_linear/k_linear, bbox-final/class-bias and PReLU rules distinct from DETR/ConditionalDETR. Deduplicate and exclude outer-owned parameters, delegate original formulas/RNG, broadcast rank zero and repartition. Do not gather an entire detector.",
@@ -707,7 +699,6 @@ PATCHES += (
         version_gates=(
             "transformers >=5.16.1,<5.20",
             "deepspeed >=0.19.3,<0.20",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         ),
         rationale="ChineseCLIP's parent text initializer indexes the padding row of an already-partitioned child embedding; its vision and projection branches also write child weights outside the direct-parameter boundary.",
         strategy="Gather only the exact embedding/vision-attention/MLP/top-level projection weights read or written by the original type branches, including the vision class embedding but excluding untouched biases and norms. Deduplicate, preserve outer ownership, delegate original padding/buffer/formula/RNG behavior, broadcast rank zero and repartition.",
@@ -725,7 +716,6 @@ PATCHES += tuple(
         version_gates=(
             "transformers >=5.16.1,<5.20",
             "deepspeed >=0.19.3,<0.20",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         ),
         rationale="The audio Conv1d weight_norm property evaluates partitioned original0/original1 before parent initialization; its projection and quantizer branches also access child parameters outside the generic direct-parameter boundary.",
         strategy="Reuse the bounded audio gather for the current weight parametrization/bias and exact positional-conv, feature-projection and quantizer branches. Preserve outer ownership, original formulas, buffers and RNG; do not add Wav2Vec2-only pretraining branches or recursively gather an encoder.",
@@ -747,7 +737,6 @@ PATCHES += (
         version_gates=(
             "transformers >=5.16.1,<5.20",
             "deepspeed >=0.19.3,<0.20",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         ),
         rationale="FalconMamba initializes its partitioned dt projection from a parent mixer, so copying inverse-softplus values to the empty local bias fails. Its extra weightless-RMSNorm weights are buffers, not additional ZeRO parameters.",
         strategy="Reuse the bounded A_log/D/dt projection gather and delegate FalconMamba's own state method, including its three norm-buffer resets. Preserve outer ownership, original formulas/RNG/flags and the block's deferred-initialization constructor contract; do not substitute the plain Mamba method.",
@@ -762,7 +751,6 @@ PATCHES += (
         version_gates=(
             "transformers >=5.16.1,<5.20",
             "deepspeed >=0.19.3,<0.20",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         ),
         rationale="FalconMamba's parent also initializes partitioned convolution/output child weights and optionally rescales the output projection after its state method.",
         strategy="Gather only convolution weight/bias and output weight, preserve outer ownership and run the original FalconMamba parent with its required state companion. Keep residual-rescaling order and RNG; do not gather unrelated projections or norm buffers.",
@@ -812,7 +800,6 @@ PATCHES += (
         version_gates=(
             "transformers >=5.16.1,<5.20",
             "deepspeed >=0.19.3,<0.20",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         ),
         rationale="TableTransformer's optional learned-position parent writes partitioned child embedding weights; empty writes can silently miss the intended uniform initialization.",
         strategy="Gather only row/column embedding weights of the audited learned-position type, deduplicate and preserve outer ownership, then delegate original formulas/flags/RNG and broadcast rank zero. Keep the default sinusoidal path and all other modules unchanged.",
@@ -881,7 +868,6 @@ PATCHES += (
         version_gates=(
             "transformers >=5.16.1,<5.20",
             "deepspeed >=0.19.3,<0.20",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         ),
         rationale="LwDetr parent initialization copies a sampling grid into partitioned child bias and also writes optional reference/class/bbox children beyond the generic direct-parameter boundary.",
         strategy="Gather only the exact deformable-attention projections and optional level/reference/class-bias/bbox-final parameters used by the original branches. Deduplicate and preserve outer ownership, then delegate original formulas/flags/RNG and broadcast rank zero. Keep the separate ViT initializer unchanged and never gather a whole detector.",
@@ -962,7 +948,6 @@ PATCHES += (
         version_gates=(
             "transformers >=5.16.1,<5.20",
             "deepspeed >=0.19.3,<0.20",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         ),
         rationale="Mask2Former parent initialization copies a grid into empty child bias and checks local parameter rank before decoder-layer Xavier initialization, silently skipping partitioned matrix weights.",
         strategy="Gather exact original projection/grid/reference leaves, pixel level embedding, and logical rank>1 parameters only within the audited decoder layer plus its cross-attention bias. Use ds_shape solely to select the same logical-rank set; delegate original formulas/flags/RNG and preserve outer ownership, Sequential exclusions, BatchNorm and loss buffers.",
@@ -1072,7 +1057,6 @@ PATCHES += (
         version_gates=(
             "transformers >=5.16.1,<5.20",
             "deepspeed >=0.19.3,<0.20",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         ),
         rationale="OneFormer parents copy sampling grids into partitioned child bias and initialize text/query/projection children; local rank tests also silently skip partitioned decoder matrices.",
         strategy="Gather exact original typed leaves and logical-rank>1 parameters only within audited decoder/query modules, preserving both upstream branch chains, Sequential exclusions and text weight-only selection. Deduplicate and exclude outer ownership, delegate original formulas/buffers/flags/RNG, broadcast rank zero and repartition; direct BN/MHA/loss behavior stays original.",
@@ -1125,7 +1109,6 @@ PATCHES += (
         version_gates=(
             "transformers >=5.16.1,<5.20",
             "deepspeed >=0.19.3,<0.20",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         ),
         rationale="OneFormer deep-copies an already-partitioned query decoder layer. Parameter deepcopy copies the empty local tensor and drops ds_id/ds_shape, so later gathers cannot recover either weights or logical dimensions.",
         strategy="For the exact audited query-layer family with all ZeRO parameters, gather only that source layer read-only, call the original cloning helper, then convert the fresh cloned Parameters through the source parameter's bound DeepSpeed partitioner. Preserve clone independence, original containers, outer ownership, dtype and partition group/offload configuration; never clone an empty shard as a complete weight.",

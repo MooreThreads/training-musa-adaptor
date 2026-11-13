@@ -60,9 +60,6 @@ def test_native_factory_error_and_mode_cleanup():
         ("timm", "1.0.15", False),
         ("timm", "1.0.16", True),
         ("timm", "1.0.17", False),
-        ("torch-musa", "2.8.0", False),
-        ("torch-musa", "2.9.0.post1", True),
-        ("torch-musa", "2.9.1", False),
     ],
 )
 def test_version_gates(

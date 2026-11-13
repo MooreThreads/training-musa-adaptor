@@ -41,11 +41,15 @@ def test_native_reduction_rules_preserve_existing_entries_and_clear_caches(monke
 
 
 @pytest.mark.parametrize(
-    "version,allowed",
-    [("2.7.1", False), ("2.8.0", False), ("2.9.0.post1", True), ("2.9.1", False)],
+    "package,version,allowed",
+    [
+        ("torch-musa", "2.7.1", False),
+        ("torch-musa", "2.8.0", False),
+        ("torch-musa", "2.9.0.post1", True),
+        ("torch-musa", "2.9.1", True),
+    ],
 )
 @pytest.mark.parametrize("disable_guard", [False, True])
-@pytest.mark.parametrize("package", ["torch", "torch-musa"])
 def test_sdp_gates_and_guard_dependency(
     engine, stub_module, monkeypatch, version, allowed, disable_guard, package
 ):
@@ -217,11 +221,9 @@ def test_musa_autocast_cache_details_preserve_native_fields_and_errors(monkeypat
 @pytest.mark.parametrize(
     "torch_version,musa_version,allowed",
     [
-        ("2.8.0", "2.9.0.post1", False),
         ("2.9.0.post1", "2.8.0", False),
         ("2.9.0.post1", "2.9.0.post1", True),
-        ("2.9.1", "2.9.0.post1", False),
-        ("2.9.0.post1", "2.9.1", False),
+        ("2.9.0.post1", "2.9.1", True),
     ],
 )
 def test_autocast_compiler_gate(

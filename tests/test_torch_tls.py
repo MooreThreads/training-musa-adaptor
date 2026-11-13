@@ -19,14 +19,17 @@ def clean_owned_tls():
 @pytest.mark.parametrize(
     "torch_version,musa_version,allowed",
     [
+        # Since the 2026-11-12 gate-minimalism round the gate carries only the
+        # torch_musa release-line window; the exact torch build is probed by
+        # tls._BUILD inside the factory, not pinned here.
         ("2.9.0.post1", "2.9.0.post1", True),
-        ("2.9.0", "2.9.0.post1", False),
-        ("2.9.0.post2", "2.9.0.post1", False),
-        ("2.9.0.post1", "2.9.0", False),
-        ("2.9.0.post1", "2.9.0.post2", False),
+        ("2.9.0.post1", "2.9.0", True),
+        ("2.9.0.post1", "2.9.0.post2", True),
+        ("2.9.0.post1", "2.9.0rc1", False),
+        ("2.9.0.post1", "2.10.0", False),
     ],
 )
-def test_exact_binary_gates(
+def test_window_gates(
     engine, fake_package, monkeypatch, torch_version, musa_version, allowed
 ):
     import importlib

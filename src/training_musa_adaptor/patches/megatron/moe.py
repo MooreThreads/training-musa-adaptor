@@ -380,8 +380,7 @@ PATCHES = (
         replace=_moe_torch_namespace,
         version_gates=(
             "megatron-core >=0.13,<0.20",
-            "torch >=2.9.0,<2.9.1",
-            "torch_musa >=2.9.0,<2.9.1",
+            "torch_musa >=2.9.0,<2.10.0",
         ),
         rationale="The 2.9.0.post1 vendor FP64 topk still rejects DOUBLE; probing it while importing Megatron launches device work before rank initialization.",
         strategy="Install the module-local FP64 reference proxy from version metadata alone. Keep FP64 CPU index selection and gather gradients, forwarding all other operations; no runtime capability trial or swallowed kernel error.",

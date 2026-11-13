@@ -137,8 +137,7 @@ def replace_videomt_query_read(original: Any) -> Any:
 
 _GATES = (
     "transformers>=5.16.1,<5.20",
-    "accelerate==1.12.0",
-    "torch_musa>=2.9.0,<2.9.1",
+    "accelerate >=1.12,<1.13",
 )
 PATCHES = (
     AttrPatch(
