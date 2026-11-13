@@ -185,7 +185,7 @@ PATCHES = tuple(
         # TileLang extension is built for this 2.9 stack.
         version_gates=(
             "transformers >=5.16,<5.17",
-            "torch_musa >=2.9.0,<2.9.1",
+            "torch_musa >=2.9.0,<2.10.0",
         ),
         upstream=(
             f"transformers/models/{model}/modeling_{model}.py:"
@@ -208,11 +208,10 @@ PATCHES += (
         replace=replace_small_head_reference,
         version_gates=(
             "transformers >=5.16.1,<5.17",
-            "torch >=2.9.0,<2.9.1",
-            "torch_musa >=2.9.0,<2.9.1",
-            "triton ==3.2.0",
-            "fla-core ==0.5.2",
-            "kernels ==0.16.2",
+            "torch_musa >=2.9.0,<2.10.0",
+            "triton >=3.2,<3.3",
+            "fla-core >=0.5,<0.6",
+            "kernels >=0.16,<0.17",
         ),
         rationale="Eight-wide BF16 Qwen3.5 GDN backward aborts in the MUSA Triton compiler while lowering FLA chunk_o, preventing tiny dense/MoE training.",
         strategy="Before execution, select the captured HF Torch reference only for plain dense MUSA BF16 Q/K/V/beta with equal heads and width eight, FP32 decay/state and chunk_size=64. Keep the Hub module, explicit kernel ownership, signatures and original delegation for other calls. kernels is optional: without it the HF fallback decorator returns a plain function, wrapped the same way. No kernel retry, host tensor copy or precision-setting change.",

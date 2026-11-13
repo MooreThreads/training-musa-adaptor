@@ -8,11 +8,25 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 import torch
-from PIL import Image, ImageOps
-from torchvision.io import ImageReadMode
-from torchvision.io import image as tv_image
 
-from training_musa_adaptor.patches.transformers import image_codecs as patch
+# torchvision（CUDA 构建）先于 torch_musa 导入会破坏 torch_musa 随后的
+# PrivateUse1 设备注册：之后 'musa' 张量会落到 CUDA dispatch key 上
+# （aten::zero_ NotImplementedError）。全量收集时字母序更早的
+# tests/test_cuda_graphs.py 已在收集期导入 torch_musa，本文件不改变全量行为；
+# 这里先行导入 torch_musa 是让任意只含本文件的子集选择也保持该顺序。
+# 纯库级最小复现与调查记录见 docs/archive/TORCH_MUSA_WINDOW_EXTENSION_2026-11-12.md。
+try:
+    import torch_musa  # noqa: F401
+except ImportError:  # 无 MUSA 栈的环境：仅失去顺序保护，本文件测试均为 CPU 契约
+    torch_musa = None
+
+from PIL import Image, ImageOps  # noqa: E402
+from torchvision.io import ImageReadMode  # noqa: E402
+from torchvision.io import image as tv_image  # noqa: E402
+
+from training_musa_adaptor.patches.transformers import (  # noqa: E402
+    image_codecs as patch,
+)
 
 
 @pytest.fixture
@@ -235,13 +249,7 @@ def test_build_probe_uses_compiled_flags_and_pillow_features(monkeypatch, tmp_pa
         ("transformers", "5.16.0", False),
         ("transformers", "5.16.1", True),
         ("transformers", "5.20.0", False),
-        ("torchvision", "0.22.1", False),
-        ("torchvision", "0.22.1+6b25dcc", True),
-        ("torchvision", "0.23.0", False),
-        ("torch", "2.8.0", False),
-        ("torch", "2.9.1", False),
-        ("torch-musa", "2.8.0", False),
-        ("torch-musa", "2.9.1", False),
+        ("torchvision", "0.22.1", True),
     ],
 )
 def test_codec_gates(

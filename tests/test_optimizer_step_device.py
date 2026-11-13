@@ -95,16 +95,15 @@ def test_changed_argument_kinds_decline(supported_source):
     assert patch.replace_adamw_init_group(foreign) is None
 
 
-@pytest.mark.parametrize("package", ["torch", "torch-musa"])
 @pytest.mark.parametrize(
-    "version,allowed",
+    "package,version,allowed",
     [
-        ("2.7.1", False),
-        ("2.8.0", False),
-        ("2.9.0rc1", False),
-        ("2.9.0", True),
-        ("2.9.0.post1", True),
-        ("2.9.1", False),
+        ("torch-musa", "2.7.1", False),
+        ("torch-musa", "2.8.0", False),
+        ("torch-musa", "2.9.0rc1", False),
+        ("torch-musa", "2.9.0", True),
+        ("torch-musa", "2.9.0.post1", True),
+        ("torch-musa", "2.9.1", True),
     ],
 )
 @pytest.mark.parametrize("patch_index", (0, 1, 2))

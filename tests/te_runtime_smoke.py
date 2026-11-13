@@ -42,26 +42,18 @@ def main():
         tma.install()
     # isort: on
 
-    from importlib.metadata import version
-
-    build = version("transformer-engine")
-    probes = {
-        "2.13.0+213a232e": "te.musa.runtime-state-probes",
-        "2.13.0+4d33acc2": "te.musa.runtime-state-probes.te2134d33",
-    }.get(build)
-    # Vendor builds past 4d33acc2 (installed: 2.13.0+2f2df9fb) removed the
-    # root-init default-device/autocast/capture clobbers, keeping only the
-    # is_available/_get_available_device_type getters; both probes variants
-    # stay gated out there while the native queries answer truthfully.  On
-    # gated-in builds the probes apply only in the tma order — installs that
-    # start after the TE root import have already missed the hook boundary.
-    if probes is None:
-        assert not tma.is_applied("te.musa.runtime-state-probes")
-        assert not tma.is_applied("te.musa.runtime-state-probes.te2134d33")
-    elif order == "tma":
-        assert tma.is_applied(probes)
-    else:
-        assert not tma.is_applied(probes)
+    probe_id = "te.musa.runtime-state-probes"
+    # Vendor TE is rebuilt under 2.13.0 without version bumps, so the gate no
+    # longer pins a git hash: it covers the audited 2.13 line and the
+    # factory's live source/identity probe adjudicates every build.  Builds
+    # past 4d33acc2 (installed: 2.13.0+2f2df9fb) removed the root-init
+    # default-device/autocast/capture clobbers, keeping only the
+    # is_available/_get_available_device_type getters; the factory declines
+    # there while the native queries answer truthfully.  On builds where the
+    # probes do apply they apply only in the tma order — installs that start
+    # after the TE root import have already missed the hook boundary.
+    if tma.is_applied(probe_id):
+        assert order == "tma"
     from transformer_engine.pytorch import utils as te_utils
     from transformer_engine.pytorch.module import base as te_base
 

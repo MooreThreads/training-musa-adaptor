@@ -134,20 +134,27 @@ def test_eager_cpu_and_no_eligible_layer(monkeypatch):
     assert streams.replace_traced_output(lambda: None) is None
 
 
-@pytest.mark.parametrize("spec", [streams.PATCHES[0], *cache_offload.PATCHES])
+_SPECS = [streams.PATCHES[0], *cache_offload.PATCHES]
+
+
 @pytest.mark.parametrize(
-    "package,version,allowed",
+    "spec_index,package,version,allowed",
     [
-        ("torch", "2.8.0", False),
-        ("torch", "2.9.0.post1", True),
-        ("torch", "2.9.1", False),
-        ("torch-musa", "2.8.0", False),
-        ("torch-musa", "2.9.0.post1", True),
-        ("torch-musa", "2.9.1", False),
+        (0, "torch-musa", "2.8.0", False),
+        (0, "torch-musa", "2.9.0.post1", True),
+        (0, "torch-musa", "2.9.1", True),
+        # The dynamo stream patch no longer consults torch metadata.
+        (0, "torch", "2.8.0", True),
+        (1, "torch-musa", "2.8.0", False),
+        (1, "torch-musa", "2.9.1", True),
+        # The bart reuse patch applies regardless of the torch_musa release.
+        (2, "torch-musa", "2.7.0", True),
     ],
 )
-def test_gate(engine, stub_module, monkeypatch, spec, package, version, allowed):
+def test_gate(engine, stub_module, monkeypatch, spec_index, package, version, allowed):
     from training_musa_adaptor._engine import compat
+
+    spec = _SPECS[spec_index]
 
     versions = {
         "transformers": "5.16.1",
@@ -181,7 +188,7 @@ def test_prefetch_hf_gate(engine, stub_module, monkeypatch, version, allowed, sp
         engine,
         stub_module,
         monkeypatch,
-        spec,
+        _SPECS.index(spec),
         "transformers",
         version,
         allowed,

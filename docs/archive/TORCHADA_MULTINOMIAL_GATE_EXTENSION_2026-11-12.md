@@ -324,3 +324,64 @@ OMP_NUM_THREADS=8 MKL_NUM_THREADS=8 OPENBLAS_NUM_THREADS=8 \
 NUMEXPR_NUM_THREADS=8 VECLIB_MAXIMUM_THREADS=8 \
 bash scripts/ci/unit-tests.sh
 ```
+
+## 同日二次放宽：上界 `<0.1.106` → `<0.2.0`（维护决策）
+
+当天下午维护者指示：torchada 由另一团队高频刷新，窄 review 上界迫使 adaptor 频繁
+追改 gate。据此把 `torchada.multinomial.preserve-native-rng` 的版本门控放宽为
+`torchada >=0.1.86,<0.2.0,!=0.1.104.*`（唯一 gate 点 `patches/torch/ops.py`，
+`_GROUP_GATES` 不涉 torchada）。性质与边界说明：
+
+- 0.1.106–0.1.x 的源码未核对（两轮网络不可达：代理 127.0.0.1:17890 拒连，0.1.104
+  与 0.1.106+ 源码均未获取；多数版本尚未发行）。放宽窗口是**声明的维护边界**，
+  不是这些版本的契约证据；`<0.2.0` 也不是已证实的不兼容点。
+- `!=0.1.104.*` 通配保留：该线源码两轮均未获取，整条线维持排除。
+- 设备验收范围不变：仍仅 0.1.105 + torch/torch_musa 2.9.0.post1。
+
+### 边界语义（真实求值器探针矩阵）
+
+在独立进程将 `_engine.compat.distribution_version` 打桩为被测版本后调用
+`check_version_gate`（`SpecifierSet.contains(prereleases=True)`），对放宽后的 gate
+逐一探测：
+
+| 版本 | 结果 | 依据 |
+| --- | --- | --- |
+| 0.1.85、0.1.86rc1 | skip | 下界；`<` 对同 base 预发布候选特判拒 rc |
+| 0.1.86、0.1.97+vendor、0.1.103、0.1.105 | APPLY | 窗口内 |
+| 0.1.104、0.1.104rc1、0.1.104.dev5、0.1.104.post1 | skip | `!=0.1.104.*` 通配（等值 `!=0.1.104` 挡不住后缀） |
+| 0.1.106、0.1.106rc1、0.1.200 | APPLY | 声明窗口内放行（未源码核对） |
+| 0.2.0.dev1、0.2.0rc1、0.2.0、0.2.0.post1、0.2.1 | skip | `<0.2.0` 上界 |
+
+packaging 的 `<` 运算符仅在“边界与候选同 base 且候选为预发布”时拒绝预发布候选，
+因此 `<0.2.0` 无需额外排除项即自动拒绝 0.2.0 整条预发布线（dev/rc）——与上午
+`<0.1.104` 拒 0.1.104rc1 同一机制；窗口内 0.1.x 预发布（如 0.1.106rc1）放行属
+维护决策的既定语义。
+
+### 测试同步与验证
+
+- 参数表同步：`test_torchada_sampling.py::test_loader_version_gate` 与
+  `test_image_version_gates.py::test_torchada_loader_gate_precedes_factory` 各追加
+  `("0.1.106", True)`、`("0.2.0rc1", False)`、`("0.2.0", False)`；后者以真实引擎
+  断言 skip 分支（`status == "skipped"`、detail 含 "does not match"、工厂未被调用、
+  目标属性未被改写）。
+- 定向回归（torchada 0.1.105 + torch/torch_musa 2.9.0.post1，8×MTT S5000；
+  `test_torchada_sampling.py + test_image_version_gates.py + test_torch_ops.py +
+  test_ledger.py`）：run 2、run 3 同命令连续全绿 **749 passed，EXIT=0**
+  （119.32s / 116.72s；日志 `/tmp/tma-gate-order1.log`、`/tmp/tma-gate-order3.log`）。
+- run 1（同命令首轮）6 failed / 743 passed：sdpa 设备用例 2 个
+  （`test_sdpa_layout_device_gradients_and_autocast`、
+  `test_empty_additive_rows_device_reference`）、test_ledger 纯 AST 静态检查 2 个
+  （accelerate 套件模块）及 2 个未能记录名。当时日志仅经 `tail -5` 截断保存
+  （操作失误，如实记录），traceback 已丢失；静态内容用例在文件未变更时不可能翻面，
+  设备用例时长差异（run 1 仅 71s vs 绿跑 116–119s）与设备用例中途出错提前退出一致。
+  两次同序重跑未复现，按 AGENTS §5.3(3) 记为未定界一次性异常，与本轮 diff 零接触面
+  （gate 改动不触及 sdpa/accelerate 路径）。
+
+```bash
+# 探针/回归复跑（线程预算经环境变量传入，不注入 TMA_UT_THREADS）
+OMP_NUM_THREADS=8 MKL_NUM_THREADS=8 OPENBLAS_NUM_THREADS=8 \
+NUMEXPR_NUM_THREADS=8 VECLIB_MAXIMUM_THREADS=8 \
+python3 -m pytest tests/test_torchada_sampling.py \
+  tests/test_image_version_gates.py tests/test_torch_ops.py \
+  tests/test_ledger.py -q
+```

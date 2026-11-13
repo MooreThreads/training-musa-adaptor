@@ -176,10 +176,7 @@ def test_mask_patch_stops_where_upstream_builds_the_mask(
         for item in patch.PATCHES
         if item.id == "transformers.moshi.eager.missing-causal-mask"
     )
-    assert spec.version_gates == (
-        "transformers >=5.16.1,<5.18",
-        "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
-    )
+    assert spec.version_gates == ("transformers >=5.16.1,<5.18",)
     monkeypatch.setattr(_compat, "distribution_version", lambda _: version)
     blocked, detail = _compat.check_version_gate(spec.version_gates[0])
     assert blocked is (not accepted), detail

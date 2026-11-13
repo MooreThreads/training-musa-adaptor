@@ -114,8 +114,8 @@ def test_cpu_and_unknown_owners_preserve_original():
         ("1.7.0rc1", "0.19.2", "0.5.2", False),
         ("1.6.5", "0.18.0", "0.5.2", False),
         ("1.6.5", "0.20.0", "0.5.2", False),
-        ("1.6.5", "0.19.2", "0.5.1", False),
-        ("1.6.5", "0.19.2", "0.5.3", False),
+        ("1.6.5", "0.19.2", "0.4.9", False),
+        ("1.6.5", "0.19.2", "0.6.0", False),
     ],
 )
 def test_gate_and_ownership(

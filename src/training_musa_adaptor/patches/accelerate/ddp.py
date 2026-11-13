@@ -153,7 +153,6 @@ PATCHES = (
         version_gates=(
             "transformers >=5.3,<5.18",
             "accelerate >=1.1,<1.16",
-            "torch_musa >=2.9.0,<2.9.1",
         ),
         rationale="HF Trainer constructs Accelerate's DDP kwargs without gradient_as_bucket_view; bucket-backed gradients can avoid duplicate storage for full-parameter MUSA DDP.",
         strategy="Rewrite only the default DDP-handler constructor call, adding gradient_as_bucket_view=True when omitted and all trainable plain parameters reside on one MUSA device in ordinary multi-rank DDP. Preserve explicit False, custom handler inputs and all original control flow; CPU/CUDA, sharded, frozen, FSDP/DeepSpeed/TP and direct Accelerate calls remain upstream. Errors propagate without retry.",

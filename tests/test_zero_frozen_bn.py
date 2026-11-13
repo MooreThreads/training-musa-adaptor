@@ -43,8 +43,6 @@ from training_musa_adaptor.patches.transformers import zero_init as patch
         ("deepspeed", "0.19.3+3791c4da", True),
         ("deepspeed", "0.19.2", False),
         ("deepspeed", "0.20.0", False),
-        ("torch-musa", "2.7.0", False),
-        ("torch-musa", "2.9.1", False),
     ],
 )
 def test_gate(

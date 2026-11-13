@@ -182,11 +182,7 @@ PATCHES: tuple[AttrPatch, ...] = (
         id="transformers.flash-attention.wide-value-head",
         target="transformers.integrations.flash_attention:flash_attention_forward",
         replace=replace_wide_value_head,
-        version_gates=(
-            "transformers >=5.16.1,<5.20",
-            "torch >=2.7.1,<2.9.1,!=2.8.*",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
-        ),
+        version_gates=("transformers >=5.16.1,<5.20",),
         rationale="HF negatively pads and crops V when its head is wider than Q/K, losing channels and breaking MiMo's output projection.",
         strategy="For plain compatible MUSA 4D FP32/half/BF16 inputs with wider V, zero-pad Q/K to V width and preserve the original QK scale before the captured integration function. Preserve V, mask, sinks, kwargs, backend, dtype and gradients; forward the 5.19.0 paged-cache argument only when the captured target declares it, and delegate other calls.",
         upstream="HF flash_attention_forward and MiMo attention audited at v5.15.1/v5.16.0/v5.16.1/v5.17.0/v5.18.0/v5.19.0; 5.19.0 adds the cache=PagedAttentionCache argument and its pre-transpose cache.update call, which the wrapper declares and forwards only on that line. See TRANSFORMERS_MUSA_MIMO_FA3_2026-10-10.md.",
@@ -198,8 +194,6 @@ PATCHES: tuple[AttrPatch, ...] = (
         replace=prefer_mimo_local_fa3,
         version_gates=(
             "transformers >=5.16.1,<5.20",
-            "torch >=2.7.1,<2.9.1,!=2.8.*",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
             "mate >=0.2.3,<0.3",
             "flash-attn-3 >=0.2.3,<0.3",
         ),

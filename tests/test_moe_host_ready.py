@@ -127,13 +127,16 @@ def test_missing_metadata_signature_and_native_error(environment, monkeypatch):
     "core,musa,allowed",
     [
         ("0.18.0", "2.9.0.post1", False),
-        ("0.19.0", "2.9.0.post1", False),
-        ("0.19.2rc1", "2.9.0.post1", False),
+        ("0.19.0", "2.9.0.post1", True),
+        ("0.19.2rc1", "2.9.0.post1", True),
         ("0.19.2", "2.9.0.post1", True),
         ("0.19.2+vendor", "2.9.0.post1", True),
-        ("0.19.3", "2.9.0.post1", False),
-        ("0.19.2", "2.9.0", False),
-        ("0.19.2", "2.9.1", False),
+        ("0.19.3", "2.9.0.post1", True),
+        ("0.20.0", "2.9.0.post1", False),
+        ("0.19.2", "2.8.0", False),
+        ("0.19.2", "2.9.0", True),
+        ("0.19.2", "2.9.1", True),
+        ("0.19.2", "2.10.0", False),
     ],
 )
 def test_gate_and_undo(

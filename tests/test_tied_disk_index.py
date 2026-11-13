@@ -151,11 +151,6 @@ def test_unproven_aliases_keep_original_index(setup_index, case):
         ("accelerate", "1.14.0", True),
         ("accelerate", "1.15.0", True),
         ("accelerate", "1.16.0", False),
-        ("torch-musa", "2.7.2", True),
-        ("torch-musa", "2.8.0", False),
-        ("torch-musa", "2.9.0.post1", True),
-        ("torch-musa", "2.9.1", False),
-        ("torch-musa", "2.10.0", False),
     ],
 )
 def test_tied_index_gate(engine, stub_module, monkeypatch, package, version, allowed):

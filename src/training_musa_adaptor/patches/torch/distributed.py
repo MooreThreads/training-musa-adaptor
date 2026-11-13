@@ -84,10 +84,7 @@ def replace_mesh_init(original: Any) -> Any:
 # DeviceMesh._init_process_groups adds backend_override and _dim_group_names,
 # so the old mesh replacement must NOT inherit this extension.
 # Evidence: IMAGE_VERSION_GATE_AUDIT_2026-10-19.md.
-_GROUP_GATES = (
-    "torch >=2.7.1,<2.9.1,!=2.8.*",
-    "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
-)
+_GROUP_GATES = ("torch_musa >=2.7.1,<2.10.0",)
 PATCHES = tuple(
     AttrPatch(
         id=f"torch.distributed.{name}.musa-backend",
@@ -106,7 +103,7 @@ PATCHES = tuple(
         id="torch.distributed.device-mesh.cpu-gloo",
         target="torch.distributed.device_mesh:DeviceMesh._init_process_groups",
         replace=replace_mesh_init,
-        version_gates=("torch >=2.7.1,<2.7.2", "torch_musa >=2.7.1,<2.7.2"),
+        version_gates=("torch_musa >=2.7.1,<2.7.2",),
         rationale="The torch 2.7 world-mesh branch creates CUDA/NCCL groups even for CPU meshes when MUSA compatibility makes cuda.is_available true.",
         strategy="Reuse the existing world Gloo group for a full one-dimensional CPU mesh on the MUSA build. Preserve its tag, ranks and name; other meshes delegate without changing global device probes.",
         upstream="pytorch torch/distributed/device_mesh.py:DeviceMesh._init_process_groups; vendor 2.7.1 world mesh branch",

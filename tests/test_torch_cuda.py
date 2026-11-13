@@ -1121,10 +1121,7 @@ def test_platform_hook_metadata(engine):
     assert (
         deepspeed_primary.version_gates
         == deepspeed_late.version_gates
-        == (
-            "deepspeed >=0.19.3,<0.20",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
-        )
+        == ("deepspeed >=0.19.3,<0.20",)
     )
     for hook in platform.PATCHES:
         assert "torchada" in hook.strategy

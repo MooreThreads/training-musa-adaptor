@@ -73,15 +73,15 @@ def test_registration_and_suite():
 
 
 @pytest.mark.parametrize(
-    "patch_id,gate",
+    "patch_id,gate,admits_2_8",
     [
-        (SDPA_ID, ("torch_musa >=2.7,<2.8",)),
-        (SCATTER_ID, ("torch_musa >=2.7,<2.8",)),
-        (SCATTER_I_ID, ("torch_musa >=2.7,<2.8",)),
-        (SAMPLER_ID, ("torch_musa >=2.7,<2.9.1,!=2.8.*",)),
+        (SDPA_ID, ("torch_musa >=2.7,<2.8",), False),
+        (SCATTER_ID, ("torch_musa >=2.7,<2.8",), False),
+        (SCATTER_I_ID, ("torch_musa >=2.7,<2.8",), False),
+        (SAMPLER_ID, ("torch_musa >=2.7,<2.10.0",), True),
     ],
 )
-def test_gates_are_scoped_to_verified_build(patch_id, gate):
+def test_gates_are_scoped_to_verified_build(patch_id, gate, admits_2_8):
     patch = next(p for p in _torch_ops.PATCHES if p.id == patch_id)
     assert patch.version_gates == gate
     from training_musa_adaptor._engine import compat as _compat
@@ -89,7 +89,12 @@ def test_gates_are_scoped_to_verified_build(patch_id, gate):
     distribution, specifier = _compat.parse_version_gate(gate[0])
     spec = _compat._specifier_set(distribution, specifier)
     assert spec.contains("2.7.1")
-    assert not spec.contains("2.8.0")  # future build line: unverified
+    # Vendor policy: the sampler follows the relaxed vendor window (the 2.8
+    # line is admitted; <2.10.0 is a maintenance boundary, not an audited
+    # incompatibility), while the SDPA/scatter fixes keep their audited
+    # narrow <2.8 scope.
+    assert spec.contains("2.8.0") is admits_2_8
+    assert not spec.contains("2.10.0")
 
 
 # ---------------------------------------------------------------------------
@@ -601,11 +606,13 @@ def test_broadcast_mask_cpu_preserves_call_and_exception():
     [
         ("2.7.1", "2.7.1", True),
         ("2.7.1+vendor", "2.7.1+vendor", True),
-        ("2.7.0", "2.7.1", False),
-        ("2.9.1", "2.7.1", False),
-        ("2.7.1rc1", "2.7.1", False),
         ("2.7.1", "2.7.0", False),
-        ("2.7.1", "2.9.1", False),
+        # musa 2.9.1 became acceptable when the broadcast-mask family moved to
+        # "torch_musa >=2.7.1,<2.10.0" (2026-11-12 window extension); the paired
+        # torch clause was dropped in the same gate-minimalism round — torch and
+        # torch_musa ship version-matched, so the musa window alone carries the
+        # vendor boundary and no torch-version row can be declined any more.
+        ("2.7.1", "2.9.1", True),
     ],
 )
 @pytest.mark.parametrize(

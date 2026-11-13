@@ -95,9 +95,6 @@ def test_forward_arguments_errors_and_mode_cleanup(factory):
         ("accelerate", "1.11.0", False),
         ("accelerate", "1.12.0", True),
         ("accelerate", "1.13.0", False),
-        ("torch-musa", "2.8.0", False),
-        ("torch-musa", "2.9.0.post1", True),
-        ("torch-musa", "2.9.1", False),
     ],
 )
 def test_version_gate(

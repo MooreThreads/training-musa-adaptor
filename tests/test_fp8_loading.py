@@ -185,7 +185,7 @@ def test_dense_qwen3_weight_and_scale_plan(planner):
 @pytest.mark.parametrize("index", [0, 1])
 @pytest.mark.parametrize(
     "package,version",
-    [("transformers", "5.15.1"), ("transformers", "5.20.0"), ("torch-musa", "2.8.0")],
+    [("transformers", "5.15.1"), ("transformers", "5.20.0")],
 )
 def test_version_gate_rejection(
     engine, stub_module, monkeypatch, index, package, version

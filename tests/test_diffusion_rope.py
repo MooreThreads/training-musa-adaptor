@@ -100,12 +100,9 @@ def test_unknown_provider_declines():
         ("transformers", "5.16.1", True),
         ("transformers", "5.18.0", True),
         ("transformers", "5.19.0", False),
-        ("torch", "2.8.0", False),
-        ("torch", "2.9.0.post1", True),
-        ("torch", "2.9.1", False),
         ("torch-musa", "2.8.0", False),
         ("torch-musa", "2.9.0.post1", True),
-        ("torch-musa", "2.9.1", False),
+        ("torch-musa", "2.9.1", True),
     ],
 )
 def test_gates(engine, stub_module, monkeypatch, package, version, allowed):

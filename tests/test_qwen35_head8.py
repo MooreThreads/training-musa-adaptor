@@ -202,13 +202,11 @@ def test_unknown_hub_class_and_execution_errors_are_preserved(binding):
         ("transformers", "5.16.0", False),
         ("transformers", "5.16.1", True),
         ("transformers", "5.17.0", False),
-        ("torch", "2.8.0", False),
-        ("torch", "2.9.1", False),
         ("torch-musa", "2.8.0", False),
-        ("torch-musa", "2.9.1", False),
+        ("torch-musa", "2.9.1", True),
         ("triton", "3.3.0", False),
-        ("fla-core", "0.5.1", False),
-        ("kernels", "0.16.3", False),
+        ("fla-core", "0.4.9", False),
+        ("kernels", "0.17.0", False),
     ],
 )
 def test_gates(engine, stub_module, monkeypatch, package, version, allowed):

@@ -360,7 +360,7 @@ PATCHES = tuple(
             version_gates=(
                 "transformers >=5.16,<5.18",
                 "torch >=2.9,<2.10",
-                "torch_musa >=2.9.0,<2.9.1",
+                "torch_musa >=2.9.0,<2.10.0",
             ),
             rationale="GDN's gated RMSNorm launches separate normalization/gate operations; compiling its tensor region can reduce launches.",
             strategy="Use a call-local GDN helper context inside the native norm module invocation; preserve module hooks and standalone/decode/non-MUSA original calls. No model or training tensor cache.",
@@ -375,7 +375,7 @@ PATCHES = tuple(
             version_gates=(
                 "transformers >=5.16,<5.18",
                 "torch >=2.9,<2.10",
-                "torch_musa >=2.9.0,<2.9.1",
+                "torch_musa >=2.9.0,<2.10.0",
             ),
             rationale="Compile independent QKV reshaping/GQA, g/beta and gated-norm tensor regions without compiling the FLA/TileLang recurrent attention kernel.",
             strategy="Rewrite one audited region and retain force_accelerate_hooks; compile at most eight dense MUSA BF16 shape/architecture signatures, keep kernel QK normalization and all recurrent state/cache/packed branches upstream. Compiler/kernel errors propagate; no retry or graph capture.",

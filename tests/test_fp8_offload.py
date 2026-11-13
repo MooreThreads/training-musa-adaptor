@@ -139,8 +139,6 @@ def test_writer_requires_reader(engine, stub_module, monkeypatch):
     [
         ("accelerate", "1.11.0"),
         ("accelerate", "1.15.0"),
-        ("torch", "2.8.0"),
-        ("torch-musa", "2.8.0"),
     ],
 )
 def test_gate_refuses_both_io_patches(

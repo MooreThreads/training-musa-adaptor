@@ -49,10 +49,7 @@ PATCHES: tuple[AttrPatch, ...] = (
         id="transformers.loading.single-device-map-metadata",
         target="transformers.modeling_utils:PreTrainedModel._finalize_model_loading",
         replace=replace_finalize_device_map,
-        version_gates=(
-            "transformers >=5.16.1,<5.20",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
-        ),
+        version_gates=("transformers >=5.16.1,<5.20",),
         rationale="HF from_pretrained bypasses accelerate_dispatch for a single non-disk device, which also omits hf_device_map even when a device_map was explicitly requested or auto-resolved. Consumers cannot inspect the actual placement.",
         strategy="After the captured loading finalizer succeeds in the MUSA stack, publish a copy of the resolved nonempty single-device map only if the model has no existing hf_device_map. Preserve original return/descriptor/errors, actual placement, budgets, existing metadata and multi-device/disk dispatch. Do not invent split placements or attach unnecessary hooks.",
         upstream="PreTrainedModel._finalize_model_loading is identical in v5.15.1/v5.16.0/v5.16.1/v5.17.0; all audited from_pretrained callers skip dispatch for a single non-disk target. Gate remains the verified 5.16.1/MUSA2.7.1 stack.",
@@ -66,10 +63,7 @@ PATCHES += (
         id="transformers.loading.single-device-map-qwen4-boundary",
         target="transformers.models.qwen4_exp.modeling_qwen4_exp:PreTrainedModel._finalize_model_loading",
         replace=replace_finalize_device_map,
-        version_gates=(
-            "transformers >=5.16.1,<5.20",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
-        ),
+        version_gates=("transformers >=5.16.1,<5.20",),
         rationale="Framework-first imports may already be executing modeling_utils when torch installs the watcher. Qwen4's completed model module exposes the exact PreTrainedModel class after that missed boundary.",
         strategy="Apply the same independently guarded finalizer through Qwen4's actual PreTrainedModel alias at its real import boundary. Preserve the staticmethod, reject double wrapping, and let normal AttrPatch ownership handle undo and third-party replacement. No eager scan or framework import.",
         upstream="modeling_qwen4_exp imports PreTrainedModel from modeling_utils in v5.16.0/v5.16.1/v5.17.0; the original offload pytest order leaves the regular modeling_utils target pending. Qwen4 is absent in v5.15.1.",
@@ -83,10 +77,7 @@ PATCHES += (
         id="transformers.loading.single-device-map-layers-boundary",
         target="transformers.modeling_layers:PreTrainedModel._finalize_model_loading",
         replace=replace_finalize_device_map,
-        version_gates=(
-            "transformers >=5.16.1,<5.20",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
-        ),
+        version_gates=("transformers >=5.16.1,<5.20",),
         rationale="Framework-first activation can miss modeling_utils while it is initializing, leaving single-device placement metadata unpublished outside Qwen4.",
         strategy="Use modeling_layers' real PreTrainedModel alias at its completed import boundary to apply the same independently guarded finalizer. Preserve descriptor and existing wrapper ownership, avoid double wrapping, and publish only the actual resolved non-disk single-device map. No eager import, global scanning or budget changes.",
         upstream="modeling_layers imports the actual PreTrainedModel from modeling_utils in HF v5.15.1/v5.16.0/v5.16.1/v5.17.0; source audit and original Higgs framework-first entry recorded.",
@@ -248,7 +239,6 @@ PATCHES += (
         version_gates=(
             "transformers >=5.16.1,<5.20",
             "accelerate >=1.12,<1.16",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         ),
         rationale="HF's sequential planner spills Qwen4 entirely to CPU/disk when its first projection plus reserve cannot fit, despite a later smaller module fitting within the same budget.",
         strategy="After a successful all-CPU/disk auto/balanced plan in the MUSA stack (never explicit sequential or dictionary maps), use Accelerate's existing BFS fallback only with explicit accelerator budgets, no quantizer/active no-placement special case, identical size accounting and equivalent tied groups. Preserve budgets, no-split classes and buffer policy; retain the original plan unless a complete size-tree candidate stays within normalized budgets and has a positive-sized accelerator placement. Do not change model modules or fabricate device metadata.",
@@ -303,10 +293,7 @@ PATCHES = (
         id="transformers.loading.empty-no-split-balance",
         target="transformers.integrations.accelerate:get_balanced_memory",
         replace=replace_empty_no_split_balance,
-        version_gates=(
-            "transformers >=5.16.1,<5.20",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
-        ),
+        version_gates=("transformers >=5.16.1,<5.20",),
         rationale="DepthPro and SAM variants declare no-split classes absent from the instantiated model; HF balancing takes max over an empty set and aborts CPU/disk offload.",
         strategy="On the MUSA stack, pass an empty no-split list only when none of the declared classes occurs in the actual model. Delegate budgeting, quantizer handling, low-zero policy and the original reserve heuristic (mean leaf before 5.18, biggest leaf from 5.18) to the captured original once; preserve present classes, caller arguments and model metadata without exception retries.",
         upstream="HF get_balanced_memory still calls max over matching named_modules without a default in v5.15.0-v5.19.0; 5.18.0 replaces the mean-leaf reserve with the biggest leaf or no-split block, which the delegated call inherits unchanged.",
@@ -358,7 +345,6 @@ PATCHES += (
         version_gates=(
             "transformers >=5.16.1,<5.20",
             "accelerate >=1.12,<1.16",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         ),
         rationale="Timm wrapper moves pixels to self.device, which reads a meta child parameter under Accelerate offload; the next execution hook cannot recover the discarded input data.",
         strategy="Only when Timm's original device is meta and its real AlignDevicesHook specifies MUSA execution, report that execution device for the wrapper. Preserve original physical parameter placement, budgets, hook lifecycle, dtype and unhooked meta/CPU behavior; leave other model classes untouched.",
@@ -473,7 +459,6 @@ PATCHES += (
         version_gates=(
             "transformers >=5.16.1,<5.20",
             "accelerate >=1.12,<1.16",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
         ),
         rationale="Bin checkpoint conversion offloads only the canonical tied tensor, but dispatch later looks up its lm_head alias and raises KeyError; the safetensors preparation path already creates such aliases.",
         strategy="Before the captured dispatcher, copy the index and fill only missing declared aliases that are actually the same Parameter and both mapped to disk, using the existing safetensors file and weight_name metadata. Preserve existing entries, caller index, device map and original dispatcher; decline quantized and raw-memmap entries. Do not write or duplicate tensor files.",

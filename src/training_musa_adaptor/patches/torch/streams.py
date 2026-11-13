@@ -50,7 +50,7 @@ PATCHES = (
         id="torch.dynamo.musa-default-stream",
         target="torch._dynamo.variables.builder:handle_traced_output",
         replace=replace_traced_output,
-        version_gates=("torch >=2.9.0,<2.9.1", "torch_musa >=2.9.0,<2.9.1"),
+        version_gates=("torch_musa >=2.9.0,<2.10.0",),
         rationale="The vendor registers default_stream as an in-graph function, but Dynamo only recognizes registered current_stream results as StreamVariable and rejects default_stream's non-Tensor return.",
         strategy="For the exact native MUSA default_stream FX call and plain MUSA Stream result, record the example and return native StreamVariable. Preserve the actual call, device argument, wait operations and all unrelated traced outputs.",
         upstream="Torch v2.7.1 and vendor 0fabc3ba handle_traced_output signatures and current_stream-only recognition audited; MUSA 08d66e7 core/stream.py and _dynamo/trace_rules.py audited. Runtime gate remains the local 2.9 line; source with explicit default_stream handling is declined.",

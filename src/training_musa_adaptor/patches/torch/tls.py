@@ -123,11 +123,11 @@ PATCHES = tuple(
         trigger=module,
         run=install_tls,
         undo=uninstall_tls,
-        version_gates=("torch ==2.9.0.post1", "torch_musa ==2.9.0.post1"),
+        version_gates=("torch_musa >=2.9.0,<2.10.0",),
         rationale="The audited Torch TLS pybind hands a borrowed reference to owning SafePyObject; CUDA/MUSA tree modules overwrite identical keys and can free still-referenced dictionaries.",
         strategy="Before either graph module executes, use a host-only native binding that acquires the reference before transfer. Namespace the two MUSA keys at their actual caller boundary for stash/get/contains, preserving worker TLS propagation. Reject late installation; retain third-party replacements on undo. Native extension loading is cached and not undone.",
         upstream="Torch 0fabc3ba Module.cpp _stash_obj_in_tls and SafePyObject.h (also inspected in v2.9.0/v2.9.1); MUSA 08d66e7 musagraph_trees.py uses the same two TLS keys as cudagraph_trees.py. Exact build check prevents double repair of unknown/fixed vendor binaries.",
-        remove_when="Remove after native stash/reference/GC and interleaved CUDA/MUSA tree worker propagation pass in a corrected vendor build, followed by original static-cache/fullgraph nodes. Do not generalize this native ABI repair by widening version gates.",
+        remove_when="Remove after native stash/reference/GC and interleaved CUDA/MUSA tree worker propagation pass in a corrected vendor build, followed by original static-cache/fullgraph nodes. Do not generalize this native ABI repair; exact-build precision stays in the factory git-version probe.",
     )
     for backend, module in zip(("cuda", "musa"), _TREE_MODULES, strict=True)
 )

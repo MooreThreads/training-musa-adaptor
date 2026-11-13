@@ -38,8 +38,6 @@ def test_cpu_contract():
         ("transformers", "5.19.0", True),
         ("transformers", "5.20.0", False),
         ("transformers", "5.16.1rc1", False),
-        ("torch", "2.7.0", False),
-        ("torch", "2.7.2", False),
         ("torch-musa", "2.7.0", False),
         ("torch-musa", "2.7.2", False),
         ("torch-musa", "2.7.1rc1", False),

@@ -49,7 +49,7 @@ PATCHES = (
         id="torch.default-device.none-context",
         target="torch._torch_docs:torch.get_default_device",
         replace=replace_default_device_reset,
-        version_gates=("torch>=2.9.0,<2.9.1", "torch_musa>=2.9.0,<2.9.1"),
+        version_gates=("torch_musa>=2.9.0,<2.10.0",),
         rationale="Native Torch 2.9 sets device_context=None on set_default_device(None), but get_default_device then dereferences None instead of returning the default CPU device.",
         strategy="Only when the global context was explicitly reset and there is no active local DeviceContext, return CPU. Delegate every other state to the captured native query; preserve device indices, nested contexts and invalid-call behavior.",
         upstream="Torch v2.7.1 and vendor 2.9.0.post1 0fabc3ba both dereference the optional context; 2.9 additionally consults the local mode stack. This variant is gated only to the audited 2.9 contract and requires source markers.",

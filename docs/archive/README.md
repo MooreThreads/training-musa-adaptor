@@ -172,7 +172,9 @@
 
 ## 结构化源码审计
 
-- [torchada multinomial 门控扩展至 0.1.105 与五项单元失败分诊（2026-11-12）](TORCHADA_MULTINOMIAL_GATE_EXTENSION_2026-11-12.md)
+- [version-gates 声明形式收敛：最少相关子句、torch/torch_musa 解耦与 `==` 点锁转发行线区间，248 补丁门控测试期望机械重算（2026-11-12）](VERSION_GATE_MINIMALISM_2026-11-12.md)
+- [torch_musa 版本窗口放宽至 `<2.10.0`、TE 门控解耦 git-hash 与变体退役，同日 58 文件复跑的 torchvision/torch_musa 导入顺序污染调查（2026-11-12）](TORCH_MUSA_WINDOW_EXTENSION_2026-11-12.md)
+- [torchada multinomial 门控扩展至 0.1.105、同日放宽上界至 `<0.2.0` 与五项单元失败分诊（2026-11-12）](TORCHADA_MULTINOMIAL_GATE_EXTENSION_2026-11-12.md)
 - [TE autocast-dtype 版本门控扩展 2.13 全线（2026-11-12）](TE_AUTOCAST_GATE_EXTENSION_2026-11-12.md)
 - [accelerate 版本门控扩展 1.12.0–1.15.0（2026-11-11）](ACCELERATE_GATE_EXTENSION_2026-11-11.md)
 - [ms-swift 版本门控扩展 v4.0.0–v4.6.0 与 torch 门控移除（2026-11-11）](MS_SWIFT_GATE_EXTENSION_2026-11-11.md)

@@ -75,12 +75,9 @@ def test_native_exception_is_preserved():
         ("transformers", "5.16.1", True),
         ("transformers", "5.19.0", True),
         ("transformers", "5.20.0", False),
-        ("torch", "2.8.0", False),
-        ("torch", "2.9.0.post1", True),
-        ("torch", "2.9.1", False),
         ("torch-musa", "2.8.0", False),
         ("torch-musa", "2.9.0.post1", True),
-        ("torch-musa", "2.9.1", False),
+        ("torch-musa", "2.9.1", True),
     ],
 )
 def test_gate(engine, stub_module, monkeypatch, index, package, version, allowed):

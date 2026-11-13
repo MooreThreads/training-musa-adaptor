@@ -73,7 +73,6 @@ PATCHES: tuple[AttrPatch | HookPatch, ...] = (
         undo=undo,
         version_gates=(
             "transformers >=5.14,<5.20",
-            "torch >=2.7,<2.8",
             "torch_musa >=2.7.1,<2.7.2",
         ),
         rationale="Transformers sharding consumers call two Shard methods absent from torch 2.7, causing failures before tensor slicing.",
@@ -130,11 +129,7 @@ PATCHES += (
         id="transformers.dtensor.strided-shard.classification",
         target="transformers.distributed.sharding_utils:DtensorShardOperation.shard_tensor",
         replace=replace_shard_tensor,
-        version_gates=(
-            "transformers >=5.14,<5.20",
-            "torch >=2.7.1,<2.9.1,!=2.8.*",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
-        ),
+        version_gates=("transformers >=5.14,<5.20",),
         rationale="After exposing the size/offset APIs, three loader tests reveal that torch 2.7 classifies _StridedShard as plain Shard and HF consequently reads contiguous instead of interleaved slices.",
         strategy="Decline before importing DTensor when torch.distributed is unavailable; keep real dependency errors visible. Delegate the HF shard-on-read algorithm using a shallow operation view whose strided placements report non-plain shard semantics. Preserve the original operation and torch placement behavior, with no tensor copy, global class rewrite or collective.",
         upstream="transformers/distributed/sharding_utils.py:DtensorShardOperation.shard_tensor; torch 2.7 Placement.is_shard uses isinstance; round report includes independent strided slice tests",

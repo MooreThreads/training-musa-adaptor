@@ -126,10 +126,7 @@ PATCHES = (
         id="transformers.moe.grouped-experts.deterministic-counts",
         target="transformers.integrations.moe:grouped_mm_experts_forward",
         replace=replace_grouped_forward,
-        version_gates=(
-            "transformers >=5.16.1,<5.20",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
-        ),
+        version_gates=("transformers >=5.16.1,<5.20",),
         rationale="HF grouped experts call histc under deterministic algorithms, but this MUSA histc implementation rejects that mode even for integer expert IDs.",
         strategy="For plain same-device MUSA inputs with deterministic algorithms enabled, count sorted integer IDs by searchsorted and retain grouped-linear/gating/bias/order/reduction semantics. Zero inactive sentinel tails before activation and routing gradients as in upstream 5.17+, gating mask and clamp on _is_expert_parallel when the audited 5.18+ attribute exists. Respect custom registry entries and delegate other devices/modes.",
         upstream="grouped_mm_experts_forward, ExpertsInterface, use_experts_implementation and GeneralInterface audited v5.15.1-v5.19.0; v5.17 adds sentinel-tail pre/post masks and v5.18 makes them expert-parallel-only via _is_expert_parallel (absent before 5.18); deployment pins reproduced 5.16.1/MUSA2.7.1 in model-zero source audit.",
@@ -140,10 +137,7 @@ PATCHES = (
         target="transformers.integrations.moe:ExpertsInterface.get_interface",
         replace=replace_grouped_interface,
         requires=("transformers.moe.grouped-experts.deterministic-counts",),
-        version_gates=(
-            "transformers >=5.16.1,<5.20",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
-        ),
+        version_gates=("transformers >=5.16.1,<5.20",),
         rationale="ExpertsInterface captured the original grouped function in its registry before the module attribute patch; direct consumers and mock wrappers must also see the repaired public function.",
         strategy="Only replace registry lookups that resolve to the captured original grouped function with the explicitly required patched public function. Preserve custom/local/mock registrations and never mutate the shared mapping.",
         upstream="ExpertsInterface.get_interface, use_experts_implementation and GeneralInterface mapping semantics audited v5.15.1-v5.19.0 (unchanged); original Nemotron comparison tests mock the public grouped function.",

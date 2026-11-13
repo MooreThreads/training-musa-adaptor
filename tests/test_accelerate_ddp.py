@@ -141,7 +141,7 @@ def test_metadata_contract_and_rewritten_actual_signature(fake_package, monkeypa
         ("5.16.1", "1.13.0", "2.9.0", True),
         ("5.16.1", "1.15.0", "2.9.0", True),
         ("5.16.1", "1.16.0", "2.9.0", False),
-        ("5.16.1", "1.12.0", "2.9.1", False),
+        ("5.16.1", "1.12.0", "2.9.1", True),
     ],
 )
 def test_gate_binding(hf, acc, musa, allowed, engine, stub_module, monkeypatch):

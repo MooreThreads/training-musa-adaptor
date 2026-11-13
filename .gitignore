@@ -8,6 +8,7 @@ dist/
 .venv/
 venv/
 outputs/
+runs/
 
 # Tooling caches
 .pytest_cache/

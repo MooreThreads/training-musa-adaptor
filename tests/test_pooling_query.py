@@ -35,6 +35,8 @@ def test_cpu_layout_and_projection_hooks_preserved(factory):
 @pytest.mark.parametrize(
     "index,package,version,allowed",
     [
+        # Independent gates: each patch constrains only its framework
+        # package (timm / transformers); no vendor-stack clause remains.
         (0, "transformers", "5.16.0", False),
         (0, "transformers", "5.16.1", True),
         (0, "transformers", "5.19.0", True),
@@ -42,12 +44,6 @@ def test_cpu_layout_and_projection_hooks_preserved(factory):
         (1, "timm", "1.0.15", False),
         (1, "timm", "1.0.16", True),
         (1, "timm", "1.0.17", False),
-        (0, "torch-musa", "2.8.0", False),
-        (0, "torch-musa", "2.9.0.post1", True),
-        (0, "torch-musa", "2.9.1", False),
-        (1, "torch-musa", "2.8.0", False),
-        (1, "torch-musa", "2.9.0.post1", True),
-        (1, "torch-musa", "2.9.1", False),
     ],
 )
 def test_gates(engine, stub_module, monkeypatch, index, package, version, allowed):

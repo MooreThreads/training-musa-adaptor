@@ -178,6 +178,9 @@ EXTENDED = (
 @pytest.mark.parametrize("package", ["torch", "torch-musa"])
 def test_reviewed_stack_boundaries(monkeypatch, version, accepted, package):
     # A narrower Torch gate must not hide an accidentally wider MUSA gate.
+    # Gate minimalism (2026-11-12) retired every bare-torch clause — the
+    # vendor window is carried by torch_musa alone — and left ids with no
+    # vendor-stack contract gating only their framework package.
     monkeypatch.setattr(
         compat,
         "distribution_version",
@@ -188,12 +191,53 @@ def test_reviewed_stack_boundaries(monkeypatch, version, accepted, package):
         gates = [
             g
             for g in specs[name].version_gates
-            if compat.parse_version_gate(g)[0] == package
+            if compat.parse_version_gate(g)[0].replace("_", "-") == package
         ]
-        if not gates:
-            assert package == "torch", name  # Some HF adapters gate only the vendor.
+        if package == "torch":
+            assert not gates, name  # bare-torch clauses are retired
             continue
+        if not gates:
+            continue  # no vendor-stack contract: framework window only
         assert all(not compat.check_version_gate(g)[0] for g in gates) is accepted, name
+
+
+@pytest.mark.parametrize(
+    "version,accepted",
+    [
+        ("2.8.0", True),
+        ("2.8.0rc1", True),
+        ("2.9.1", True),
+        ("2.9.1rc1", True),
+        ("2.10.0rc1", False),
+        ("2.10.0.dev1", False),
+        ("2.10.0", False),
+        ("2.10.0.post1", False),
+    ],
+)
+def test_reviewed_torch_musa_vendor_window(monkeypatch, version, accepted):
+    # torch_musa is maintained in-house and rebuilt without adaptor-visible
+    # releases, so these gates track the declared vendor maintenance window
+    # (2.8/2.9.1 admitted; the 2.10 line is the unverified boundary) instead
+    # of per-release source audits. Ids with no direct vendor contract gate
+    # only their framework package since the 2026-11-12 minimalism round and
+    # are skipped here.
+    monkeypatch.setattr(
+        compat,
+        "distribution_version",
+        lambda name: version if name == "torch-musa" else "2.9.0.post1",
+    )
+    specs = {p.id: p for p in PATCHES}
+    checked = 0
+    for name in EXTENDED:
+        gates = [
+            g
+            for g in specs[name].version_gates
+            if compat.parse_version_gate(g)[0].replace("_", "-") == "torch-musa"
+        ]
+        for gate in gates:
+            assert (not compat.check_version_gate(gate)[0]) is accepted, (name, gate)
+            checked += 1
+    assert checked  # the reviewed set still pins the vendor stack
 
 
 @pytest.mark.parametrize(
@@ -208,7 +252,9 @@ def test_reviewed_stack_boundaries(monkeypatch, version, accepted, package):
         ("0.1.104", False),
         ("0.1.104.post1", False),
         ("0.1.105", True),
-        ("0.1.106", False),
+        ("0.1.106", True),
+        ("0.2.0rc1", False),
+        ("0.2.0", False),
     ],
 )
 def test_torchada_loader_gate_precedes_factory(
@@ -247,13 +293,23 @@ def test_torchada_loader_gate_precedes_factory(
             "0.0.0.dev13011+gfba6600cd.d20261017",
             ["triton.sglang.next-power-of-two.constexpr.vendor-20261017"],
         ),
-        ("0.0.0.dev13012+gunknown.d20261018", []),
-        ("0.5.12.post1", []),
+        (
+            "0.0.0.dev13012+gunknown.d20261018",
+            ["triton.sglang.next-power-of-two.constexpr.vendor-20261017"],
+        ),
+        (
+            "0.5.12.post1",
+            ["triton.sglang.next-power-of-two.constexpr.vendor-20261017"],
+        ),
     ],
 )
 def test_sglang_variants_are_disjoint(monkeypatch, version, expected):
     versions = {"sglang": version, "triton": "3.2.0", "torch-musa": "2.9.0.post1"}
-    # The original released variant retains its old MUSA stack.
+    # The original released variant retains its old MUSA stack. Since the
+    # 2026-11-12 gate-minimalism round the vendor variant's gate carries only
+    # the vendor window; the exact build fingerprint is probed by its factory
+    # (which declines non-matching builds), so out-of-window sglang builds
+    # stay gate-eligible for the vendor variant but never get patched.
     if version == "0.5.6.post2":
         versions["torch-musa"] = "2.7.1"
     monkeypatch.setattr(compat, "distribution_version", versions.get)

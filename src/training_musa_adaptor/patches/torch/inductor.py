@@ -168,7 +168,7 @@ PATCHES = (
         trigger="torch._inductor.fx_passes.post_grad",
         run=_install_addmm_rounding,
         undo=_uninstall_addmm_rounding,
-        version_gates=("torch>=2.9.0,<2.9.1", "torch_musa>=2.9.0,<2.9.1"),
+        version_gates=("torch_musa>=2.9.0,<2.10.0",),
         rationale="Unfusing a half MUSA addmm into mm and pointwise bias lets a following FP32 cast fuse away the half bias-result rounding, changing EOMT attention inputs.",
         strategy="At native pattern registration, wrap only the exact bias-unfusion predicate. Preserve native addmm when its MUSA fp16/bf16 output reaches an FP32 conversion through views. Keep other devices, dtypes, patterns and choices unchanged; include a versioned field in native AOT/FX cache details so old artifacts cannot bypass the repair. Undo only owned constructors/predicates and retain later third-party writes.",
         upstream="Torch v2.7.1 and vendor 2.9.0.post1 post_grad should_prefer_unfused_addmm and unfuse_bias_add_to_pointwise share the audited predicate/handler contract; current device acceptance is limited to 2.9.",

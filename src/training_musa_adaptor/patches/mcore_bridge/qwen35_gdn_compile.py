@@ -468,9 +468,8 @@ PATCHES = (
         version_gates=(
             "mcore-bridge >=1.6.2,<1.7",
             "megatron-core >=0.19,<0.20",
-            "torch >=2.9,<2.10",
-            "torch_musa >=2.9.0,<2.9.1",
-            "fla-core ==0.5.2",
+            "torch_musa >=2.9.0,<2.10.0",
+            "fla-core >=0.5,<0.6",
         ),
         rationale="The bridge implements its own interleaved QKV, separate FLA L2/GQA and decay regions; compiling these can reduce launches while keeping its external GDN kernel and native compiled output norm. The audited scope is dense CP=1, PP=1, EP=1 training.",
         strategy="Compile the audited QKV/GQA/decay blocks together for dense MUSA BF16 CP=1, PP=1, EP=1 training. Preserve native FLA L2 and MUSA softplus forward/backward through lazy process-lifetime operator boundaries, including FLA backend dispatch and BF16 gradient boundaries. Keep native SP gather/scatter, linear-state cleanup, projections, packed/inference branches, GDN kernel, native compiled norm/hooks and return structure. Operator registrations contain no training tensors and survive uninstall for compiled-cache ownership; errors propagate without retry.",

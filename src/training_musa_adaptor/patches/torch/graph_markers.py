@@ -91,7 +91,7 @@ PATCHES = (
         id="torch.compiler.musa-step-marker",
         target="torch.compiler:cudagraph_mark_step_begin",
         replace=replace_marker,
-        version_gates=("torch >=2.9.0,<2.9.1", "torch_musa >=2.9.0,<2.9.1"),
+        version_gates=("torch_musa >=2.9.0,<2.10.0",),
         rationale="The public CUDA-named marker updates a different MarkStepBox than native MUSA graph trees, so consecutive compiled sampler calls can invalidate live outputs within one logical iteration.",
         strategy="On the audited MUSA-only build, lazily validate and call the native MUSA iteration marker. Preserve the zero-argument signature and native exceptions; do not clone graph outputs or reset graph state. Reject foreign public functions and unknown source; leave CUDA builds unchanged.",
         upstream="Torch v2.9.0/v2.9.1 and vendor 0fabc3ba compiler markers have identical ASTs; v2.7.1 inspected separately. MUSA v2.7.1/v2.9.0/v2.9.1 and 08d66e7 share the native counter contract. Hardware validation is restricted to 2.9.0.post1; future builds are not inferred compatible.",

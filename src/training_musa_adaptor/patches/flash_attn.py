@@ -120,14 +120,13 @@ PATCHES = (
         replace=replace_dense_gqa,
         rebind_prefixes=("transformer_engine.pytorch", "transformers", "flash_attn"),
         version_gates=(
-            "flash-attn ==2.8.3.post2",
-            "mate ==0.2.8",
-            "torch >=2.9.0,<2.9.1",
-            "torch_musa >=2.9.0,<2.9.1",
+            "flash-attn >=2.8.3,<2.9",
+            "mate >=0.2.8,<0.2.9",
+            "torch_musa >=2.9.0,<2.10.0",
         ),
         rationale="MUSA 256-wide dense flash GQA backward corrupts gradients; even equal-head expansion still produces NaN dK/dV inside native muDNN backward with finite inputs during real DPO training.",
         strategy="For plain BF16 MUSA dense equal-length 256-wide GQA without dropout/sliding-window/softcap/alibi/aux outputs, select MATE native dense GQA before execution. Preserve scale, causal, deterministic, no_grad/recompute and original K/V gradients; canonicalize the equivalent full causal window; request MATE's mutlass forward and TileLang backward explicitly. Unsupported calls delegate, vendor errors propagate without retry. 128-wide calls retain their original SDK path; MATE 128-wide asynchronous distributed training faults are excluded.",
-        upstream="FlashAttention v2.7.4.post1/v2.8.2/v2.8.3 public BSHD contract; vendor 2.8.3.post2 MUSA dense dispatcher (flash_attn_interface identical to post1; post2 still corrupts 256-wide GQA dQ/dK/dV). MATE 0.2.8 mha_interface/backward audited: dense BSHD input is accepted, backend='auto' may pick downloadable MUBIN kernels (not for D256), backward 'tilelang' is explicit; only installed 0.2.8 is enabled, with source fingerprints and known metadata required. TE 2.13 imports this callable by value. See SWIFT_NEXTVIDEO_FIX_2026-10-20.md for revisions and captures.",
+        upstream="FlashAttention v2.7.4.post1/v2.8.2/v2.8.3 public BSHD contract; vendor 2.8.3.post2 MUSA dense dispatcher (flash_attn_interface identical to post1; post2 still corrupts 256-wide GQA dQ/dK/dV). MATE 0.2.8 mha_interface/backward audited: dense BSHD input is accepted, backend='auto' may pick downloadable MUBIN kernels (not for D256), backward 'tilelang' is explicit; the 0.2.8 release line is gate-enabled, with factory source fingerprints and known metadata required. TE 2.13 imports this callable by value. See SWIFT_NEXTVIDEO_FIX_2026-10-20.md for revisions and captures.",
         remove_when="Native 256-wide muDNN GQA forward and all gradients match independent references across real Qwen inputs and allocation histories, and original SFT/CPT/DPO scripts pass with this ID disabled.",
     ),
 )

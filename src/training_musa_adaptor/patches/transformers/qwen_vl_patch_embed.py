@@ -156,7 +156,7 @@ PATCHES = tuple(
             f"{class_name}.forward"
         ),
         replace=replace_patch_embed_forward,
-        version_gates=("transformers >=5.16.0,<5.17", "torch_musa >=2.9.0,<2.9.1"),
+        version_gates=("transformers >=5.16.0,<5.17",),
         rationale=(
             "Qwen vision patch embedding reshapes each complete temporal/spatial "
             "window into a Conv3d with kernel==stride and no padding. On MUSA "

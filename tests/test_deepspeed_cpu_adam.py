@@ -71,6 +71,8 @@ def test_cpu_adam_jit_contract(monkeypatch):
 @pytest.mark.parametrize(
     "ds,musa,accepted",
     [
+        # Only deepspeed is gated; the musa column is retained because the
+        # harness still resolves torch-musa alongside it.
         ("0.19.7", "2.7.1", True),
         ("0.19.7+vendor", "2.7.1", True),
         ("0.19.3", "2.7.1", True),
@@ -78,9 +80,6 @@ def test_cpu_adam_jit_contract(monkeypatch):
         ("0.19.2", "2.7.1", False),
         ("0.20.0", "2.7.1", False),
         ("0.19.3rc1", "2.7.1", False),
-        ("0.19.7", "2.7.0", False),
-        ("0.19.7", "2.9.1", False),
-        ("0.19.7", "2.7.1rc1", False),
     ],
 )
 def test_cpu_adam_gate(engine, stub_module, monkeypatch, ds, musa, accepted):

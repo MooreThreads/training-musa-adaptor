@@ -68,7 +68,7 @@ PATCHES = (
         id="torch.inductor.flex-attention.musa-value-tail",
         target="torch._inductor.kernel.flex.flex_decoding:flex_decoding_template.template",
         replace=replace_decode_template,
-        version_gates=("torch >=2.9.0,<2.9.1", "torch_musa >=2.9.0,<2.9.1"),
+        version_gates=("torch_musa >=2.9.0,<2.10.0",),
         rationale="FlexDecoding allocates V_HEAD_DIM_ROUNDED accumulator columns but reshapes to V_HEAD_DIM, which fails for non-power-of-two value dimensions such as SeamlessM4T's 18-wide heads.",
         strategy="Replace only the verified native Jinja template's accumulator reshape with the rounded tile width; retain the existing logical-width store mask, scale, block-mask/score modifiers, forward/backward routing and template registry identity. Decline foreign or codegen-cache-enabled templates.",
         upstream="The same rounded allocation/logical reshape mismatch exists in Torch v2.7.1's inline flex_decoding source and vendor 0fabc3ba's kernel/flex/templates/flex_decode.py.jinja. The 2.9 template owner exposes .template and uses codegen caching=False; the new module layout limits this variant to the audited 2.9 line.",

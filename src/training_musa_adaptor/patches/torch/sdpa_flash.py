@@ -172,8 +172,7 @@ PATCHES = (
         target="torch.nn.functional:scaled_dot_product_attention",
         replace=replace_sdpa,
         version_gates=(
-            "torch >=2.7.1,<2.9.1,!=2.8.*",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
+            "torch_musa >=2.7.1,<2.10.0",
             "flash-attn-3 >=0.2.4,<0.2.9,!=0.2.7",
             "mate >=0.2.4,<0.2.9,!=0.2.7",
         ),

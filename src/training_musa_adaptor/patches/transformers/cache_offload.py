@@ -50,8 +50,7 @@ PATCHES: tuple[AttrPatch, ...] = (
         replace=replace_prefetch,
         version_gates=(
             "transformers >=5.16.1,<5.20",
-            "torch >=2.9.0,<2.9.1",
-            "torch_musa >=2.9.0,<2.9.1",
+            "torch_musa >=2.9.0,<2.10.0",
         ),
         rationale="HF uses direct with Stream on Torch >=2.7; local Dynamo rejects that context while supporting the backend stream(stream) context form.",
         strategy="During compilation, preserve native wraparound/linear/sliding layer selection and use torch.musa.stream for the selected MUSA layer. Preserve eager and non-MUSA execution, original stream identity, transfers, errors and synchronization; never replace default streams with current streams.",
@@ -127,11 +126,7 @@ PATCHES += (
         id="transformers.bart.cross-cache.offload-reuse",
         target="transformers.models.bart.modeling_bart:BartAttention.forward",
         replace=replace_bart_cross_cache,
-        version_gates=(
-            "transformers >=5.16.1,<5.20",
-            "torch >=2.9.0,<2.9.1",
-            "torch_musa >=2.9.0,<2.9.1",
-        ),
+        version_gates=("transformers >=5.16.1,<5.20",),
         rationale="Bart reuses cross-cache layer keys/values directly after is_updated, bypassing Cache.update's prefetch/offload cycle. An offloaded layer remains on CPU and compiled MUSA matmul rejects the device mismatch.",
         strategy="For no-grad plain MUSA inputs reusing an offloaded non-sliding cross layer, prefetch that layer, wait on the actual default stream, call native attention unchanged, then offload it again. Preserve cache objects, projections, kwargs, initial fill, gradients and other devices/layout policies.",
         upstream="BartAttention.forward is AST-identical in HF v5.15.1/v5.16.1/v5.17.0/v5.18.0/v5.19.0; direct is_updated cache access bypasses the unchanged Cache.update transfer lifecycle. Device validation is limited to the local HF 5.16.1/Torch-MUSA 2.9 build.",

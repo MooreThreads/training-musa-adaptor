@@ -61,7 +61,6 @@ PATCHES = (
         # device acceptance is on 2.9.0.post1, not every future vendor build.
         version_gates=(
             "megatron-core >=0.4,<0.19",
-            "torch >=2.9,<2.10",
             "torch_musa >=2.9,<2.10",
         ),
         rationale=(

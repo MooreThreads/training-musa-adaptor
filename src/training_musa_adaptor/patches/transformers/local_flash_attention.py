@@ -387,7 +387,6 @@ PATCHES: tuple[AttrPatch, ...] = (
         replace=replace_local_fa2_imports,
         version_gates=(
             "transformers >=5.16.1,<5.20",
-            "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
             "mate >=0.2.4,<0.2.9,!=0.2.7",
         ),
         rationale="The installed mate-flash-attention shim shadows flash_attn, lacks dense FA2 and passes an incompatible keyword; the Hub FA2 repository has no MUSA build.",
@@ -431,8 +430,6 @@ def prefer_local_fa3(original: Any) -> Any:
 
 _LOCAL_FA3_GATES = (
     "transformers >=5.16.1,<5.20",
-    "torch >=2.7.1,<2.9.1,!=2.8.*",
-    "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
     "mate >=0.2.3,<0.3",
     "flash-attn-3 >=0.2.3,<0.3",
 )

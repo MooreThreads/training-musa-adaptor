@@ -14,7 +14,47 @@ core_v0.17/0.18/0.19 分支逐目标校准（接口在边界处明显变化的�
 目录重组不改变补丁 ID、版本门控、注册顺序或 suite 选择。Torch 实现在 `patches/torch/`，
 引擎在 `_engine/`；以下记录描述各自运行时的验证范围，不因整理文档升级为新的验收结论。
 
-## 2026-11-11 ms-swift 版本门控扩展（v4.0.0–v4.6.0，移除 torch/torch_musa 门控）
+## 2026-11-12 version-gates 声明形式收敛（最少相关子句与发行线区间）
+
+五条维护意见（不必把 torch/torch_musa 列入每个 gate、两者只约束其一、不约束到
+git-hash/`.postN` 精度、尽量不用 `==`、只保留直接相关子句）经逐条评估采纳为声明
+形式约束（AGENTS §3.3）。本轮 248 个补丁的 gate 重写：删 torch 子句 108 处（终态 0）
+与 torch_musa 代理子句 168 处（终态 109，仅直接作用于 vendor 栈行为的补丁保留，无任何
+补丁同时约束两者）；51 处 `==` 点锁全部转发行线区间，子句不再出现 git hash / `.postN` /
+`.dev` 后缀（`!=` 坏版本排除 3 处例外保留）；3 子句以上 gate 从 130 降至 14 处。
+精确构建与源码指纹约束不删除、移入工厂探针（行为不变），gate 只承担发行线粗筛；
+放宽后的范围是维护决策下有说明的保守核查边界，不是整个区间的兼容承诺。逐条评估、
+census/mapping/verify 工具链、10 处措辞同步、窄组保留理由与两轮测试对账见
+[声明形式收敛记录](archive/VERSION_GATE_MINIMALISM_2026-11-12.md)。
+
+| Patch ID | 变更 | 验证 |
+|---|---|---|
+| 248 个补丁的 version_gates（70 个模块文件） | 见上文与记录 §2：torch 子句全删；torch_musa 仅留直接目标族；`==` 按 PIN 表逐条转区间；WIDE 形删 / LOWER29 白名单 37 id 删 / 窄组保留；变体族 distinguishable() 空洞/重叠校验通过 | ✅单元：终态 registry 与 mapping.json 逐行相等 + hygiene 检查（无裸 torch 子句、无 `==`/`~=`/`+local`/`.postN` 子句）；第一轮 14 + 第二轮 12 个门控测试文件期望按真实引擎实测语义机械重算（预发布仅 base 严格入区间才接受，`.postN`/`+local` 后缀随 base 处理）；两轮定向复跑 838 与 249 passed；终 sweep 4312 passed / 75 skipped（skip 集合与改动前逐行一致）/ 0 failed |
+| sdpa 窄组 13 处（`torch.ops.sdpa` 族 `>=2.7.1,<2.7.2` 等） | 复核后保留：上界编码 2.7.1 行缺陷修复的适用性（非未核查维护边界），不属"最少相关"可删对象 | ✅单元：test_torch_ops.py 的 admits_2_8 参数化（窄/宽分组显式断言）在终 sweep 全绿 |
+
+## 2026-11-12 torch_musa 版本窗口放宽与 TE hash 解耦（维护决策）
+
+torch_musa 与 transformer-engine 由同事维护、频繁重建（TE 2.13.0 多个 build 同号共存）。
+经维护决策，这两个包的 version-gate 按例外规则处理，不按外部开源包逐发行 tag 严格
+校准：torch_musa 上界统一放宽到 `<2.10.0` 族；TE gate 与 build hash 解耦，按
+`>=2.13,<2.14` 发行线 + 工厂逐 build 活探针裁决。`<2.10.0` / `<2.14` 是有说明的保守
+核查边界（未获取源码的后续版本记为未核实，非已证实不兼容点）。census、门控探针矩阵、
+hash 解耦证据与本轮连带的测试修复见
+[窗口放宽记录](archive/TORCH_MUSA_WINDOW_EXTENSION_2026-11-12.md)。
+
+| Patch ID | 变更 | 验证 |
+|---|---|---|
+| 142 处 `torch_musa` gate 字符串（下界逐一保留） | 上界 `<2.9.1` 族（含 `!=2.8.*` 排除）→ `<2.10.0` 族；放宽后全量存量：`>=2.7.1,<2.10.0`×101、`>=2.9.0,<2.10.0`×38、`>=2.7.0,<2.10.0`×1、`>=2.7,<2.10.0`×1、拼写变体 `<2.10`（无 .0）×7；原 `!=2.8.*` 随之取消（torch_musa 无 2.8 发行线，未来出现 2.8.x 按声明维护边界放行） | ✅单元：门控探针矩阵 88 格——窗口内（2.7.1/2.9.0.post1 及同基后缀）放行、上界线整条拒绝（2.10.0rc1/dev1/post1）、低于下界拒绝、packaging 预发布规则逐格断言；✅硬件：点名两用例 2 passed（88.50s）；58 文件复跑与全量结果见记录 §验收 |
+| 18 处保留窄 gate | `>=2.7.1,<2.7.2`×13、`==2.9.0.post1`×4、`>=2.7,<2.8`×1（ops.py SDPA）。上界编码补丁适用性/精确审计而非未核查维护边界：2.7.1 行缺陷修复（upstream 记录 2.7.1 特有目标）不因窗口放宽而宣称对新版本仍必要；`==2.9.0.post1` 与 `torch ==2.9.0.post1`/`triton ==3.2.0`/`megatron-core ==0.19.2` 并列为单 build 审计 | 逐条文件与理由见记录 §census；`torch.ops.sdpa` 组的窄/宽分组由 test_torch_ops.py `admits_2_8` 参数化显式断言（35 passed） |
+| `te.musa.runtime-state-probes`（合并 `.te2134d33` 变体） | gate `transformer-engine==2.13.0+213a232e` → `>=2.13,<2.14`；torch_musa `<2.9.1` → `<2.10.0`；变体注册块删除（旧 ID 配置影响见 2026-10-30 节退役行） | ✅单元：TE 边界探针——2.14.0rc1/2.14.0/2.15.0 拒、2.13.x 任意 +hash 后缀放行（hash 解耦）、companion torch `>=2.9.0,<2.9.1` 不变；装机 2.13.0+2f2df9fb 上游已移除查询 clobber、工厂 live probe 主动拒绝（upstream 字段保留三 build 审计链 651a47b7/213a232e/4d33acc2） |
+| `te.musa.autocast-dtype.te2134d33`（torch_musa 子句放宽） | torch_musa gate `<2.9.1` → `<2.10.0`（TE gate 前一轮已至 `>=2.13,<2.14`） | 探针矩阵同上；三导入序冒烟不受影响，见记录 §验收 |
+
+连带修复（非补丁）：58 文件子集复跑暴露 torchvision（CUDA 构建）先于 torch_musa 导入
+破坏 PrivateUse1 设备注册的厂商栈 import-order 问题（§5.3 定性既有问题，非本轮回归），
+tests/test_image_codecs.py 增加模块级顺序保护；纯库级最小复现与调查链全文见记录
+§污染调查。本轮台账不因此新增支持声明。
+
+
 
 对照外部官方开源 modelscope/ms-swift 的 29 个发行 tag 源码（tag/SHA 对照表、逐函数
 AST 证据与 v3.x 排除分析见[审计记录](archive/MS_SWIFT_GATE_EXTENSION_2026-11-11.md)），
@@ -91,8 +131,8 @@ v4.6.0 审计纳入后、4.6.x 后续未获取源码的有说明保守边界，*
 
 | Patch ID | 实现与范围 | 验证 |
 |---|---|---|
-| `te.musa.runtime-state-probes.te2134d33` | 为 TE 2.13.0+4d33acc2 增加独立精确 build 变体；复用既有导入边界保护，防止 TE 将 default-device/autocast/capture 查询改成固定答案。旧 213a232e ID/gate 不变 | 188 项契约/注册/门控回归通过；torch-first、TE-first、Transformers-first 三种新进程的设备上下文、AMP 嵌套和 graph capture/replay 均通过。原 AMP checkpoint 元数据失败消失；单卡 AMP 检查通过；更新后的八卡状态比较仍失败，原生重复也超限。[证据](archive/QWEN35_GDN_COMPILE_2026-10-30.md) |
-| `te.musa.autocast-dtype.te2134d33` | 在 TE 的 GPU dtype helper 及最小 pytorch 别名范围查询 MUSA dtype，避免 BF16 上下文错误采用 CUDA 默认 FP16；vendor gate `>=2.13,<2.14`，区间内未知 build 由工厂 AST 比对逐 build 裁决 | 真实 dtype 反例已复现；修复后查询/别名与 AMP GDN 三个 sequence 的两种重算通过。新进程导入顺序及完整定向回归见[记录](archive/QWEN35_GDN_COMPILE_2026-10-30.md)。2026-11-12：gate 由 `==2.13.0+4d33acc2` 扩展至 `>=2.13,<2.14`——utils.py 4d33acc2→2f2df9fb 零 diff、五提交链、两 build 调用方矩阵一致；runtime-state probes 因上游已移除查询 clobber 不随扩展；39 项门控单测、四导入序冒烟及 TE 2.13.0+2f2df9fb 活体 mcore autocast 三长度通过，见[TE 门控扩展核查](archive/TE_AUTOCAST_GATE_EXTENSION_2026-11-12.md)。 |
+| `te.musa.runtime-state-probes.te2134d33`（2026-11-12 退役） | 曾为 TE 2.13.0+4d33acc2 增加独立精确 build 变体。2026-11-12 并入基础 ID：厂商 TE 同号频繁重建，gate 不再绑定 build hash，基础 `te.musa.runtime-state-probes` 的 gate 改为 `transformer-engine >=2.13,<2.14` + 工厂逐 build 活探针裁决。旧变体 ID 已从注册表移除，**配置影响**：`TRAINING_MUSA_ADAPTOR_ONLY` / `_DISABLE` 列表中仍写旧 ID 的部署将按未知 ID 报错，需改用基础 ID | 历史：188 项契约/注册/门控回归通过；torch-first、TE-first、Transformers-first 三种新进程的设备上下文、AMP 嵌套和 graph capture/replay 均通过。原 AMP checkpoint 元数据失败消失；单卡 AMP 检查通过；更新后的八卡状态比较仍失败，原生重复也超限。[证据](archive/QWEN35_GDN_COMPILE_2026-10-30.md)；退役与 hash 解耦核查见[窗口放宽记录](archive/TORCH_MUSA_WINDOW_EXTENSION_2026-11-12.md) |
+| `te.musa.autocast-dtype.te2134d33` | 在 TE 的 GPU dtype helper 及最小 pytorch 别名范围查询 MUSA dtype，避免 BF16 上下文错误采用 CUDA 默认 FP16；vendor gate `>=2.13,<2.14`，区间内未知 build 由工厂 AST 比对逐 build 裁决 | 真实 dtype 反例已复现；修复后查询/别名与 AMP GDN 三个 sequence 的两种重算通过。新进程导入顺序及完整定向回归见[记录](archive/QWEN35_GDN_COMPILE_2026-10-30.md)。2026-11-12：gate 由 `==2.13.0+4d33acc2` 扩展至 `>=2.13,<2.14`——utils.py 4d33acc2→2f2df9fb 零 diff、五提交链、两 build 调用方矩阵一致；runtime-state probes 因上游已移除查询 clobber 不随扩展；39 项门控单测、四导入序冒烟及 TE 2.13.0+2f2df9fb 活体 mcore autocast 三长度通过，见[TE 门控扩展核查](archive/TE_AUTOCAST_GATE_EXTENSION_2026-11-12.md)。同日 torch_musa gate 由 `>=2.9.0,<2.9.1` 放宽至 `>=2.9.0,<2.10.0`（同事维护包窗口规则），见[窗口放宽记录](archive/TORCH_MUSA_WINDOW_EXTENSION_2026-11-12.md) |
 
 ## 2026-10-29 后续性能 patch 开发
 
@@ -268,7 +308,7 @@ adaptor 的 CPU 基线也失败，保留 failed。详见实施记录 P20。
 | `torch.dynamo.autocast.native-probe` | 为捕获的原生 autocast C query 添加 fold 身份，保留 GlobalStateGuard | 真实 MUSA enabled/dtype 切换触发重编译，fullgraph/Inductor 输出与梯度通过；不固定 autocast 状态 |
 | `torch.aot-autograd.musa-autocast-cache-key` | 缓存键纳入 MUSA autocast enabled/dtype/cache，避免 BF16 artifact 用于 FP16 | 新进程 3 次持久 AOT cache hit 且各 dtype/梯度正确；与原生 query 相关契约共 146 项通过 |
 | `transformers.deepseek-v3.router.valid-topk-indices.torch29` | 单独启用 2.9 router masked-topk 索引修复，保留旧 2.7 gate | 18 组权重/梯度、28 组边界选择、18 项契约通过；原 46 节点 40 passed/6 failed；最终代码下这 40 条再次全部通过，剩余 FA2/cache 重编译；mode 类已移出 forward |
-| `te.musa.runtime-state-probes` | 在 TE vendor patcher 执行后仅恢复已识别的真实设备/autocast/capture 查询；保留其他 shims | 三种导入顺序、实际 context/autocast/graph、Trainer fp16/bf16 通过；原 7 条 pipeline 全通过；精确 gate TE 2.13.0+213a232e |
+| `te.musa.runtime-state-probes` | 在 TE vendor patcher 执行后仅恢复已识别的真实设备/autocast/capture 查询；保留其他 shims | 三种导入顺序、实际 context/autocast/graph、Trainer fp16/bf16 通过；原 7 条 pipeline 全通过。2026-11-12 与 `.te2134d33` 变体合并：gate 由精确 build `==2.13.0+213a232e` 改为 `transformer-engine >=2.13,<2.14`（厂商同号重建，不绑 hash；区间内逐 build 由工厂活源码/身份探针裁决，已装机 2f2df9fb 上游已移除 clobber、工厂主动拒绝）、torch_musa 放宽至 `>=2.9.0,<2.10.0`；核查见[窗口放宽记录](archive/TORCH_MUSA_WINDOW_EXTENSION_2026-11-12.md) |
 | `torch.default-device.none-context` | 修复 Torch 2.9 reset None context 后的空对象访问；其他状态保留原生查询 | 以 _torch_docs 已完成边界激活；三导入顺序的全局 reset/局部 CPU/MUSA/meta 通过，第三方 query 不替换 |
 | `timm.eva.drop-path.cpu-plan` | 只重建 meta drop-path 标量规划；保持 constructor 签名和其余 meta 分配 | depth=0/1/5、原生/torchada factory、custom layer 隔离通过；联合契约 131 项；与 buffer 补丁联合通过原 12 节点 |
 | `transformers.timm.rotary-cat.nonpersistent-init` | 用原生公式恢复旧 timm 固定 grid、非 pixel 的非持久 pos_embed | CPU/MUSA × 三种 dtype 六组逐位一致，保留身份/持久性；原 12 节点全通过；另修复 P08 后续 24 条数值失败；只启用 timm 1.0.16 |
@@ -756,7 +796,7 @@ SeedableRandomSampler 的逐 epoch 重播种已测；非 seedable 多 rank 同�
 | `torch.ops.where.double-cpu` | 已实现；严格FP64数值/梯度、102项相关回归及SynthID三个原始统计节点通过 | torch / torch_musa 2.7.1；函数API，CPU double计算并返回MUSA，保留广播/参数/梯度；eager限定。[边界与成本](archive/TRANSFORMERS_MUSA_DOUBLE_OPS_2026-10-09.md)。  本轮门控及验证见[2.9 镜像核查](archive/IMAGE_VERSION_GATE_AUDIT_2026-10-19.md)。；远端 RC5 记录见[接口核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
 | `torch.ops.where.double-tensor-cpu` | 已实现；严格FP64数值/梯度、102项相关回归及SynthID三个原始统计节点通过 | torch / torch_musa 2.7.1；Tensor API，CPU double计算并返回MUSA，保留广播/参数/梯度；eager限定。[边界与成本](archive/TRANSFORMERS_MUSA_DOUBLE_OPS_2026-10-09.md)。  本轮门控及验证见[2.9 镜像核查](archive/IMAGE_VERSION_GATE_AUDIT_2026-10-19.md)。；远端 RC5 记录见[接口核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
 | `torch.ops.sdpa.odd-half-head-math` | 已实现；SAM/SAM-HQ、SeamlessM4T、PP-FormulaNet及pipeline相关节点通过 | torch / torch_musa 2.7.1；奇数半精度head且Math允许、dropout=0时FP32运算；保留强制Flash和原scale。[数值、门控与成本](archive/TRANSFORMERS_MUSA_SDPA_LAYOUT_2026-10-09.md)。  本轮门控及验证见[2.9 镜像核查](archive/IMAGE_VERSION_GATE_AUDIT_2026-10-19.md)。 |
-| `torchada.multinomial.preserve-native-rng` | 已实现；三个cache生成失败关闭；最终关联50节点全部通过；加载前后48项样本/RNG矩阵通过 | torch / torch_musa 2.7.1、torchada 0.1.86；仅首次C++加载时禁用时钟采样覆盖，显式配置保留，已加载则拒绝。[证据与生命周期](archive/TRANSFORMERS_MUSA_SAMPLING_RNG_2026-10-08.md)。  本轮门控及验证见[2.9 镜像核查](archive/IMAGE_VERSION_GATE_AUDIT_2026-10-19.md)。；远端 RC5 记录见[接口核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。；**2026-10-27** 门控放宽为 `torchada >=0.1.86,<0.1.104`：PyPI 0.1.97–0.1.103 的 `load_cpp_ops`、导入时加载、`ops.h` 覆盖开关（仅 VERSION 不同）与 multinomial kernel 一致，torch_musa 2.9 仍注册时钟采样覆盖；0.1.103 + torch_musa 2.9.0.post1 设备 smoke 通过；**2026-11-12** 门控扩至 `torchada >=0.1.86,<0.1.106,!=0.1.104.*`：安装版 0.1.105 活体审计——`_cpp_ops_module` 模块全局、导入时 `load_cpp_ops()` 调用、仅 `>=2.11.0.post2` 才自禁（torch_musa 2.9.0.post1 不自禁）、`ops.h` per-op flag 与 multinomial kernel/impl 均与已审计 0.1.97–0.1.103 契约一致，kernel 仍 `seed_base ^ counter ^ clock64()`；0.1.104 源码未获取（本轮网络不可达），`!=0.1.104.*` 通配排除整条未核实 0.1.104 线（rc/dev/post 后缀一并排除——packaging `<` 仅在同样 base 上界才拒预发布，放宽为 `<0.1.106` 后 `!=0.1.104` 等值比较挡不住 `0.1.104rc1`）、不记已核实；`<0.1.106` 为保守核查边界。0.1.105 + torch_musa 2.9.0.post1 设备 smoke 通过（48 项），见 [门控扩展](archive/TORCHADA_MULTINOMIAL_GATE_EXTENSION_2026-11-12.md) |
+| `torchada.multinomial.preserve-native-rng` | 已实现；三个cache生成失败关闭；最终关联50节点全部通过；加载前后48项样本/RNG矩阵通过 | torch / torch_musa 2.7.1、torchada 0.1.86；仅首次C++加载时禁用时钟采样覆盖，显式配置保留，已加载则拒绝。[证据与生命周期](archive/TRANSFORMERS_MUSA_SAMPLING_RNG_2026-10-08.md)。  本轮门控及验证见[2.9 镜像核查](archive/IMAGE_VERSION_GATE_AUDIT_2026-10-19.md)。；远端 RC5 记录见[接口核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。；**2026-10-27** 门控放宽为 `torchada >=0.1.86,<0.1.104`：PyPI 0.1.97–0.1.103 的 `load_cpp_ops`、导入时加载、`ops.h` 覆盖开关（仅 VERSION 不同）与 multinomial kernel 一致，torch_musa 2.9 仍注册时钟采样覆盖；0.1.103 + torch_musa 2.9.0.post1 设备 smoke 通过；**2026-11-12** 门控扩至 `torchada >=0.1.86,<0.1.106,!=0.1.104.*`：安装版 0.1.105 活体审计——`_cpp_ops_module` 模块全局、导入时 `load_cpp_ops()` 调用、仅 `>=2.11.0.post2` 才自禁（torch_musa 2.9.0.post1 不自禁）、`ops.h` per-op flag 与 multinomial kernel/impl 均与已审计 0.1.97–0.1.103 契约一致，kernel 仍 `seed_base ^ counter ^ clock64()`；0.1.104 源码未获取（本轮网络不可达），`!=0.1.104.*` 通配排除整条未核实 0.1.104 线（rc/dev/post 后缀一并排除——packaging `<` 仅在同样 base 上界才拒预发布，放宽为 `<0.1.106` 后 `!=0.1.104` 等值比较挡不住 `0.1.104rc1`）、不记已核实；`<0.1.106` 为保守核查边界。0.1.105 + torch_musa 2.9.0.post1 设备 smoke 通过（48 项），见 [门控扩展](archive/TORCHADA_MULTINOMIAL_GATE_EXTENSION_2026-11-12.md)。；**2026-11-12**（同日二次放宽，维护决策）上界 `<0.1.106` → `<0.2.0`：torchada 由另一团队高频刷新，按维护者指示放宽上界以免 adaptor 频繁追改 gate；0.1.106–0.1.x 源码未核对（两轮网络不可达、多数未发行），不记已核实，放宽窗口为声明边界、非已证实不兼容点；`!=0.1.104.*` 保留（该线源码仍未获取）；探针矩阵确认 `<0.2.0` 同 base 上界自动拒绝 0.2.0rc/dev 整条预发布线（无需额外排除项），窗口内 0.1.x 预发布（如 0.1.106rc1）放行属维护决策的既定语义；设备验收范围不变（仍仅 0.1.105 + torch_musa 2.9.0.post1） |
 | `torch.ops.multinomial.double-selection` | 已实现；FP64指数竞赛/CDF独立参考与新进程状态恢复通过 | torch / torch_musa 2.7.1；MUSA随机源、CPU double选择、MUSA int64结果，保持out身份；eager限定。[精度与成本](archive/TRANSFORMERS_MUSA_SAMPLING_RNG_2026-10-08.md)。  本轮门控及验证见[2.9 镜像核查](archive/IMAGE_VERSION_GATE_AUDIT_2026-10-19.md)。；远端 RC5 记录见[接口核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
 | `torch.ops.multinomial.double-tensor-selection` | 已实现；Tensor API及generator状态通过 | 与functional共享数学实现，保留方法无out的契约。[验证](archive/TRANSFORMERS_MUSA_SAMPLING_RNG_2026-10-08.md)。  本轮门控及验证见[2.9 镜像核查](archive/IMAGE_VERSION_GATE_AUDIT_2026-10-19.md)。；远端 RC5 记录见[接口核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。 |
 | `transformers.vit-mae.masking.fp64-noise-sort` | 已实现；原始25节点全部通过，三种dtype的精确排序/梯度/RNG通过 | 保留 double 精度、原始 RNG 与 feature gather 梯度；仅移动排序输入，捕获时拒绝。  本轮门控及验证见[2.9 镜像核查](archive/IMAGE_VERSION_GATE_AUDIT_2026-10-19.md)。 |

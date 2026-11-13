@@ -72,7 +72,7 @@ PATCHES = (
         id="megatron.moe.ep-host-ready",
         target=f"{_MODULE}:MoEAlltoAllTokenDispatcher.preprocess",
         replace=replace_preprocess,
-        version_gates=("megatron-core ==0.19.2", "torch_musa ==2.9.0.post1"),
+        version_gates=("megatron-core >=0.19,<0.20", "torch_musa >=2.9.0,<2.10.0"),
         rationale="On the verified MCCL stack, an EP peer spending 210s on the host leaves count all-gather/D2H stuck even after it joins. Driver dumps identify MUSA_ERROR_LAUNCH_TIMEOUT/ContextSwitchTimeout in mcclKernel_AllGather_RING_SIMPLE. First GDN backward JIT creates this skew in 122B PP=2/EP=4.",
         strategy="For eager MUSA alltoall dispatch without capacity padding, expert TP=1 and EP>1, rendezvous only the EP members on Gloo before native preprocess. Cache control groups by WORLD and native group identity. Preserve native count math, activation/gradient collectives and errors; no world barrier or tensor transfer added.",
         upstream="Megatron core_v0.18.0 ba7b5ebc, core_v0.19.0 5be96267 and core_v0.19.2 4b4acac9 dispatcher/preprocess and MoELayer callers audited. 0.19.0/0.19.2 files are byte-identical to the installed source; runtime enablement is conservatively limited to the verified 0.19.2/MUSA build, not a claim of incompatibility in the other audited releases. See GDN_122B_AUTOTUNE_DEADLOCK_2026-10-29.md.",

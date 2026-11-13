@@ -7,7 +7,7 @@ from typing import Any
 
 from ..._engine import AttrPatch
 
-_GATES = ("torch >=2.7.1,<2.7.2", "torch_musa >=2.7.1,<2.7.2")
+_GATES = ("torch_musa >=2.7.1,<2.7.2",)
 
 
 def replace_dynamic_dim_hint(original: Any) -> Any:

@@ -91,12 +91,9 @@ def test_unknown_source_is_not_modified(monkeypatch, source):
 @pytest.mark.parametrize(
     "package,version,allowed",
     [
-        ("torch", "2.8.0", False),
-        ("torch", "2.9.0.post1", True),
-        ("torch", "2.9.1", False),
         ("torch-musa", "2.8.0", False),
         ("torch-musa", "2.9.0.post1", True),
-        ("torch-musa", "2.9.1", False),
+        ("torch-musa", "2.9.1", True),
     ],
 )
 def test_version_gates(engine, stub_module, monkeypatch, package, version, allowed):

@@ -288,12 +288,9 @@ def test_narrow_padding_preserves_scale_values_and_gradients(width, no_mate_back
         ("mate", "0.2.7", False),
         ("mate", "0.2.8", True),
         ("mate", "0.2.9", False),
-        ("torch-musa", "2.9.0.post1", True),
-        ("torch-musa", "2.10.0", False),
         ("transformers", "5.17.0", True),
         ("transformers", "5.19.0", True),
         ("transformers", "5.20.0", False),
-        ("torch-musa", "2.9.1", False),
     ],
 )
 def test_registered_version_gate(

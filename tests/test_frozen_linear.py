@@ -33,9 +33,6 @@ from training_musa_adaptor.patches.megatron import frozen_linear as patch
         ("torch-musa", "2.9.1", True),
         ("torch-musa", "2.10.0", False),
         ("torch-musa", None, False),
-        ("torch", "2.8.0", False),
-        ("torch", "2.9.0.post1", True),
-        ("torch", "2.10.0", False),
         ("torch", None, False),
     ],
 )

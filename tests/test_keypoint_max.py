@@ -26,8 +26,6 @@ from training_musa_adaptor.patches.transformers import model_shapes as patch
         ("transformers", "5.17.0", True),
         ("transformers", "5.19.0", True),
         ("transformers", "5.20.0", False),
-        ("torch", "2.6.0", False),
-        ("torch", "2.8.0", False),
         ("torch-musa", "2.7.0", False),
         ("torch-musa", "2.7.2", False),
     ],
@@ -103,12 +101,10 @@ def test_cpu_and_subclass_inputs_delegate_unchanged():
         ("transformers", "5.16.1", True),
         ("transformers", "5.19.0", True),
         ("transformers", "5.20.0", False),
-        ("torch", "2.7.1", False),
-        ("torch", "2.9.0.post1", True),
-        ("torch", "2.9.1", False),
         ("torch-musa", "2.8.0", False),
         ("torch-musa", "2.9.0.post1", True),
-        ("torch-musa", "2.9.1", False),
+        ("torch-musa", "2.9.1", True),
+        ("torch-musa", "2.10.0", False),
     ],
 )
 def test_torch29_gate(

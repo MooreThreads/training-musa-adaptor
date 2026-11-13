@@ -77,17 +77,6 @@ def test_cpu_call_and_error_contract():
         ("transformers", "5.19.0", True),
         ("transformers", "5.20.0", False),
         ("transformers", "5.16.1rc1", False),
-        ("torch", "2.7.0", False),
-        ("torch", "2.7.2", True),
-        ("torch", "2.8.0", False),
-        ("torch", "2.9.0.post1", True),
-        ("torch", "2.9.1", False),
-        ("torch-musa", "2.7.0", False),
-        ("torch-musa", "2.7.2", True),
-        ("torch-musa", "2.8.0", False),
-        ("torch-musa", "2.9.0.post1", True),
-        ("torch-musa", "2.9.1", False),
-        ("torch-musa", "2.7.1rc1", False),
     ],
 )
 def test_gate(engine, stub_module, monkeypatch, package, version, accepted):
@@ -165,7 +154,9 @@ def test_mimo_provider_gate(engine, stub_module, monkeypatch, mate, fa3, accepte
         if p.id == "transformers.mimo-v2-flash.local-fa3-compatibility"
     )
     width_spec = next(p for p in patches.PATCHES if p.id == ID)
-    assert spec.version_gates[:3] == width_spec.version_gates
+    assert (
+        spec.version_gates[: len(width_spec.version_gates)] == width_spec.version_gates
+    )
     original, replacement = ["flash_attention_4"], [
         "flash_attention_3",
         "flash_attention_4",

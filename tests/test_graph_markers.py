@@ -91,10 +91,14 @@ def test_lazy_dispatch_and_error(stub_module, monkeypatch):
     assert patch.replace_marker(original) is None
 
 
-@pytest.mark.parametrize("package", ["torch", "torch-musa"])
 @pytest.mark.parametrize(
-    "version,allowed",
-    [("2.8.0", False), ("2.9.0rc1", False), ("2.9.0.post1", True), ("2.9.1", False)],
+    "package,version,allowed",
+    [
+        ("torch-musa", "2.8.0", False),
+        ("torch-musa", "2.9.0rc1", False),
+        ("torch-musa", "2.9.0.post1", True),
+        ("torch-musa", "2.9.1", True),
+    ],
 )
 def test_gates_and_undo(engine, stub_module, monkeypatch, package, version, allowed):
     versions = {"torch": "2.9.0.post1", "torch-musa": "2.9.0.post1"}

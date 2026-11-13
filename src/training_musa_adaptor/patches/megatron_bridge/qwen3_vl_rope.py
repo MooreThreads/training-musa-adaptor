@@ -78,7 +78,6 @@ _MCORE_BRIDGE_GATE = (
     "mcore-bridge >=1.6.2,<1.7",
     "megatron-core >=0.16,<0.20",
     "transformers >=5.16,<5.17",
-    "torch_musa >=2.7.0,<2.9.1",
 )
 
 

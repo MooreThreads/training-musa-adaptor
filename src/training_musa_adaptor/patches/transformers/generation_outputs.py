@@ -77,8 +77,7 @@ PATCHES = (
         replace=replace_compiled_call,
         version_gates=(
             "transformers >=5.16.1,<5.20",
-            "torch >=2.9.0,<2.9.1",
-            "torch_musa >=2.9.0,<2.9.1",
+            "torch_musa >=2.9.0,<2.10.0",
         ),
         rationale="HF generation copies logits but retains compiled attention/hidden tensors directly; MUSA graph replay can overwrite their storage before generation returns.",
         strategy="Wrap only the actual cached compiled callable; outside graph execution and under no-grad, clone plain MUSA optional attention/hidden outputs while preserving tuple structure and repeated tensor aliases. Leave logits, cache, CPU/subclasses, grad-enabled calls and native eager exceptions unchanged.",

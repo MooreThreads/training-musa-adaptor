@@ -91,10 +91,7 @@ def test_relation_buffer_patch_stops_at_the_in_place_copy(
         for item in patch.PATCHES
         if item.id == "transformers.pp_doclayout_v2.relation-buffer.device"
     )
-    assert spec.version_gates == (
-        "transformers >=5.16.1,<5.17",
-        "torch_musa >=2.7.1,<2.9.1,!=2.8.*",
-    )
+    assert spec.version_gates == ("transformers >=5.16.1,<5.17",)
     monkeypatch.setattr(_compat, "distribution_version", lambda _: version)
     blocked, detail = _compat.check_version_gate(spec.version_gates[0])
     assert blocked is (not accepted), detail

@@ -44,13 +44,8 @@ def test_only_owned_stale_native_device_is_reclassified(monkeypatch):
 @pytest.mark.parametrize(
     "package,version,allowed",
     [
-        ("torch", "2.6.0", False),
-        ("torch", "2.7.1rc1", False),
-        ("torch", "2.7.1", True),
-        ("torch", "2.7.1+vendor", True),
-        ("torch", "2.8.0", False),
         ("torch-musa", "2.7.0", False),
-        ("torch-musa", "2.9.1", False),
+        ("torch-musa", "2.9.1", True),
     ],
 )
 def test_fx_gate(engine, stub_module, monkeypatch, package, version, allowed):

@@ -277,9 +277,7 @@ def test_version_gate_bounds(monkeypatch, installed, applies):
     assert blocked is not applies
 
 
-@pytest.mark.parametrize(
-    "package,value", [("deepspeed", "0.20.0"), ("torch-musa", "2.8.0")]
-)
+@pytest.mark.parametrize("package,value", [("deepspeed", "0.20.0")])
 def test_musa_fp16_gate_bounds(monkeypatch, package, value):
     versions = {"deepspeed": "0.19.7", "torch-musa": "2.7.1"}
     versions[package] = value
@@ -298,8 +296,6 @@ def test_musa_fp16_gate_bounds(monkeypatch, package, value):
         ("deepspeed", "0.19.2"),
         ("deepspeed", "0.19.3rc1"),
         ("deepspeed", "0.20.0"),
-        ("torch-musa", "2.7.0"),
-        ("torch-musa", "2.9.1"),
     ],
 )
 def test_zero_warmup_gates_reject_before_factory(
@@ -431,9 +427,7 @@ def test_fused_adam_non_musa_builder_delegates(stub_module, monkeypatch):
     [
         ("deepspeed", "0.19.2"),
         ("deepspeed", "0.20.0"),
-        ("torch-musa", "2.9.1"),
         ("apex", "0.2"),
-        ("torch", "2.9.1"),
     ],
 )
 def test_fused_adam_gate_boundaries(engine, stub_module, monkeypatch, package, value):

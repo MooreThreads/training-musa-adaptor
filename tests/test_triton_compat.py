@@ -75,7 +75,9 @@ def test_alias_repaired_and_owned_undo(
 def test_outside_gate_does_not_import_factory(engine, stub_module, monkeypatch):
     from unittest.mock import Mock
 
-    versions = {"sglang": "0.5.7", "triton": "3.2.0", "torch-musa": "2.7.1"}
+    # Since the sglang window widened to >=0.5.5,<0.6, 0.5.7 no longer
+    # rejects; the triton clause is now the out-of-window anchor.
+    versions = {"sglang": "0.5.6.post2", "triton": "3.3.0", "torch-musa": "2.7.1"}
     monkeypatch.setattr(_compat, "distribution_version", lambda name: versions[name])
     old = object()
     target = stub_module("sglang_rejected_target", helper=old)

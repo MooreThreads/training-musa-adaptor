@@ -368,7 +368,7 @@ MODEL_PATCHES = tuple(
         id=f"transformers.{patch_name}.vision.shape-cache",
         target=f"transformers.models.{module_name}.modeling_{module_name}:{class_name}.forward",
         replace=replace_vision_forward,
-        version_gates=("transformers >=5.16,<5.18", "torch_musa >=2.9.0,<2.9.1"),
+        version_gates=("transformers >=5.16,<5.18",),
         rationale="Repeated Qwen image/video grids rebuild constant interpolation, rotary-position and attention-length metadata every forward.",
         strategy="Wrap only the Qwen VisionModel forward after vision RoPE; inject upstream precomputed kwargs from a weak-model, bounded shape/device/dtype/config/stream cache. Preserve explicit kwargs, non-MUSA, compile/tracing and invalid grids. Eager reads grid once; capture requires same-grid warmup. Cache holds no training tensors; helper errors propagate.",
         upstream=f"Transformers {module_name}.{class_name}.forward and vision_utils precomputed kwargs in v5.16.0/5.16.1; adjacent v5.15.1/v5.17.0 callers also inspected.",
@@ -548,7 +548,7 @@ ATTENTION_PATCHES = tuple(
             f"{class_name}.forward"
         ),
         replace=replace_attention_forward,
-        version_gates=("transformers >=5.16,<5.18", "torch_musa >=2.9.0,<2.9.1"),
+        version_gates=("transformers >=5.16,<5.18",),
         rationale="Qwen eager vision attention calls lengths.tolist(), which is a host read forbidden during MUSA graph capture even when cu_seqlens metadata was warmed.",
         strategy="For the four audited VisionAttention sources only, replace that single split-length anchor with the tuple derived from the active shape-cache grid. Unknown source, absent internal metadata and standalone calls remain upstream; no global list or attention rewrite is installed.",
         upstream="Qwen VisionAttention.forward in the four audited Transformers 5.16.0/5.16.1 model modules.",
@@ -566,7 +566,7 @@ ROTARY_PATCHES = tuple(
             f"{rotary_name}.forward"
         ),
         replace=replace_rotary_forward,
-        version_gates=("transformers >=5.16,<5.18", "torch_musa >=2.9.0,<2.9.1"),
+        version_gates=("transformers >=5.16,<5.18",),
         rationale="A warmed Qwen vision position-id entry also owns its fixed rotary frequency table, avoiding a device multiply on every repeated grid.",
         strategy="Only return a table for the position tensor published by the active model shape-cache wrapper; standalone and explicit-call rotary paths delegate. Compute once under no_grad, update the bounded entry, and let graph ownership retain the constant after eviction or uninstall.",
         upstream="Qwen VisionRotaryEmbedding.forward in the four audited Transformers 5.16.0/5.16.1 model modules.",
@@ -643,7 +643,7 @@ GRAPH_PATCHES = tuple(
         id=f"transformers.qwen-vision.shape-cache.graph-{phase}",
         target=f"torch_musa.musa_graph.graphs:graph.{attribute}",
         replace=factory,
-        version_gates=("torch_musa >=2.9.0,<2.9.1",),
+        version_gates=("torch_musa >=2.9.0,<2.10.0",),
         requires=(
             ("transformers.qwen-vision.shape-cache.graph-enter",)
             if phase == "exit"
