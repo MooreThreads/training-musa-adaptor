@@ -87,7 +87,7 @@ tma.install()  # 自动加载关闭时也可用
 # 随后导入并使用目标框架。
 ```
 
-Megatron-Bridge Qwen3-VL 示例支持 **0.4.2 和 0.6.2**，安装分别使用 [0.4.2 SOP](docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md) 和 [0.6.2 SOP](docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-11-03.md)。
+Megatron-Bridge Qwen3-VL 示例支持 **0.4.2 和 0.6.2**，预检分别使用 [0.4.2 SOP](docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md) 和 [0.6.2 SOP](docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-11-03.md)。
 
 [Qwen3 文本 SFT 示例](examples/megatron_bridge/qwen3_sft/README.md)使用原始 Bridge **0.6.2**，
 提供 Qwen3-30B-A3B 的 Adam/Muon 配置、Tulu 3 清洗、单机/多机启动及权重 roundtrip 脚本。
@@ -97,8 +97,8 @@ Megatron-Bridge Qwen3-VL 示例支持 **0.4.2 和 0.6.2**，安装分别使用 [
 [Qwen3.5 系列专用训练示例](examples/megatron_bridge/qwen35_vl/README.md)。
 Qwen3.5 示例提供独立 Python / bash 入口，默认 Qwen3.5-4B、8 卡 TP=2 / PP=1，
 并记录 Qwen3.8-27B 与 Qwen3.5-35B-A3B 的启动配置和历史 1000 步压测结果。
-ms-swift 的视频 SFT、文本 CPT / DPO 见 [快速开始](examples/ms_swift/README.md)。更新版镜像在基础 Python 中先冻结已有包版本，再用 pip constraints 补齐缺失依赖，只放开 HF 三件套与 PEFT；不要求 venv。
-RC5 更新版镜像的依赖补齐与拉起步骤见 [环境 SOP](docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md)；RC5 旧版镜像（2026-10-16）的记录见 [RC5 旧版 SOP](docs/archive/MEGATRON_BRIDGE_RC5_QWEN_EXAMPLE_2026-10-19.md) 与 [10-19 验证记录](docs/archive/RC5_ENV_VALIDATION_2026-10-19.md)。
+ms-swift 的视频 SFT、文本 CPT / DPO 见 [快速开始](examples/ms_swift/README.md)。使用依赖已配齐的更新版镜像，核对预装包后直接运行，不再执行 pip 安装或 constraints 补依赖。
+RC5 更新版预装镜像的环境预检与拉起步骤见 [环境 SOP](docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md)；RC5 旧版镜像（2026-10-16）的记录见 [RC5 旧版 SOP](docs/archive/MEGATRON_BRIDGE_RC5_QWEN_EXAMPLE_2026-10-19.md) 与 [10-19 验证记录](docs/archive/RC5_ENV_VALIDATION_2026-10-19.md)。
 
 FP8 专家 `batched_mm` / `grouped_mm` 提供限定的 MUSA 动态 block 组合路径；适用条件、梯度边界与性能成本见[验收记录](docs/archive/TRANSFORMERS_MUSA_FP8_EXPERT_BLOCK_2026-10-11.md)。
 

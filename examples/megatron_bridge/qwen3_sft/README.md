@@ -2,8 +2,8 @@
 
 [项目首页](../../../README.md) · [运行说明](how_to_run_sft_with_megatron_bridge_on_musa_platform.md) · [Bridge Muon 补丁](../../../docs/BRIDGE_MUON.md) · [checkpoint 校验](../../../docs/CHECKPOINT_VALIDATION.md)
 
-使用 Megatron-Bridge v0.6.2 在 MUSA 上进行 Tulu 3 全参数 SFT。镜像需安装新版
-`training_musa_adaptor`，使用原始 Bridge 源码；原物理 patch 和外部 `hook` 的功能由 adaptor 提供。
+使用 Megatron-Bridge v0.6.2 在 MUSA 上进行 Tulu 3 全参数 SFT。使用已配齐依赖并预装新版
+`training_musa_adaptor` 的镜像，使用原始 Bridge 源码；原物理 patch 和外部 `hook` 的功能由 adaptor 提供。
 已验证环境为 Python 3.12、torch / torch_musa 2.9.0.post1、Core 0.19.1 厂商源码。
 
 | 文件 | 用途 |
@@ -18,7 +18,7 @@
 ## 启动
 
 模型和清洗后的数据准备方法见运行说明。`WORKSPACE_ROOT` 是仓库之外的工作目录，
-其下默认包含 `Megatron-Bridge/` 和 `data/tulu3-sft-mixture-clean/`。
+其下默认包含 `data/tulu3-sft-mixture-clean/`；`BRIDGE_HOME` 指向镜像预备的 Bridge v0.6.2 源码目录。
 脚本按自身位置寻找 Python 入口和配置，不依赖当前目录中的脚本副本。
 
 ```bash
@@ -26,7 +26,7 @@ export EXAMPLE_DIR=/path/to/training-musa-adaptor/examples/megatron_bridge/qwen3
 export WORKSPACE_ROOT=/path/to/workspace
 export MODEL_PATH=/ipfs/models/Qwen3-30B-A3B
 export MEGATRON_HOME=/home/Megatron-LM
-export BRIDGE_HOME="$WORKSPACE_ROOT/Megatron-Bridge"
+export BRIDGE_HOME=/path/to/Megatron-Bridge  # 镜像内的 v0.6.2 源码路径
 
 bash "$EXAMPLE_DIR/run_sft_multinodes.sh"
 ```

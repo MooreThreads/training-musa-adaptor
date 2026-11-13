@@ -5,36 +5,50 @@
 
 ## 1. 准备运行环境
 
-使用已配好 MUSA 驱动和厂商训练栈的 RC5 更新版镜像 `v2.2.0-rc5-py312-20261026`：Python 3.12、
-Torch/Torch-MUSA 2.9.0.post1，以及厂商 DeepSpeed、TransformerEngine、MATE / FlashAttention、
-TileLang、Triton（版本见 [Bridge 环境 SOP](../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md#1-进入容器核对基础栈)）。
+使用已配齐依赖的 RC5 更新版训练镜像：Python 3.12、Torch/Torch-MUSA 2.9.0.post1，
+以及厂商 DeepSpeed、TransformerEngine、MATE / FlashAttention、TileLang、Triton。
+镜像已预装 ms-swift、mcore-bridge、Transformers、FLA、training-musa-adaptor，
+以及视频任务所需的 CPU TorchCodec 和 FFmpeg 共享库；不再执行旧版镜像的 pip 安装、
+constraints 补依赖或卸载包步骤。具体镜像 tag 和包构建以交付信息及下方输出为准。
 默认训练使用单机 8 卡；Megatron 脚本还需要足够的主机内存用于 optimizer CPU offload。
-下列命令补齐 Python 依赖，不负责安装驱动或替换厂商训练栈。
+
+先在训练容器内核对解释器与预装依赖，不加载模型权重：
 
 ```bash
-python3 -m pip install ms-swift[megatron]==4.5.3
-python3 -m pip install transformers==5.16.1
-python3 -m pip install flash-linear-attention==0.5.2
-python3 -m pip uninstall -y nvidia-modelopt
+python3 - <<'PYENV'
+import sys
+from importlib import metadata
+
+print("Python:", sys.executable, sys.version.split()[0])
+for name in ("torch", "torch-musa", "deepspeed", "transformer-engine", "mate",
+             "flash-attn", "tilelang-musa", "triton", "ms-swift", "mcore-bridge",
+             "megatron-core", "transformers", "flash-linear-attention",
+             "training-musa-adaptor"):
+    print(name, metadata.version(name))
+PYENV
 ```
 
-**视频依赖：CPU TorchCodec 0.8.1 + FFmpeg 共享库。** Debian/Ubuntu 中执行：
+Megatron 后端另检查 swift 所需的导出接口：
 
 ```bash
-# root 执行；普通用户加 sudo。已有可用 FFmpeg 可跳过。
-apt-get update
-
-apt-get -y --no-remove --no-install-recommends --fix-broken \
-  -o Dpkg::Options::="--path-exclude=/usr/lib/x86_64-linux-gnu/libOpenCL.so.1.0.0" \
-  -o Dpkg::Options::="--path-exclude=/usr/lib/x86_64-linux-gnu/libglapi.so.0.0.0" \
-  -o Dpkg::Options::="--path-exclude=/usr/lib/x86_64-linux-gnu/libxshmfence.so.1.0.0" \
-  -o Dpkg::Options::="--path-exclude=/usr/lib/x86_64-linux-gnu/libGL.so.1.7.0" \
-  install ffmpeg ocl-icd-libopencl1 libglapi-mesa libxshmfence1 libgl1
-
-python3 -m pip install --no-deps --only-binary=:all: \
-  --index-url https://pypi.org/simple 'torchcodec==0.8.1'
+python3 -c 'from mcore_bridge import unwrap_model; print("mcore-bridge API OK")'
 ```
 
+已知 `ms-swift 4.5.3` 会从 mcore-bridge 顶层导入 `unwrap_model`；2026-11-13 检查的
+`mcore-bridge 1.7.0` 不再导出该接口，`1.6.3` wheel 保留该接口。仅满足 pip 声明的
+最低版本不代表接口兼容。若预检失败，应核对镜像中的配套版本；不要在训练步骤中临时
+升级、降级或替换厂商栈。接口预检通过也不等于完整训练验收。
+
+视频 SFT / LoRA 再检查 FFmpeg 与 TorchCodec：
+
+```bash
+ffmpeg -version
+python3 -c 'from torchcodec.decoders import VideoDecoder; print("TorchCodec import OK")'
+```
+
+`libgbm.so.1` 缺失或 `libGLX.so.0: file too short` 属于系统动态库缺失/损坏；
+包元数据显示已安装也不能证明文件完整。先修复镜像的系统库，再运行视频检查，
+不要通过重装 Torch 或跳过解码检查绕过错误。以上只检查加载，实际视频解码见第 4 节的 `CHECK_ONLY=1`。
 
 ## 2. 选择训练脚本
 
@@ -62,6 +76,18 @@ LoRA SFT 与视频全参数 SFT 使用相同的数据、并行配置和 DRY_RUN 
 export MODEL_DIR=/path/to/models/Qwen3.5-9B
 export DATASET_ROOT=/path/to/datasets/nextvideo-training
 export RUN_DIR=/path/to/runs/qwen35-9b-sft-001
+```
+
+`DATASET_ROOT` 用于视频 SFT / LoRA；文本 CPT / DPO 可用独立的 `DATA_ROOT`，
+或直接指定 `PT_SOURCE` / `DPO_SOURCE`。文本脚本未设置 `DATA_ROOT` 时会回退到
+`DATASET_ROOT`，所以切换自 Bridge / LLaVA 或视频任务时要显式填写当前任务的数据路径。
+例如团队已有数据目录可分别使用：
+
+```bash
+# 视频任务：目录内有 train.jsonl 和相对路径引用的视频。
+export DATASET_ROOT=/mnt/his_test/datasets/NeXTVideo
+# 文本 CPT / DPO：目录内有 raw/ 和 raw_hf2/。
+export DATA_ROOT=/mnt/his_test/sam.chen/datasets/ms_swift_preference
 ```
 
 模型目录需要完整的 HF 权重、`config.json`、tokenizer / processor 配置及权重索引、全部分片。

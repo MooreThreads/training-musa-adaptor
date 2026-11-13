@@ -2,7 +2,8 @@
 
 [示例入口](README.md)
 
-镜像已安装包含 Bridge v0.6.2 monkey patch 的新版 `training_musa_adaptor`。
+使用已配齐厂商训练栈、Bridge v0.6.2、数据处理依赖和新版 `training_musa_adaptor` 的镜像。
+无需 pip 安装或补齐依赖；此入口仍需要原始 Bridge v0.6.2 源码目录，按镜像内实际位置设置 `BRIDGE_HOME`。
 以下命令在仓库之外的工作目录执行，模型、数据和输出均保存在工作目录或指定路径。
 
 ## 环境准备
@@ -17,33 +18,28 @@
    cd "$WORKSPACE_ROOT"
    ```
 
-2. 准备原始 Megatron-Bridge v0.6.2 源码并安装
+2. 核对镜像预装包和原始 Bridge v0.6.2 源码路径
    ```bash
-   git clone -b v0.6.2 https://github.com/NVIDIA-NeMo/Megatron-Bridge.git
-   python3 -m pip install --no-deps --no-build-isolation -e ./Megatron-Bridge
-   python3 -c 'from importlib.metadata import version; print("Bridge:", version("megatron-bridge")); print("adaptor:", version("training-musa-adaptor"))'
+   export BRIDGE_HOME=/path/to/Megatron-Bridge
+   export MEGATRON_HOME=/home/Megatron-LM
+   test -f "$BRIDGE_HOME/src/megatron/bridge/training/finetune.py"
+   python3 -c 'from importlib.metadata import version; print("Bridge:", version("megatron-bridge")); print("adaptor:", version("training-musa-adaptor")); assert version("megatron-bridge") == "0.6.2"'
+   python3 -c 'import datasets, polars, pyarrow; print("data dependencies OK")'
    ```
+   `BRIDGE_HOME` 指向镜像已准备好的源码，不要求克隆到工作目录或重新 editable 安装。
+   包版本正确仍需确认源码目录属于 v0.6.2；脚本会将 `$BRIDGE_HOME/src` 加入 `PYTHONPATH`。
 
-3. 若镜像仍缺少数据处理依赖，补齐后再下载和清洗数据：
-   ```bash
-   python3 -m pip install --no-cache-dir --no-deps -i https://mirrors.aliyun.com/pypi/simple/ \
-       pyarrow==21.0.0 datasets==4.8.5 \
-       multi-storage-client==1.1.0 webdataset==1.0.2 braceexpand==0.1.7 s3fs==2026.9.0 \
-       defusedxml==0.7.1 xattr==1.3.0 pulp==3.3.2
-   ```
-   以上为当前环境的依赖补齐记录；已具备这些依赖的镜像可跳过此步。
-
-4. 下载数据 allenai/tulu-3-sft-mixture ：
+3. 下载数据 allenai/tulu-3-sft-mixture ：
    ```bash
    modelscope download --dataset allenai/tulu-3-sft-mixture --local_dir data/tulu3-sft-mixture
    ```
 
-5. 下载模型 Qwen3-30B-A3B ：
+4. 下载模型 Qwen3-30B-A3B ：
    ```bash
    modelscope download Qwen/Qwen3-30B-A3B --local_dir /ipfs/models/Qwen3-30B-A3B
    ```
 
-6. 数据清洗：
+5. 数据清洗：
 
    tulu-3 原始数据有三类问题行，会直接导致训练失败或无效监督，必须先清洗
    （脚本读原始数据，输出到独立目录）：
@@ -56,7 +52,7 @@
 
    ```bash
    # 完整清洗（多模态 + 截断失败 + 全掩码）
-   NVTE_FRAMEWORK=musa PYTHONPATH=./Megatron-Bridge/src:/home/Megatron-LM \
+   NVTE_FRAMEWORK=musa PYTHONPATH="$BRIDGE_HOME/src:$MEGATRON_HOME${PYTHONPATH:+:$PYTHONPATH}" \
    python3 "$EXAMPLE_DIR/clean_tulu3_dataset.py" \
        --src data/tulu3-sft-mixture --dst data/tulu3-sft-mixture-clean \
        --tokenizer /ipfs/models/Qwen3-30B-A3B --seq-length 4096 --workers 16 --drop-all-masked

@@ -14,9 +14,9 @@ AutoBridge 从本地 HF 配置识别模型结构。Qwen3.8-27B 和 Qwen3.5-35B-A
 
 ## 版本与最新实测
 
-- Bridge **0.4.2**：[安装与历史验收 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md)。
-- Bridge **0.6.2**：[安装、依赖预检和 2026-11-04 实测 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-11-03.md)。
-- 版本分别适配；不要将 0.6.2 的安装段覆盖到 0.4.2。0.6.2 普通训练按 SOP 手动卸载 `nvidia-modelopt`，并固定 NumPy 1.26.1、FLA/fla-core 0.5.2。
+- Bridge **0.4.2**：[预检与历史验收 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md)。
+- Bridge **0.6.2**：[依赖预检和 2026-11-04 实测 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-11-03.md)。
+- 版本分别适配，使用匹配版本的预装镜像；无需安装依赖或卸载包。历史 NumPy / FLA 等版本记录见对应 SOP。
 
 worker35012 的 Bridge 0.6.2，8 卡、GBS64、micro batch2、seq2048、加载 HF 权重，均完成 20 步：
 
@@ -29,7 +29,7 @@ worker35012 的 Bridge 0.6.2，8 卡、GBS64、micro batch2、seq2048、加载 H
 
 ## 前提
 
-- 按上方对应版本的 SOP 安装 Bridge / Core 与依赖并通过预检；0.6.2 的完整环境步骤见其 SOP 第 1–4 节。适配器需包含所用 MATE / flash-attn 构建的适配。
+- 使用已预装 Bridge / Core、依赖和 adaptor 的镜像，并按上方对应版本的 SOP 通过预检；0.6.2 的步骤见其 SOP 第 1–4 节。适配器需包含所用 MATE / flash-attn 构建的适配。
 - 8 张卡空闲。
 - 本地有完整的 HF 权重、tokenizer / processor、LLaVA JSON 和解压后的图片。脚本不下载模型、数据，也不安装依赖；
   从 ModelScope 下载的步骤见 [环境 SOP 第 4 节](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-11-03.md)。
