@@ -15,9 +15,10 @@ bash scripts/ci/quick-check.sh
 和 [`scripts/ci/`](../scripts/ci) 为准；本地 hooks 使用环境已有工具，版本不会自动与 CI 对齐。
 在隔离开发环境准备缺少的 ruff、black、isort、mypy、pytest、pre-commit，不升级厂商栈。
 
-全量 UT 还需要训练环境本身的依赖：按 [Bridge 环境 SOP](archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md#2-补齐依赖)
-与 [ms-swift 快速开始](../examples/ms_swift/README.md#1-准备运行环境) 补齐 Megatron-Core、Bridge、ms-swift、
-Transformers 5.16.1、fla。HF 的 `kernels` 包可选、SOP 不安装：未安装时 Qwen3.5 head8 补丁包装 Transformers
+全量 UT 还需要训练环境本身的依赖：使用已配齐依赖的训练镜像，按
+[Bridge 环境 SOP](archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md#2-设置路径并核对预装依赖)
+与 [ms-swift 快速开始](../examples/ms_swift/README.md#1-准备运行环境) 核对预装的 Megatron-Core、Bridge、
+ms-swift、Transformers、fla。HF 的 `kernels` 包可选、SOP 不安装：未安装时 Qwen3.5 head8 补丁包装 Transformers
 的普通函数回退；只有 `test_transformers_fla_cpu_fallback.py` 中测 Hub 模块的 `[True]` 用例跳过。
 
 | 入口 | 实际行为 |

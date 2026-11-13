@@ -2,9 +2,9 @@
 
 [文档导航](../README.md) · [Qwen3-VL 入口](../../examples/megatron_bridge/qwen3_vl/README.md) · [Qwen3.5 专用入口](../../examples/megatron_bridge/qwen35_vl/README.md)
 
-本文固定使用 **Megatron-Bridge 0.4.2**，保留当时的安装命令与实测结果。Bridge 0.6.2 的安装、NumPy/FLA 版本固定、普通训练手动卸载 ModelOpt 和最新结果见 [0.6.2 SOP](MEGATRON_BRIDGE_QWEN_SOP_2026-11-03.md)，不要混用两版安装段。
+本文固定使用 **Megatron-Bridge 0.4.2**，运行步骤按已配齐依赖的镜像更新，历史实测结果保留原日期和范围。Bridge 0.6.2 的预检、版本记录和实测结果见 [0.6.2 SOP](MEGATRON_BRIDGE_QWEN_SOP_2026-11-03.md)，使用与目标 Bridge 版本匹配的预装镜像。
 
-从未改动的 RC5 更新版镜像（Python 3.12，8 × MTT S5000 80 GB）开始，按顺序执行下面的命令，
+从已配齐依赖的 RC5 更新版训练镜像（Python 3.12，8 × MTT S5000 80 GB）开始，按顺序执行下面的命令，
 最后依次拉起 Qwen3.5-4B、Qwen3-VL-32B、Qwen3.5-35B-A3B 的训练。路径由使用者填写，注释中是 worker35020 的示例。
 
 ## 1. 进入容器，核对基础栈
@@ -19,36 +19,35 @@ python3 -c "import sys, torch, torchada, transformer_engine, mate, flash_attn, t
 |---|---|---|---|---|---|---|---|---|
 | 3.12.13 | 2.9.0.post1 | 0.1.103 | 2.13.0+4d33acc2 | 0.2.8 | 2.8.3.post2 | 0.1.12+musa.4 | 3.2.0 | 4.3.8 |
 
-这些包全部保留，不要从 PyPI 重装。
+上表为 2026-10-26 历史基础栈记录；当前镜像的精确构建以预检输出为准。厂商包全部保留。
 
-## 2. 补齐依赖
+## 2. 设置路径并核对预装依赖
+
+镜像已预装 Megatron-Core、Bridge、Transformers、Energon、FLA 和 adaptor。
+无需注册 Core editable、生成 constraints、安装 Python 包或卸载 ModelOpt。
+本节只设置工作路径、读取版本；不会安装或修改软件包。
 
 ```bash
-export ADAPTOR=/path/to/training-musa-adaptor   # 示例：/ipfs/jingyuan/megatron_bridge_training_suite/training-musa-adaptor
-export WORKDIR=/path/to/bridge-work             # TileLang 缓存与训练输出；示例：/ipfs/jingyuan/megatron_bridge_training_suit
-[ -d "$ADAPTOR" ] || git clone https://sh-code.mthreads.com/ai/training-musa-adaptor.git "$ADAPTOR"
+export ADAPTOR=/home/training-musa-adaptor
+export WORKDIR=/home/bridge-work
+export PYTHON_BIN=python3
+mkdir -p "$WORKDIR/runs"
+test -d "$ADAPTOR/src/training_musa_adaptor"
 
-INDEX=https://pypi.tuna.tsinghua.edu.cn/simple
-# 注册镜像自带的 Megatron-Core（/home/Megatron-LM）
-python3 -m pip show megatron-core >/dev/null 2>&1 \
-  || python3 -m pip install --no-deps --no-build-isolation -e /home/Megatron-LM
-# 冻结已有包，只放开 HF 三件套、PyYAML、wcmatch，由 pip 补齐其余缺失依赖
-TMA_CONSTRAINTS="$(mktemp /tmp/tma-existing-packages.XXXXXX.txt)"
-python3 -m pip list --format=freeze \
-  | grep -viE '^(transformers|tokenizers|huggingface[-_]hub|pyyaml|wcmatch)==' > "$TMA_CONSTRAINTS"
-python3 -m pip install --index-url "$INDEX" -c "$TMA_CONSTRAINTS" \
-    'transformers==5.16.1'  'megatron-energon==6.0.1'
-# Bridge 的包声明要求 CUDA 版 TE 等，只能不带依赖安装
-python3 -m pip install --no-deps --index-url "$INDEX" 'megatron-bridge==0.4.2'
-python3 -m pip install --no-build-isolation --index-url "$INDEX" -c "$TMA_CONSTRAINTS" -e "$ADAPTOR"
+"$PYTHON_BIN" - <<'PYENV'
+import sys
+from importlib import metadata
 
-# 本 SOP 是普通 Qwen 训练，不使用 ModelOpt 蒸馏/量化或其 checkpoint 状态。
-# 删除安装命令中的 ModelOpt 不会移除镜像里已有的包，必须显式卸载。
-"$PYTHON_BIN" -m pip uninstall -y nvidia-modelopt
+print("Python:", sys.executable)
+for name in ("megatron-core", "megatron-bridge", "transformers", "megatron-energon",
+             "flash-linear-attention", "training-musa-adaptor"):
+    print(name, metadata.version(name))
+assert metadata.version("megatron-bridge") == "0.4.2", "请选择预装 Bridge 0.4.2 的镜像；0.6.2 使用独立 SOP"
+PYENV
 ```
 
-安装末尾 pip 打印的 `miles 0.1.0 requires ...` 冲突，以及 `pip check` 中 megatron-bridge 未满足的
-CUDA 包 / `transformers<=5.3.0` 声明，都属预期，不影响训练。
+如果依赖缺失、Bridge 版本不匹配或厂商构建不符，先核对所用镜像和解释器，
+不要套用旧版镜像的补依赖命令。包元数据检查不代替第 4 节的实际导入与数据预检。
 
 ## 3. 准备环境变量
 

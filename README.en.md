@@ -68,8 +68,8 @@ For dedicated Python/bash launchers defaulting to Qwen3.5-4B on eight devices
 It also records the Qwen3.8-27B and Qwen3.5-35B-A3B launch configurations and historical
 1,000-step stress runs. These validate execution; HF numerical alignment and checkpoint
 recovery remain unverified. The Qwen3.8 swish output-gate limitation is documented there.
-For ms-swift video SFT and text CPT/DPO, see the [quick start](examples/ms_swift/README.md). Its updated-image setup freezes the base Python's existing packages as pip constraints and lets pip resolve only the missing dependencies, releasing just the HF trio and PEFT; no venv is required.
-For setting up the updated RC5 image and launching training, see the [environment SOP](docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md); the retired earlier RC5 image (2026-10-16) is covered by its [SOP](docs/archive/MEGATRON_BRIDGE_RC5_QWEN_EXAMPLE_2026-10-19.md) and the [2026-10-19 validation record](docs/archive/RC5_ENV_VALIDATION_2026-10-19.md) (all Chinese).
+For ms-swift video SFT and text CPT/DPO, see the [quick start](examples/ms_swift/README.md). Use the updated training image with all dependencies preinstalled. Check the bundled packages before running; no pip installation or constraints-based dependency setup is needed.
+For checking the preconfigured RC5 image and launching training, see the [environment SOP](docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md); the retired earlier RC5 image (2026-10-16) is covered by its [SOP](docs/archive/MEGATRON_BRIDGE_RC5_QWEN_EXAMPLE_2026-10-19.md) and the [2026-10-19 validation record](docs/archive/RC5_ENV_VALIDATION_2026-10-19.md) (all Chinese).
 
 ## Configuration and suites
 

@@ -13,9 +13,9 @@
 
 ## 版本与最新实测
 
-- Bridge **0.4.2**：[安装与历史验收 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md)。
-- Bridge **0.6.2**：[安装、预检和 2026-11-04 实测 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-11-03.md)。
-- 两版分别适配，不混用安装步骤；0.6.2 普通训练按 SOP 手动卸载 `nvidia-modelopt`。
+- Bridge **0.4.2**：[预检与历史验收 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md)。
+- Bridge **0.6.2**：[预检和 2026-11-04 实测 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-11-03.md)。
+- 两版分别适配，使用匹配版本的预装镜像；无需在训练前安装依赖或手动卸载包。
 
 最新 worker35012 / Bridge 0.6.2 结果：8 卡 TP1/PP8、first4/last6、optimizer offload0.6、GBS64、micro batch2、seq2048、加载 HF 权重。
 完成 20 步，首步 **128.267 s**，第 11–20 步中位数 **25.579 s**，lm loss **6.047277 → 3.649220**，skipped/NaN 均为 0。
@@ -23,8 +23,8 @@
 
 ## 前提
 
-准备匹配的 MUSA 软件栈，按上方对应版本的 SOP 安装 Megatron-Bridge、Megatron-Core 及其依赖，
-并准备完整本地模型文件和解压后的数据。
+使用已配齐 MUSA 厂商栈、Megatron-Bridge、Megatron-Core 与 adaptor 的训练镜像，
+按对应版本的 SOP 完成预检，再准备完整本地模型文件和解压后的数据。
 历史记录使用 8 × MTT S5000（80 GB）；具体镜像、构建、源码 revision 和运行结果见
 [环境与验证记录](../../../docs/archive/MEGATRON_BRIDGE_EXAMPLE_2026-09-29.md)。
 这是特定栈的示例，不自动下载模型或数据，不安装驱动与框架。
@@ -34,7 +34,7 @@
 
 数据目录包含 `blip_laion_cc_sbu_558k.json`，其中图片相对路径从该目录解析。
 模型目录应包含配置、tokenizer / processor 文件、权重索引和索引引用的全部分片。
-用实际训练解释器安装本仓库，确认相关设备空闲并有足够输出空间。
+用实际训练解释器核对镜像预装的 adaptor，确认相关设备空闲并有足够输出空间。
 
 历史 Bridge 0.4.2 的 RC5 更新版镜像（2026-10-26；MATE 0.2.8、flash-attn 2.8.3.post2、TE 2.13.0+4d33acc2）按 [0.4.2 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md)
 完成 20 步训练（加载 HF 权重，首步 loss 6.06，稳态约 26 s / 步，退出码 0）。

@@ -2,13 +2,13 @@
 
 [项目首页](../../README.md) · [Qwen3-VL 示例](../../examples/megatron_bridge/qwen3_vl/README.md) · [Qwen3.5 示例](../../examples/megatron_bridge/qwen35_vl/README.md) · [Bridge 0.4.2 SOP](MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md)
 
-本文固定使用 **Megatron-Bridge 0.6.2 + Megatron-Core 0.19**。adaptor 同时支持 Bridge **0.4.2 和 0.6.2**；0.4.2 使用上面的独立 SOP，不混用安装命令。
+本文固定使用 **Megatron-Bridge 0.6.2 + Megatron-Core 0.19**。adaptor 同时支持 Bridge **0.4.2 和 0.6.2**；0.4.2 使用上面的独立 SOP；选择与目标版本匹配的预装镜像。
 
 2026-11-04 根据 worker35012 新跑的 Qwen3.5-4B、Qwen3.5-35B-A3B、Qwen3-VL-32B 三份完整日志更新实测数据，并补齐环境安装、预检、权重和数据准备。原 2026-11-03 worker35020 的 27B 记录单独保留，不算作本次复测。此次文档更新只读取现有日志，没有重新运行训练。
 
 ## 1. 设置路径并确认训练容器
 
-所有安装、预检和训练均在同一个训练容器、使用同一 Python。宿主机的 `mccxadmin` shell 不等于训练容器；如果 `python3 -m pip` 提示没有 pip，先确认是否进入了正确容器。
+所有预检和训练均在同一个训练容器、使用同一 Python。宿主机的 `mccxadmin` shell 不等于训练容器；如果 `python3 -m pip` 提示没有 pip，先确认是否进入了正确容器。
 
 ```bash
 export WORKDIR=/home/bridge-work
@@ -21,7 +21,7 @@ export MODEL32B=/mnt/his_test/models/Qwen3-VL-32B-Instruct
 export MODEL27B=/mnt/his_test/models/Qwen3.8-27B
 export RUN_ROOT="$WORKDIR/runs/bridge062_$(date +%Y%m%d_%H%M%S)"
 mkdir -p "$WORKDIR" "$RUN_ROOT"
-[ -d "$ADAPTOR" ] || git clone https://sh-code.mthreads.com/ai/training-musa-adaptor.git "$ADAPTOR"
+test -d "$ADAPTOR/src/training_musa_adaptor"
 
 command -v "$PYTHON_BIN"
 "$PYTHON_BIN" -m pip --version
@@ -31,11 +31,26 @@ pgrep -af 'torch.distributed.run|pretrain_qwen|run_qwen.*bridge' || true
 
 确认 8 张卡空闲后再启动；不要终止其他人的任务。adaptor checkout 必须包含 0.6.2 适配和 ModelOpt optional 修复，单看发行版号 `2.2.0` 不能确认这些补丁是否存在，需记录 `git -C "$ADAPTOR" rev-parse HEAD`。
 
-## 2. 补齐依赖并安装 Bridge 0.6.2
+## 2. 核对预装的 Bridge 0.6.2 环境
 
-基础镜像提供 MUSA 的 Torch / torch_musa、Triton、TE、MATE、flash-attn 和 `/home/Megatron-LM`。以下是该镜像上的依赖补齐步骤，不是从空 Python 环境构建完整 MUSA 栈的命令。
+使用已配齐依赖的 RC5 更新版训练镜像，预装 MUSA 厂商栈、Megatron-Core、
+Megatron-Bridge 0.6.2、Transformers、Energon、FLA 和 adaptor。
+不再注册 Core editable、生成 constraints、执行 pip 安装或卸载包。
 
-2026-11-04 worker35012 的训练日志记录 Bridge `0.6.2`、Core `0.19.1`；当前包元数据为 Core `0.19.1+5be962670`。文档更新时核对到的包版本：
+```bash
+"$PYTHON_BIN" - <<'PYENV'
+from importlib import metadata
+
+for name in ("megatron-core", "megatron-bridge", "transformers", "megatron-energon",
+             "flash-linear-attention", "fla-core", "training-musa-adaptor"):
+    print(name, metadata.version(name))
+assert metadata.version("megatron-bridge") == "0.6.2", "请选择预装 Bridge 0.6.2 的镜像"
+PYENV
+```
+
+以下表格保留 **2026-11-04 worker35012 的历史环境记录**，不代表当前镜像全部包的精确版本。
+当前镜像构建、实际导入路径及 NumPy / Torch 互操作按第 3 节预检；依赖不符时先核对镜像，
+不要为了消除 wheel 声明冲突而升级厂商栈或安装全部 Bridge extras。
 
 | 包 | 版本 |
 |---|---|
@@ -49,44 +64,9 @@ pgrep -af 'torch.distributed.run|pretrain_qwen|run_qwen.*bridge' || true
 | omegaconf / hydra-core | **2.3.1 / 1.3.8** |
 | nvidia-modelopt | **未安装，普通训练路径手动卸载** |
 
-本节点使用清华镜像时曾得到 `from versions: none`；下面默认使用实际成功安装的官方 PyPI。该错误也可能涉及镜像访问或代理，不能仅凭它断言目标版本不存在。
-
-```bash
-# 子 shell 中遇到失败立即停止，避免前面失败、后面仍继续安装。
-(
-set -euo pipefail
-INDEX=https://pypi.org/simple
-
-# 注册镜像自带 Core；已有包时仍需在第 3 节核对版本和源码位置。
-"$PYTHON_BIN" -m pip show megatron-core >/dev/null 2>&1 || \
-  "$PYTHON_BIN" -m pip install --no-deps --no-build-isolation -e /home/Megatron-LM
-
-# 冻结镜像已有包，放开本次明确要安装/调整的包，以及 HF 配套依赖。
-# 特别排除 FLA 和 fla-core，否则镜像里的 0.6.0 会与下方 0.5.2 冲突。
-TMA_CONSTRAINTS="$(mktemp /tmp/tma-existing-packages.XXXXXX.txt)"
-trap 'rm -f "$TMA_CONSTRAINTS"' EXIT
-"$PYTHON_BIN" -m pip list --format=freeze \
-  | grep -viE '^(transformers|tokenizers|huggingface[-_]hub|pyyaml|wcmatch|numpy|megatron[-_]energon|flash[-_]linear[-_]attention|fla[-_]core|qwen[-_]vl[-_]utils|omegaconf|hydra[-_]core|training[-_]musa[-_]adaptor)==' \
-  > "$TMA_CONSTRAINTS"
-
-"$PYTHON_BIN" -m pip install --index-url "$INDEX" -c "$TMA_CONSTRAINTS" \
-  'transformers==5.16.1' \
-  'megatron-energon==6.0.1'
-
-# 保留镜像的 MUSA Core/TE 等基础栈，不让 Bridge 解析 CUDA 生态依赖。
-"$PYTHON_BIN" -m pip install --no-deps --index-url "$INDEX" 'megatron-bridge==0.6.2'
-"$PYTHON_BIN" -m pip install --no-build-isolation --index-url "$INDEX" \
-  -c "$TMA_CONSTRAINTS" -e "$ADAPTOR"
-
-# 本 SOP 是普通 Qwen 训练，不使用 ModelOpt 蒸馏/量化或其 checkpoint 状态。
-# 删除安装命令中的 ModelOpt 不会移除镜像里已有的包，必须显式卸载。
-"$PYTHON_BIN" -m pip uninstall -y nvidia-modelopt
-)
-```
-
-该实测栈使用 Transformers 5.16.1，超过 Bridge wheel 声明的 `<=5.12.1`；这是此 MUSA/adaptor 组合的已测配置，不代表完整上游依赖解析无冲突。不要为了消除声明冲突而无约束升级 Torch、Triton、TE 或安装全部 Bridge extras。
-
-`nvidia-modelopt` 卸载仅适用于本文的普通训练流程。如果需要蒸馏、量化或恢复带 ModelOpt 状态的 checkpoint，应另行准备兼容且依赖完整的 ModelOpt 环境，不能按本文缺包路径执行这些功能。
+本 SOP 的普通训练路径不使用 ModelOpt 蒸馏、量化或其 checkpoint 状态，
+对应预装镜像应已完成普通训练所需的依赖处理，第 3 节仍检查该条件。
+需要 ModelOpt 功能时应使用另行验收的镜像，不能将本文的普通训练结果推广到这些功能。
 
 ## 3. 环境变量与预检
 
@@ -117,7 +97,7 @@ for name in ('torch', 'torch-musa', 'numpy', 'transformer-engine', 'triton',
     print(name, metadata.version(name))
 try:
     print('nvidia-modelopt:', metadata.version('nvidia-modelopt'))
-    raise SystemExit('普通训练 SOP 要求先卸载 nvidia-modelopt')
+    raise SystemExit('镜像预检未通过：请选择普通训练所用的不含 nvidia-modelopt 的配套镜像')
 except metadata.PackageNotFoundError:
     print('nvidia-modelopt: absent (expected)')
 
