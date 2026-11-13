@@ -36,7 +36,7 @@ def replacement(implementation, digest, patch_id):
         result.__doc__ = body.__doc__
         result.__module__ = original.__module__
         if hasattr(implementation, "__wrapped__"):
-            result = contextlib.contextmanager(result)
+            return contextlib.contextmanager(result)
         return result
 
     return replace

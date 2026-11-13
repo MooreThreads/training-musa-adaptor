@@ -1,4 +1,5 @@
 """Contracts of the supplied Bridge patches, without devices or training jobs."""
+
 from __future__ import annotations
 
 import dataclasses
@@ -245,6 +246,8 @@ def test_layout_restores_descriptor_on_error(stub_module):
         ("0.6.2rc1", True),
         ("0.6.2", False),
         ("0.6.2+vendor", False),
+        ("0.6.2.post1", False),
+        ("0.6.3rc1", True),
         ("0.6.3", True),
     ],
 )
@@ -252,7 +255,7 @@ def test_bridge_gate(monkeypatch, version, blocked):
     from training_musa_adaptor._engine import compat
 
     monkeypatch.setattr(compat, "distribution_version", lambda name: version)
-    assert compat.check_version_gate("megatron-bridge ==0.6.2")[0] is blocked
+    assert compat.check_version_gate("megatron-bridge >=0.6.2,<0.6.3")[0] is blocked
 
 
 def test_fp32_loader_nested_wrappers_and_exception_cleanup(stub_module):

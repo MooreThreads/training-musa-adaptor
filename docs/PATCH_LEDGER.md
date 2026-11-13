@@ -14,6 +14,33 @@ core_v0.17/0.18/0.19 分支逐目标校准（接口在边界处明显变化的�
 目录重组不改变补丁 ID、版本门控、注册顺序或 suite 选择。Torch 实现在 `patches/torch/`，
 引擎在 `_engine/`；以下记录描述各自运行时的验证范围，不因整理文档升级为新的验收结论。
 
+## 2026-11-13 muon/Checkpoint 补丁 gate 对齐 §3.3 声明形式
+
+远程合入的 muon 系列（8 模块 21 补丁）与 checkpoint_validation（2 补丁）沿用 `==`
+点锁与 torch/torch_musa 并列旧形式，与 AGENTS §3.3 及 2026-11-12 收敛轮
+（[记录](archive/VERSION_GATE_MINIMALISM_2026-11-12.md)）不一致，本轮对齐；
+旧行为见 2026-11-11 两节，本节登记终态。
+
+| Patch ID | 变更 | 验证 |
+|---|---|---|
+| muon 系列 21 补丁的 gate（8 个 `muon_*.py` 模块，含 `megatron.bridge.python310.typing-self`） | `("megatron-bridge ==0.6.2",)` → `("megatron-bridge >=0.6.2,<0.6.3",)`。下界=已审计 v0.6.2（16/16 目标体匹配）；上界 `<0.6.3` 为未核查版本的保守边界，非证实不兼容点（0.6 线仅 0.6.0/0.6.2，0.6.3 未发布；v0.6.0 有 1 处目标体不同，故下界不外扩）。精确构建与 fork 漂移由工厂 `backends.bridge.replacement(source_sha256(...))` 及 `OPTIMIZER_CONFIG_SHA` 探针承担 | ✅单元：test_bridge_muon `test_bridge_gate` 期望按引擎实测边界表机械重算——既有 6 行不变（0.5.1/0.6.0/0.6.2rc1 拒、0.6.2/0.6.2+vendor 收、0.6.3 拒），新增 0.6.2.post1 收、0.6.3rc1 上界 rc 拒 |
+| `torch.checkpoint.fast-shard-validation` / `.fast-plan-validation`（`_GATES` 常量） | `("torch ==2.9.0.post1", "torch_musa ==2.9.0.post1")` → `("torch_musa >=2.9.0,<2.10.0",)`。删 torch twin（vendor 配套只约束其一，优先 torch_musa）；`.postN` 点锁转 2.9 发行线区间（与 2026-11-12 PIN_MAP 同映射）。源码审计跨 v2.8.0/v2.9.0/v2.9.1（v2.9.1 契约保留，见 [checkpoint 校验](CHECKPOINT_VALIDATION.md)）；精确构建由 `_SHARDS_SHA`/`_PLAN_SHA` 工厂探针承担 | ✅单元：test_checkpoint_validation `test_version_scope` 重算（torch 列不再受约束，原拒绝行转放行）并补 musa 窗口边界行（2.8.0/2.9.0rc1 拒、2.9.0 及 `.postN`/2.9.1rc1 收、2.10.0rc1/2.10.0 拒）；`test_engine_rejects_other_build` 更名 `test_engine_rejects_out_of_line_version`，窗外锚点 2.9.1→2.10.0（2.9.1 已入窗）并断言拒绝原因 |
+
+muon 源文件无其他 gate-claim 措辞（仅 `upstream=` 证据范围句，保留）；
+BRIDGE_MUON.md / CHECKPOINT_VALIDATION.md 的 gate 表述同步为发行线+探针归属。
+期望重算基准为引擎实测边界表（预发布仅 base 严格落区间内部才接受、`.postN` 随
+base 放行），与本轮 gate 变更同批验证。
+
+同轮 lint 收口（无 gate 语义变化）：lint.sh 此前终止于 `black --check --quiet`
+的静默失败（`--quiet` 吞掉违规列表后零输出退出，后续步骤未运行），r4 复跑 exit=0。
+10 个文件在 HEAD 即违反 CI 锁定的 black 26.5.1（7 个 muon 源文件、
+test_bridge_muon.py、两个 smoke 脚本；2026-11-11 历史节自述"Black 检查通过"与
+实测不符，历史记录不改写，以本节为准），按 §5.3.3 必要同范围机械格式化——探针
+哈希对象是上游目标源码，不受本方文件格式化影响。mypy 首次真正运行暴露两处既有
+报错并同范围修复：`backends/bridge.py` 改提前 return（行为等价，d532274 带入）；
+`muon_compat.py` 动态 TypedDict 基类子类化加 `# type: ignore[call-arg]`
+（循 layer_norm.py 先例，运行时结构不动）。
+
 ## 2026-11-12 version-gates 声明形式收敛（最少相关子句与发行线区间）
 
 五条维护意见（不必把 torch/torch_musa 列入每个 gate、两者只约束其一、不约束到

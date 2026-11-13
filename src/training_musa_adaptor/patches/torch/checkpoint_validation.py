@@ -17,9 +17,10 @@ _SHARDS_SHA = "82f72bec78f4488d60b5315cb146ae937215e899f4b6f4aa016cd137486d9634"
 _PLAN_SHA = "b2b25f563e58a1946419054a75618158085a4d21aea78f20d00065b05754c27e"
 _BLOCK = 1024
 _INT64_MAX = (1 << 63) - 1
-# Exact vendor build: adjacent upstream sources were audited, but other MUSA
-# stacks were not exercised. See docs/CHECKPOINT_VALIDATION.md.
-_GATES = ("torch ==2.9.0.post1", "torch_musa ==2.9.0.post1")
+# Release-line gate: exact-build precision stays in the factory source-digest
+# probes. Adjacent upstream sources were audited, but other MUSA stacks were
+# not exercised. See docs/CHECKPOINT_VALIDATION.md.
+_GATES = ("torch_musa >=2.9.0,<2.10.0",)
 
 
 def _positive_boxes(offsets, sizes, np):

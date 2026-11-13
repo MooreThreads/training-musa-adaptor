@@ -15,7 +15,6 @@
 
 """Reviewed function ports from Bridge e89277e13; see docs/BRIDGE_MUON.md."""
 
-
 from __future__ import annotations
 
 from ..._engine import AttrPatch
@@ -234,7 +233,7 @@ def save_checkpoint(
             rerun_state=rerun_state,
             pg_collection=pg_collection,
         )
-    (routed_interleave_size, shared_interleave_size) = _get_model_glu_interleave_sizes(
+    routed_interleave_size, shared_interleave_size = _get_model_glu_interleave_sizes(
         model, cfg
     )
     if routed_interleave_size is not None:
@@ -748,7 +747,7 @@ def _load_checkpoint_from_path(
             skip_load_to_model_and_opt=skip_load_to_model_and_opt,
         )
     if ckpt_format == "torch_dist":
-        (state_dict, checkpoint_name, release, ckpt_type) = _load_base_checkpoint(
+        state_dict, checkpoint_name, release, ckpt_type = _load_base_checkpoint(
             load_dir,
             cfg.checkpoint,
             rank0=True,
@@ -849,10 +848,12 @@ def _load_checkpoint_from_path(
             if use_distributed_optimizer:
                 if sharded_sd_metadata is None:
                     sharded_sd_metadata = {
-                        "distrib_optim_sharding_type": "fully_sharded_model_space"
-                        if not cfg.optimizer.use_distributed_optimizer
-                        or run_config["checkpoint"]["fully_parallel_save"]
-                        else "dp_zero_gather_scatter"
+                        "distrib_optim_sharding_type": (
+                            "fully_sharded_model_space"
+                            if not cfg.optimizer.use_distributed_optimizer
+                            or run_config["checkpoint"]["fully_parallel_save"]
+                            else "dp_zero_gather_scatter"
+                        )
                     }
                 sharding_type = sharded_sd_metadata.get(
                     "distrib_optim_sharding_type", "fully_sharded_model_space"
@@ -928,7 +929,7 @@ def _load_checkpoint_from_path(
             else:
                 legacy_tracker_filename = get_checkpoint_tracker_filename(load_dir)
                 if file_exists(legacy_tracker_filename):
-                    (iteration, release) = read_metadata(legacy_tracker_filename)
+                    iteration, release = read_metadata(legacy_tracker_filename)
                 else:
                     print_rank_0(f"WARNING: could not find metadata file in {load_dir}")
                     return (0, 0)
@@ -1008,7 +1009,7 @@ def _load_checkpoint_from_path(
         load_kwargs["sharded_state_dict"] = apply_peft_adapter_filter_to_state_dict(
             load_kwargs["sharded_state_dict"], cfg.peft
         )
-    (state_dict, checkpoint_name, release, ckpt_type) = _load_base_checkpoint(
+    state_dict, checkpoint_name, release, ckpt_type = _load_base_checkpoint(
         load_dir,
         cfg.checkpoint,
         rank0=False,
@@ -1079,13 +1080,13 @@ def _load_checkpoint_from_path(
                 for i in range(len(model)):
                     model_key = f"model{i}"
                     if model_key in state_dict:
-                        state_dict[
-                            model_key
-                        ] = _process_state_dict_for_model_glu_interleaving(
-                            state_dict[model_key],
-                            routed_interleave_size,
-                            shared_interleave_size,
-                            use_megatron_fsdp=cfg.ddp.use_megatron_fsdp,
+                        state_dict[model_key] = (
+                            _process_state_dict_for_model_glu_interleaving(
+                                state_dict[model_key],
+                                routed_interleave_size,
+                                shared_interleave_size,
+                                use_megatron_fsdp=cfg.ddp.use_megatron_fsdp,
+                            )
                         )
         load_strict = strict
         is_peft_resume = (
@@ -1294,7 +1295,7 @@ PATCHES = (
             "901f55a32884c5e7c941894339d023721a27afed85cecae9b8b688a8f032f489",
             "megatron.bridge.muon.checkpointing.save-checkpoint",
         ),
-        version_gates=("megatron-bridge ==0.6.2",),
+        version_gates=("megatron-bridge >=0.6.2,<0.6.3",),
         rationale="Recognize layer-wise and mixed optimizer trees when saving metadata and restoring sharded state.",
         strategy="Replace only the reviewed function; resolve upstream dependencies at call time. Reject source drift.",
         upstream="NVIDIA-NeMo/Megatron-Bridge c0e164ed2 -> e89277e13; docs/BRIDGE_MUON.md",
@@ -1308,7 +1309,7 @@ PATCHES = (
             "6ea5d3ebb6b4de0109e409ac15bff11bcad4641243b1c2e41452908989e4f8ca",
             "megatron.bridge.muon.checkpointing.load-checkpoint-from-path",
         ),
-        version_gates=("megatron-bridge ==0.6.2",),
+        version_gates=("megatron-bridge >=0.6.2,<0.6.3",),
         rationale="Recognize layer-wise and mixed optimizer trees when saving metadata and restoring sharded state.",
         strategy="Replace only the reviewed function; resolve upstream dependencies at call time. Reject source drift.",
         upstream="NVIDIA-NeMo/Megatron-Bridge c0e164ed2 -> e89277e13; docs/BRIDGE_MUON.md",

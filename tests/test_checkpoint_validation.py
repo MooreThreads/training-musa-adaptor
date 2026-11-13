@@ -176,12 +176,21 @@ def test_missing_numpy_declines(upstream, monkeypatch):
     [
         ("2.9.0.post1", "2.9.0.post1", True),
         ("2.9.0.post1+vendor", "2.9.0.post1+vendor", True),
-        ("2.8.0", "2.9.0.post1", False),
-        ("2.9.0", "2.9.0.post1", False),
-        ("2.9.0.post1", "2.9.0", False),
-        ("2.9.0rc1", "2.9.0.post1", False),
-        ("2.9.1", "2.9.0.post1", False),
-        ("2.9.0.post2", "2.9.0.post1", False),
+        # torch is deliberately unconstrained (minimal clause, AGENTS §3.3);
+        # the torch_musa release-line window decides.
+        ("2.8.0", "2.9.0.post1", True),
+        ("2.9.0", "2.9.0.post1", True),
+        ("2.9.0rc1", "2.9.0.post1", True),
+        ("2.9.1", "2.9.0.post1", True),
+        ("2.9.0.post2", "2.9.0.post1", True),
+        ("2.10.0", "2.9.0.post1", True),
+        ("2.9.0.post1", "2.8.0", False),
+        ("2.9.0.post1", "2.9.0rc1", False),
+        ("2.9.0.post1", "2.9.0", True),
+        ("2.9.0.post1", "2.9.0.post2", True),
+        ("2.9.0.post1", "2.9.1rc1", True),
+        ("2.9.0.post1", "2.10.0rc1", False),
+        ("2.9.0.post1", "2.10.0", False),
     ],
 )
 def test_version_scope(monkeypatch, torch_version, musa_version, allowed):
@@ -217,14 +226,19 @@ def test_engine_aliases_idempotence_and_ownership(upstream, engine, monkeypatch)
     assert default_planner._validate_global_plan is original_plan
 
 
-def test_engine_rejects_other_build(upstream, engine, monkeypatch):
+def test_engine_rejects_out_of_line_version(upstream, engine, monkeypatch):
     from torch.distributed.checkpoint import default_planner
 
     _, _, _, original_plan, _, _ = upstream
-    monkeypatch.setattr(compat, "distribution_version", lambda name: "2.9.1")
+    # 2.9.1 sits inside the >=2.9.0,<2.10.0 release-line window now, so the
+    # out-of-window anchor must lie beyond the upper bound.
+    monkeypatch.setattr(compat, "distribution_version", lambda name: "2.10.0")
     engine.register(patch.PATCHES)
     engine.install()
     for record in engine.report()["patches"]:
         assert record["status"] == "skipped"
-        assert "2.9.1" in record["detail"] and "2.9.0.post1" in record["detail"]
+        assert (
+            "torch-musa 2.10.0" in record["detail"]
+            and "does not match" in record["detail"]
+        )
     assert default_planner._validate_global_plan is original_plan

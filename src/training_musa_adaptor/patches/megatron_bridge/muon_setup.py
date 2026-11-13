@@ -15,7 +15,6 @@
 
 """Reviewed function ports from Bridge e89277e13; see docs/BRIDGE_MUON.md."""
 
-
 from __future__ import annotations
 
 import logging
@@ -150,7 +149,7 @@ def setup(
     checkpoint_manager = create_checkpoint_manager(cfg.checkpoint)
     timers("tokenizer-setup", log_level=0).start(barrier=True)
     tokenizer = build_tokenizer(cfg.tokenizer)
-    (cfg.model.vocab_size, cfg.model.should_pad_vocab) = _validate_and_set_vocab_size(
+    cfg.model.vocab_size, cfg.model.should_pad_vocab = _validate_and_set_vocab_size(
         model_vocab_size=cfg.model.vocab_size,
         tokenizer_vocab_size=tokenizer.vocab_size,
         use_tokenizer_vocab_size=getattr(
@@ -236,7 +235,7 @@ def setup(
     model = _build_distributed_model(cfg, pg_collection)
     cfg.model.timers = timers
     cfg.optimizer.timers = timers
-    (optimizer, scheduler) = setup_optimizer(
+    optimizer, scheduler = setup_optimizer(
         optimizer_config=cfg.optimizer,
         scheduler_config=cfg.scheduler,
         model=model,
@@ -281,9 +280,11 @@ def setup(
     )
     _update_model_config_funcs(
         model,
-        cfg.model.transformer
-        if isinstance(cfg.model, (GPTModelConfig, HybridModelConfig))
-        else cfg.model,
+        (
+            cfg.model.transformer
+            if isinstance(cfg.model, (GPTModelConfig, HybridModelConfig))
+            else cfg.model
+        ),
         cfg.ddp,
         optimizer,
         align_grad_reduce=cfg.dist.align_grad_reduce,
@@ -544,7 +545,7 @@ PATCHES = (
             "d9b8ed31f44fff5027ba0f2bcc035d60725c1413afb4158422cda86e1469e2d8",
             "megatron.bridge.muon.setup.setup",
         ),
-        version_gates=("megatron-bridge ==0.6.2",),
+        version_gates=("megatron-bridge >=0.6.2,<0.6.3",),
         rationale="Pass layer-wise model flags and tag fused weights after FP32 optimizer master parameters exist.",
         strategy="Replace only the reviewed function; resolve upstream dependencies at call time. Reject source drift.",
         upstream="NVIDIA-NeMo/Megatron-Bridge c0e164ed2 -> e89277e13; docs/BRIDGE_MUON.md",
@@ -558,7 +559,7 @@ PATCHES = (
             "222fbeb9c054ad1b8363e79e25d7079ac0b162e954e5b0494f70d54d1f9220fd",
             "megatron.bridge.muon.setup.build-distributed-model",
         ),
-        version_gates=("megatron-bridge ==0.6.2",),
+        version_gates=("megatron-bridge >=0.6.2,<0.6.3",),
         rationale="Pass layer-wise model flags and tag fused weights after FP32 optimizer master parameters exist.",
         strategy="Replace only the reviewed function; resolve upstream dependencies at call time. Reject source drift.",
         upstream="NVIDIA-NeMo/Megatron-Bridge c0e164ed2 -> e89277e13; docs/BRIDGE_MUON.md",

@@ -15,7 +15,6 @@
 
 """Reviewed function ports from Bridge e89277e13; see docs/BRIDGE_MUON.md."""
 
-
 from __future__ import annotations
 
 from ..._engine import AttrPatch
@@ -852,7 +851,7 @@ PATCHES = (
             "37b6c5332e948122304772229e262c445e4d8a3dfa811e4f4ce4ad6625d297d6",
             "megatron.bridge.muon.train.train",
         ),
-        version_gates=("megatron-bridge ==0.6.2",),
+        version_gates=("megatron-bridge >=0.6.2,<0.6.3",),
         rationale="Include layer-wise optimizers in forward-hook control and allow wrapped model parameter synchronization.",
         strategy="Replace only the reviewed function; resolve upstream dependencies at call time. Reject source drift.",
         upstream="NVIDIA-NeMo/Megatron-Bridge c0e164ed2 -> e89277e13; docs/BRIDGE_MUON.md",
@@ -866,7 +865,7 @@ PATCHES = (
             "d77d49f93863ad6c94dd04bf778e4b538cc73d589725120fc97fd66a803922e5",
             "megatron.bridge.muon.train.force-param-sync",
         ),
-        version_gates=("megatron-bridge ==0.6.2",),
+        version_gates=("megatron-bridge >=0.6.2,<0.6.3",),
         rationale="Include layer-wise optimizers in forward-hook control and allow wrapped model parameter synchronization.",
         strategy="Replace only the reviewed function; resolve upstream dependencies at call time. Reject source drift.",
         upstream="NVIDIA-NeMo/Megatron-Bridge c0e164ed2 -> e89277e13; docs/BRIDGE_MUON.md",
@@ -881,7 +880,7 @@ PATCHES = (
             "6a211f305b8102eb89a9f9542ef84caae7ddf33daef0aa10d03e66d28c14d7ec",
             "megatron.bridge.muon.train.save-checkpoint-and-time",
         ),
-        version_gates=("megatron-bridge ==0.6.2",),
+        version_gates=("megatron-bridge >=0.6.2,<0.6.3",),
         rationale="Include layer-wise optimizers in forward-hook control and allow wrapped model parameter synchronization.",
         strategy="Replace only the reviewed function; resolve upstream dependencies at call time. Reject source drift.",
         upstream="NVIDIA-NeMo/Megatron-Bridge c0e164ed2 -> e89277e13; docs/BRIDGE_MUON.md",

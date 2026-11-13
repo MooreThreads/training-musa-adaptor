@@ -1,4 +1,5 @@
 """Run against an unpatched Bridge 0.6.2 on PYTHONPATH; no device work."""
+
 from __future__ import annotations
 
 import dataclasses

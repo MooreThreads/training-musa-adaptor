@@ -15,7 +15,6 @@
 
 """Reviewed function ports from Bridge e89277e13; see docs/BRIDGE_MUON.md."""
 
-
 from __future__ import annotations
 
 from ..._engine import AttrPatch
@@ -419,7 +418,7 @@ PATCHES = (
             "8d19c3b9f6aca8d636382274e64a038c12eb3a10588b5dedf16c145969ac5485",
             "megatron.bridge.muon.model_provider.model-provider.provide-distributed-model",
         ),
-        version_gates=("megatron-bridge ==0.6.2",),
+        version_gates=("megatron-bridge >=0.6.2,<0.6.3",),
         rationale="Propagate layer-wise flags through model construction and select compact or shard-aligned DDP buffers.",
         strategy="Replace only the reviewed function; resolve upstream dependencies at call time. Reject source drift.",
         upstream="NVIDIA-NeMo/Megatron-Bridge c0e164ed2 -> e89277e13; docs/BRIDGE_MUON.md",
@@ -433,7 +432,7 @@ PATCHES = (
             "c462082c88cc4d165ee123580ebca387897795012ad207194e6bfd8d6aadf1c1",
             "megatron.bridge.muon.model_provider.get-model",
         ),
-        version_gates=("megatron-bridge ==0.6.2",),
+        version_gates=("megatron-bridge >=0.6.2,<0.6.3",),
         rationale="Propagate layer-wise flags through model construction and select compact or shard-aligned DDP buffers.",
         strategy="Replace only the reviewed function; resolve upstream dependencies at call time. Reject source drift.",
         upstream="NVIDIA-NeMo/Megatron-Bridge c0e164ed2 -> e89277e13; docs/BRIDGE_MUON.md",

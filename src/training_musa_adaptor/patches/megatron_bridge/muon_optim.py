@@ -15,7 +15,6 @@
 
 """Reviewed function ports from Bridge e89277e13; see docs/BRIDGE_MUON.md."""
 
-
 from __future__ import annotations
 
 from contextlib import contextmanager
@@ -217,9 +216,9 @@ def memory_efficient_fp32_optimizer_state_loading(optimizer):
             ]
             if not params or any(param.dtype != torch.float32 for param in params):
                 continue
-            original_load_state_dict: Callable[
-                [dict[str, object]], None
-            ] = inner.load_state_dict
+            original_load_state_dict: Callable[[dict[str, object]], None] = (
+                inner.load_state_dict
+            )
 
             def _load_state_dict_without_fp32_reallocation(
                 fused_adam: torch.optim.Optimizer,
@@ -266,7 +265,7 @@ PATCHES = (
             "4e5e4226b06f583a73e0e817bd935b94d891c3660cf43941584ef14d46c39f88",
             "megatron.bridge.muon.optim.setup-optimizer",
         ),
-        version_gates=("megatron-bridge ==0.6.2",),
+        version_gates=("megatron-bridge >=0.6.2,<0.6.3",),
         rationale="Use the unified emerging optimizer factory and cover mixed-precision FP32 Adam state loading.",
         strategy="Replace only the reviewed function; resolve upstream dependencies at call time. Reject source drift.",
         upstream="NVIDIA-NeMo/Megatron-Bridge c0e164ed2 -> e89277e13; docs/BRIDGE_MUON.md",
@@ -280,7 +279,7 @@ PATCHES = (
             "58448cf8b58ff2ea4747a5688a0c8ad5233ec25a5093e668bca87b06c329f620",
             "megatron.bridge.muon.optim.optimizer-state-is-fp32-adam",
         ),
-        version_gates=("megatron-bridge ==0.6.2",),
+        version_gates=("megatron-bridge >=0.6.2,<0.6.3",),
         rationale="Use the unified emerging optimizer factory and cover mixed-precision FP32 Adam state loading.",
         strategy="Replace only the reviewed function; resolve upstream dependencies at call time. Reject source drift.",
         upstream="NVIDIA-NeMo/Megatron-Bridge c0e164ed2 -> e89277e13; docs/BRIDGE_MUON.md",
@@ -295,7 +294,7 @@ PATCHES = (
             "2b3edea509d906288a42e9f30cd747cbbebc9bb15cce22c514374d8d53d81de6",
             "megatron.bridge.muon.optim.memory-efficient-fp32-optimizer-state-loading",
         ),
-        version_gates=("megatron-bridge ==0.6.2",),
+        version_gates=("megatron-bridge >=0.6.2,<0.6.3",),
         rationale="Use the unified emerging optimizer factory and cover mixed-precision FP32 Adam state loading.",
         strategy="Replace only the reviewed function; resolve upstream dependencies at call time. Reject source drift.",
         upstream="NVIDIA-NeMo/Megatron-Bridge c0e164ed2 -> e89277e13; docs/BRIDGE_MUON.md",

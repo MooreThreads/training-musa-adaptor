@@ -3,6 +3,7 @@
 Run in the MUSA environment with Megatron-Core on PYTHONPATH. Only the backend
 save call is intercepted; this is not a multi-rank checkpoint roundtrip.
 """
+
 from __future__ import annotations
 
 import tempfile
@@ -24,9 +25,10 @@ class BackendReached(Exception):
 
 
 def check_save_dispatch(ckpt_format, have_nvrx):
-    with tempfile.TemporaryDirectory(
-        prefix="tma-save-dispatch-"
-    ) as directory, ExitStack() as stack:
+    with (
+        tempfile.TemporaryDirectory(prefix="tma-save-dispatch-") as directory,
+        ExitStack() as stack,
+    ):
         # Model the upstream optional-import contract, even on images with NVRX.
         stack.enter_context(patch.dict(up.__dict__))
         up.__dict__.pop("FileSystemWriterAsync", None)

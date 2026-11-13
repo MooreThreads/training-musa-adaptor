@@ -15,7 +15,6 @@
 
 """Reviewed function ports from Bridge e89277e13; see docs/BRIDGE_MUON.md."""
 
-
 from __future__ import annotations
 
 from ..._engine import AttrPatch
@@ -471,7 +470,7 @@ PATCHES = (
             "db774074d9916beedefa633b50f58ab98df92be82f1f594ebe812f50737fcdea",
             "megatron.bridge.muon.config.checkpoint-config.finalize",
         ),
-        version_gates=("megatron-bridge ==0.6.2",),
+        version_gates=("megatron-bridge >=0.6.2,<0.6.3",),
         rationale="Move reshard validation to the container and synchronize ordinary versus layer-wise optimizer settings.",
         strategy="Replace only the reviewed function; resolve upstream dependencies at call time. Reject source drift.",
         upstream="NVIDIA-NeMo/Megatron-Bridge c0e164ed2 -> e89277e13; docs/BRIDGE_MUON.md",
@@ -490,7 +489,7 @@ PATCHES = (
             "1249717fce2b6daef1ae4be10cc2d361f1631d521bea5a686e4fb5949b36d05d",
             "megatron.bridge.muon.config.container.validate",
         ),
-        version_gates=("megatron-bridge ==0.6.2",),
+        version_gates=("megatron-bridge >=0.6.2,<0.6.3",),
         rationale="Move reshard validation to the container and synchronize ordinary versus layer-wise optimizer settings.",
         strategy="Replace only the reviewed function; resolve upstream dependencies at call time. Reject source drift.",
         upstream="NVIDIA-NeMo/Megatron-Bridge c0e164ed2 -> e89277e13; docs/BRIDGE_MUON.md",
@@ -504,7 +503,7 @@ PATCHES = (
             "14ba7de243c280150f45882fa68ad7ae810130b28d8ba0d73f4ed1f4aa4277a2",
             "megatron.bridge.muon.config.validate-and-sync-distributed-optimizer-settings",
         ),
-        version_gates=("megatron-bridge ==0.6.2",),
+        version_gates=("megatron-bridge >=0.6.2,<0.6.3",),
         rationale="Move reshard validation to the container and synchronize ordinary versus layer-wise optimizer settings.",
         strategy="Replace only the reviewed function; resolve upstream dependencies at call time. Reject source drift.",
         upstream="NVIDIA-NeMo/Megatron-Bridge c0e164ed2 -> e89277e13; docs/BRIDGE_MUON.md",
