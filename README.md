@@ -30,6 +30,12 @@ RC5 的选定非 FP8 补丁使用经过核查的版本范围；独立 Core/Bridg
 自定义导入 spec 和已错过的导入前 Hook 仍需提前显式安装。仅 `import training_musa_adaptor`
 不会安装补丁。详见[架构与生命周期](docs/design.md)。
 
+**Miles 自动激活排除：** 若 `MILES_MUSA_PATCH_AT_STARTUP` 为 `1/true/yes/miles`，
+或激活前已有 `miles` / `miles.*` 模块进入导入链，则自动通道保持未激活，即使 Miles
+间接导入 Bridge 或设置了 `AUTOLOAD=1`。只安装 Miles 不触发排除；包本身仍可导入。
+显式 `tma.install()` 保留为手动入口；已经激活后再导入 Miles 不会自动撤销补丁。
+使用 Miles 启动标记应在 Python / Ray worker 启动前设置，详见[配置说明](docs/configuration.md#启动与冻结)。
+
 ## 快速上手
 
 ### 1. 准备环境并安装
@@ -107,7 +113,7 @@ FP8 专家 `batched_mm` / `grouped_mm` 提供限定的 MUSA 动态 block 组合�
 | 常用变量 | 默认值 | 用途 |
 |---|---|---|
 | `TRAINING_MUSA_ADAPTOR_ENABLED` | `1` | 总开关；`0` 同时关闭自动和显式激活 |
-| `TRAINING_MUSA_ADAPTOR_AUTOLOAD` | `auto` | 自动识别 ms-swift / Megatron-Bridge；`0` 关闭，`1` 强制开启 |
+| `TRAINING_MUSA_ADAPTOR_AUTOLOAD` | `auto` | 自动识别 ms-swift / Megatron-Bridge；`0` 关闭，`1` 强制开启；Miles 排除优先于自动激活 |
 | `TRAINING_MUSA_ADAPTOR_CONFIG` | 未设置 | 指定 TOML 文件，无隐式文件搜索 |
 | `TRAINING_MUSA_ADAPTOR_DISABLE` | 空 | 排除补丁 ID 或 suite |
 | `TRAINING_MUSA_ADAPTOR_ONLY` | 空 | 白名单；非空时忽略 DISABLE，不自动启用依赖 |

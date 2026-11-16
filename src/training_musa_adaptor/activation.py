@@ -8,6 +8,8 @@ idempotent :meth:`~training_musa_adaptor._engine.registry.Engine.install`:
    the very end of ``import torch``.  Kill switches:
    ``TORCH_DEVICE_BACKEND_AUTOLOAD=0`` (torch's own) and
    ``TRAINING_MUSA_ADAPTOR_AUTOLOAD=0`` (ours; ``auto`` is the default).
+   Miles startup markers or an already-importing Miles module exclude this
+   automatic channel, including force mode; explicit installation stays usable.
 2. **Explicit** -- :func:`training_musa_adaptor.install` (optionally with a
    config path), used by diagnostics, custom integration and tests.
 
@@ -17,6 +19,8 @@ idempotent :meth:`~training_musa_adaptor._engine.registry.Engine.install`:
 from __future__ import annotations
 
 import logging
+import os
+import sys
 
 from ._engine import Engine
 from ._engine.framework_detection import FrameworkDetector, framework_already_importing
@@ -46,6 +50,21 @@ _detector: FrameworkDetector | None = None
 detected_framework: str | None = None
 
 
+def _skip_miles_autoload() -> bool:
+    """Exclude a running Miles process without importing or probing its package."""
+    startup = os.environ.get("MILES_MUSA_PATCH_AT_STARTUP", "").strip().lower()
+    if startup not in {"1", "true", "yes", "miles"} and not any(
+        name == "miles" or name.startswith("miles.") for name in sys.modules
+    ):
+        return False
+    # Torch may have installed a detector before Miles began importing.
+    # Retire that detector, but never undo an already-installed engine.
+    if _detector is not None:
+        _detector.uninstall()
+    logger.debug("Miles context -- adaptor automatic activation excluded")
+    return True
+
+
 def _register() -> None:
     global _registered
     if _registered:
@@ -59,6 +78,8 @@ def _register() -> None:
 def _activate_detected(framework: str) -> None:
     """Activate once after an allowlisted framework enters real import."""
     global _detector, detected_framework
+    if _skip_miles_autoload():
+        return
     if detected_framework is not None or ENGINE._installed:
         if _detector is not None:
             _detector.uninstall()
@@ -147,6 +168,8 @@ def torch_backend_autoload() -> None:
         mode = ENGINE.config.autoload_mode()
         if mode == "off":
             logger.debug("TRAINING_MUSA_ADAPTOR_AUTOLOAD=0 -- automatic channel off")
+            return
+        if _skip_miles_autoload():
             return
         if mode == "force":
             _register()

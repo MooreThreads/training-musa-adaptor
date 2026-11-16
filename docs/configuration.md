@@ -14,7 +14,19 @@
 显式 `tma.install()` 不依赖自动通道。总开关 `TRAINING_MUSA_ADAPTOR_ENABLED=0` 阻止两种
 入口激活；它不会在训练运行中自动撤销已经安装的对象。
 
-启动阶段只读 ENABLED / AUTOLOAD；完整配置在首次相关执行边界解析并冻结。
+Miles 自动激活排除优先于白名单和 `AUTOLOAD=1`：
+
+- `MILES_MUSA_PATCH_AT_STARTUP` 为 `1/true/yes/miles`（忽略大小写和两侧空格），
+  或当前已有 `miles` / `miles.*` 模块处于导入链时，自动入口不注册或安装补丁引擎。
+- 仅安装 Miles，或只导入 `miles_plugins`，不构成排除条件；检测不主动导入 Miles，
+  也不查询其包元数据。Miles 间接导入 Bridge 时，仍优先按 Miles 排除。
+- Torch 已安装的框架检测器会在实际激活边界再次检查 Miles，命中时移除检测器。
+  包本身仍可被 import，具体补丁不因这一操作应用。
+- 这是自动通道策略，显式 `tma.install()` 仍按原契约执行。
+  已安装引擎后再出现 Miles 不会自动回滚已有补丁；需要从启动起排除时，必须在 Python
+  启动前设置启动标记，并将其传入 Ray 的 `runtime_env.env_vars`。
+
+启动阶段只读 ENABLED / AUTOLOAD 和上述 Miles 运行信号；完整配置在首次相关执行边界解析并冻结。
 显式 `install()` 立即冻结，DEBUG 也随之固定。所有 rank 应在启动前得到相同配置；
 后续实验使用新进程。
 
@@ -23,7 +35,8 @@
 | 变量 | 默认值 | 取值与含义 |
 |---|---|---|
 | `TRAINING_MUSA_ADAPTOR_ENABLED` | `1` | 总开关 |
-| `TRAINING_MUSA_ADAPTOR_AUTOLOAD` | `auto` | 白名单自动侦测；`0` 关闭，`1` 强制激活 |
+| `TRAINING_MUSA_ADAPTOR_AUTOLOAD` | `auto` | 白名单自动侦测；`0` 关闭，`1` 强制激活；Miles 排除优先于此自动通道 |
+| `MILES_MUSA_PATCH_AT_STARTUP` | 未设置 | Miles 现有启动标记；`1/true/yes/miles` 阻止 adaptor 自动激活，不影响显式 install |
 | `TRAINING_MUSA_ADAPTOR_CONFIG` | 未设置 | TOML 文件路径，不搜索默认位置 |
 | `TRAINING_MUSA_ADAPTOR_ONLY` | 空 | 补丁 ID / suite 白名单 |
 | `TRAINING_MUSA_ADAPTOR_DISABLE` | 空 | 补丁 ID / suite 排除列表 |
