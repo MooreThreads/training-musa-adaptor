@@ -30,10 +30,16 @@ python3 -m training_musa_adaptor config
 export TRAINING_MUSA_ADAPTOR_AUTOLOAD=1
 ```
 
-**Automatic activation is off by default.** With AUTOLOAD enabled, PyTorch activates the
-adaptor through the installed `torch.backends` entry point. Run your existing training
-command in that environment; each worker activates independently. Use identical software
-and configuration across workers. `PYTHONPATH` alone does not install the entry point.
+**Automatic activation defaults to `auto`:** PyTorch's installed `torch.backends` entry
+point waits for ms-swift or Megatron-Bridge. `AUTOLOAD=1` forces the automatic channel;
+`AUTOLOAD=0` disables it. A Miles startup marker (`MILES_MUSA_PATCH_AT_STARTUP` equal to
+`1/true/yes/miles`) or an already-importing `miles` / `miles.*` module excludes automatic
+activation, including force mode and indirect Bridge imports. Merely having Miles installed
+does not exclude other workloads, and importing the adaptor remains allowed. Explicit
+`tma.install()` stays usable; importing Miles after activation does not undo patches.
+Set the startup marker before launching Python/Ray workers when exclusion must apply from startup.
+Each worker activates independently. Use identical software and configuration across workers.
+`PYTHONPATH` alone does not install the entry point.
 Declared attribute patches also complete when a standard framework module first imports
 PyTorch from its own module body. For custom import specs or before-exec hooks whose
 boundary was missed, install before importing the target; see the [lifecycle guide](docs/design.md).
@@ -84,7 +90,7 @@ explicit `install()` freezes it immediately. Use a new process for configuration
 | Variable | Default | Purpose |
 |---|---|---|
 | `TRAINING_MUSA_ADAPTOR_ENABLED` | `1` | Master switch; `0` blocks both activation channels |
-| `TRAINING_MUSA_ADAPTOR_AUTOLOAD` | `0` | Set to `1` for automatic activation |
+| `TRAINING_MUSA_ADAPTOR_AUTOLOAD` | `auto` | Detect ms-swift / Megatron-Bridge; `0` disables, `1` forces automatic activation; Miles exclusion takes precedence |
 | `TRAINING_MUSA_ADAPTOR_CONFIG` | unset | Explicit TOML path; no implicit search |
 | `TRAINING_MUSA_ADAPTOR_ONLY` | empty | Patch ID / suite whitelist |
 | `TRAINING_MUSA_ADAPTOR_DISABLE` | empty | Patch ID / suite exclusions |

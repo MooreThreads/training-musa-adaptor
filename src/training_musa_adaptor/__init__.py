@@ -17,11 +17,15 @@ API is for diagnostics, custom integration and tests::
     tma.apply(patch_ids=("transformers.qwen3-vl.text-rms-norm.fused-torch",))
     tma.uninstall()
 
+Miles startup markers or already-importing Miles modules exclude the automatic
+channel, including force mode. Package import and explicit ``install()`` remain
+available; an engine installed before Miles appears is not automatically undone.
+
 Switches::
 
     TRAINING_MUSA_ADAPTOR_ENABLED=0       disable everything (hard exit)
     TRAINING_MUSA_ADAPTOR_AUTOLOAD=auto   detect allowlisted frameworks (default)
-    TRAINING_MUSA_ADAPTOR_AUTOLOAD=1      force the automatic channel
+    TRAINING_MUSA_ADAPTOR_AUTOLOAD=1      force automatic activation, except Miles
     TRAINING_MUSA_ADAPTOR_ONLY=a,b        patch ID whitelist (wins over DISABLE)
     TRAINING_MUSA_ADAPTOR_DISABLE=a,b     patch ID denylist
     TRAINING_MUSA_ADAPTOR_DEBUG=1         log every applied patch at INFO

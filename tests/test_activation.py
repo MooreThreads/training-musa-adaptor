@@ -1,6 +1,6 @@
 # 要点: `import training_musa_adaptor` 不自动 install——显式 install()/uninstall()
-# 才装/卸 watcher; 自动通道只有 torch.backends entry point, 默认关闭, 由
-# TRAINING_MUSA_ADAPTOR_AUTOLOAD=1 开启; eager=False 只装 watcher、配置延迟到首个
+# 才装/卸 watcher; 自动通道只有 torch.backends entry point, 默认 auto 白名单侦测，
+# Miles 上下文排除自动激活（含 AUTOLOAD=1）；eager=False 只装 watcher、配置延迟到首个
 # 相关边界冻结; 禁用的激活完全不触碰引擎; 子进程不注入 PYTHONPATH(包已安装).
 """Public activation and entry-point loading, isolated from unit registries."""
 
@@ -19,6 +19,7 @@ def _run(script, **switches):
         k: v
         for k, v in os.environ.items()
         if not k.startswith("TRAINING_MUSA_ADAPTOR_")
+        and k != "MILES_MUSA_PATCH_AT_STARTUP"
     }
     env.update(switches)
     env["TORCH_DEVICE_BACKEND_AUTOLOAD"] = "0"
@@ -33,7 +34,8 @@ def _run(script, **switches):
 
 
 def test_explicit_import_never_installs_anything():
-    _run("""
+    _run(
+        """
         import sys
         import training_musa_adaptor as m
         assert 'torch' not in sys.modules
@@ -53,12 +55,14 @@ def test_explicit_import_never_installs_anything():
             getattr(f, '__training_musa_adaptor_import_watcher__', False)
             for f in sys.meta_path
         )
-    """)
+    """
+    )
 
 
 def test_autoload_entrypoint_waits_for_allowlisted_framework_by_default():
     """With no switch set, torch bootstrap waits for Bridge/ms-swift."""
-    _run("""
+    _run(
+        """
         import sys
         import training_musa_adaptor as m
         from training_musa_adaptor import activation
@@ -74,11 +78,13 @@ def test_autoload_entrypoint_waits_for_allowlisted_framework_by_default():
         m.install()  # explicit activation does not depend on the channel
         assert activation.ENGINE._installed
         m.uninstall()
-    """)
+    """
+    )
 
 
 def test_suite_discovery_does_not_load_runtime_dependencies():
-    _run("""
+    _run(
+        """
         import sys
         from training_musa_adaptor.__main__ import main
         from training_musa_adaptor import activation
@@ -88,7 +94,8 @@ def test_suite_discovery_does_not_load_runtime_dependencies():
             assert name not in sys.modules, name
         assert not activation.ENGINE._installed
         assert not activation.ENGINE.config.frozen
-    """)
+    """
+    )
 
 
 @pytest.mark.parametrize("detector_first", [False, True])
@@ -134,7 +141,8 @@ def test_explicit_install_then_autoload_keeps_only_active_watcher(detector_first
 
 
 def test_autoload_detects_ms_swift_at_real_module_boundary():
-    _run("""
+    _run(
+        """
         import pathlib
         import sys
         import tempfile
@@ -157,11 +165,13 @@ def test_autoload_detects_ms_swift_at_real_module_boundary():
             for f in sys.meta_path
         )
         m.uninstall()
-        """)
+        """
+    )
 
 
 def test_autoload_detects_megatron_bridge_child_boundary():
-    _run("""
+    _run(
+        """
         import pathlib
         import sys
         import tempfile
@@ -185,7 +195,8 @@ def test_autoload_detects_megatron_bridge_child_boundary():
             for f in sys.meta_path
         )
         m.uninstall()
-        """)
+        """
+    )
 
 
 def test_autoload_entrypoint_installs_only_the_watcher():
@@ -252,3 +263,186 @@ def test_disabled_activation_never_touches_the_engine(monkeypatch):
     activation.install()
     activation.apply(("megatron.te.attention.capability-dispatch",))
     assert not activation.ENGINE._installed
+
+
+@pytest.mark.parametrize("marker", ["1", "true", "yes", "miles", " TRUE "])
+def test_miles_startup_marker_blocks_automatic_channel(marker):
+    _run(
+        f"""
+        import os
+        import training_musa_adaptor as m
+        from training_musa_adaptor import activation
+
+        # Set after interpreter startup: do not execute Titan's sitecustomize.
+        os.environ['MILES_MUSA_PATCH_AT_STARTUP'] = {marker!r}
+        m.torch_backend_autoload()
+        assert not activation.ENGINE._installed
+        assert not activation._registered
+        assert not activation.ENGINE.config.frozen
+        assert activation.detected_framework is None
+        assert not activation.bootstrap_errors
+        assert activation._detector is None
+        """
+    )
+
+
+@pytest.mark.parametrize(
+    "name,excluded",
+    [
+        ("miles", True),
+        ("miles.runtime", True),
+        ("miles_plugins", False),
+        ("miles_extra", False),
+    ],
+)
+def test_miles_module_exclusion_precedes_force_autoload(name, excluded):
+    _run(
+        f"""
+        import sys
+        import types
+        import training_musa_adaptor as m
+        from training_musa_adaptor import activation
+
+        sys.modules[{name!r}] = types.ModuleType({name!r})
+        m.torch_backend_autoload()
+        assert activation.ENGINE._installed is {not excluded!r}
+        assert activation._registered is {not excluded!r}
+        assert not activation.bootstrap_errors
+        m.uninstall()
+        """,
+        TRAINING_MUSA_ADAPTOR_AUTOLOAD="1",
+    )
+
+
+@pytest.mark.parametrize("framework", ["swift", "megatron.bridge"])
+@pytest.mark.parametrize("signal", ["module", "marker"])
+def test_detector_rechecks_miles_before_framework_activation(framework, signal):
+    _run(
+        f"""
+        import importlib
+        import os
+        import pathlib
+        import sys
+        import tempfile
+        import training_musa_adaptor as m
+        from training_musa_adaptor import activation
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            target = root.joinpath(*{framework!r}.split('.'))
+            target.mkdir(parents=True)
+            (target / '__init__.py').write_text('value = 17\\n')
+            if {framework!r} == 'megatron.bridge':
+                (root / 'megatron' / '__init__.py').write_text('')
+            miles = root / 'miles'
+            miles.mkdir()
+            (miles / '__init__.py').write_text(
+                'import importlib\\nimportlib.import_module(' + repr({framework!r}) + ')\\n'
+            )
+            sys.path.insert(0, directory)
+            m.torch_backend_autoload()
+            assert activation._detector._installed
+            if {signal!r} == 'module':
+                # Miles is initializing when its body imports Bridge/Swift.
+                import miles
+            else:
+                os.environ['MILES_MUSA_PATCH_AT_STARTUP'] = '1'
+                importlib.import_module({framework!r})
+            assert sys.modules[{framework!r}].value == 17
+            assert not activation.ENGINE._installed
+            assert not activation._registered
+            assert not activation._detector._installed
+            assert activation.detected_framework is None
+            assert not activation.bootstrap_errors
+            assert not any(
+                getattr(f, '__training_musa_adaptor_import_watcher__', False)
+                or getattr(f, '__training_musa_adaptor_framework_detector__', False)
+                for f in sys.meta_path
+            )
+        """
+    )
+
+
+@pytest.mark.parametrize("marker", ["", "0", "false", "no"])
+def test_false_miles_marker_keeps_force_autoload(marker):
+    _run(
+        f"""
+        import os
+        import training_musa_adaptor as m
+        from training_musa_adaptor import activation
+
+        os.environ['MILES_MUSA_PATCH_AT_STARTUP'] = {marker!r}
+        m.torch_backend_autoload()
+        assert activation.ENGINE._installed
+        assert not activation.bootstrap_errors
+        m.uninstall()
+        """,
+        TRAINING_MUSA_ADAPTOR_AUTOLOAD="1",
+    )
+
+
+def test_importable_miles_does_not_block_other_frameworks():
+    _run(
+        """
+        import pathlib
+        import sys
+        import tempfile
+        import training_musa_adaptor as m
+        from training_musa_adaptor import activation
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            (root / 'miles.py').write_text("raise AssertionError('must not import Miles')\\n")
+            (root / 'swift.py').write_text('value = 17\\n')
+            sys.path.insert(0, directory)
+            m.torch_backend_autoload()
+            import swift
+            assert swift.value == 17
+            assert 'miles' not in sys.modules
+            assert activation.ENGINE._installed
+            assert activation.detected_framework == 'ms_swift'
+            assert not activation.bootstrap_errors
+            m.uninstall()
+        """
+    )
+
+
+def test_miles_exclusion_preserves_explicit_install():
+    _run(
+        """
+        import sys
+        import types
+        import training_musa_adaptor as m
+        from training_musa_adaptor import activation
+
+        sys.modules['miles'] = types.ModuleType('miles')
+        m.torch_backend_autoload()
+        assert not activation.ENGINE._installed
+        m.install()
+        assert activation.ENGINE._installed
+        m.torch_backend_autoload()
+        assert activation.ENGINE._installed
+        assert not activation.bootstrap_errors
+        m.uninstall()
+        """
+    )
+
+
+def test_miles_after_activation_does_not_uninstall_engine():
+    _run(
+        """
+        import sys
+        import types
+        import training_musa_adaptor as m
+        from training_musa_adaptor import activation
+
+        m.torch_backend_autoload()
+        assert activation.ENGINE._installed
+        sys.modules['miles'] = types.ModuleType('miles')
+        m.torch_backend_autoload()
+        assert activation.ENGINE._installed
+        assert not activation.bootstrap_errors
+        m.uninstall()
+        """,
+        TRAINING_MUSA_ADAPTOR_AUTOLOAD="1",
+    )
