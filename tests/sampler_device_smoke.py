@@ -20,20 +20,36 @@ if args.mode == "vendor_hook":
     # Transformer Engine state. This is the review-reported import boundary.
     import ast
     import importlib.util
+    import sys
 
-    # Locate the installed package source without executing it. The entry
-    # installs the module-level getter helper defined beside it in the
-    # 2.13.0+2f2df9fb fork layout, so both definitions must be extracted.
+    # Locate the installed package source without executing it. Keep the
+    # getter hook isolated, including helpers added by the 2.13.0+726927ee
+    # fork for CUDA-compatible properties and tensor type names. Older forks
+    # need only the hook and getter; absent optional helpers stay absent.
     source = importlib.util.find_spec("transformer_engine").origin
-    namespace = {"torch": torch}
-    wanted = {"patch_after_import_torch", "_get_available_device_type"}
-    functions = [
+    namespace = {"torch": torch, "sys": sys}
+    wanted = {
+        "patch_after_import_torch",
+        "_get_available_device_type",
+        "_get_cuda_device_properties",
+        "_CudaCompatibilityDeviceProperties",
+        "_patch_tensor_type",
+    }
+    definitions = [
         node
         for node in ast.parse(open(source).read()).body
-        if isinstance(node, ast.FunctionDef) and node.name in wanted
+        if (isinstance(node, (ast.FunctionDef, ast.ClassDef)) and node.name in wanted)
+        or (
+            isinstance(node, ast.Assign)
+            and any(
+                isinstance(target, ast.Name)
+                and target.id == "_CUDA_COMPATIBILITY_CAPABILITY"
+                for target in node.targets
+            )
+        )
     ]
     exec(
-        compile(ast.Module(body=functions, type_ignores=[]), source, "exec"),
+        compile(ast.Module(body=definitions, type_ignores=[]), source, "exec"),
         namespace,
     )
     namespace["patch_after_import_torch"]()

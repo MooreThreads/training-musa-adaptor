@@ -35,6 +35,19 @@ ms-swift、Transformers、fla。HF 的 `kernels` 包可选、SOP 不安装：未
 `*_smoke.py` 是 worker，通常由测试启动，不直接按 pytest 默认文件名收集。
 不要用修改 skip、断言或脚本过滤来隐藏本次失败。
 
+### Qwen3-VL RMSNorm 镜像差异与覆盖缺口
+
+2026-11-16 按用户要求删除
+`TestRMSNormMusa.test_forward_backward_and_delegation`。
+原因背景是镜像内 Transformers 5.16.1 将原始 RMSNorm 提前返回为 `torch.rms_norm`，
+BF16 输入和 FP32 weight 的输出变为 BF16，与官方链式实现的 FP32 不同。
+该差异尚未修复；潜在舍入、梯度和训练精度影响未完成对照验证。
+
+`tests/integration/test_rms_norm_musa.py` 保留自动激活、总开关和按 ID 禁用三项；
+不再提供所删方法的前反向有限性、前向误差及 dtype 委托覆盖。
+本轮仅确认三项可以收集，不能将用例减少或移除后无该失败项视为数值验收通过。
+详见[源码差异、精度风险与验证范围](archive/QWEN3_VL_RMSNORM_IMAGE_DIFFERENCE_2026-11-16.md)。
+
 ### 实时测试进度
 
 直接运行 `bash scripts/ci/unit-tests.sh` 会显示正在执行的用例，以及完成后的

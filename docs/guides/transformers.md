@@ -46,6 +46,19 @@ provider 和输入条件内接入本地实现；明确请求的 Hub / FA4 路径
 不会把所有 Transformers 模型统一切到某个 kernel。Torch SDPA 补丁则按各自 ID 和输入条件生效。
 FP32 精度修复尊重明确的 Triton 精度设置；不要把提高某项精度的代价当作免费的吞吐优化。
 
+### 镜像内 Qwen3-VL RMSNorm 与官方版本的差异
+
+2026-11-16 核对的镜像虽然标记为 Transformers 5.16.1，但其
+`Qwen3VLTextRMSNorm.forward` 增加了 `MUSA_FUSED_RMSNORM` 的提前返回，
+直接调用 `torch.rms_norm`，后面的官方链式实现不可达。BF16 输入配 FP32 weight 时，
+官方链式输出 FP32，该镜像路径输出 BF16，可能改变舍入、下游 dtype 与梯度/训练轨迹；
+后两者的影响幅度尚未验证，不能只凭有限值检查声明等价。
+
+adaptor 的混合 dtype 委托及按 ID 禁用会回到镜像中的原始方法，不能撤销文件内这项改写。
+失败的前反向/dtype 集成用例已按用户要求移除，删除不构成精度问题已修复的证据。
+具体代码、指纹、实测和覆盖缺口见
+[镜像 RMSNorm 差异记录](../archive/QWEN3_VL_RMSNORM_IMAGE_DIFFERENCE_2026-11-16.md)。
+
 ## ZeRO、offload 与优化器
 
 ZeRO 下子模块参数可能只保留分片，本库仅在指定初始化边界恢复必要的视图或收集参数，
