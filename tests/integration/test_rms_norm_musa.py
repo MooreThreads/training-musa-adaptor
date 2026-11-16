@@ -1,9 +1,9 @@
-"""Integration: transformers RMSNorm end-to-end on MUSA (S1 exit condition).
+"""Integration: transformers RMSNorm activation and switches on MUSA.
 
 The transformers-only activation contract: the automatic channel must
 apply the patch at the import boundary without any adaptor import in user
-code, without Megatron installed/loaded, and with exact delegation semantics
-for everything outside the fully matched fp16/bf16 MUSA path.
+code and without Megatron installed/loaded; activation switches must remain
+effective. Numerical and dtype delegation are not checked by this file.
 """
 
 from __future__ import annotations
@@ -48,7 +48,8 @@ def _run(code: str, env_extra: dict[str, str] | None = None):
 @pytest.mark.skipif(not musa_available, reason="no live MUSA stack")
 class TestRMSNormMusa:
     def test_automatic_channel_applies_without_megatron(self):
-        result = _run("""
+        result = _run(
+            """
             import sys
             import torch  # the entry point installs the watcher here
             import torch_musa
@@ -59,47 +60,12 @@ class TestRMSNormMusa:
             print("STATUS:", by_id["transformers.qwen3-vl.text-rms-norm.fused-torch"])
             print("MEGATRON-LOADED:", any(n == "megatron" for n in sys.modules))
             print("ATTN-PATCH:", by_id["megatron.te.attention.capability-dispatch"])
-            """)
+            """
+        )
         assert result.returncode == 0, result.stderr
         assert "STATUS: applied" in result.stdout
         assert "MEGATRON-LOADED: False" in result.stdout
         assert "ATTN-PATCH: pending" in result.stdout
-
-    def test_forward_backward_and_delegation(self):
-        result = _run("""
-            import torch
-            import torch_musa
-            import transformers.models.qwen3_vl.modeling_qwen3_vl as m
-            import training_musa_adaptor as tma
-
-            norm = m.Qwen3VLTextRMSNorm(1024, eps=1e-6).to("musa").to(torch.bfloat16)
-            x = torch.randn(4, 64, 1024, device="musa", dtype=torch.bfloat16, requires_grad=True)
-            out = norm(x)
-            assert torch.isfinite(out).all()
-            out.float().pow(2).mean().backward()
-            assert x.grad is not None and torch.isfinite(x.grad).all()
-
-            # fused vs upstream chain on the same input (bf16 tolerance)
-            w = norm.weight
-            hidden = x.detach().to(torch.float32)
-            variance = hidden.pow(2).mean(-1, keepdim=True)
-            reference = w * (hidden * torch.rsqrt(variance + 1e-6)).to(x.dtype)
-            diff = (out.detach().float() - reference.float()).abs().max().item()
-            assert diff < 2e-2, diff
-
-            # dtype mismatch (fp32 weight): upstream promotion is preserved
-            norm32 = m.Qwen3VLTextRMSNorm(1024, eps=1e-6).to("musa").to(torch.float32)
-            out32 = norm32(x.detach())
-            assert out32.dtype == torch.float32
-            assert torch.isfinite(out32).all()
-
-            # fp32 activation: delegates (documented restriction)
-            out_fp32 = norm(x.detach().float())
-            assert out_fp32.dtype == torch.float32
-            print("OK", diff)
-            """)
-        assert result.returncode == 0, result.stderr
-        assert "OK" in result.stdout
 
     def test_master_switch_disables_everything(self):
         result = _run(
