@@ -927,6 +927,15 @@ def _native_dpa_dispatch_te213(original: Any) -> Any:
 _NATIVE_PATCH_ID = "transformer_engine.dot-product-attention.capability-dispatch"
 _NATIVE_TE213_PATCH_ID = _NATIVE_PATCH_ID + ".te213"
 
+
+def _skip_when_core_te_unavailable(module):
+    # Core exposes a placeholder TE class when its optional import fails.
+    # The real forward is inherited from TE and absent on that placeholder.
+    if vars(module).get("HAVE_TE") is False:
+        return "Megatron-Core reports HAVE_TE=False"
+    return None
+
+
 PATCHES = (
     AttrPatch(
         id=_PATCH_ID,
@@ -936,6 +945,7 @@ PATCHES = (
         # keyword call. The signature is unchanged through core_v0.19.0, the
         # newest release line in the reference checkout.
         version_gates=("megatron-core >=0.16,<0.20",),
+        skip_when=_skip_when_core_te_unavailable,
         replace=_tedpa_forward,
         rationale=(
             "MT-TE's DotProductAttention hard-codes use_flash_attention, so "

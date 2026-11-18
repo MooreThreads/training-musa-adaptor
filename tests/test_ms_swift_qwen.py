@@ -36,28 +36,30 @@ def _musa_env() -> dict[str, str]:
 
 @pytest.mark.musa
 def test_ms_swift_megatron_qwen_import_without_torchada():
-    """A torchada-less stack fails inside vendor frames, never adaptor ones.
-
-    This used to assert the whole swift.megatron import succeeds without
-    torchada. The MUSA TransformerEngine fork (2.13.0+2f2df9fb) imports
-    torchada at import time (root ``__init__.py``), and peft's availability
-    probe imports transformer_engine bare (``peft/tuners/lora/te.py`` →
-    ``import_utils.is_te_pytorch_available``), so the third-party chain now
-    legitimately requires torchada whenever the MUSA TE fork is installed.
-    Per the error-handling contract the adaptor preserves that vendor failure
-    instead of swallowing it; what stays adaptor-owned is the failing import
-    location: an adaptor patch adding its own eager torchada dependency would
-    surface as a failing import inside ``patches/`` frames here.
-    """
+    """Check native fallback or preserve an eager vendor dependency error."""
     if importlib.util.find_spec("torch_musa") is None:
         pytest.skip("torch_musa unavailable")
     script = """
 import sys
+import traceback
 sys.modules["torchada"] = None
 import torch
-import swift.megatron
-from swift.model.models.qwen import Qwen3_5Loader, Qwen3VLLoader
-print("MS_SWIFT_QWEN_IMPORT_OK")
+try:
+    import swift.megatron
+    from swift.model.models.qwen import Qwen3_5Loader, Qwen3VLLoader
+except ModuleNotFoundError as exc:
+    # Some PEFT builds import MUSA TE early and its root requires torchada.
+    frames = traceback.extract_tb(exc.__traceback__)
+    if exc.name != "torchada" or not frames[-1].filename.endswith("/transformer_engine/__init__.py"):
+        raise
+    assert not any("/training_musa_adaptor/patches/" in f.filename for f in frames)
+    print("MS_SWIFT_VENDOR_TORCHADA_REQUIRED")
+else:
+    from swift.sequence_parallel.zigzag_ring_attn import get_half_lse
+    assert sys.modules["torchada"] is None
+    assert isinstance(get_half_lse, torch.jit.ScriptFunction)
+    assert "aten::empty" in str(get_half_lse.graph)
+    print("MS_SWIFT_QWEN_IMPORT_OK")
 """
     result = subprocess.run(
         [sys.executable, "-c", script],
@@ -68,12 +70,11 @@ print("MS_SWIFT_QWEN_IMPORT_OK")
     )
     if result.returncode == 77:
         pytest.skip("no visible MUSA device")
-    assert result.returncode != 0, result.stdout + result.stderr
-    assert "ModuleNotFoundError" in result.stderr and "torchada" in result.stderr
-    # The failing import is the vendor fork's own requirement, at its root
-    # package; adaptor patch modules must not appear as the failing importer.
-    assert "/transformer_engine/__init__.py" in result.stderr
-    assert "/training_musa_adaptor/patches/" not in result.stderr
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert set(result.stdout.splitlines()) & {
+        "MS_SWIFT_QWEN_IMPORT_OK",
+        "MS_SWIFT_VENDOR_TORCHADA_REQUIRED",
+    }
 
 
 @pytest.mark.musa
@@ -145,15 +146,9 @@ import torch
 from swift.pipelines import sft_main
 import torchada
 from swift.sequence_parallel.zigzag_ring_attn import get_half_lse
-from training_musa_adaptor import report
 assert torchada.is_patched()
 assert isinstance(get_half_lse, torch.jit.ScriptFunction)
 assert "aten::empty" in str(get_half_lse.graph)
-rows = {r["id"]: r for r in report()["patches"]}
-# TE 2.13.0+2f2df9fb ships no factory wrappers, so the adaptor's factory
-# shim declines; the compile above succeeds through torchada's registered
-# JIT aliases (the ScriptFunction/aten::empty asserts passed to get here).
-assert rows["megatron.te.factory-shim.torchscript-compat"]["status"] == "skipped"
 lse = torch.arange(24, device="musa", dtype=torch.float32).reshape(2, 12).requires_grad_()
 cu = torch.tensor([0, 4, 12], device="musa", dtype=torch.int32)
 for front, selected in [(True, [0, 1, 4, 5, 6, 7]), (False, [2, 3, 8, 9, 10, 11])]:

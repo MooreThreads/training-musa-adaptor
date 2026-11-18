@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from types import ModuleType
 from typing import Any
 
 from .compat import split_target, validate_version_gates
@@ -26,6 +27,10 @@ class AttrPatch:
     Missing, disabled or declined companions leave the consumer skipped
     with a reason; filtering never implicitly enables another patch.
     Cycles, same-target and cross-module requires are rejected.
+
+    ``skip_when(module)`` can return a reason to skip based on an optional
+    provider's availability on the loaded module, before resolving the target.
+    Return None to keep the usual missing-target checks.
     """
 
     id: str
@@ -41,6 +46,7 @@ class AttrPatch:
     # Evaluated lazily (packaging, prereleases explicitly included) at the
     # patch boundary; a blocked gate skips the patch with the reason.
     version_gates: tuple[str, ...] = ()
+    skip_when: Callable[[ModuleType], str | None] | None = None
 
     @property
     def module_name(self) -> str:
@@ -58,6 +64,8 @@ class AttrPatch:
         split_target(self.target)
         if not callable(self.replace):
             raise TypeError("AttrPatch.replace must be callable")
+        if self.skip_when is not None and not callable(self.skip_when):
+            raise TypeError("AttrPatch.skip_when must be callable")
         if not isinstance(self.rebind_prefixes, tuple) or any(
             not prefix or not isinstance(prefix, str) for prefix in self.rebind_prefixes
         ):
