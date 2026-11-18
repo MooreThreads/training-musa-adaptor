@@ -8,6 +8,8 @@ from types import SimpleNamespace
 import pytest
 
 # torch-free at import time (stubs only): bind the module before the skip gate
+from training_musa_adaptor._engine import compat
+from training_musa_adaptor._engine.errors import PatchTargetMissing
 from training_musa_adaptor.patches.megatron import attention as attn
 
 torch = pytest.importorskip("torch")
@@ -376,6 +378,28 @@ def test_native_dense_call_uses_the_shared_selection(native, monkeypatch):
     assert seen["call"].module is module and seen["call"].attention_mask is mask
     # The native (MuDNN flash) route is TE's forward with the caller's exact arguments.
     assert calls == [dict(q=q, mask=mask, fmt="bshd", inf=None)]
+
+
+@pytest.mark.parametrize("have_te", [False, True])
+def test_megatron_attention_resolves_forward_only_with_te(
+    engine, stub_module, monkeypatch, have_te
+):
+    monkeypatch.setattr(compat, "distribution_version", lambda name: "0.19.1")
+    patch = next(p for p in attn.PATCHES if p.id == attn._PATCH_ID)
+    stub_module(
+        patch.module_name,
+        HAVE_TE=have_te,
+        TEDotProductAttention=type("TEDotProductAttention", (), {}),
+    )
+    engine.register([patch])
+    if have_te:
+        with pytest.raises(PatchTargetMissing, match=r"TEDotProductAttention\.forward"):
+            engine.install()
+    else:
+        engine.install()
+        row = engine.report()["patches"][0]
+        assert row["status"] == "skipped"
+        assert row["detail"] == "Megatron-Core reports HAVE_TE=False"
 
 
 def test_native_patch_is_registered_with_checked_gates():

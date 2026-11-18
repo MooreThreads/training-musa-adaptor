@@ -58,8 +58,8 @@ _MISSING = object()
 # owner, attribute, previous direct binding, our replacement. Direct bindings
 # matter: getattr() would populate torchada's caching proxy during bookkeeping.
 _OVERRIDES: list[tuple[Any, str, Any, Any]] = []
-# getter, setter, previous value, our value -- process-wide backend flags that are
-# not attributes (a C-level switch behind a property), restored only while unchanged.
+# getter, setter, previous value, our value -- process-wide state that is not
+# an attribute binding, restored only while unchanged.
 _FLAGS: list[tuple[Any, Any, Any, Any]] = []
 
 
@@ -151,6 +151,28 @@ def _set_flag(getter: Any, setter: Any, value: Any) -> None:
         return
     _FLAGS.append((getter, setter, previous, value))
     setter(value)
+
+
+def _register_native_empty_jit_alias(original: Any, replacement: Any) -> None:
+    """Keep the native empty wrapper visible as its existing TorchScript op."""
+    from torch.jit import _builtins
+
+    table = _builtins._get_builtin_table()
+    op = table.get(id(original))
+    if op != "aten::empty" or id(replacement) in table:
+        return
+
+    def get_alias():
+        return table.get(id(replacement), _MISSING)
+
+    def set_alias(value):
+        if value is _MISSING:
+            table.pop(id(replacement), None)
+        else:
+            table[id(replacement)] = value
+
+    # The undo callbacks keep this wrapper alive while its id is registered.
+    _set_flag(get_alias, set_alias, op)
 
 
 def _restore_overrides() -> None:
@@ -561,7 +583,10 @@ def _install_native_musa_fallback(torch: Any, musa: Any) -> None:
         original = vars(torch).get(name)
         if original is None or hasattr(original, "__tma_native_fallback__"):
             continue
-        _set_attr(torch, name, make_factory(original))
+        replacement = make_factory(original)
+        _set_attr(torch, name, replacement)
+        if name == "empty":
+            _register_native_empty_jit_alias(original, replacement)
 
     original_set_default = vars(torch).get("set_default_device")
     if original_set_default is not None and not hasattr(

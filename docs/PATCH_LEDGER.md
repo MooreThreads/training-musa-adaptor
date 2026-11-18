@@ -501,6 +501,13 @@ factory 前填充 PyTorch 2.7.1 的 `_device_constructors()` 缓存，保留原 
 验证覆盖 meta Linear、嵌套 CPU/meta、显式设备优先、set_default_device、MUSA、TE 二次包装
 和撤销后 meta 行为；相关 4 项测试通过。训练记录见 [NeXTVideo 示例](../examples/ms_swift/README.md)。
 
+2026-11-18（Torch / Torch-MUSA 2.9.0.post1、ms-swift 4.5.3、PEFT 0.18.0）：
+无 torchada 的原生回退保留 `torch.empty` 的 `aten::empty` TorchScript 映射，撤销时清理所拥有的映射。
+`megatron.te.attention.capability-dispatch` 在 Core 报告 `HAVE_TE=False` 时跳过占位类。
+Swift Megatron 导入、Swift SFT 的 LSE 前向与梯度，以及原生回退映射与撤销均通过定向测试。
+移除了依赖镜像外 MUBIN 产物的 `test_real_mate_reduction_gradients` 自动用例，保留
+[`mate_reduction_smoke.py`](../tests/mate_reduction_smoke.py) 供匹配产物齐全时手动验证。
+
 ### megatron attention / norm / RoPE / SSM
 
 | ID | 目标位置 | 状态 | 验证 |

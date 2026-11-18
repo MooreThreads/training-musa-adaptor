@@ -439,8 +439,20 @@ def test_native_fallback_real_cuda_spellings(monkeypatch):
     if not runtime.musa.is_available():
         pytest.skip("no visible MUSA device")
     monkeypatch.setitem(sys.modules, "torchada", None)
+    from torch.jit._builtins import _find_builtin
+
+    original_empty = runtime.empty
     torch_cuda.apply()
+    native_empty = runtime.empty
     try:
+
+        def allocate(n: int):
+            return runtime.empty((n,), device="cpu")
+
+        scripted = runtime.jit.script(allocate)
+        assert "aten::empty" in str(scripted.graph)
+        assert scripted(2).shape == (2,)
+        assert _find_builtin(native_empty) == "aten::empty"
         value = runtime.zeros(2, device="cuda")
         assert value.device.type == "musa"
         assert value.is_cuda
@@ -450,6 +462,9 @@ def test_native_fallback_real_cuda_spellings(monkeypatch):
         assert runtime.cuda.is_available()
     finally:
         torch_cuda.unapply()
+    assert runtime.empty is original_empty
+    assert _find_builtin(native_empty) is None
+    assert _find_builtin(original_empty) == "aten::empty"
 
 
 @pytest.mark.musa

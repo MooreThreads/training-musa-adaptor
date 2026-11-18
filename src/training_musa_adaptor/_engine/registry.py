@@ -508,14 +508,14 @@ class Engine:
             if isinstance(patch := record.patch, AttrPatch)
         }
 
-    def _skip_reason(self, patch: AttrPatch) -> str | None:
+    def _skip_reason(self, patch: AttrPatch, module: types.ModuleType) -> str | None:
         gate = self._version_gate_block(patch)
         if gate is not None:
             return f"version gate: {gate}"
         unavailable = [pid for pid in patch.requires if not self.is_applied(pid)]
         if unavailable:
             return "requires applied companion(s): " + ", ".join(unavailable)
-        return None
+        return patch.skip_when(module) if patch.skip_when is not None else None
 
     # ------------------------------------------------------------------
     # Target application (per-target transaction)
@@ -529,7 +529,7 @@ class Engine:
         active = patches[0]
         mutations = []
         try:
-            reasons = {p.id: self._skip_reason(p) for p in patches}
+            reasons = {p.id: self._skip_reason(p, module) for p in patches}
             # Ineligible consumers need not expose their target symbol. Resolve
             # only when a factory can run or an existing binding needs cleanup.
             if previous is None and all(
