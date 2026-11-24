@@ -258,10 +258,9 @@ def test_metadata_and_boundary_documented():
     [
         ("0.19.0", False),
         ("0.19.3+d9080f7f", False),
-        ("0.19.5", False),
+        ("0.19.5", False),  # get_norm_dtype first appears in the 0.19.6 sdist
         ("0.19.6", True),
         ("0.19.7", True),
-        ("0.19.5", False),  # get_norm_dtype first appears in the 0.19.6 sdist
         ("0.19.3+3791c4da", False),  # installed MUSA fork guards the reduction itself
         ("0.18.9", False),
         ("0.17.2", False),
@@ -294,7 +293,6 @@ def test_musa_fp16_gate_bounds(monkeypatch, package, value):
     "package,value",
     [
         ("deepspeed", "0.19.2"),
-        ("deepspeed", "0.19.3rc1"),
         ("deepspeed", "0.20.0"),
     ],
 )

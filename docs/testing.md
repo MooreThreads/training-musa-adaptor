@@ -23,12 +23,15 @@ ms-swift、Transformers、fla。HF 的 `kernels` 包可选：未安装时 Qwen3.
 | 入口 | 实际行为 |
 |---|---|
 | `bash scripts/ci/quick-check.sh` | ruff + black 检查 + isort 检查 + 文档检查 |
+| `bash scripts/ci/fast-tests.sh` | 显式文件列表的快速核心（引擎、生命周期、激活、门控、补丁独立性、台账、导入顺序、调用签名），不依赖设备 |
 | `bash scripts/ci/lint.sh` | 上述检查 + mypy |
 | `python3 scripts/ci/check_docs.py` | 离线检查 Markdown 本地链接 / 锚点及现行 Python / TOML 示例语法 |
 | `bash scripts/ci/unit-tests.sh` | `python3 -u -m pytest tests -v`，逐条显示用例与进度，每进程线程预算受限且降低 nice |
 | `bash scripts/ci/pre-push.sh` | lint + unit-tests，CI 复用 |
 | `bash scripts/setup-dev-hooks.sh` | 可选：安装当前仓库的 pre-commit/pre-push hooks |
 
+`fast-tests.sh` 用显式文件列表收集不依赖设备的快速核心，用于日常快速检查；
+**该子集通过不代表全量 UT 通过**，完整验证仍用 `unit-tests.sh`。
 **unit-tests 脚本没有 `-m` 或目录过滤。** 有 MUSA 栈时部分硬件与子进程测试会执行；
 `TMA_RUN_INTEGRATION` 仅控制显式检查它的用例，不能把这个脚本理解成始终只跑 CPU。
 `*_smoke.py` 是 worker，通常由测试启动，不直接按 pytest 默认文件名收集。
@@ -63,7 +66,7 @@ CI 要实时显示进度可直接调用测试脚本，pre-commit 自身仍会缓
 
 ### CI 资源限制
 
-`quick-check.sh`、`lint.sh` 和 `unit-tests.sh` 共用
+`quick-check.sh`、`lint.sh`、`fast-tests.sh` 和 `unit-tests.sh` 共用
 [`_resource_limits.sh`](../scripts/ci/_resource_limits.sh)。限制只作用于执行检查的
 shell 和其子进程，不修改启动它的交互 shell 或训练任务环境。已安装的 Git hooks
 会在下一次 commit / push 时自动使用这些设置，无需重新安装。

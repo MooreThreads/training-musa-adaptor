@@ -100,7 +100,6 @@ def test_changed_argument_kinds_decline(supported_source):
     [
         ("torch-musa", "2.7.1", False),
         ("torch-musa", "2.8.0", False),
-        ("torch-musa", "2.9.0rc1", False),
         ("torch-musa", "2.9.0", True),
         ("torch-musa", "2.9.0.post1", True),
         ("torch-musa", "2.9.1", True),

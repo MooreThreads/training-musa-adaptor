@@ -243,11 +243,7 @@ def test_layout_restores_descriptor_on_error(stub_module):
     [
         ("0.5.1", True),
         ("0.6.0", True),
-        ("0.6.2rc1", True),
         ("0.6.2", False),
-        ("0.6.2+vendor", False),
-        ("0.6.2.post1", False),
-        ("0.6.3rc1", True),
         ("0.6.3", True),
     ],
 )

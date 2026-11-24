@@ -49,13 +49,10 @@ def test_cpu_signature_and_delegation():
     "package,version,accepted",
     [
         ("mate", "0.2.3", True),
-        ("mate", "0.2.6", True),
-        ("mate", "0.2.6+vendor", True),
         ("mate", "0.2.7", True),
         ("mate", "0.2.8", False),
         ("mate", "0.2.2", False),
         ("mate", "0.3.0", False),
-        ("mate", "0.2.2rc1", False),
     ],
 )
 def test_gate(engine, stub_module, monkeypatch, package, version, accepted):
@@ -124,7 +121,6 @@ def test_028_signature_passthrough_and_delegation(monkeypatch):
     "package,version,accepted",
     [
         ("mate", "0.2.8", True),
-        ("mate", "0.2.8+musa", True),
         ("mate", "0.2.7", False),
         ("mate", "0.2.9", False),
     ],

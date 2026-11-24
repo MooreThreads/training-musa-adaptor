@@ -172,6 +172,7 @@ git log --oneline -3
 python3 -m pip install --no-deps -e .
 python3 -m training_musa_adaptor list
 bash scripts/ci/quick-check.sh
+bash scripts/ci/fast-tests.sh
 bash scripts/ci/pre-push.sh
 ```
 
@@ -181,6 +182,8 @@ bash scripts/ci/pre-push.sh
 这是工作区配置操作，不是验证结果，也不能代替 CI。
 
 `quick-check.sh` / `lint.sh` 同时执行 `check_docs.py`，检查本地链接、锚点和现行示例语法。
+`fast-tests.sh` 用显式文件列表跑不依赖设备的快速核心（引擎、生命周期、激活、门控、台账、
+导入顺序、签名等）；它是全量测试的子集，通过不代表完整 UT 通过。
 `pre-push.sh` 跑 lint + pytest；其中 `unit-tests.sh` **实际收集整个 tests**，无 marker 过滤。
 有设备时部分测试会用硬件，部分子进程还会主动开启自动加载。先读所选测试的环境条件，
 不要仅凭文件名或 musa/integration marker 推断成本与覆盖。

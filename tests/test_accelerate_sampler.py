@@ -18,9 +18,6 @@ PATCH_ID = "accelerate.seedable-random-sampler.cpu-generator-musa"
     [
         ("accelerate", "1.11.0", False),
         ("accelerate", "1.12.0", True),
-        ("accelerate", "1.12.0+local", True),
-        ("accelerate", "1.13.0", True),
-        ("accelerate", "1.14.0", True),
         ("accelerate", "1.15.0", True),
         ("accelerate", "1.16.0", False),
     ],

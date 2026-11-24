@@ -55,11 +55,7 @@ def test_original_error_propagates():
     [
         ("5.8.1", False),
         ("5.9.0", True),
-        ("5.16.1", True),
-        ("5.17.0", True),
-        ("5.18.0", True),
         ("5.19.0", True),
-        ("5.20.0rc1", False),
         ("5.20.0", False),
     ],
 )

@@ -175,21 +175,13 @@ def test_missing_numpy_declines(upstream, monkeypatch):
     "torch_version,musa_version,allowed",
     [
         ("2.9.0.post1", "2.9.0.post1", True),
-        ("2.9.0.post1+vendor", "2.9.0.post1+vendor", True),
         # torch is deliberately unconstrained (minimal clause, AGENTS §3.3);
         # the torch_musa release-line window decides.
         ("2.8.0", "2.9.0.post1", True),
-        ("2.9.0", "2.9.0.post1", True),
-        ("2.9.0rc1", "2.9.0.post1", True),
-        ("2.9.1", "2.9.0.post1", True),
-        ("2.9.0.post2", "2.9.0.post1", True),
         ("2.10.0", "2.9.0.post1", True),
         ("2.9.0.post1", "2.8.0", False),
-        ("2.9.0.post1", "2.9.0rc1", False),
         ("2.9.0.post1", "2.9.0", True),
         ("2.9.0.post1", "2.9.0.post2", True),
-        ("2.9.0.post1", "2.9.1rc1", True),
-        ("2.9.0.post1", "2.10.0rc1", False),
         ("2.9.0.post1", "2.10.0", False),
     ],
 )

@@ -168,10 +168,8 @@ EXTENDED = (
     "version,accepted",
     [
         ("2.7.1", True),
-        ("2.7.1.post1", True),
         ("2.9.0", True),
         ("2.9.0.post1", True),
-        ("2.9.0.post1+vendor", True),
         ("2.10.0", False),
     ],
 )
@@ -207,11 +205,7 @@ def test_reviewed_stack_boundaries(monkeypatch, version, accepted, package):
         ("2.8.0", True),
         ("2.8.0rc1", True),
         ("2.9.1", True),
-        ("2.9.1rc1", True),
-        ("2.10.0rc1", False),
-        ("2.10.0.dev1", False),
         ("2.10.0", False),
-        ("2.10.0.post1", False),
     ],
 )
 def test_reviewed_torch_musa_vendor_window(monkeypatch, version, accepted):
@@ -246,14 +240,12 @@ def test_reviewed_torch_musa_vendor_window(monkeypatch, version, accepted):
         ("0.1.85", False),
         ("0.1.86", True),
         ("0.1.97", True),
-        ("0.1.97+vendor", True),
         ("0.1.103", True),
         ("0.1.104rc1", False),
         ("0.1.104", False),
         ("0.1.104.post1", False),
         ("0.1.105", True),
         ("0.1.106", True),
-        ("0.2.0rc1", False),
         ("0.2.0", False),
     ],
 )

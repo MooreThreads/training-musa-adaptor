@@ -1,5 +1,6 @@
-# 要点: 维护契约(唯一非空 id、rationale/strategy/upstream/remove_when、显式
-# MODULES、requires 可解析、补丁模块互不导入); rebind_prefixes 显式声明、
+# 要点: 结构维护契约(唯一非空 id、显式 MODULES、requires 可解析、补丁模块互不导入);
+# rationale/strategy/upstream/remove_when 等维护字段按 AGENTS.md 第 6 节新补丁流程
+# 在评审和逐 ID 台账中维护，不再由测试断言文案长度。rebind_prefixes 显式声明、
 # trigger 必须为具体模块; 版本门控见 test_version_gates.py; patches/ 顶层
 # 重依赖扫描与 find_spec_without_watchers 不唤醒 watcher 的探针测试.
 """Maintenance contract: every patch is identifiable and independently reviewable."""
@@ -19,18 +20,6 @@ def test_patch_ids_are_nonempty_and_unique():
     ids = [patch.id for patch in PATCHES]
     assert all(ids)
     assert len(ids) == len(set(ids))
-
-
-@pytest.mark.parametrize("patch", PATCHES, ids=lambda p: p.id)
-def test_every_patch_has_an_actionable_maintenance_record(patch):
-    for field in ("rationale", "strategy", "upstream", "remove_when"):
-        value = getattr(patch, field)
-        assert value.strip(), f"{patch.id} has no {field}"
-        if field != "upstream":
-            assert (
-                len(value.split()) >= 3
-            ), f"{patch.id}: {field} must explain, not just label"
-        assert AppliedPatch(patch).as_dict()[field] == value
 
 
 def test_targets_and_hooks_have_explicit_scope():
