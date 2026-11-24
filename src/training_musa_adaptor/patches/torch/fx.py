@@ -9,7 +9,7 @@ from ..._engine import AttrPatch
 
 # 2.7.1 and 2.9.0.post1 targets/callers audited; no torch_musa 2.8 line.
 # <2.9.1 is an unaudited-release boundary, not a known incompatibility.
-# Evidence: docs/archive/IMAGE_VERSION_GATE_AUDIT_2026-10-19.md.
+# Evidence: 2026-10-19 image version-gate audit (docs/PATCH_LEDGER.md).
 
 
 def replace_fx_device_classification(original: Any) -> Any:

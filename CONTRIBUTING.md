@@ -153,11 +153,21 @@ git hash 或 `.postN` 等厂商后缀点锁。精确构建、源码指纹由工�
 版本用 `!=` 明确排除。这样轻微的环境差异不会让补丁偶然失效；区间本身仍按本节方法
 与版本契约核查确定。
 
-新建补丁、改变目标 / 调用契约或调整 gate 前，按[版本契约核查](docs/versioning.md)
-比较上游实际源码，记录边界依据与固定 revision，测试范围内外和变体选择。
-源码核查、硬件验证和完整训练分别记录，不把开放版本上界当作兼容承诺。
-本包自身版本独立于 TrainingSuite，映射表与版本变更规则见
-[版本契约核查](docs/versioning.md#本包版本与-trainingsuite-的对应关系)。
+新建补丁、改变目标 / 调用契约或调整 gate 前，按[AGENTS.md 第 6 节](AGENTS.md)的
+version_gates 必做核查比较上游实际源码，记录边界依据与固定 revision，测试范围内外
+和变体选择。源码核查、硬件验证和完整训练分别记录，不把开放版本上界当作兼容承诺。
+
+本包自身版本独立于 TrainingSuite：`training-musa-adaptor` 使用独立的语义化版本，不随
+TrainingSuite 发版自动同号，两个数字相等不构成兼容声明。`MAJOR` 对应公开 API、配置
+语义或默认行为的不兼容变化；`MINOR` 新增补丁、配置项或向后兼容扩展；`PATCH` 为兼容
+修复、门控修正及文档/元数据修正。未发布的中间构建使用 PEP 440 预发布标记
+（`rcN` / `devN`）。对外说明未核对过的版本组合时写“未登记”，不按版本号猜测。
+
+运行时版本来源：门控首先读取 `importlib.metadata` 的发行版本；源码 checkout 未安装
+发行元数据时，回退读取已加载对应模块字典中实际存在的 `__version__`（如
+`megatron-core` 对应 `megatron.core`），诊断信息标明来源。不为版本探测主动导入框架、
+调用惰性 `__getattr__` 或缓存未发布版本；两者都未知时保持“由补丁探针决定”，不能据此
+声称兼容。
 
 ### 配置与实现选择
 
@@ -191,8 +201,30 @@ schema 校验、优先级/冻结测试、诊断和文档；普通单实现补丁
 参数化等价边界，避免复述实现和无意义组合；保留异常、非 MUSA、前反向和恢复的独有覆盖。
 详细规则、命令和验收层级见[测试与验证](docs/testing.md)。
 
-文档变更检查本地链接、命令、ID、示例语法和源码一致性；归档只存带日期的证据，
-用户使用方式进入对应指南，逐 ID 状态只维护在[台账](docs/PATCH_LEDGER.md)。
+文档变更检查本地链接、命令、ID、示例语法和源码一致性；一次性 review/实验的结论
+以行内文字或台账条目写入对应文档并注明日期与环境，用户使用方式进入对应指南，
+逐 ID 状态只维护在[台账](docs/PATCH_LEDGER.md)。
+
+### 构建 wheel 与发布验收
+
+发布构建不复用开发目录的 build、egg-info 或 dist（目录搬迁或模块删除后旧
+`build/lib` 残留会被增量打包）。对已提交版本，从仓库根目录的干净快照构建：
+
+```bash
+release_root="$(mktemp -d)"
+git archive HEAD | tar -x -C "$release_root"
+python3 -m pip wheel --no-deps --no-build-isolation --no-cache-dir \
+  --wheel-dir "$release_root/dist" "$release_root"
+```
+
+验收要点：wheel 内容与源码一致（含 `_engine/`、`patches/torch/`、`py.typed` 和发行
+元数据，不含已删除的旧模块）；`torch.backends` 与诊断 CLI entry point 存在；在临时
+环境安装 wheel 后，于仓库外新进程确认 `training_musa_adaptor.__file__` 不是 editable
+checkout，仅 import 本包无副作用、显式 install / uninstall 可用，并在具备 torch 的
+环境验证真实 `import torch` 自动入口、白名单自动侦测与 AUTOLOAD 的 0/1 覆盖。graph
+TLS 修复还要求 wheel 包含 `_native/tls_owned.cpp` 且不含临时编译的 `.so`、对象文件或
+Ninja 缓存。系统环境已有安装的通过结果不算 wheel 验证；entry point 是否存在由发行
+元数据决定，仅在源码上设置 `PYTHONPATH` 不能覆盖这一项。
 
 ## 6. 提交、升级与退役
 

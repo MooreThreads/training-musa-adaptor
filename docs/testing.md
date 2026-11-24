@@ -16,9 +16,8 @@ bash scripts/ci/quick-check.sh
 在隔离开发环境准备缺少的 ruff、black、isort、mypy、pytest、pre-commit，不升级厂商栈。
 
 全量 UT 还需要训练环境本身的依赖：使用已配齐依赖的训练镜像，按
-[Bridge 环境 SOP](archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md#2-设置路径并核对预装依赖)
-与 [ms-swift 快速开始](../examples/ms_swift/README.md#1-准备运行环境) 核对预装的 Megatron-Core、Bridge、
-ms-swift、Transformers、fla。HF 的 `kernels` 包可选、SOP 不安装：未安装时 Qwen3.5 head8 补丁包装 Transformers
+[ms-swift 快速开始](../examples/ms_swift/README.md#1-准备运行环境) 核对预装的 Megatron-Core、Bridge、
+ms-swift、Transformers、fla。HF 的 `kernels` 包可选：未安装时 Qwen3.5 head8 补丁包装 Transformers
 的普通函数回退；只有 `test_transformers_fla_cpu_fallback.py` 中测 Hub 模块的 `[True]` 用例跳过。
 
 | 入口 | 实际行为 |
@@ -45,8 +44,9 @@ BF16 输入和 FP32 weight 的输出变为 BF16，与官方链式实现的 FP32 
 
 `tests/integration/test_rms_norm_musa.py` 保留自动激活、总开关和按 ID 禁用三项；
 不再提供所删方法的前反向有限性、前向误差及 dtype 委托覆盖。
+adaptor 的混合 dtype 委托及按 ID 禁用会回到镜像中的原始方法，不能撤销镜像文件内这项改写。
 本轮仅确认三项可以收集，不能将用例减少或移除后无该失败项视为数值验收通过。
-详见[源码差异、精度风险与验证范围](archive/QWEN3_VL_RMSNORM_IMAGE_DIFFERENCE_2026-11-16.md)。
+逐 ID 状态见[台账](PATCH_LEDGER.md)。
 
 ### 实时测试进度
 
@@ -124,9 +124,7 @@ RC5 曾登记以下 **7 个失败节点**，现已全部恢复执行，不再有
 | `test_transformers_local_flash_attention.py::test_real_mate_reduction_gradients` | MATE0.2.4 backward 与 TileLang/TVM 的 TIR、copy/barrier 接口不匹配 | 原用 `mate.tilelang.*`（2026-10-26 随 RC5 旧版退役）；MATE 0.2.8 原生 backward 不再需要 |
 | `test_transformers_local_flash_attention.py::test_real_paged_fa2_generation_matches_ordinary` | 旧 FA2 dense 解码拒绝 Q 长度1、KV长度25，随后为 graph capture | 需安装支持不等长 q/k 的 flash-attention，加上 graph capture 补丁 |
 
-graph capture 并非 RC5 引入：torch_musa 2.7.1 与 2.9.0 在相同 MUSA 4.3.8 上表现一致，
-详见 [graph capture 记录](archive/MUSA_GRAPH_CAPTURE_2026-10-20.md)；原始失败与历史结果见
-[RC5 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。
+graph capture 并非 RC5 引入：torch_musa 2.7.1 与 2.9.0 在相同 MUSA 4.3.8 上表现一致。
 
 ### unit-tests.sh 的旧参数
 
@@ -262,8 +260,7 @@ TMA_RUN_INTEGRATION=1 MEGATRON_LM_PATH=/path/to/Megatron-LM \
 
 训练 bash 的临时 `PYTHONPATH` 不能修复独立 pytest 子进程的环境。RC5 使用已核验的
 Core / Bridge 源码做 editable 安装，再在无 `PYTHONPATH` 的新进程验证 import。
-安装命令、Python 声明版本例外以及仍开放的 graph / MATE 依赖问题见
-[本轮 UT 核查](archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。
+仍开放的 graph / MATE 依赖问题见[台账](PATCH_LEDGER.md)。
 不可将补丁按版本拒绝、用户要求的 FP8 skip 或已有训练记录计作全量 UT 通过。
 
 导入时序的核心回归见 `tests/test_inflight_imports.py`：惰性 bootstrap、from-import、失败重试、
@@ -290,3 +287,27 @@ torchrun --standalone --nproc_per_node=2 tests/trainer_adamw_distributed_smoke.p
 DeepSpeed engine 创建 vendor optimizer，以 2 次梯度累积执行 4 步训练，从 step 2
 checkpoint 在新进程恢复到 step 4；逐 rank 零容差比较完整权重、底层优化器状态、FP32 主权重、loss scaler、
 scheduler 状态和 engine step。此入口不自动纳入普通单卡 pytest；实际通过组合见台账。
+
+### 在 MUSA 上复跑上游 Transformers 测试
+
+上游测试的设备标识需显式设为 `musa`。当前 CUDA 兼容别名可能使默认选择得到
+`("cuda", None, None)`，在 FP8 文件的 NVIDIA SM 条件中触发收集错误；这不代表 FP8 kernel 已执行。
+多卡计数、seed 与清理应使用上游外部设备接口，已有
+[规范文件](../tests/transformers_musa_device_spec.py)提供真实 torch.musa 回调。
+
+安装本项目后，以下命令从规范文件所在目录运行（替换两个 checkout 的绝对路径）：
+
+```bash
+cd /path/to/training-musa-adaptor/tests
+PYTHONPATH=/path/to/transformers/src \
+TRANSFORMERS_TEST_DEVICE=musa \
+TRANSFORMERS_TEST_DEVICE_SPEC=transformers_musa_device_spec.py \
+TORCH_DEVICE_BACKEND_AUTOLOAD=1 TRAINING_MUSA_ADAPTOR_AUTOLOAD=1 \
+MUSA_VISIBLE_DEVICES=0,1 \
+python -m pytest /path/to/transformers/tests/quantization/finegrained_fp8/test_fp8.py \
+  -q -k 'FineGrainedFP8ConfigTest or FP8LinearTest'
+```
+
+上游接口要求规范文件可由当前目录的 basename 导入。该接口不改测试断言或伪造 CUDA 能力；
+CUDA-only 用例仍可能跳过，部分旧装饰器会因 CUDA 别名设备计数而错误选择用例。记录实际结果，
+不要将这些情况计成 MUSA 执行通过。单进程双卡验证也不代表 TP/EP 或分布式训练验收。

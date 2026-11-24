@@ -12,13 +12,14 @@ DeepSpeed, PEFT, Megatron-Bridge and mcore-bridge interfaces. Support is specifi
 patch, software stack and workload. See [capabilities and limits](docs/compatibility.md)
 and the [per-patch validation ledger](docs/PATCH_LEDGER.md).
 
-Selected non-FP8 RC5 patches use audited version ranges. See the [UT repair record](docs/archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md) for standalone Core/Bridge imports, interface changes and unresolved graph/MATE stack issues.
+Selected non-FP8 RC5 patches use audited version ranges.
 
 ## Quick start
 
-Use Python **3.10+** and preinstall matching MUSA drivers, `torch`, `torch_musa`, `torchada`
-and your target framework. Optional providers depend on the selected path. Lightweight
-package dependencies are `packaging` and, on Python 3.10, `tomli`.
+Use Python **3.12+** (the maintained training image uses Python 3.12; the older Python 3.10
+image is no longer supported) and preinstall matching MUSA drivers, `torch`, `torch_musa`,
+`torchada` and your target framework. Optional providers depend on the selected path.
+Lightweight package dependencies are `packaging`.
 The adaptor intentionally does not install or upgrade the vendor stack.
 
 From this repository, using the training interpreter:
@@ -78,7 +79,6 @@ The [Qwen3 text SFT example](examples/megatron_bridge/qwen3_sft/README.md) targe
 pristine Bridge 0.6.2 with Adam/Muon configs, Tulu 3 cleaning, multi-node launchers
 and a model-weight roundtrip script. See its README for validation limits.
 For ms-swift video SFT and text CPT/DPO, see the [quick start](examples/ms_swift/README.md). Use the updated training image with all dependencies preinstalled. Check the bundled packages before running; no pip installation or constraints-based dependency setup is needed.
-For checking the preconfigured RC5 image and launching training, see the [environment SOP](docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md); the retired earlier RC5 image (2026-10-16) is covered by its [SOP](docs/archive/MEGATRON_BRIDGE_RC5_QWEN_EXAMPLE_2026-10-19.md) and the [2026-10-19 validation record](docs/archive/RC5_ENV_VALIDATION_2026-10-19.md) (all Chinese).
 
 ## Configuration and suites
 
@@ -165,7 +165,7 @@ Softcap, dropout and auxiliary returns are not newly supported. Warmed-up native
 graph capture of these dense unequal routes is validated, including values and
 Q/K/V gradients after inputs and incoming gradients change. This does not establish
 arbitrary packed, compiled or KV-cache capture support.
-See the [validation record](docs/archive/HF29_PATCH_IMPLEMENTATION_2026-10-19.md).
+Exact gates and validation scope are recorded in the [patch ledger](docs/PATCH_LEDGER.md).
 
 The independent `transformers.flash-attention.fa2-features.musa` patch adds dense
 softcap/window and packed causal/softcap/window for the audited native provider.
@@ -187,9 +187,8 @@ For the audited Torch 2.9.0.post1 (`0fabc3ba`) / torch_musa 2.9.0.post1 build,
 the graph-tree TLS repair compiles and caches a small host-only C++ extension
 at the first relevant import. A C++ compiler and Ninja must already be available.
 The wheel includes its source; installed Torch files are not modified. Enable
-the adaptor before importing graph modules. See the
-[implementation evidence](docs/archive/HF29_PATCH_IMPLEMENTATION_2026-10-19.md)
-for the remaining model-level acceptance gaps.
+the adaptor before importing graph modules. Validation boundaries are recorded in the
+[patch ledger](docs/PATCH_LEDGER.md).
 
 For the codec-less `torchvision 0.22.1+6b25dcc` build, a scoped HF image and
 annotation fallback uses installed Pillow JPEG/zlib support. 16-bit color or
@@ -197,8 +196,8 @@ gray-alpha PNG additionally requires installed OpenCV, imported only on that
 path. Dependencies are never installed or upgraded automatically. RGB and
 UNCHANGED PNG/JPEG retain bit depth and explicit EXIF policy; other formats,
 modes, and Pillow's relaxed truncation policy use the original entry point.
-Public torchvision functions remain unchanged. See the implementation evidence
-above for the exact validation scope.
+Public torchvision functions remain unchanged. Validation boundaries are recorded in the
+[patch ledger](docs/PATCH_LEDGER.md).
 
 The CLI reports its own process. Query the actual training worker with `tma.report()`.
 Applied means the binding or Hook was installed, not that every input used an accelerated
@@ -217,38 +216,30 @@ inductor limitations; eager JIT and graph capture require separate validation. S
 fallbacks involve host copies or synchronization. Full training, recovery and parallel
 configuration coverage must be checked independently.
 
-FP8 expert `batched_mm` / `grouped_mm` dispatch has a scoped MUSA dynamic-block composition. See the [validation record](docs/archive/TRANSFORMERS_MUSA_FP8_EXPERT_BLOCK_2026-10-11.md) for supported inputs, gradient limits and performance costs.
+FP8 expert `batched_mm` / `grouped_mm` dispatch has a scoped MUSA dynamic-block composition; supported inputs, gradient limits and performance costs are recorded in the [patch ledger](docs/PATCH_LEDGER.md).
 
 The maintained guides are in Chinese: [architecture](docs/design.md),
-[Transformers usage](docs/guides/transformers.md), [troubleshooting](docs/troubleshooting.md),
 [testing](docs/testing.md) and [contributing](CONTRIBUTING.md).
 On Linux, commit/push checks reserve four physical cores with their SMT siblings
 from the inherited CPU mask and use the remaining CPUs. Math-library pools stay
 single-threaded, compiler/Black workers are capped at two, and CPU priority is lowered.
 `TMA_CI_RESERVED_CORES`, `TMA_CI_MAX_CPUS` and `TMA_CI_NUM_THREADS` configure the limits; see
 [CI resource limits](docs/testing.md#ci-资源限制). These apply to CI descendants only.
-Dated development evidence is kept in the [archive](docs/archive/README.md).
 License: [LICENSE](LICENSE). Attribution: [NOTICE](NOTICE).
 
-FP8 linear adaptation preserves custom public loaders set before installation; see the [ownership validation](docs/archive/TRANSFORMERS_MUSA_FP8_LOADER_OWNERSHIP_2026-10-11.md).
-
-FP16 SiLU has an independent precision patch, with HF SiLUActivation supported in expert dispatch. See the [validation record](docs/archive/TORCH_MUSA_SILU_FP16_2026-10-11.md) for numerical limits and costs.
-
-Local FP8 on-load quantization with an explicit MUSA device map and fresh-process recovery is validated on a small model. See [checkpoint validation](docs/archive/TRANSFORMERS_MUSA_FP8_CHECKPOINT_2026-10-11.md) for scope.
-
-FP8 automatic mapping and the actual MUSA CUDA alias also pass small-model quantization and fresh-process recovery; device-selection conditions are documented in the [checkpoint record](docs/archive/TRANSFORMERS_MUSA_FP8_CHECKPOINT_2026-10-11.md).
-
-Accelerate FP8 `.dat` offload has paired byte writer/reader patches. See [validation](docs/archive/TRANSFORMERS_MUSA_FP8_DAT_2026-10-11.md) for supported formats and boundaries.
-
-Synchronous dtype-only UE8M0 `Tensor.to(torch.float32)` has an independent decoding patch; see [validation](docs/archive/TRANSFORMERS_MUSA_UE8M0_TO_FP32_2026-10-11.md) for overload and synchronization limits.
-
-Dynamic block FP8 linear and expert paths decode UE8M0 scales on device. Local MiniMax UE8M0 checkpoint saving and fresh-process restoration are validated with byte-layout patches; see [validation and limits](docs/archive/TRANSFORMERS_MUSA_UE8M0_LAYOUT_2026-10-12.md).
-
-ASR preprocessing preserves plain audio input dictionaries for reuse without copying audio data or changing native generation policy. See [validation and limits](docs/archive/TRANSFORMERS_MUSA_ASR_INPUT_2026-10-12.md).
-
-Explicit Flash-only MUSA SDPA with head_dim=256 can use local FA3 for scoped GQA/AMP forward and backward and prewarmed graph replay. Masks, dropout and nonpositive scales delegate; see [validation limits](docs/archive/TRANSFORMERS_MUSA_SDPA_FUSED_ASSESSMENT_2026-10-12.md).
-
-Native image processors accept exactly representable integer image_mean/image_std values while preserving strict validation and caller containers; see [validation scope](docs/archive/TRANSFORMERS_MUSA_IMAGE_NUMERIC_2026-10-12.md).
+FP8 / UE8M0 / precision patches register their applicability conditions and validation
+boundaries per ID. Summary: FP8 linear adaptation preserves custom public loaders set
+before installation; FP16 SiLU has an independent precision patch and adds HF
+SiLUActivation support in expert dispatch; local FP8 on-load quantization with an
+explicit `device_map={"": "musa:0"}` and FP8 automatic mapping (including the actual
+MUSA CUDA alias) pass small-model quantization and fresh-process recovery; Accelerate
+FP8 `.dat` offload has paired byte writer/reader patches; UE8M0 has synchronous
+dtype-only `Tensor.to(torch.float32)` decoding, on-device scale decoding and
+layout-preservation patches; ASR preprocessing preserves plain audio input
+dictionaries; explicit Flash-only MUSA SDPA with head_dim=256 has a local FA3 path
+(scoped GQA/AMP forward/backward and prewarmed graph replay); native image processors
+accept common integer image_mean/image_std values. Per-patch exact boundaries are in
+the [patch ledger](docs/PATCH_LEDGER.md).
 
 The `torch_ops` suite includes vectorized checkpoint shard/plan metadata
 validation, replacing external entrypoint hooks. It is gated to torch and

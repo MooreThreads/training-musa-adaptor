@@ -11,48 +11,59 @@
 | 领域 | 主要能力 | 使用前需核实 |
 |---|---|---|
 | 设备与 Torch | torchada（若安装）或本库原生 Python fallback 的设备接口补偿；SDPA、FP64、UE8M0、SiLU、排序、checkpoint、FX 与分布式后端适配 | torchada 缺失时仅承诺已覆盖的 Python CUDA-style API；每项 dtype / 布局 / 设备条件仍需核实 |
-| Transformers | attention 探针及本地 FA3 接入，模型数值修复、设备映射、offload、ZeRO 初始化、量化和音频加载 | 模型类、框架版本、加载方式和所选 kernel；见[框架指南](guides/transformers.md) |
+| Transformers | attention 探针及本地 FA3 接入，模型数值修复、设备映射、offload、ZeRO 初始化、量化和音频加载 | 模型类、框架版本、加载方式和所选 kernel |
 | Megatron-Core / TE | attention、norm、RoPE、MoE、GEMM、SSM，以及通信、checkpoint、图接口和训练系统适配 | Core / TE 版本组合、并行配置、dropout、重算和恢复语义 |
 | DeepSpeed / PEFT | 指定调度器、优化器、ZeRO 及 PEFT 调用点 | provider 的真实实现、参数分片、优化器状态和多 rank 验证 |
 | Megatron-Bridge | 训练接口及 Qwen3-VL 多模态接入 | 分别适配 **0.4.2 和 0.6.2** 的源码契约和输入数据；见[示例](../examples/megatron_bridge/qwen3_vl/README.md) |
 | mcore-bridge | 独立 SSM 调用点接入共享 GDN 实现 | 与 Megatron-Bridge 是不同项目；不能共用验证结论 |
 | MATE | 指定本地构建的 attention sink 梯度修复 | 安装包的源码契约与该调用路径 |
 
+Transformers 各使用阶段的相关适配与应验证的行为：
+
+| 阶段 | 相关适配 | 应验证的行为 |
+|---|---|---|
+| 导入与探测 | 设备接口、本地 flash-attention 探针和 loader、可选分布式类型 | 实际加载的 provider 与异常原因，不能只看 available 标志 |
+| 加载模型 | device_map、tied weight / disk index、预算内的 offload 回退、resize | 参数设备、预算、权重共享、保存与重新加载 |
+| ZeRO 初始化 | 子参数分片后的父初始化、逻辑 shape、冻结参数与 buffer | 多 rank 参数值、RNG、梯度和参数更新 |
+| 前反向与生成 | SDPA mask / 布局 / decode、模型 norm / 位置 / reduction / MoE / SSM 修复 | dtype、全遮蔽行、cache、dropout、重算与梯度 |
+| 量化与输入 | FP8 block / tensor-scale、UE8M0、GGUF 元数据和可选 PyAV 音频路径 | 量化语义、饱和、scale、provider 错误和输入内容 |
+
+这些能力由 `transformers`、`torch_ops`、`platform` 等 suite 共同提供，不要用
+`ONLY=transformers` 期待自动补齐设备层、Torch 或 DeepSpeed 依赖；通常保持默认集合，
+只在对照测试中 DISABLE 某项补丁。
+
 ## 软件栈与证据
 
 台账中的主要历史设备记录对应 `torch / torch_musa 2.7.1`、
 `Transformer Engine 2.0.0+651a47b7`、`Megatron Core 0.16.1` 和 `transformers 5.16.1`，
-另有 Core 0.19 与 Bridge 0.4.2 / 0.6.2 专项记录；安装分别见 [0.4.2 SOP](archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md) 和 [0.6.2 SOP](archive/MEGATRON_BRIDGE_QWEN_SOP_2026-11-03.md)。具体 build、源码、设备和运行条件应查对应证据。
+另有 Core 0.19 与 Bridge 0.4.2 / 0.6.2 专项记录。具体 build、源码、设备和运行条件
+以[台账](PATCH_LEDGER.md)及各示例 README 为准。
 这些记录不是自动选择依赖的安装清单，也不是对门控范围内全部版本的兼容承诺。
 
 RC5（Torch / torch_musa 2.9.0.post1、TE 2.13.0+213a232e）的指定 Qwen 训练配置、
-所需 attention 修复、实测结果与限制见 [10-19 验证记录](archive/RC5_ENV_VALIDATION_2026-10-19.md) 与 [10-21 记录](archive/RC5_QWEN_PRETRAIN_AND_UT_2026-10-21.md)，拉起步骤见 [RC5 SOP](archive/MEGATRON_BRIDGE_RC5_QWEN_EXAMPLE_2026-10-19.md)。
-该记录只覆盖 eager 路径，不扩展为 TE 2.13 全量接口、原生 FA2 的全部形状或 compile 的验收。
+所需 attention 修复与实测结论已收敛进台账及各示例 README。
+该范围只覆盖 eager 路径，不扩展为 TE 2.13 全量接口、原生 FA2 的全部形状或 compile 的验收。
 
 2026-10-14 的历史核查中， transformers 补丁门控为 `>=5.16.1,<5.20`，torch / torch_musa 为
 `>=2.7.1,<2.7.2`（该轮镜像为 transformers 5.19.0、torch / torch_musa 2.7.1.post1）；
 该轮完成了 5.16.0–5.19.0 逐目标源码与调用点核对、契约差异处理和单元 + 真实栈回归，
 上游已修复或契约变化的目标按记录收窄。设备层在 torchada 缺失时使用本库原生 fallback；
-该 fallback 不包含 torchada 的 C++ 扩展翻译和 CUDA 扩展构建适配。证据、镜像差异（
-`kernels` 缺失、mate / flash-attn-3 为 0.2.3）和未完成验收见
-[版本门控扩展记录](archive/TRANSFORMERS_MUSA_VERSION_GATE_EXTENSION_2026-10-14.md)。
+该 fallback 不包含 torchada 的 C++ 扩展翻译和 CUDA 扩展构建适配。该轮镜像的
+`kernels` 缺失、mate / flash-attn-3 为 0.2.3 等差异与未完成验收以台账记录为准。
 
 2026-10-19 镜像为 torch / torch_musa 2.9.0.post1、TE 2.13.0、MATE/FA3 0.2.4、
 torchada 0.1.97，Transformers 经用户更新为 5.16.1。按逐目标核查扩展 151 个补丁，
-另新增 SGLang 厂商快照变体；旧 TE2.0、DeviceMesh 等门控没有整体放宽。
-[新镜像核查记录](archive/IMAGE_VERSION_GATE_AUDIT_2026-10-19.md)列明门控决策、
-已执行的两 rank ZeRO 恢复与局部设备验证，以及 MATE/TVM 后向问题和未验证范围。
+另新增 SGLang 厂商快照变体；旧 TE2.0、DeviceMesh 等门控没有整体放宽。该轮执行了
+两 rank ZeRO 恢复与局部设备验证；MATE/TVM 后向问题和未验证范围见[台账](PATCH_LEDGER.md)。
 
 2026-10-26 的 RC5 更新版镜像为 Python 3.12、MATE 0.2.8、flash-attn 2.8.3.post2、flash-attn-3 0.2.8+musa、
 tilelang-musa 0.1.12+musa.4、TE 2.13.0+4d33acc2，同时 RC5 旧版（2026-10-16 镜像）不再支持：只为该栈
 （flash-attn 2.8.3.post1 / MATE 0.2.4 / tilelang-musa 0.1.12+musa.2）存在的
 `flash-attn.varlen-causal-window.musa` 与 7 个 `mate.tilelang.*` 已删除（新栈已原生修复），
 其余 FA/MATE 门控按新版本源码与设备核对后调整。在 RC5 旧版镜像上继续使用本包时，D=256 THD
-会进入 muDNN 报错、MATE 0.2.4 backward 会编译失败。决策与证据见
-[新镜像 MATE/FA 核查](archive/MATE028_FA_POST2_RECHECK_2026-10-26.md)，拉起步骤见 [2026-10-26 SOP](archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md)。
+会进入 muDNN 报错、MATE 0.2.4 backward 会编译失败。决策与证据见[台账](PATCH_LEDGER.md)。
 
-本包自身版本与 TrainingSuite 版本相互独立；镜像与 adaptor 的对应关系及版本变更规则见
-[版本契约核查](versioning.md#本包版本与-trainingsuite-的对应关系)。
+本包自身版本与 TrainingSuite 版本相互独立；版本变更规则见[贡献指南](../CONTRIBUTING.md)。
 
 | 证据层级 | 能证明什么 |
 |---|---|
@@ -82,5 +93,5 @@ tilelang-musa 0.1.12+musa.4、TE 2.13.0+4d33acc2，同时 RC5 旧版（2026-10-1
 ## 升级与退役
 
 升级驱动、torch_musa、框架或 kernel provider 后，应重新核对实际源码与相关行为，
-不能因版本号仍满足 gate 就沿用全部结论。新增或改变门控按[版本契约核查](versioning.md)
-执行；补丁退役需在新进程禁用它后复现原场景并通过验证。
+不能因版本号仍满足 gate 就沿用全部结论。新增或改变门控按[贡献指南](../CONTRIBUTING.md)
+的核查流程执行；补丁退役需在新进程禁用它后复现原场景并通过验证。

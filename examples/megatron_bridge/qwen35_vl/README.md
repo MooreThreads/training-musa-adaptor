@@ -1,6 +1,6 @@
 # Qwen3.5 系列训练示例
 
-[项目首页](../../../README.md) · [兼容性](../../../docs/compatibility.md) · [0.6.2 环境 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-11-03.md) · [0.6.2 验证](../../../docs/archive/MEGATRON_BRIDGE_0.6.2_ADAPTATION_2026-11-03.md)
+[项目首页](../../../README.md) · [兼容性](../../../docs/compatibility.md) · [逐 ID 台账](../../../docs/PATCH_LEDGER.md)
 
 本示例同时支持 **Megatron-Bridge 0.4.2 和 0.6.2**，配合 Megatron-Core `core_v0.19.0` 与 training-musa-adaptor，
 在 8 × MTT S5000 上运行 LLaVA-Pretrain 多模态训练。
@@ -14,9 +14,9 @@ AutoBridge 从本地 HF 配置识别模型结构。Qwen3.8-27B 和 Qwen3.5-35B-A
 
 ## 版本与最新实测
 
-- Bridge **0.4.2**：[预检与历史验收 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md)。
-- Bridge **0.6.2**：[依赖预检和 2026-11-04 实测 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-11-03.md)。
-- 版本分别适配，使用匹配版本的预装镜像；无需安装依赖或卸载包。历史 NumPy / FLA 等版本记录见对应 SOP。
+- Bridge **0.4.2**：2026-10-26 镜像（RC5 更新版）完成预检与历史验收。
+- Bridge **0.6.2**：2026-11-03 镜像完成依赖预检，2026-11-04 实测。
+- 版本分别适配，使用匹配版本的预装镜像；无需安装依赖或卸载包。历史 NumPy / FLA 等版本以各轮实测说明为准。
 
 worker35012 的 Bridge 0.6.2，8 卡、GBS64、micro batch2、seq2048、加载 HF 权重，均完成 20 步：
 
@@ -25,14 +25,13 @@ worker35012 的 Bridge 0.6.2，8 卡、GBS64、micro batch2、seq2048、加载 H
 | Qwen3.5-4B | TP2/PP1/DP4，0.4 | 35.603 s | 5.933 s | 3.058109 → 2.041883 |
 | Qwen3.5-35B-A3B | TP1/PP1/EP8/ETP1，1.0 | 50.582 s | 17.512 s | 3.567537 → 2.139151 |
 
-原始日志目录和统计口径见 0.6.2 SOP 第 6 节。27B 沿用明确标注的旧节点记录，本次没有复测；以下随机初始化实验也是独立历史结果。
+27B 沿用明确标注的旧节点记录，本次没有复测；以下随机初始化实验也是独立历史结果。
 
 ## 前提
 
-- 使用已预装 Bridge / Core、依赖和 adaptor 的镜像，并按上方对应版本的 SOP 通过预检；0.6.2 的步骤见其 SOP 第 1–4 节。适配器需包含所用 MATE / flash-attn 构建的适配。
+- 使用已预装 Bridge / Core、依赖和 adaptor 的镜像，并通过依赖预检。适配器需包含所用 MATE / flash-attn 构建的适配。
 - 8 张卡空闲。
-- 本地有完整的 HF 权重、tokenizer / processor、LLaVA JSON 和解压后的图片。脚本不下载模型、数据，也不安装依赖；
-  从 ModelScope 下载的步骤见 [环境 SOP 第 4 节](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-11-03.md)。
+- 本地有完整的 HF 权重、tokenizer / processor、LLaVA JSON 和解压后的图片。脚本不下载模型、数据，也不安装依赖。
 
 bash 和 Python 入口默认 `TORCHDYNAMO_DISABLE=1`，使用 eager 加 Triton / TileLang JIT，不启用 `torch.compile`。
 

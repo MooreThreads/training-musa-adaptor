@@ -1,6 +1,6 @@
 # Qwen3-VL 训练示例
 
-[项目首页](../../../README.md) · [兼容性](../../../docs/compatibility.md) · [0.6.2 环境 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-11-03.md) · [0.6.2 验证](../../../docs/archive/MEGATRON_BRIDGE_0.6.2_ADAPTATION_2026-11-03.md) · [10-21 补充](../../../docs/archive/RC5_QWEN_PRETRAIN_AND_UT_2026-10-21.md)
+[项目首页](../../../README.md) · [兼容性](../../../docs/compatibility.md) · [逐 ID 台账](../../../docs/PATCH_LEDGER.md)
 
 本示例同时支持 **Megatron-Bridge 0.4.2 和 0.6.2**，在 MUSA 上运行 Qwen3-VL-32B 的 LLaVA-Pretrain 训练。
 本例展示适配器与上游训练入口的接入方式；固定使用 8 个 worker、TP=1、PP=8、BF16，
@@ -13,33 +13,32 @@
 
 ## 版本与最新实测
 
-- Bridge **0.4.2**：[预检与历史验收 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md)。
-- Bridge **0.6.2**：[预检和 2026-11-04 实测 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-11-03.md)。
+- Bridge **0.4.2**：2026-10-26 镜像（RC5 更新版）完成预检与历史验收。
+- Bridge **0.6.2**：2026-11-03 镜像完成预检，2026-11-04 实测。
 - 两版分别适配，使用匹配版本的预装镜像；无需在训练前安装依赖或手动卸载包。
 
 最新 worker35012 / Bridge 0.6.2 结果：8 卡 TP1/PP8、first4/last6、optimizer offload0.6、GBS64、micro batch2、seq2048、加载 HF 权重。
 完成 20 步，首步 **128.267 s**，第 11–20 步中位数 **25.579 s**，lm loss **6.047277 → 3.649220**，skipped/NaN 均为 0。
-日志：`/home/bridge-work/runs/qwen3vl_32b_20261104_215451/train.log`。完整环境和统计口径见 0.6.2 SOP 第 6 节。
+日志：`/home/bridge-work/runs/qwen3vl_32b_20261104_215451/train.log`。
 
 ## 前提
 
 使用已配齐 MUSA 厂商栈、Megatron-Bridge、Megatron-Core 与 adaptor 的训练镜像，
-按对应版本的 SOP 完成预检，再准备完整本地模型文件和解压后的数据。
+完成依赖预检，再准备完整本地模型文件和解压后的数据。
 历史记录使用 8 × MTT S5000（80 GB）；具体镜像、构建、源码 revision 和运行结果见
-[环境与验证记录](../../../docs/archive/MEGATRON_BRIDGE_EXAMPLE_2026-09-29.md)。
+[台账](../../../docs/PATCH_LEDGER.md)。
 这是特定栈的示例，不自动下载模型或数据，不安装驱动与框架。
-模型和 [LLaVA-Pretrain](https://modelscope.cn/datasets/AI-ModelScope/LLaVA-Pretrain) 可从 ModelScope 下载，
-步骤见 [环境 SOP 第 4 节](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-11-03.md)。
+模型和 [LLaVA-Pretrain](https://modelscope.cn/datasets/AI-ModelScope/LLaVA-Pretrain) 可从 ModelScope 下载。
 模型、标注和图片应来自你有权使用的完整数据源；下载镜像与访问方式由运行环境选择。
 
 数据目录包含 `blip_laion_cc_sbu_558k.json`，其中图片相对路径从该目录解析。
 模型目录应包含配置、tokenizer / processor 文件、权重索引和索引引用的全部分片。
 用实际训练解释器核对镜像预装的 adaptor，确认相关设备空闲并有足够输出空间。
 
-历史 Bridge 0.4.2 的 RC5 更新版镜像（2026-10-26；MATE 0.2.8、flash-attn 2.8.3.post2、TE 2.13.0+4d33acc2）按 [0.4.2 SOP](../../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md)
+历史 Bridge 0.4.2 的 RC5 更新版镜像（2026-10-26；MATE 0.2.8、flash-attn 2.8.3.post2、TE 2.13.0+4d33acc2）
 完成 20 步训练（加载 HF 权重，首步 loss 6.06，稳态约 26 s / 步，退出码 0）。
 此前 RC5 旧版的 Torch / torch_musa 2.9 + TE 2.13 组合已用本目录原始入口完成 8 卡 TP1 / PP8 的
-5 步 SFT（10-19）和 100 步从头预训练（10-21），退出码 0，NaN / 跳步均为 0；见上方两份记录。
+5 步 SFT（10-19）和 100 步从头预训练（10-21），退出码 0，NaN / 跳步均为 0。
 在该镜像上，适配器只把原生 FA2/MUSA shim 处理不了的 attention 交给 dispatcher（FP32、训练态 dropout、
 q head dim 不在 [64, 192]、需要反向的混合 qk/v head dim、等宽 D=256）；Qwen3-VL-32B 的语言模型
 D=128、视觉塔 D=64，均保留原生 flash。10-21 修复的 TE 2.13 RMSNorm zero-centered 缺陷

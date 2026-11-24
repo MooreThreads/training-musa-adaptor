@@ -14,7 +14,7 @@ import torch
 # （aten::zero_ NotImplementedError）。全量收集时字母序更早的
 # tests/test_cuda_graphs.py 已在收集期导入 torch_musa，本文件不改变全量行为；
 # 这里先行导入 torch_musa 是让任意只含本文件的子集选择也保持该顺序。
-# 纯库级最小复现与调查记录见 docs/archive/TORCH_MUSA_WINDOW_EXTENSION_2026-11-12.md。
+# 纯库级最小复现；调查结论记录见 docs/PATCH_LEDGER.md。
 try:
     import torch_musa  # noqa: F401
 except ImportError:  # 无 MUSA 栈的环境：仅失去顺序保护，本文件测试均为 CPU 契约

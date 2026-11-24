@@ -270,7 +270,7 @@ mcore-bridge 与 Megatron-Bridge 是不同项目，不混用名称、模块路�
 | 机制、作者接口与开发步骤 | CONTRIBUTING.md；必要时设计入口/架构基线 |
 | Agent 流程、质量门禁和维护约束 | AGENTS.md，与实际 scripts/ci 一致 |
 | patch 新增、变体、退役与验证 | docs/PATCH_LEDGER.md 的明确 ID 条目 |
-| 一次性 review/实验 | `docs/archive/` 下带日期与环境的记录；链接台账，不复制另一张“最新支持表” |
+| 一次性 review/实验 | 结论以行内文字或台账条目写入对应文档并注明日期与环境；长日志、profile 和原始输出放任务临时目录，不再建立 `docs/archive/` 归档目录 |
 
 文档默认中文。英文入口不可宣称更宽支持范围；原始软件标识保持准确拼写。
 用户与开发文档按独立项目介绍当前目标、接口与流程，不要求读者了解其他适配项目或演进历史。
@@ -315,8 +315,8 @@ version_gates 源码核查范围、上下界理由与证据位置：
 
 torch_musa 2.7.1 的历史适配仍不覆盖 compile、inductor、Dynamo fullgraph 或
 Inductor codegen；该栈的相关失败单列 `deferred_compile`，保留原始结果。
-Torch/MUSA 2.9.0 的 compile 修复已进入独立补丁与定向验收范围，见
-[2.9 实施记录](docs/archive/HF29_PATCH_IMPLEMENTATION_2026-10-19.md)。不得沿用 2.7.1
+Torch/MUSA 2.9.0 的 compile 修复已进入独立补丁与定向验收范围，各补丁的适用
+条件与验证边界见[补丁台账](docs/PATCH_LEDGER.md)。不得沿用 2.7.1
 的延期分类跳过这些用例，也不得据少量图通过宣称所有模型或后续 2.9.x 已兼容。
 具体启用范围由逐项 gate、源码审计和验收证据决定，不放宽上游断言或伪造后端能力。
 eager Triton/TileLang JIT、普通 eager 前向/反向、checkpoint 和多 rank 训练仍按各自边界验收。

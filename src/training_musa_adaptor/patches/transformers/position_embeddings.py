@@ -5,7 +5,7 @@ still has model-specific methods). Every stable release through 5.17 was
 checked, including the 5.16 MPS compute_dtype change. 5.18 is an unverified
 upper bound. Vendor support is pinned to the measured torch_musa 2.7.1 build;
 this does not claim general float64 arithmetic support on MUSA.
-See docs/archive/TRANSFORMERS_ADAPTATION_ROUND_2026-09-28.md for source evidence.
+Per-ID source-audit conclusions live in docs/PATCH_LEDGER.md.
 """
 
 from __future__ import annotations

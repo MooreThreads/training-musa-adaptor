@@ -11,8 +11,6 @@ DeepSpeed、PEFT，以及 Megatron-Bridge / mcore-bridge 的指定调用点。
 **支持以具体补丁、软件栈和负载为单位**：参见[能力与兼容性](docs/compatibility.md)和
 [逐 ID 验证台账](docs/PATCH_LEDGER.md)。安装本库并不代表所有模型或训练模式都已验证。
 
-RC5 的选定非 FP8 补丁使用经过核查的版本范围；独立 Core/Bridge 导入、接口修复及仍开放的 graph / MATE 配套问题见[本轮 UT 记录](docs/archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)。
-
 ## 功能与工作方式
 
 | 需求 | 本库提供的机制 |
@@ -40,9 +38,10 @@ RC5 的选定非 FP8 补丁使用经过核查的版本范围；独立 Core/Bridg
 
 ### 1. 准备环境并安装
 
-使用 Python **3.10+**，在训练所用解释器中预先安装相互匹配的 MUSA 驱动、`torch`、
+使用 Python **3.12+**（当前维护镜像为 Python 3.12；旧 Python 3.10 镜像不再支持），
+在训练所用解释器中预先安装相互匹配的 MUSA 驱动、`torch`、
 `torch_musa`、`torchada` 和目标框架。可选加速库由实际路径决定。
-本库不代为安装或升级厂商软件栈；轻量依赖为 `packaging`，Python 3.10 另需 `tomli`。
+本库不代为安装或升级厂商软件栈；轻量依赖为 `packaging`。
 
 在本仓库根目录执行：
 
@@ -93,20 +92,19 @@ tma.install()  # 自动加载关闭时也可用
 # 随后导入并使用目标框架。
 ```
 
-Megatron-Bridge Qwen3-VL 示例支持 **0.4.2 和 0.6.2**，预检分别使用 [0.4.2 SOP](docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md) 和 [0.6.2 SOP](docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-11-03.md)。
+Megatron-Bridge Qwen3-VL 示例支持 **0.4.2 和 0.6.2**，环境预检与启动步骤见各示例 README。
 
 [Qwen3 文本 SFT 示例](examples/megatron_bridge/qwen3_sft/README.md)使用原始 Bridge **0.6.2**，
 提供 Qwen3-30B-A3B 的 Adam/Muon 配置、Tulu 3 清洗、单机/多机启动及权重 roundtrip 脚本。
 
-框架接入和训练边界见[Transformers 指南](docs/guides/transformers.md)及
+框架接入和训练边界见[能力与兼容性](docs/compatibility.md)、
 [Megatron-Bridge Qwen3-VL 示例](examples/megatron_bridge/qwen3_vl/README.md)及
 [Qwen3.5 系列专用训练示例](examples/megatron_bridge/qwen35_vl/README.md)。
 Qwen3.5 示例提供独立 Python / bash 入口，默认 Qwen3.5-4B、8 卡 TP=2 / PP=1，
 并记录 Qwen3.8-27B 与 Qwen3.5-35B-A3B 的启动配置和历史 1000 步压测结果。
 ms-swift 的视频 SFT、文本 CPT / DPO 见 [快速开始](examples/ms_swift/README.md)。使用依赖已配齐的更新版镜像，核对预装包后直接运行，不再执行 pip 安装或 constraints 补依赖。
-RC5 更新版预装镜像的环境预检与拉起步骤见 [环境 SOP](docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md)；RC5 旧版镜像（2026-10-16）的记录见 [RC5 旧版 SOP](docs/archive/MEGATRON_BRIDGE_RC5_QWEN_EXAMPLE_2026-10-19.md) 与 [10-19 验证记录](docs/archive/RC5_ENV_VALIDATION_2026-10-19.md)。
 
-FP8 专家 `batched_mm` / `grouped_mm` 提供限定的 MUSA 动态 block 组合路径；适用条件、梯度边界与性能成本见[验收记录](docs/archive/TRANSFORMERS_MUSA_FP8_EXPERT_BLOCK_2026-10-11.md)。
+FP8 专家 `batched_mm` / `grouped_mm` 提供限定的 MUSA 动态 block 组合路径；适用条件、梯度边界与性能成本见[补丁台账](docs/PATCH_LEDGER.md)。
 
 ## 配置
 
@@ -152,9 +150,10 @@ import training_musa_adaptor as tma
 print(json.dumps(tma.report(), indent=2, default=str))
 ```
 
-`applied` 表示目标绑定或 Hook 已安装，不代表每个输入都使用加速 kernel。
-`pending / skipped / failed` 的区别、导入顺序、版本门控和撤销限制见
-[诊断与排障](docs/troubleshooting.md)。
+`applied` 表示目标绑定或 Hook 已安装，不代表每个输入都使用加速 kernel；
+`pending` 表示目标尚未导入，`skipped` 表示门控 / 配置 / 白名单拒绝（report 含原因），
+`failed` 表示工厂或应用异常。导入顺序、版本门控和撤销限制见
+[架构与生命周期](docs/design.md)与[配置参考](docs/configuration.md)。
 
 Accelerate 1.12 在设备探针报告 MUSA、实际索引工厂仍为 CPU 且未提供 generator 时，
 由 `accelerate` 套件在 `SeedableRandomSampler` 边界创建 CPU generator，保留 seed/epoch。
@@ -188,7 +187,7 @@ kernel：单 token causal 解码使用 packed noncausal，多 query causal 通�
 右下 causal 语义。后者在 Q 短于 K 时会增加计算，可能接近 K² 工作量；没有吞吐提升承诺。
 该变体只覆盖明确验证的 dtype/head width 和普通全窗口请求，不扩展 softcap、dropout、
 辅助返回值。已验证这些 dense unequal 路线预热后的原生图捕获及输入/上游梯度变化后的
-输出与 Q/K/V 梯度重放；不代表任意 packed、编译或 KV-cache 捕获支持。精确门控与验证范围见[实施记录](docs/archive/HF29_PATCH_IMPLEMENTATION_2026-10-19.md)。
+输出与 Q/K/V 梯度重放；不代表任意 packed、编译或 KV-cache 捕获支持。精确门控与验证范围见[补丁台账](docs/PATCH_LEDGER.md)。
 
 独立的 `transformers.flash-attention.fa2-features.musa` 为已核对的 native FA2 provider
 补充 dense softcap/window 和 packed causal/softcap/window。它使用 MTGPU Triton
@@ -207,46 +206,34 @@ Torch/MUSA 2.9 的 `triton.fla.fp32-chunk-ieee.torch29` 仅在 `mudnn.allow_tf32
 在已审查的 Torch 2.9.0.post1（`0fabc3ba`）/torch_musa 2.9.0.post1 构建上，
 graph tree 的 TLS 修复会在首次相关导入时编译并缓存一个小型主机 C++ 扩展，
 需要可用的 C++ 编译器和 Ninja，不安装或升级这些工具。扩展源文件随 wheel 提供，
-不修改已安装的 Torch；必须在 graph 模块导入前启用。其验证边界见
-[2.9 实施记录](docs/archive/HF29_PATCH_IMPLEMENTATION_2026-10-19.md)。
+不修改已安装的 Torch；必须在 graph 模块导入前启用。其验证边界见[补丁台账](docs/PATCH_LEDGER.md)。
 
 针对缺少 PNG/JPEG codec 的 `torchvision 0.22.1+6b25dcc` 构建，HF 图片及检测标注
 别名可使用受限 CPU 解码兼容：需要已有 Pillow 的 JPEG/zlib 支持；16-bit 彩色或
 灰度-alpha PNG 还需要已有 OpenCV，且仅该分支导入它。不会安装/升级这些依赖。
 支持 JPEG/PNG 的 RGB、UNCHANGED 模式，保留位深和显式 EXIF 策略；其他格式/模式
 及 Pillow 宽松截断策略交回原入口。torchvision 的公开函数不替换。验证边界见
-[2.9 实施记录](docs/archive/HF29_PATCH_IMPLEMENTATION_2026-10-19.md)。
+[补丁台账](docs/PATCH_LEDGER.md)。
 
 从[贡献指南](CONTRIBUTING.md)了解代码布局、补丁作者接口和检查入口。
 commit / push 的 CI 子进程在 Linux 上默认预留 4 个物理核及其超线程，使用其余允许的 CPU、单线程数学库和
 2 个编译 / Black worker，并降低 CPU 调度优先级。可通过 `TMA_CI_RESERVED_CORES`、`TMA_CI_MAX_CPUS`、
 `TMA_CI_NUM_THREADS` 调整；说明见 [CI 资源限制](docs/testing.md#ci-资源限制)。
-具体环境下的验证状态由[台账](docs/PATCH_LEDGER.md)维护；历史实验和 review 保存在
-[证据归档](docs/archive/README.md)，不是新用户的必读材料。
+具体环境下的验证状态由[台账](docs/PATCH_LEDGER.md)维护。
 
 数值、梯度、RNG、通信、恢复、offload 和 graph 需要各自验证；本库未承诺运行中热切换。
 部分回退包含主机复制或同步开销。当前维护栈的 compile/inductor 范围和其他缺口见
 [兼容性说明](docs/compatibility.md)。许可证见 [LICENSE](LICENSE)，源码归属见 [NOTICE](NOTICE)。
 
-FP8 线性适配保留安装前已设置的自定义公共 loader，验证范围见[所有权记录](docs/archive/TRANSFORMERS_MUSA_FP8_LOADER_OWNERSHIP_2026-10-11.md)。
-
-FP16 SiLU 另有独立精度 ID，并补齐 HF SiLUActivation 的专家接入；精度边界与成本见[验证记录](docs/archive/TORCH_MUSA_SILU_FP16_2026-10-11.md)。
-
-显式 `device_map={"": "musa:0"}` 的本地 FP8 在线量化及新进程恢复已完成小模型验证，适用范围见 [checkpoint 记录](docs/archive/TRANSFORMERS_MUSA_FP8_CHECKPOINT_2026-10-11.md)。
-
-FP8 自动映射及实际 MUSA CUDA 别名也已通过小模型量化和新进程恢复；设备识别条件见 [checkpoint 记录](docs/archive/TRANSFORMERS_MUSA_FP8_CHECKPOINT_2026-10-11.md)。
-
-Accelerate 的 FP8 `.dat` 卸载增加了成对字节写入/读取补丁，适用范围见[验证记录](docs/archive/TRANSFORMERS_MUSA_FP8_DAT_2026-10-11.md)。
-
-UE8M0 的同步 dtype-only `Tensor.to(torch.float32)` 已有独立解码补丁，具体重载与同步成本见[验证记录](docs/archive/TRANSFORMERS_MUSA_UE8M0_TO_FP32_2026-10-11.md)。
-
-动态 block FP8 线性层与专家计算支持 UE8M0 scale 的设备端解码；MiniMax 的本地 UE8M0 checkpoint 保存与新进程恢复已通过布局补丁验证，见[验证与边界](docs/archive/TRANSFORMERS_MUSA_UE8M0_LAYOUT_2026-10-12.md)。
-
-ASR 预处理会保留普通音频输入字典，支持重复调用；不复制音频数据、不改变原生生成策略。见[验证与边界](docs/archive/TRANSFORMERS_MUSA_ASR_INPUT_2026-10-12.md)。
-
-显式 Flash-only、head_dim=256 的 MUSA SDPA 已有本地 FA3 路径，覆盖限定 GQA/AMP 前反向及预热后图重放；无 mask/dropout、仅默认或正 scale，见[验收边界](docs/archive/TRANSFORMERS_MUSA_SDPA_FUSED_ASSESSMENT_2026-10-12.md)。
-
-原生图像处理器支持常见的整数 image_mean/image_std 参数，保留严格校验及调用方容器；见[验证范围](docs/archive/TRANSFORMERS_MUSA_IMAGE_NUMERIC_2026-10-12.md)。
+FP8 / UE8M0 / 精度类补丁已按 ID 登记适用条件与验证边界，摘要如下：FP8 线性适配保留
+安装前已设置的自定义公共 loader；FP16 SiLU 有独立精度 ID 并补齐 HF SiLUActivation 的
+专家接入；显式 `device_map={"": "musa:0"}` 的本地 FP8 在线量化与 FP8 自动映射（含实际
+MUSA CUDA 别名）均已通过小模型量化及新进程恢复；Accelerate 的 FP8 `.dat` 卸载有成对
+字节写入/读取补丁；UE8M0 有同步 dtype-only `Tensor.to(torch.float32)` 解码、设备端
+scale 解码与布局保存补丁；ASR 预处理保留普通音频输入字典；显式 Flash-only、
+head_dim=256 的 MUSA SDPA 有本地 FA3 路径（限定 GQA/AMP 前反向及预热后图重放）；
+原生图像处理器支持常见的整数 image_mean/image_std。逐项精确边界见
+[补丁台账](docs/PATCH_LEDGER.md)。
 
 `torch_ops` suite 包含 checkpoint shard/plan 向量化元数据校验，替代训练入口的外部
 `hook`。当前精确门控 torch / torch_musa 2.9.0.post1，支持按 ID 禁用及撤销；

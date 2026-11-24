@@ -34,8 +34,8 @@ from ...backends import musa_available
 
 # 2.7.1 and 2.9.0.post1 targets/callers audited; no torch_musa 2.8 line.
 # The gate's upper bound is explained at the megatron.core hook below.
-# Evidence: docs/archive/IMAGE_VERSION_GATE_AUDIT_2026-10-19.md (callers) and
-# the torch.sort.bool-keys row of docs/PATCH_LEDGER.md (2.9.0 dtype matrix).
+# Evidence: 2026-10-19 image version-gate audit (callers) and the
+# torch.sort.bool-keys row of docs/PATCH_LEDGER.md (2.9.0 dtype matrix).
 
 
 __all__ = ["PATCHES"]

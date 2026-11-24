@@ -3,7 +3,7 @@
 Every patch in this package declares an ``accelerate`` version gate next to
 a ``torch-musa`` gate.  The audited sources are the wheels v1.12.0-v1.14.0
 plus the installed v1.15.0 distribution, re-checked per version on
-2026-11-11 (docs/archive/ACCELERATE_GATE_EXTENSION_2026-11-11.md):
+2026-11-11:
 
 - the upper bound ``<1.16`` is a conservative review boundary, NOT an
   observed incompatibility; extend a gate past it only after a new

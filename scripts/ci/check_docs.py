@@ -1,8 +1,7 @@
 """Check repository Markdown links and current Python/TOML examples offline.
 
-Dated archives may reference external evidence directories. Current guides must
-be readable from a standalone checkout. Historical code snippets are evidence,
-so only current examples are syntax-checked.
+All Markdown files must be readable from a standalone checkout: local links
+resolve inside the repository and current examples are syntax-checked.
 """
 
 from __future__ import annotations
@@ -41,7 +40,6 @@ def main() -> int:
     snippets = 0
     for path in sorted(paths):
         relative = path.relative_to(ROOT)
-        archived = relative.parts[:2] == ("docs", "archive")
         content = path.read_text()
         for url in re.findall(r"\]\(([^)\s]+)\)", content):
             parsed = urlsplit(url)
@@ -51,16 +49,13 @@ def main() -> int:
                 (path.parent / unquote(parsed.path)).resolve() if parsed.path else path
             )
             if not target.is_relative_to(ROOT):
-                if not archived:
-                    errors.append(f"{relative}: external local dependency: {url}")
+                errors.append(f"{relative}: external local dependency: {url}")
                 continue
             if not target.exists():
                 errors.append(f"{relative}: missing target: {url}")
             elif parsed.fragment and target.suffix == ".md":
                 if unquote(parsed.fragment) not in headings(target):
                     errors.append(f"{relative}: missing heading: {url}")
-        if archived:
-            continue
         for language, code in re.findall(
             r"```(python|toml)\n(.*?)```", content, re.DOTALL
         ):

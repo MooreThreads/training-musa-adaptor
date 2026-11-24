@@ -241,11 +241,9 @@ Qwen3.5 的基础训练先使用环境原有 MATE、FlashAttention、TileLang �
 不要套用旧镜像的 `tilelang-musa==0.1.12+musa.2` 安装命令；这会降级当前环境。
 
 如需尝试开发中的 [torch_musa_op_extension](https://sh-code.mthreads.com/ai/torch_musa_op_extension)，
-按 [Bridge SOP 的可选 GDN 说明](../../docs/archive/MEGATRON_BRIDGE_QWEN_SOP_2026-10-26.md)，
-核对源码 revision 与镜像原有编译栈的兼容性，再单独做训练验收。
+先核对源码 revision 与镜像原有编译栈的兼容性，再单独做训练验收。
 本轮基础训练不安装该扩展、不修改 MATE、FlashAttention、TileLang。
-历史训练结果见 [原验证记录](../../docs/archive/SWIFT_NEXTVIDEO_FIX_2026-10-20.md)；
-升级镜像的基础环境范围见 [2026-10-26 验证记录](../../docs/archive/SWIFT_QWEN35_CPT_UPDATED_RC5_2026-10-26.md)。
+历史训练结果见 2026-10-20 NextVideo 修复轮实测；升级镜像的基础环境范围即上述 2026-10-26 轮镜像。
 
 
 ## 6. 30 步性能结果（2026-11-01—02 全参数/CPT/DPO；2026-11-10 LoRA）

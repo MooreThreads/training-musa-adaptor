@@ -14,9 +14,8 @@ Megatron 的 fixture 可能使用 `/opt/data`，具体内容以被测 checkout �
 
 在开始前确认设备空闲。默认 Megatron runner 使用 8 卡；Bridge 使用四组双卡。
 输出目录放在源码仓库外，Bridge worker 在隔离工作目录中运行，避免上游 fixture 清理当前目录。
-历史镜像准备方法及验证结果见[环境记录](../../docs/archive/UPSTREAM_SWEEP_2026-09-30.md)；
-RC5（torch_musa 2.9.0、TE 2.13）的依赖补齐见 [RC5 UT 接口修复](../../docs/archive/RC5_UT_INTERFACE_REPAIRS_2026-10-20.md)，
-最近一轮全量结果与判读见 [10-21 记录](../../docs/archive/RC5_QWEN_PRETRAIN_AND_UT_2026-10-21.md)。
+历史镜像准备方法（2026-09-30 轮）、RC5（torch_musa 2.9.0、TE 2.13）依赖补齐（2026-10-20 轮）
+与最近一轮全量结果判读（2026-10-21 轮）的结论已并入[台账](../../docs/PATCH_LEDGER.md)。
 同一台机器的多个容器共用 8 张卡时必须串行占卡：每轮开始前确认 `mthreads-gmi` 显示 8 张卡显存为 0 且无残留进程。
 
 ## 运行
@@ -122,7 +121,7 @@ Bridge 214 个文件的单文件耗时合计约 1.2 小时。
 
 ## 已知的不稳定文件
 
-以下现象在 RC5 上已定位，判读时不要直接计为回归（详见 [10-21 记录](../../docs/archive/RC5_QWEN_PRETRAIN_AND_UT_2026-10-21.md)）：
+以下现象在 RC5 上已定位（2026-10-21 轮），判读时不要直接计为回归：
 
 | 文件 | 现象 | 原因 |
 |---|---|---|

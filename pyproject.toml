@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 # The distribution version is this package's own release version, not a
 # derivative of the TrainingSuite version; the suite <-> adaptor mapping
-# and bump rules live in docs/versioning.md.  Upstream framework version
+# and bump rules live in CONTRIBUTING.md.  Upstream framework version
 # ranges are declared per patch in version_gates, not here.
 name = "training-musa-adaptor"
 version = "2.2.0"
