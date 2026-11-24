@@ -101,9 +101,9 @@ PATCHES = (
 | `remove_when` | 可执行的退役条件和回归方法，不能只有“以后上游修复时删除” |
 | `version_gates` | 必须对照上游不同版本源码确定范围，记录上下界依据；同时保留设备/输入能力检查 |
 
-在 [`patches/__init__.py`](src/training_musa_adaptor/patches/__init__.py) 显式导入新模块并加入
-`MODULES`，并在 `SUITES` 为模块指定唯一归属；若只是已有模块新增记录，只更新该模块的 `PATCHES`。注册顺序属于行为，不为
-排序整齐随意改动。普通补丁应无需修改引擎。
+在 [`patches/__init__.py`](src/training_musa_adaptor/patches/__init__.py) 显式导入新模块，并按
+应用顺序在 `_REGISTRATION` 加入一条 `(suite, module)` 记录；若只是已有模块新增记录，只更新该模块的
+`PATCHES`。注册顺序属于行为，不为排序整齐随意改动。普通补丁应无需修改引擎。
 
 不要在补丁模块顶层导入 torch、框架、加速库或读取动态环境。顶层只用标准库和本包轻量
 定义；依赖导入放在工厂或已审查的安全初始化边界。wrapper 必须捕获传入的原始句柄，

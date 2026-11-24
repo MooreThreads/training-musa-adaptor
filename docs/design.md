@@ -21,7 +21,7 @@ src/training_musa_adaptor/
 │   ├── compat.py        目标解析、版本与源码契约探针
 │   └── errors.py        可诊断的错误类型
 ├── patches/
-│   ├── __init__.py      显式 MODULES / PATCHES / SUITES 注册
+│   ├── __init__.py      单一 _REGISTRATION 注册序表，派生 MODULES / PATCHES / SUITES
 │   ├── platform.py      导入前的设备兼容准备
 │   ├── torch/           Torch 算子及运行时适配
 │   ├── transformers/    模型、加载与集成调用点
@@ -33,7 +33,7 @@ src/training_musa_adaptor/
 ```
 
 其他独立领域（TE、DeepSpeed、PEFT、MATE、Python typing）保留在各自补丁模块中。
-目录只组织实现，suite 决定配置选择，`MODULES` 决定注册顺序；三者不能互相替代。
+目录只组织实现，suite 决定配置选择，`_REGISTRATION` 决定注册顺序；三者不能互相替代。
 Torch 文件集中在 `patches/torch/`，原有 `torch_ops` 配置名和成员保持稳定，早期排序 Hook
 仍归 `platform`。按职责划分避免把所有目标为 torch 的 Megatron 补丁误归到全局算子集合。
 
