@@ -2,7 +2,8 @@
 #
 # 选择配置文件并启用适配器（二选一）：
 #   export TRAINING_MUSA_ADAPTOR_CONFIG=/absolute/path/to/this-file.toml
-#   export TRAINING_MUSA_ADAPTOR_AUTOLOAD=1
+#   （自动通道默认 AUTOLOAD=auto：导入 ms-swift / Megatron-Bridge 时激活；
+#     TRAINING_MUSA_ADAPTOR_AUTOLOAD=1 在 import torch 时立即激活，0 关闭自动通道）
 #   （或）在训练入口显式安装：
 #       import training_musa_adaptor as tma
 #       tma.install(config_path="/absolute/path/to/this-file.toml")
@@ -11,12 +12,25 @@
 #   training-musa-adaptor config
 #   （打印当前进程冻结后的有效配置、每个字段的来源与归一化说明）
 #
-# 优先级：内置默认值 < 本文件 < 环境变量（TRAINING_MUSA_ADAPTOR_*）。
+# 优先级：内置默认值 < 包内置默认配置 < 本文件 < 环境变量。
 # 同一来源内，[patch_options."…"] 覆盖 [attention]；更高来源仍整体优先。
 # 列表为整体替换，不合并。未知字段、未知 patch ID、未知实现名、重复项都会报错。
 #
-# 注意：ENABLED / AUTOLOAD / DEBUG 是启动开关，只能用环境变量
-# （TRAINING_MUSA_ADAPTOR_ENABLED / _AUTOLOAD / _DEBUG）；TOML 中没有对应字段。
+# 环境变量只有 AUTOLOAD / CONFIG / DISABLE 三个（其他 TRAINING_MUSA_ADAPTOR_*
+# 名称一律报错）；[patches] only 只能在文件中设置，disable 文件与环境均可。
+
+# ---------------------------------------------------------------------------
+# 启动行为（bootstrap 仅用标准库 tomllib 读取本节）
+# ---------------------------------------------------------------------------
+# autoload：自动通道模式 auto / force / off，对应环境变量 TRAINING_MUSA_ADAPTOR_AUTOLOAD
+#   的 auto / 1 / 0；环境变量覆盖本节。
+# miles：Miles 自动激活排除策略。exclude（默认）在激活时刻检测到已导入的
+#   miles / miles.* 模块时保持未激活（强制模式同样被排除）；allow 放行自动激活。
+#   显式 tma.install() 不受该策略限制。
+
+[activation]
+autoload = "auto"
+miles = "exclude"
 
 # ---------------------------------------------------------------------------
 # 补丁启用范围
@@ -29,7 +43,7 @@
 #     用 `training-musa-adaptor list --suite torch_ops` 查看 Torch 运行时适配。
 #     suite 表示适配职责，不从 ID 前缀推导；megatron 包含其 TE/torch 目标补丁。
 #   - 两个列表中的 ID 都会校验（`training-musa-adaptor list` 查看全部 ID），
-#     ONLY 不会自动补齐依赖补丁；只排除个别补丁时优先用 disable。
+#     only 不会自动补齐依赖补丁；只排除个别补丁时优先用 disable。
 # ---------------------------------------------------------------------------
 
 [patches]

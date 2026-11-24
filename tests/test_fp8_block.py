@@ -274,13 +274,13 @@ def test_legacy_line_keeps_declared_output_dtype(monkeypatch, routing):
     reason="FP8 hardware validation is temporarily unsupported; see docs/testing.md#fp8-硬件测试"
 )
 @pytest.mark.musa
-def test_real_preinstalled_provider_ownership():
+def test_real_preinstalled_provider_ownership(tmp_path):
     import importlib.util
     import subprocess
     import sys
     from pathlib import Path
 
-    from tests.conftest import integration_env
+    from tests.conftest import integration_env, write_patch_config
 
     if importlib.util.find_spec("torch_musa") is None:
         pytest.skip("torch_musa unavailable")
@@ -292,9 +292,12 @@ def test_real_preinstalled_provider_ownership():
         env=integration_env(
             {
                 "TRAINING_MUSA_ADAPTOR_AUTOLOAD": "0",
-                "TRAINING_MUSA_ADAPTOR_ONLY": ",".join(
-                    f"transformers.fp8.{name}-musa"
-                    for name in ("dynamic-block", "static-block", "tensor-scale")
+                "TRAINING_MUSA_ADAPTOR_CONFIG": write_patch_config(
+                    tmp_path,
+                    only=[
+                        f"transformers.fp8.{name}-musa"
+                        for name in ("dynamic-block", "static-block", "tensor-scale")
+                    ],
                 ),
             }
         ),
@@ -329,13 +332,13 @@ def test_ue8m0_block_scale_decode_bits(layout):
     reason="FP8 hardware validation is temporarily unsupported; see docs/testing.md#fp8-硬件测试"
 )
 @pytest.mark.musa
-def test_real_ue8m0_block_scales():
+def test_real_ue8m0_block_scales(tmp_path):
     import importlib.util
     import subprocess
     import sys
     from pathlib import Path
 
-    from tests.conftest import integration_env
+    from tests.conftest import integration_env, write_patch_config
 
     if importlib.util.find_spec("torch_musa") is None:
         pytest.skip("torch_musa unavailable")
@@ -343,7 +346,13 @@ def test_real_ue8m0_block_scales():
         [sys.executable, str(Path(__file__).with_name("fp8_ue8m0_smoke.py"))],
         env=integration_env(
             {
-                "TRAINING_MUSA_ADAPTOR_ONLY": "transformers.fp8.dynamic-block-musa,transformers.fp8.experts-block-musa"
+                "TRAINING_MUSA_ADAPTOR_CONFIG": write_patch_config(
+                    tmp_path,
+                    only=[
+                        "transformers.fp8.dynamic-block-musa",
+                        "transformers.fp8.experts-block-musa",
+                    ],
+                )
             }
         ),
         capture_output=True,

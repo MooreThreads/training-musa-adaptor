@@ -1091,8 +1091,8 @@ def apply() -> None:
         except ImportError as exc:
             raise MusaUnavailable(
                 "training-musa-adaptor needs the MUSA build of PyTorch (torch_musa), "
-                "which is not importable. Disable the patch package with "
-                "TRAINING_MUSA_ADAPTOR_ENABLED=0 to bypass it."
+                "which is not importable. Keep the automatic channel from "
+                "loading it with TRAINING_MUSA_ADAPTOR_AUTOLOAD=0."
             ) from exc
 
         musa = getattr(torch, "musa", None)
@@ -1100,8 +1100,9 @@ def apply() -> None:
         if not callable(available) or not available():
             raise MusaUnavailable(
                 "torch_musa is importable but no MUSA device is available. "
-                "Check the MUSA runtime and MUSA_VISIBLE_DEVICES, or disable "
-                "the patch package with TRAINING_MUSA_ADAPTOR_ENABLED=0."
+                "Check the MUSA runtime and MUSA_VISIBLE_DEVICES, or keep the "
+                "automatic channel from loading it with "
+                "TRAINING_MUSA_ADAPTOR_AUTOLOAD=0."
             )
 
         try:

@@ -1,0 +1,27 @@
+# Packaged default configuration for training-musa-adaptor.
+#
+# This file is the maintenance source of truth and ships as package data
+# next to the package.  The automatic entry point and
+# `training-musa-adaptor config` both start from it; a user file selected
+# by TRAINING_MUSA_ADAPTOR_CONFIG overrides it, and environment variables
+# override both.  Keep only stable public settings here: one-off
+# experiments, per-model choices and machine-specific paths belong in a
+# user file, never in this one.
+
+[activation]
+# auto follows normal framework detection (ms-swift / Megatron-Bridge);
+# force installs the automatic watcher at `import torch`; off disables the
+# automatic channel (tests / emergency isolation only).
+autoload = "auto"
+# exclude skips automatic activation when a Miles process is detected via
+# loaded miles / miles.* modules; allow keeps the adaptor automatic inside
+# a Miles process.  Explicit install() is never excluded.
+miles = "exclude"
+
+[patches]
+disable = []
+
+[attention]
+policy = "auto"
+implementations = []
+fallback = "reference"

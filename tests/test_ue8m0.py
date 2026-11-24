@@ -123,20 +123,24 @@ def test_copy_alias_and_float_keyword_contract(runtime):
     reason="FP8 hardware validation is temporarily unsupported; see docs/testing.md#fp8-硬件测试"
 )
 @pytest.mark.musa
-def test_real_dtype_decode_only():
+def test_real_dtype_decode_only(tmp_path):
     import importlib.util
     import subprocess
     import sys
     from pathlib import Path
 
-    from tests.conftest import integration_env
+    from tests.conftest import integration_env, write_patch_config
 
     if importlib.util.find_spec("torch_musa") is None:
         pytest.skip("torch_musa unavailable")
     result = subprocess.run(
         [sys.executable, str(Path(__file__).with_name("ue8m0_decode_smoke.py"))],
         env=integration_env(
-            {"TRAINING_MUSA_ADAPTOR_ONLY": "torch.ops.ue8m0.to-fp32-conversion"}
+            {
+                "TRAINING_MUSA_ADAPTOR_CONFIG": write_patch_config(
+                    tmp_path, only=["torch.ops.ue8m0.to-fp32-conversion"]
+                )
+            }
         ),
         capture_output=True,
         text=True,
@@ -251,20 +255,24 @@ def test_contiguous_identity_and_error(runtime):
     reason="FP8 hardware validation is temporarily unsupported; see docs/testing.md#fp8-硬件测试"
 )
 @pytest.mark.musa
-def test_real_ue8m0_contiguous():
+def test_real_ue8m0_contiguous(tmp_path):
     import importlib.util
     import subprocess
     import sys
     from pathlib import Path
 
-    from tests.conftest import integration_env
+    from tests.conftest import integration_env, write_patch_config
 
     if importlib.util.find_spec("torch_musa") is None:
         pytest.skip("torch_musa unavailable")
     result = subprocess.run(
         [sys.executable, str(Path(__file__).with_name("ue8m0_contiguous_smoke.py"))],
         env=integration_env(
-            {"TRAINING_MUSA_ADAPTOR_ONLY": "torch.ops.ue8m0.contiguous-bytes"}
+            {
+                "TRAINING_MUSA_ADAPTOR_CONFIG": write_patch_config(
+                    tmp_path, only=["torch.ops.ue8m0.contiguous-bytes"]
+                )
+            }
         ),
         capture_output=True,
         text=True,
@@ -344,13 +352,13 @@ def test_join_native_aliases_and_errors(operation):
 )
 @pytest.mark.musa
 @pytest.mark.parametrize("autoload", ["0", "1"])
-def test_real_ue8m0_join(autoload):
+def test_real_ue8m0_join(autoload, tmp_path):
     import importlib.util
     import subprocess
     import sys
     from pathlib import Path
 
-    from tests.conftest import integration_env
+    from tests.conftest import integration_env, write_patch_config
 
     if importlib.util.find_spec("torch_musa") is None:
         pytest.skip("torch_musa unavailable")
@@ -358,7 +366,10 @@ def test_real_ue8m0_join(autoload):
         [sys.executable, str(Path(__file__).with_name("ue8m0_join_smoke.py"))],
         env=integration_env(
             {
-                "TRAINING_MUSA_ADAPTOR_ONLY": "torch.ops.ue8m0.stack-bytes,torch.ops.ue8m0.cat-bytes",
+                "TRAINING_MUSA_ADAPTOR_CONFIG": write_patch_config(
+                    tmp_path,
+                    only=["torch.ops.ue8m0.stack-bytes", "torch.ops.ue8m0.cat-bytes"],
+                ),
                 "TRAINING_MUSA_ADAPTOR_AUTOLOAD": autoload,
             }
         ),

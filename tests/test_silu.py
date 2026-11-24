@@ -71,13 +71,13 @@ def test_gates_refuse_without_calling_factory(
 
 @pytest.mark.musa
 @pytest.mark.parametrize("dtype,index", [("bf16", 0), ("fp16", 1)])
-def test_real_silu_contracts(dtype, index):
+def test_real_silu_contracts(dtype, index, tmp_path):
     import importlib.util
     import subprocess
     import sys
     from pathlib import Path
 
-    from tests.conftest import integration_env
+    from tests.conftest import integration_env, write_patch_config
 
     if importlib.util.find_spec("torch_musa") is None:
         pytest.skip("torch_musa unavailable")
@@ -90,8 +90,13 @@ def test_real_silu_contracts(dtype, index):
         ],
         env=integration_env(
             {
-                "TRAINING_MUSA_ADAPTOR_ONLY": f"{patch.PATCHES[index].id},"
-                "torch.musa-graph.relaxed-capture-allocation"
+                "TRAINING_MUSA_ADAPTOR_CONFIG": write_patch_config(
+                    tmp_path,
+                    only=[
+                        patch.PATCHES[index].id,
+                        "torch.musa-graph.relaxed-capture-allocation",
+                    ],
+                )
             }
         ),
         capture_output=True,

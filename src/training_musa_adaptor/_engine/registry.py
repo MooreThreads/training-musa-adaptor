@@ -204,22 +204,12 @@ class Engine:
             ) from saved
         if self._config_ready or not self._installed:
             return
-        config = self.config.freeze(
+        self.config.freeze(
             registered_patch_ids=set(self._records),
             patch_suites=self._patch_suites or None,
         )
         for record in self._records.values():
             validate_version_gates(record.patch.version_gates)
-        if not config.enabled:
-            # The master environment switch may change before the freeze.
-            for record in self._records.values():
-                if record.status == "pending":
-                    record.status, record.detail = (
-                        "skipped",
-                        "disabled by configuration",
-                    )
-            self._config_ready = True
-            return
         self._config_ready = True
         for record in self._records.values():
             self._schedule(record.patch)
@@ -254,8 +244,6 @@ class Engine:
         imports already executing are completed before their import lock opens;
         eager installation can also observe its own enclosing target load.
         """
-        if not self.config.enabled():
-            return
         if config_path is not None:
             self.config.set_config_path(config_path)
         if self._installed:
@@ -709,8 +697,7 @@ class Engine:
         return errors
 
     def _log(self, record: AppliedPatch) -> None:
-        level = logging.INFO if self.config.debug() else logging.DEBUG
-        logger.log(level, "%s: %s (%s)", record.patch.id, record.status, record.detail)
+        logger.debug("%s: %s (%s)", record.patch.id, record.status, record.detail)
 
     # ------------------------------------------------------------------
     # Explicit apply (diagnostics)
@@ -728,8 +715,6 @@ class Engine:
                 "apply() requires explicit patch_ids; full-target import is not "
                 "offered"
             )
-        if not self.config.enabled():
-            return
         unknown = set(patch_ids) - set(self._records)
         if unknown:
             raise ConfigError(f"unknown patch id(s) for apply(): {sorted(unknown)}")

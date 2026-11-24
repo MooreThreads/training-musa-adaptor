@@ -140,19 +140,22 @@ def test_gate_rejection(engine, stub_module, monkeypatch, package, version):
 )
 @pytest.mark.musa
 @pytest.mark.parametrize("activation", ["relu", "silu"])
-def test_real_expert_contracts(activation):
+def test_real_expert_contracts(activation, tmp_path):
     import importlib.util
     import subprocess
     import sys
     from pathlib import Path
 
-    from tests.conftest import integration_env
+    from tests.conftest import integration_env, write_patch_config
 
     if importlib.util.find_spec("torch_musa") is None:
         pytest.skip("torch_musa unavailable")
-    only = "transformers.fp8.experts-block-musa"
+    only = ["transformers.fp8.experts-block-musa"]
     if activation == "silu":
-        only += ",torch.ops.silu.bf16-fp32-intermediates,torch.ops.silu.fp16-fp32-intermediates"
+        only += [
+            "torch.ops.silu.bf16-fp32-intermediates",
+            "torch.ops.silu.fp16-fp32-intermediates",
+        ]
     result = subprocess.run(
         [
             sys.executable,
@@ -160,7 +163,9 @@ def test_real_expert_contracts(activation):
             "--activation",
             activation,
         ],
-        env=integration_env({"TRAINING_MUSA_ADAPTOR_ONLY": only}),
+        env=integration_env(
+            {"TRAINING_MUSA_ADAPTOR_CONFIG": write_patch_config(tmp_path, only=only)}
+        ),
         capture_output=True,
         text=True,
         timeout=240,

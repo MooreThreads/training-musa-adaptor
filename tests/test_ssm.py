@@ -388,9 +388,15 @@ def test_missing_flas_binding_declines(engine, stub_module):
     assert bridge.chunk_gated_delta_rule is None
 
 
-def test_patches_are_independently_selectable(engine, stub_module, monkeypatch):
+def test_patches_are_independently_selectable(
+    engine, stub_module, monkeypatch, tmp_path
+):
+    from tests.conftest import write_patch_config
+
     core, bridge, core_original, bridge_original, _ = install(engine, stub_module)
-    monkeypatch.setenv("TRAINING_MUSA_ADAPTOR_ONLY", CORE_ID)
+    monkeypatch.setenv(
+        "TRAINING_MUSA_ADAPTOR_CONFIG", write_patch_config(tmp_path, only=[CORE_ID])
+    )
     engine.register(_ssm.PATCHES + _bridge.PATCHES)
     engine.install()
 

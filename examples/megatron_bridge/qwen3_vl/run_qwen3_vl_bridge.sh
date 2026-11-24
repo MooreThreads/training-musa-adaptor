@@ -74,7 +74,8 @@ for module, dist in (("megatron.bridge", "megatron-bridge"), ("megatron.core", "
     print(f"{dist} {version} from {spec.submodule_search_locations[0]}")
 PY
 
-export TRAINING_MUSA_ADAPTOR_ENABLED=1        # the launcher activates the adaptor explicitly
+# The adaptor activates when megatron.bridge is imported (AUTOLOAD=auto);
+# no activation environment variable is required here.
 
 # MUSA / MCCL runtime and TE flash attention (as in the validated runs).
 export LD_LIBRARY_PATH=/usr/local/musa/lib:/usr/local/musa/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}

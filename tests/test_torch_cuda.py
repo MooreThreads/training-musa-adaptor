@@ -33,7 +33,7 @@ import pytest
 # The unit process must never auto-activate the global engine: hardware
 # contracts below drive ``backends.torch_cuda`` directly and engine-level
 # tests build private Engine instances with their own environment.
-os.environ["TRAINING_MUSA_ADAPTOR_ENABLED"] = "0"
+os.environ["TRAINING_MUSA_ADAPTOR_AUTOLOAD"] = "0"
 os.environ["TORCH_DEVICE_BACKEND_AUTOLOAD"] = "0"
 
 from training_musa_adaptor._engine import Engine  # noqa: E402
@@ -47,7 +47,6 @@ def engine(monkeypatch) -> Engine:
     for name in list(os.environ):
         if name.startswith("TRAINING_MUSA_ADAPTOR"):
             monkeypatch.delenv(name)
-    monkeypatch.setenv("TRAINING_MUSA_ADAPTOR_ENABLED", "1")
     fresh = Engine()
     yield fresh
     fresh.uninstall()
@@ -161,7 +160,7 @@ def fake_backend(monkeypatch):
 def test_backend_import_is_lazy():
     env = dict(
         os.environ,
-        TRAINING_MUSA_ADAPTOR_ENABLED="0",
+        TRAINING_MUSA_ADAPTOR_AUTOLOAD="0",
         TORCH_DEVICE_BACKEND_AUTOLOAD="0",
     )
     result = subprocess.run(
@@ -185,7 +184,7 @@ def test_patch_registration_is_lazy():
     """patches/ must import without torch, torchada or any framework."""
     env = dict(
         os.environ,
-        TRAINING_MUSA_ADAPTOR_ENABLED="0",
+        TRAINING_MUSA_ADAPTOR_AUTOLOAD="0",
         TORCH_DEVICE_BACKEND_AUTOLOAD="0",
     )
     result = subprocess.run(
@@ -1265,7 +1264,6 @@ def _run_activation_script(
         k: v for k, v in os.environ.items() if not k.startswith("TRAINING_MUSA_ADAPTOR")
     }
     env["TORCH_DEVICE_BACKEND_AUTOLOAD"] = "1"
-    env["TRAINING_MUSA_ADAPTOR_ENABLED"] = "1"
     env["TRAINING_MUSA_ADAPTOR_AUTOLOAD"] = "1"  # the automatic channel is opt-in
     if extra_env:
         env.update(extra_env)

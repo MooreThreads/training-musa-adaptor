@@ -173,15 +173,6 @@ def test_uninstall_clears_pending_and_filter_state(engine, stub_module, monkeypa
         third.uninstall()
 
 
-def test_apply_respects_master_switch_after_install(engine, fake_package, monkeypatch):
-    name = fake_package("master_cycle", "value = 1\n")
-    engine.register([AttrPatch("master", f"{name}:value", lambda old: 2)])
-    engine.install()
-    monkeypatch.setenv("TRAINING_MUSA_ADAPTOR_ENABLED", "0")
-    engine.apply(["master"])  # hard exit: no import, no application
-    assert name not in sys.modules
-
-
 def test_reversible_and_irreversible_hooks(engine, fake_package):
     name = fake_package("hook_cycle", "")
     calls = []
@@ -575,15 +566,16 @@ def test_late_registration_retires_a_declined_owned_chain(
     assert owner.fn is original
 
 
-def test_debug_uses_frozen_configuration(engine, fake_package, monkeypatch):
-    name = fake_package("frozen_debug", "value = 1")
-    engine.register([AttrPatch("debug", f"{name}:value", lambda old: 2)])
+def test_late_env_changes_are_ignored_after_freeze(engine, fake_package, monkeypatch):
+    """Configuration freezes at install; env switches set later have no effect."""
+    name = fake_package("frozen_disable", "value = 1")
+    engine.register([AttrPatch("late", f"{name}:value", lambda old: 2)])
     engine.install()
-    monkeypatch.setenv("TRAINING_MUSA_ADAPTOR_DEBUG", "invalid-after-freeze")
+    monkeypatch.setenv("TRAINING_MUSA_ADAPTOR_DISABLE", "late")
     module = importlib.import_module(name)
     assert module.value == 2
-    assert engine.is_applied("debug")
-    assert engine.report()["config"]["debug"] is False
+    assert engine.is_applied("late")
+    assert engine.report()["config"]["patches"]["disable"] == []
     engine.uninstall()
     assert module.value == 1
 

@@ -214,13 +214,13 @@ def test_real_buffer_accounting():
 
 
 @pytest.mark.musa
-def test_late_bool_alias_ownership():
+def test_late_bool_alias_ownership(tmp_path):
     import importlib.util
     import subprocess
     import sys
     from pathlib import Path
 
-    from tests.conftest import integration_env
+    from tests.conftest import integration_env, write_patch_config
 
     if (
         importlib.util.find_spec("torch_musa") is None
@@ -232,7 +232,10 @@ def test_late_bool_alias_ownership():
         env=integration_env(
             {
                 "TRAINING_MUSA_ADAPTOR_AUTOLOAD": "0",
-                "TRAINING_MUSA_ADAPTOR_ONLY": "transformers.loading.accelerate-bool-storage-size",
+                "TRAINING_MUSA_ADAPTOR_CONFIG": write_patch_config(
+                    tmp_path,
+                    only=["transformers.loading.accelerate-bool-storage-size"],
+                ),
             }
         ),
         capture_output=True,

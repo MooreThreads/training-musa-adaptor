@@ -33,12 +33,12 @@ export TRAINING_MUSA_ADAPTOR_AUTOLOAD=1
 
 **Automatic activation defaults to `auto`:** PyTorch's installed `torch.backends` entry
 point waits for ms-swift or Megatron-Bridge. `AUTOLOAD=1` forces the automatic channel;
-`AUTOLOAD=0` disables it. A Miles startup marker (`MILES_MUSA_PATCH_AT_STARTUP` equal to
-`1/true/yes/miles`) or an already-importing `miles` / `miles.*` module excludes automatic
+`AUTOLOAD=0` disables it. An already-imported `miles` / `miles.*` module excludes automatic
 activation, including force mode and indirect Bridge imports. Merely having Miles installed
 does not exclude other workloads, and importing the adaptor remains allowed. Explicit
 `tma.install()` stays usable; importing Miles after activation does not undo patches.
-Set the startup marker before launching Python/Ray workers when exclusion must apply from startup.
+Exclusion is the default policy; set `miles = "allow"` under `[activation]` in the config
+file to permit automatic activation instead.
 Each worker activates independently. Use identical software and configuration across workers.
 `PYTHONPATH` alone does not install the entry point.
 Declared attribute patches also complete when a standard framework module first imports
@@ -82,25 +82,22 @@ For ms-swift video SFT and text CPT/DPO, see the [quick start](examples/ms_swift
 
 ## Configuration and suites
 
-Priority is **defaults < explicit TOML < environment**. Within a source, patch-specific
+Priority is **built-in defaults < packaged config.toml < user TOML file < environment**.
+Within a source, patch-specific
 options override generic attention options; lists replace rather than merge.
 Automatic activation freezes configuration at the first relevant execution boundary;
 explicit `install()` freezes it immediately. Use a new process for configuration changes.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `TRAINING_MUSA_ADAPTOR_ENABLED` | `1` | Master switch; `0` blocks both activation channels |
-| `TRAINING_MUSA_ADAPTOR_AUTOLOAD` | `auto` | Detect ms-swift / Megatron-Bridge; `0` disables, `1` forces automatic activation; Miles exclusion takes precedence |
-| `TRAINING_MUSA_ADAPTOR_CONFIG` | unset | Explicit TOML path; no implicit search |
-| `TRAINING_MUSA_ADAPTOR_ONLY` | empty | Patch ID / suite whitelist |
-| `TRAINING_MUSA_ADAPTOR_DISABLE` | empty | Patch ID / suite exclusions |
-| `TRAINING_MUSA_ADAPTOR_ATTN_POLICY` | `auto` | `auto / prefer / force / upstream` |
-| `TRAINING_MUSA_ADAPTOR_ATTN_IMPLS` | empty | Ordered, comma-separated implementations |
-| `TRAINING_MUSA_ADAPTOR_ATTN_FALLBACK` | `reference` | `reference / upstream / error` |
-| `TRAINING_MUSA_ADAPTOR_DEBUG` | `0` | Emit patch-state logs at INFO; configure application logging |
+| `TRAINING_MUSA_ADAPTOR_AUTOLOAD` | `auto` | Detect ms-swift / Megatron-Bridge; `0` disables the automatic channel, `1` forces automatic activation; Miles exclusion takes precedence |
+| `TRAINING_MUSA_ADAPTOR_CONFIG` | unset | User TOML path that replaces the packaged defaults wholesale; no implicit search |
+| `TRAINING_MUSA_ADAPTOR_DISABLE` | empty | Comma-separated patch ID / suite exclusions |
 
-Nonempty ONLY overrides DISABLE; both lists are validated. Prerequisites are not implicitly
-enabled. Prefer DISABLE for a narrow exclusion. Suites group adaptation responsibilities,
+These three are the only `TRAINING_MUSA_ADAPTOR_*` variables; any other name raises an
+error. The `only` whitelist is file-only (`[patches]`); nonempty `only` overrides `disable`.
+Both lists are validated. Prerequisites are not implicitly
+enabled. Prefer `disable` for a narrow exclusion. Suites group adaptation responsibilities,
 not target-library prefixes. `torch_ops` remains the stable selector for Torch runtime
 repairs in `patches/torch/`; early sort hooks remain in `platform`. Existing suite membership
 and registration order are preserved.
@@ -173,7 +170,7 @@ MTGPU Triton tiled online softmax and non-atomic GQA backward avoid a full atten
 matrix. Unknown providers, unsupported devices/dtypes, dropout, auxiliary returns,
 ALiBi and paged block tables delegate to the original entry point. Packed offsets
 and maximum lengths must satisfy the native FA2 contract. HF must be able to load
-local FA2; ONLY this ID does not bootstrap CUDA-to-MUSA interfaces or enable other patches.
+local FA2; selecting only this ID does not bootstrap CUDA-to-MUSA interfaces or enable other patches.
 
 On Torch/MUSA 2.9, `triton.fla.fp32-chunk-ieee.torch29` applies IEEE compile options
 to eight audited FLA GDN/common FP32 kernels with BT=64 when `mudnn.allow_tf32=False`.
@@ -209,7 +206,8 @@ triggered by those imports. `uninstall()` restores only objects still owned by t
 and cannot undo every imported-library effect, existing instance or compilation cache.
 Run cleanup outside active training; incomplete cleanup must be retried before reinstalling.
 
-Use `TRAINING_MUSA_ADAPTOR_ENABLED=0` in a fresh process for a fully disabled comparison.
+Use `TRAINING_MUSA_ADAPTOR_AUTOLOAD=0` (and no explicit `tma.install()`) in a fresh process
+for an unpatched comparison.
 Do not run another engine that writes the same targets. Historical hardware results do not
 establish support for other stacks. The maintained torch_musa 2.7.1 stack has compile /
 inductor limitations; eager JIT and graph capture require separate validation. Some

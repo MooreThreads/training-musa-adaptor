@@ -121,12 +121,12 @@ def test_sdp_state_switch_recompiles(monkeypatch, name):
 
 
 @pytest.mark.musa
-def test_registered_wrappers_with_real_inductor():
+def test_registered_wrappers_with_real_inductor(tmp_path):
     import subprocess
     import sys
     from pathlib import Path
 
-    from tests.conftest import integration_env
+    from tests.conftest import integration_env, write_patch_config
 
     ids = (
         "torch.tls.owned-reference.cuda-trees",
@@ -144,7 +144,9 @@ def test_registered_wrappers_with_real_inductor():
             sys.executable,
             str(Path(__file__).with_name("torch_compile_wrappers_smoke.py")),
         ],
-        env=integration_env({"TRAINING_MUSA_ADAPTOR_ONLY": ",".join(ids)}),
+        env=integration_env(
+            {"TRAINING_MUSA_ADAPTOR_CONFIG": write_patch_config(tmp_path, only=ids)}
+        ),
         capture_output=True,
         text=True,
         timeout=180,

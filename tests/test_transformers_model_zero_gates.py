@@ -77,13 +77,17 @@ def test_new_zero_gate_rejects_without_factory_or_mutation(
 
 
 def test_moe_registry_dependency_is_explicit_and_not_implicitly_enabled(
-    engine, stub_module, monkeypatch
+    engine, stub_module, monkeypatch, tmp_path
 ):
+    from tests.conftest import write_patch_config
+
     versions = {"transformers": "5.16.1", "torch-musa": "2.7.1"}
     monkeypatch.setattr(_compat, "distribution_version", lambda name: versions[name])
     monkeypatch.setenv(
-        "TRAINING_MUSA_ADAPTOR_ONLY",
-        "transformers.moe.grouped-experts.registry-binding",
+        "TRAINING_MUSA_ADAPTOR_CONFIG",
+        write_patch_config(
+            tmp_path, only=["transformers.moe.grouped-experts.registry-binding"]
+        ),
     )
     first, second = object(), object()
     target = stub_module("moe_dependency_target", first=first, second=second)

@@ -1,7 +1,7 @@
 # 要点: Hook 边界在真实 exec_module——find_spec 查询不触发 Hook、已加载模块的
-# Hook 标 phase_missed、namespace trigger 标 failed; ONLY/DISABLE 未知 ID 报
-# ConfigError; 点号 target 写法拒绝; Hook 版本门控在 exec 边界评估;
-# apply(patch_ids) 必填校验。
+# Hook 标 phase_missed、namespace trigger 标 failed; only/disable 未知 ID 报
+# ConfigError（TOML 文件或 DISABLE 环境变量）; 点号 target 写法拒绝; Hook 版本
+# 门控在 exec 边界评估; apply(patch_ids) 必填校验。
 """Tests for the patch engine itself (no GPU, no framework required)."""
 
 from __future__ import annotations
@@ -322,7 +322,7 @@ def test_disable_and_only_filters(engine, stub_module, monkeypatch):
     assert record["drop.me"]["status"] == "skipped"
 
 
-def test_only_whitelist_overrides_disable(engine, stub_module, monkeypatch):
+def test_only_whitelist_overrides_disable(engine, stub_module, tmp_path):
     module = stub_module("fake_only", a=1, b=1)
     engine.register(
         [
@@ -330,27 +330,91 @@ def test_only_whitelist_overrides_disable(engine, stub_module, monkeypatch):
             AttrPatch(id="not.this", target="fake_only:b", replace=lambda old: 2),
         ]
     )
-    # A non-empty ONLY is a
-    # whitelist and DISABLE is ignored entirely -- even when it names the
+    # A non-empty only is a
+    # whitelist and disable is ignored entirely -- even when it names the
     # same id.
-    monkeypatch.setenv("TRAINING_MUSA_ADAPTOR_ONLY", "want.this")
-    monkeypatch.setenv("TRAINING_MUSA_ADAPTOR_DISABLE", "want.this")
-    engine.install()
+    config = tmp_path / "only.toml"
+    config.write_text('[patches]\nonly = ["want.this"]\ndisable = ["want.this"]\n')
+    engine.install(config_path=str(config))
 
     assert module.a == 2
     assert module.b == 1
-    notes = engine.report()["config"]["notes"]
-    assert any("ONLY" in note for note in notes)
+    data = engine.report()["config"]
+    assert data["patches"]["only"] == ["want.this"]
+    assert any("whitelist" in note for note in data["notes"])
 
 
-def test_master_switch_disables_everything(engine, stub_module, monkeypatch):
-    module = stub_module("fake_off", a=1)
-    engine.register([AttrPatch(id="t.off", target="fake_off:a", replace=lambda old: 2)])
-    monkeypatch.setenv("TRAINING_MUSA_ADAPTOR_ENABLED", "0")
+def test_packaged_default_config_is_the_base_layer(engine):
+    """With no user file the packaged config.toml is the base layer."""
     engine.install()
 
-    assert module.a == 1
-    assert engine._watcher not in sys.meta_path
+    data = engine.report()["config"]
+    assert data["autoload_mode"] == "auto"
+    assert data["miles"] == "exclude"
+    assert data["config_path"] is None
+    assert data["default_config_path"].endswith("config.toml")
+    sources = data["sources"]
+    assert sources["activation.autoload"] == "packaged"
+    assert sources["activation.miles"] == "packaged"
+    assert sources["patches.disable"] == "packaged"
+    assert sources["patches.only"] == "defaults"
+
+
+def test_user_file_layers_over_packaged_env_beats_file(
+    engine, stub_module, tmp_path, monkeypatch
+):
+    """The user file overrides the packaged layer; environment beats both.
+
+    Configuration freezes once per engine, so the env layer is observed
+    through a fresh engine (the same pattern as the lifecycle tests).
+    """
+    module = stub_module("fake_layered", value=1)
+    engine.register(
+        [AttrPatch(id="t.layered", target="fake_layered:value", replace=lambda old: 2)]
+    )
+    config = tmp_path / "layered.toml"
+    config.write_text(
+        '[activation]\nautoload = "off"\n\n[patches]\ndisable = ["t.layered"]\n'
+    )
+    engine.install(config_path=str(config))
+
+    assert module.value == 1
+    data = engine.report()["config"]
+    assert data["autoload_mode"] == "off"
+    assert data["autoload"] is False
+    assert data["patches"]["disable"] == ["t.layered"]
+    assert data["config_path"] == str(config)
+    assert data["sources"]["activation.autoload"] == "file"
+    assert data["sources"]["patches.disable"] == "file"
+
+    monkeypatch.setenv("TRAINING_MUSA_ADAPTOR_AUTOLOAD", "1")
+    monkeypatch.setenv("TRAINING_MUSA_ADAPTOR_DISABLE", "")
+    second = Engine()
+    try:
+        second.register(
+            [
+                AttrPatch(
+                    id="t.layered", target="fake_layered:value", replace=lambda old: 2
+                )
+            ]
+        )
+        second.install(config_path=str(config))
+        assert module.value == 2
+        data = second.report()["config"]
+        assert data["autoload_mode"] == "force"
+        assert data["autoload"] is True
+        assert data["patches"]["disable"] == []
+        assert data["sources"]["activation.autoload"] == "env"
+        assert data["sources"]["patches.disable"] == "env"
+    finally:
+        second.uninstall()
+
+
+def test_invalid_activation_value_is_config_error(engine, tmp_path):
+    config = tmp_path / "bad_activation.toml"
+    config.write_text('[activation]\nautoload = "sometimes"\n')
+    with pytest.raises(ConfigError, match="activation.autoload"):
+        engine.install(config_path=str(config))
 
 
 def test_duplicate_patch_id_is_rejected(engine):
@@ -435,9 +499,15 @@ def test_malformed_target_is_rejected():
         AttrPatch(id="bad", target="no_colon_or_attr", replace=lambda old: old)
 
 
-def test_unknown_env_ids_are_config_error(engine, stub_module, monkeypatch):
-    """Unknown patch ids in ONLY/DISABLE are a hard ConfigError."""
+def test_unknown_env_switch_is_config_error(engine, monkeypatch):
+    """Retired switch names must not linger as silent no-ops."""
     monkeypatch.setenv("TRAINING_MUSA_ADAPTOR_ONLY", "does-not-exist")
+    with pytest.raises(ConfigError, match="unknown environment variable"):
+        engine.install()
+
+
+def test_unknown_toml_ids_are_config_error(engine, stub_module, tmp_path):
+    """Unknown patch ids in only/disable are a hard ConfigError."""
     stub_module("unknown_ids", value=1)
     engine.register(
         [
@@ -446,8 +516,10 @@ def test_unknown_env_ids_are_config_error(engine, stub_module, monkeypatch):
             )
         ]
     )
+    config = tmp_path / "unknown.toml"
+    config.write_text('[patches]\nonly = ["does-not-exist"]\n')
     with pytest.raises(ConfigError, match="unknown patch id"):
-        engine.install()
+        engine.install(config_path=str(config))
 
 
 def test_target_must_use_colon_form(engine, stub_module):

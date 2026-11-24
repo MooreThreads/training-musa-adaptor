@@ -54,16 +54,25 @@ if args.mode == "vendor_hook":
     )
     namespace["patch_after_import_torch"]()
 if args.mode != "native":
+    import tempfile
+    from pathlib import Path
+
     import training_musa_adaptor as tma
 
     names = {
-        "torch": "torch.random-sampler.musa-cpu-generator",
-        "accelerate": "accelerate",
-        "both": "accelerate,torch.random-sampler.musa-cpu-generator",
-        "vendor_hook": "accelerate",
+        "torch": ("torch.random-sampler.musa-cpu-generator",),
+        "accelerate": ("accelerate",),
+        "both": ("accelerate", "torch.random-sampler.musa-cpu-generator"),
+        "vendor_hook": ("accelerate",),
     }
-    os.environ["TRAINING_MUSA_ADAPTOR_ONLY"] = names[args.mode]
-    tma.install()
+    with tempfile.TemporaryDirectory() as directory:
+        config = Path(directory) / "patches.toml"
+        config.write_text(
+            "[patches]\nonly = [{}]\n".format(
+                ", ".join(f'"{item}"' for item in names[args.mode])
+            )
+        )
+        tma.install(config_path=str(config))
 
 from accelerate.data_loader import SeedableRandomSampler
 

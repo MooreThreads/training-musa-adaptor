@@ -27,7 +27,7 @@ def _file(tmp_path, text):
     return str(path)
 
 
-def test_env_overrides_file_patch_options(tmp_path, monkeypatch):
+def test_file_patch_options_layer_over_packaged_defaults(tmp_path):
     manager = ConfigManager()
     manager.set_config_path(
         _file(
@@ -39,13 +39,9 @@ implementations = ["mate"]
 """,
         )
     )
-    monkeypatch.setenv("TRAINING_MUSA_ADAPTOR_ATTN_POLICY", "prefer")
-    monkeypatch.setenv("TRAINING_MUSA_ADAPTOR_ATTN_IMPLS", "mudnn")
     config = manager.freeze(registered_patch_ids={ATTENTION_ID})
-    assert config.options_for(ATTENTION_ID) == Selection(
-        "prefer", ("mudnn",), "reference"
-    )
-    assert config.sources[f'patch_options."{ATTENTION_ID}".policy'] == "env"
+    assert config.options_for(ATTENTION_ID) == Selection("force", ("mate",), "error")
+    assert config.sources[f'patch_options."{ATTENTION_ID}".policy'] == "file"
 
 
 @pytest.mark.parametrize(
@@ -93,9 +89,8 @@ def test_explicit_path_after_autoload_is_used(engine, tmp_path, stub_module):
         engine.install(config_path="other.toml")
 
 
-@pytest.mark.parametrize("switch", ["ENABLED", "AUTOLOAD"])
-def test_autoload_catches_invalid_switch(switch, monkeypatch):
-    monkeypatch.setenv(f"TRAINING_MUSA_ADAPTOR_{switch}", "typo")
+def test_autoload_catches_invalid_switch(monkeypatch):
+    monkeypatch.setenv("TRAINING_MUSA_ADAPTOR_AUTOLOAD", "typo")
     activation.torch_backend_autoload()
     assert activation.bootstrap_errors[-1]["type"] == "ConfigError"
 

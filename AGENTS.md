@@ -62,7 +62,8 @@
 ### 3.2 导入、绑定与生命周期
 
 - 补丁模块顶层只依赖标准库和本包轻量定义；torch、框架、kernel 在工厂或经过审查的
-  安全边界加载。bootstrap 不解析完整 TOML、不加载 packaging 或加速库。
+  安全边界加载。bootstrap 只用标准库 tomllib 读取 `[activation]`，不解析完整 TOML、
+  不加载 packaging 或加速库。
 - AttrPatch 工厂只返回 replacement，不能自己写目标。`None` 是主动拒绝，异常不能
   被当作 None；Hook 的拒绝值则是 False，失败时须自行清理部分副作用。
 - 捕获传入的原始句柄，不从被替换的公开函数重新查找入口。保留 descriptor/继承、
@@ -86,11 +87,13 @@
 
 ### 3.3 配置、版本和错误
 
-- 配置仅来自默认值、显式 TOML、环境变量，按此顺序覆盖；同源专项优先，列表整体替换。
-  总开关硬退出，未知值报错，首次相关执行边界冻结；显式 install 立即冻结。
-- ONLY 非空时忽略 DISABLE；两个列表仍校验，前置不隐式启用。不得另造配置优先级、
-  per-patch 环境旋钮或运行时任意对象修改入口。
-- ONLY/DISABLE 条目可以是注册的套件名（`SUITES`，如 `megatron`），展开为该套件
+- 配置仅来自内置默认值、包内置 config.toml、用户 TOML、环境变量，按此顺序覆盖；同源
+  专项优先，列表整体替换。未知环境变量名、未知值报错，首次相关执行边界冻结；显式
+  install 立即冻结。
+- only 非空时忽略 disable；两个列表仍校验，前置不隐式启用；only 仅文件层可设，
+  disable 文件与环境均可。不得另造配置优先级、per-patch 环境旋钮或运行时任意对象
+  修改入口。
+- only/disable 条目可以是注册的套件名（`SUITES`，如 `megatron`），展开为该套件
   全部补丁 ID；套件映射随补丁注册传入，未注册套件名按未知 ID 报错。
 - 新建补丁、修改目标/调用契约或调整 `version_gates` 前，必须对照所适配开源仓库
   不同版本的实际源码，核对目标及调用方，按契约推导范围；不能只看本机版本、发行说明
@@ -190,9 +193,9 @@ bash scripts/ci/pre-push.sh
 | 文档 | 本地链接、命令/API/ID/路径、示例语法及配置解析、当前实现与台账一致 |
 | 局部补丁 | 工厂成功/拒绝、非 MUSA、原参数透传、异常、独立性；计算行为变化须真实数值/梯度 |
 | 引擎/导入 | engine、lifecycle、activation、导入顺序、find_spec/namespace/LazyLoader、descriptor/继承、requires、别名/reload、失败回滚、第三方改写与不可逆项 |
-| 配置/版本/选择 | precedence、冻结、错误输入、ONLY/DISABLE、门控边界、force/upstream、支持拒绝不执行、执行失败不重试 |
+| 配置/版本/选择 | precedence、冻结、错误输入、only/disable、门控边界、force/upstream、支持拒绝不执行、执行失败不重试 |
 | 通信/恢复 | 多 rank 正常/异常/超时，以及新进程 checkpoint 恢复等价性；单元桩不足以关闭验收项 |
-| 发布元数据/入口 | wheel 内容与新进程安装/自动激活/总开关；检查实际 import 来源与遗留 entry point |
+| 发布元数据/入口 | wheel 内容与新进程安装/自动激活/AUTOLOAD 开关；检查实际 import 来源与遗留 entry point |
 
 硬件轮次的入口示例：
 

@@ -42,7 +42,7 @@ ms-swift、Transformers、fla。HF 的 `kernels` 包可选：未安装时 Qwen3.
 BF16 输入和 FP32 weight 的输出变为 BF16，与官方链式实现的 FP32 不同。
 该差异尚未修复；潜在舍入、梯度和训练精度影响未完成对照验证。
 
-`tests/integration/test_rms_norm_musa.py` 保留自动激活、总开关和按 ID 禁用三项；
+`tests/integration/test_rms_norm_musa.py` 保留自动激活、关闭自动通道（AUTOLOAD=0）和按 ID 禁用三项；
 不再提供所删方法的前反向有限性、前向误差及 dtype 委托覆盖。
 adaptor 的混合 dtype 委托及按 ID 禁用会回到镜像中的原始方法，不能撤销镜像文件内这项改写。
 本轮仅确认三项可以收集，不能将用例减少或移除后无该失败项视为数值验收通过。
@@ -116,11 +116,11 @@ RC5 曾登记以下 **7 个失败节点**，现已全部恢复执行，不再有
 
 | 测试节点（相对 `tests/`） | 原因 | 处理 |
 |---|---|---|
-| `test_gemma4_ple.py::test_real_ple_scalars_and_gradients` | capture 中新显存分配使默认模式 capture 失效 | `torch.musa-graph.relaxed-capture-allocation`；在 `ONLY` 限定下 `install()` |
-| `test_silu.py::test_real_silu_contracts[bf16-0]` | 同上 | 同上；`ONLY` 加入该 ID |
+| `test_gemma4_ple.py::test_real_ple_scalars_and_gradients` | capture 中新显存分配使默认模式 capture 失效 | `torch.musa-graph.relaxed-capture-allocation`；在配置文件 `only` 限定下 `install()` |
+| `test_silu.py::test_real_silu_contracts[bf16-0]` | 同上 | 同上；配置文件 `only` 加入该 ID |
 | `test_silu.py::test_real_silu_contracts[fp16-1]` | 同上 | 同上 |
 | `test_transformers_local_flash_attention.py::test_real_paged_fa2_graph_replay` | 同上（MATE forward 在 capture 中分配） | 同上 |
-| `test_sdpa_flash256.py::test_real_flash256` | MATE0.2.4 backward 接口不匹配，随后为 graph capture | graph capture 补丁，`ONLY` 加入该 ID；2026-10-26 起 MATE 0.2.8 原生 backward 可用，`mate.tilelang.*` 随 RC5 旧版退役 |
+| `test_sdpa_flash256.py::test_real_flash256` | MATE0.2.4 backward 接口不匹配，随后为 graph capture | graph capture 补丁，配置文件 `only` 加入该 ID；2026-10-26 起 MATE 0.2.8 原生 backward 可用，`mate.tilelang.*` 随 RC5 旧版退役 |
 | `test_transformers_local_flash_attention.py::test_real_mate_reduction_gradients` | MATE0.2.4 backward 与 TileLang/TVM 的 TIR、copy/barrier 接口不匹配 | 原用 `mate.tilelang.*`（2026-10-26 随 RC5 旧版退役）；MATE 0.2.8 原生 backward 不再需要 |
 | `test_transformers_local_flash_attention.py::test_real_paged_fa2_generation_matches_ordinary` | 旧 FA2 dense 解码拒绝 Q 长度1、KV长度25，随后为 graph capture | 需安装支持不等长 q/k 的 flash-attention，加上 graph capture 补丁 |
 
@@ -233,11 +233,11 @@ TMA_UT_NICE=0    bash scripts/ci/unit-tests.sh   # 不降低调度优先级
 |---|---|
 | 纯文档 | 本地链接、命令/API/ID、Python/TOML 示例、陈述与代码/台账一致；无需启动训练 |
 | 新局部补丁 | 目标工厂、适用/拒绝、非 MUSA、原参数/返回值、异常；对应真实调用点 |
-| 配置或策略 | 来源优先级、冻结、未知值、ONLY/DISABLE、prefer/force/upstream、失败不重试 |
+| 配置或策略 | 来源优先级、冻结、未知环境变量名、only/disable、prefer/force/upstream、失败不重试 |
 | 引擎/导入/撤销 | 幂等、目标链、有限依赖、descriptor/继承、别名、reload、回滚失败、第三方改写、不可逆项、真实导入顺序 |
 | 数值或性能 | 前向和反向参考、dtype/shape 边界、RNG/重算；相同输入基准与转换/预热成本 |
 | 通信/checkpoint | 多 rank 正常和异常退出、超时；新进程加载后的参数、optimizer 与 RNG 继续训练等价性 |
-| 打包/入口 | wheel 内容、安装后新进程自动激活、其他适配器的 entry point 冲突、关闭总开关 |
+| 打包/入口 | wheel 内容、安装后新进程自动激活、其他适配器的 entry point 冲突、关闭自动通道（AUTOLOAD=0） |
 
 先运行相关测试；涉及公共机制时补全影响范围。示例：
 

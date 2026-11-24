@@ -334,14 +334,17 @@ def test_zero_warmup_gates_reject_before_factory(
 
 
 def test_zero_warmup_requires_initial_lr_without_implicit_enable(
-    engine, stub_module, monkeypatch
+    engine, stub_module, monkeypatch, tmp_path
 ):
     from dataclasses import replace
 
     versions = {"deepspeed": "0.19.7", "torch-musa": "2.7.1"}
     monkeypatch.setattr(_compat, "distribution_version", lambda name: versions[name])
+    from tests.conftest import write_patch_config
+
     monkeypatch.setenv(
-        "TRAINING_MUSA_ADAPTOR_ONLY", "deepspeed.lr-scheduler.zero-warmup"
+        "TRAINING_MUSA_ADAPTOR_CONFIG",
+        write_patch_config(tmp_path, only=["deepspeed.lr-scheduler.zero-warmup"]),
     )
     originals = [object(), object()]
     target = stub_module(
@@ -379,13 +382,21 @@ def test_zero_warmup_new_process_checkpoint(tmp_path):
     import sys
     from pathlib import Path
 
+    from tests.conftest import write_patch_config
+
     if importlib.util.find_spec("torch_musa") is None:
         pytest.skip("torch_musa unavailable")
     script = Path(__file__).with_name("deepspeed_zero_warmup_smoke.py")
     env = dict(
         os.environ,
         TORCH_DEVICE_BACKEND_AUTOLOAD="0",
-        TRAINING_MUSA_ADAPTOR_ONLY="deepspeed.lr-scheduler.zero-warmup-initial-lr,deepspeed.lr-scheduler.zero-warmup",
+        TRAINING_MUSA_ADAPTOR_CONFIG=write_patch_config(
+            tmp_path,
+            only=[
+                "deepspeed.lr-scheduler.zero-warmup-initial-lr",
+                "deepspeed.lr-scheduler.zero-warmup",
+            ],
+        ),
     )
     env["PYTHONPATH"] = (
         str(script.parents[1] / "src") + os.pathsep + env.get("PYTHONPATH", "")

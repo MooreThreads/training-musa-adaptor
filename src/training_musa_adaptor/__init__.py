@@ -1,9 +1,12 @@
 """training-musa-adaptor -- adapt upstream training frameworks to MUSA GPUs.
 
-Quick start: install the package and enable automatic activation::
+Quick start: install the package -- automatic activation is on by default
+(the packaged default ``config.toml`` resolves ``autoload = "auto"``, which
+detects allowlisted frameworks)::
 
     pip install --no-deps .
-    TRAINING_MUSA_ADAPTOR_AUTOLOAD=1 torchrun --nproc_per_node=8 pretrain_gpt.py ...
+    torchrun --nproc_per_node=8 pretrain_gpt.py ...   # auto detection
+    TRAINING_MUSA_ADAPTOR_AUTOLOAD=1 torchrun ...     # force mode
 
 The ``torch.backends`` entry point makes PyTorch call
 :func:`training_musa_adaptor.activation.torch_backend_autoload` at the end
@@ -17,18 +20,20 @@ API is for diagnostics, custom integration and tests::
     tma.apply(patch_ids=("transformers.qwen3-vl.text-rms-norm.fused-torch",))
     tma.uninstall()
 
-Miles startup markers or already-importing Miles modules exclude the automatic
-channel, including force mode. Package import and explicit ``install()`` remain
-available; an engine installed before Miles appears is not automatically undone.
+A detected Miles process (loaded ``miles`` / ``miles.*`` modules) excludes
+the automatic channel, force mode included, unless the resolved
+``[activation] miles = "allow"`` says otherwise; explicit ``install()``
+is never excluded.
 
-Switches::
+Switches -- environment beats both TOML layers; the packaged default
+``config.toml`` is the base, a user file selected by
+``TRAINING_MUSA_ADAPTOR_CONFIG`` overrides it::
 
-    TRAINING_MUSA_ADAPTOR_ENABLED=0       disable everything (hard exit)
-    TRAINING_MUSA_ADAPTOR_AUTOLOAD=auto   detect allowlisted frameworks (default)
-    TRAINING_MUSA_ADAPTOR_AUTOLOAD=1      force automatic activation, except Miles
-    TRAINING_MUSA_ADAPTOR_ONLY=a,b        patch ID whitelist (wins over DISABLE)
-    TRAINING_MUSA_ADAPTOR_DISABLE=a,b     patch ID denylist
-    TRAINING_MUSA_ADAPTOR_DEBUG=1         log every applied patch at INFO
+    TRAINING_MUSA_ADAPTOR_AUTOLOAD=auto  detect allowlisted frameworks (default)
+    TRAINING_MUSA_ADAPTOR_AUTOLOAD=1     force automatic activation (except Miles)
+    TRAINING_MUSA_ADAPTOR_AUTOLOAD=0     disable the automatic channel only
+    TRAINING_MUSA_ADAPTOR_CONFIG=path    user TOML ([activation]/[patches]/[attention])
+    TRAINING_MUSA_ADAPTOR_DISABLE=a,b    patch ID denylist
 """
 
 from __future__ import annotations

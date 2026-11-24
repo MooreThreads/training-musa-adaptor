@@ -1,7 +1,7 @@
 # 要点: 用同构的合成补丁把独立性语义钉在引擎上——norm 三件套(类替换+两个跟随
-# 旗标)、ONLY/DISABLE 选择不隐式启用伴随、缺失伴随按原因 skipped、单目标多
+# 旗标)、only/disable 选择不隐式启用伴随、缺失伴随按原因 skipped、单目标多
 # wrapper 任意子集/顺序可交换、dispatch 运行时读活状态且用 vars() 有界探测;
-# 环境开关为 TRAINING_MUSA_ADAPTOR_ONLY/DISABLE.
+# 选择开关为配置文件 [patches] only/disable(环境变量仅 AUTOLOAD/CONFIG/DISABLE).
 """Selective activation must not rely on incidental registration order."""
 
 from __future__ import annotations
@@ -75,8 +75,10 @@ def test_norm_flags_follow_class_in_any_registration_order(engine, stub_module, 
 
 @pytest.mark.parametrize("switch", ["ONLY", "DISABLE"])
 def test_flag_selection_does_not_enable_class_implicitly(
-    engine, stub_module, monkeypatch, switch
+    engine, stub_module, monkeypatch, tmp_path, switch
 ):
+    from tests.conftest import write_patch_config
+
     original, module = _norm_module(stub_module, "test_norm_select")
     patches = _norm_trio(module.__name__)
     selected = [
@@ -84,7 +86,13 @@ def test_flag_selection_does_not_enable_class_implicitly(
         for p in patches
         if (p.attr_name == "FusedLayerNorm") == (switch == "DISABLE")
     ]
-    monkeypatch.setenv("TRAINING_MUSA_ADAPTOR_" + switch, ",".join(selected))
+    if switch == "ONLY":
+        monkeypatch.setenv(
+            "TRAINING_MUSA_ADAPTOR_CONFIG",
+            write_patch_config(tmp_path, only=selected),
+        )
+    else:
+        monkeypatch.setenv("TRAINING_MUSA_ADAPTOR_DISABLE", ",".join(selected))
     engine.register(patches)
     engine.install()
     assert module.FusedLayerNorm is original

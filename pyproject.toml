@@ -52,7 +52,9 @@ package-dir = { "" = "src" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-training_musa_adaptor = ["py.typed", "_native/*.cpp"]
+# config.toml is the packaged default configuration: the maintenance source
+# of truth the bootstrap layer and `training-musa-adaptor config` start from.
+training_musa_adaptor = ["py.typed", "_native/*.cpp", "config.toml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -14,6 +14,8 @@ import textwrap
 
 import pytest
 
+from tests.conftest import write_patch_config
+
 torch = pytest.importorskip("torch")
 
 musa_available = False
@@ -122,7 +124,7 @@ class TestAttentionMusa:
         assert result.returncode == 0, result.stderr
         assert "OK" in result.stdout
 
-    def test_mudnn_matches_te_unfused_reference(self):
+    def test_mudnn_matches_te_unfused_reference(self, tmp_path):
         auto = _run(_script("""
                 attn = make_attn(heads=16)
                 q, k, v = qkv(512, 2, 16, 16, 64)
@@ -149,14 +151,16 @@ class TestAttentionMusa:
                 print("OK", fwd, grd)
                 """),
             env_extra={
-                "TRAINING_MUSA_ADAPTOR_ATTN_POLICY": "force",
-                "TRAINING_MUSA_ADAPTOR_ATTN_IMPLS": "te_unfused",
+                "TRAINING_MUSA_ADAPTOR_CONFIG": write_patch_config(
+                    tmp_path,
+                    attention={"policy": "force", "implementations": ["te_unfused"]},
+                ),
             },
         )
         assert forced.returncode == 0, forced.stderr
         assert "OK" in forced.stdout
 
-    def test_policy_switch_changes_executed_path(self):
+    def test_policy_switch_changes_executed_path(self, tmp_path):
         """force te_unfused must change the actual computation vs auto."""
         result = _run(
             _script("""
@@ -167,14 +171,16 @@ class TestAttentionMusa:
                 print("OK")
                 """),
             env_extra={
-                "TRAINING_MUSA_ADAPTOR_ATTN_POLICY": "force",
-                "TRAINING_MUSA_ADAPTOR_ATTN_IMPLS": "te_unfused",
+                "TRAINING_MUSA_ADAPTOR_CONFIG": write_patch_config(
+                    tmp_path,
+                    attention={"policy": "force", "implementations": ["te_unfused"]},
+                ),
             },
         )
         assert result.returncode == 0, result.stderr
         assert "OK" in result.stdout
 
-    def test_force_mate_on_unsupported_input_fails_before_kernel(self):
+    def test_force_mate_on_unsupported_input_fails_before_kernel(self, tmp_path):
         result = _run(
             _script("""
                 attn = make_attn(heads=16)
@@ -189,8 +195,10 @@ class TestAttentionMusa:
                 print("OK")
                 """),
             env_extra={
-                "TRAINING_MUSA_ADAPTOR_ATTN_POLICY": "force",
-                "TRAINING_MUSA_ADAPTOR_ATTN_IMPLS": "mate",
+                "TRAINING_MUSA_ADAPTOR_CONFIG": write_patch_config(
+                    tmp_path,
+                    attention={"policy": "force", "implementations": ["mate"]},
+                ),
             },
         )
         assert result.returncode == 0, (result.returncode, result.stdout, result.stderr)
@@ -213,7 +221,7 @@ class TestAttentionMusa:
         assert result.returncode == 0, result.stderr
         assert "OK" in result.stdout
 
-    def test_mate_dim192_matches_reference(self):
+    def test_mate_dim192_matches_reference(self, tmp_path):
         mate = _run(
             _script("""
                 attn = make_attn(heads=16, kv_channels=192)
@@ -243,8 +251,10 @@ class TestAttentionMusa:
                 print("OK", fwd, grd)
                 """),
             env_extra={
-                "TRAINING_MUSA_ADAPTOR_ATTN_POLICY": "force",
-                "TRAINING_MUSA_ADAPTOR_ATTN_IMPLS": "te_unfused",
+                "TRAINING_MUSA_ADAPTOR_CONFIG": write_patch_config(
+                    tmp_path,
+                    attention={"policy": "force", "implementations": ["te_unfused"]},
+                ),
             },
         )
         assert forced.returncode == 0, forced.stderr

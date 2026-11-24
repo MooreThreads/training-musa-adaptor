@@ -21,7 +21,6 @@ def _musa_env() -> dict[str, str]:
         {
             "TORCH_DEVICE_BACKEND_AUTOLOAD": "1",
             "TRAINING_MUSA_ADAPTOR_AUTOLOAD": "1",
-            "TRAINING_MUSA_ADAPTOR_ENABLED": "1",
             "PYTHONPATH": os.pathsep.join(
                 [
                     str(ROOT / "src"),

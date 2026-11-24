@@ -85,7 +85,8 @@ PY
 export TORCHDYNAMO_DISABLE="${TORCHDYNAMO_DISABLE:-1}"
 unset TORCH_DEVICE_BACKEND_AUTOLOAD
 
-export TRAINING_MUSA_ADAPTOR_ENABLED=1        # the launcher activates the adaptor explicitly
+# The adaptor activates when megatron.bridge is imported (AUTOLOAD=auto);
+# no activation environment variable is required here.
 
 # MUSA / MCCL runtime and TE flash attention (as in the validated runs).
 export LD_LIBRARY_PATH=/usr/local/musa/lib:/usr/local/musa/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}

@@ -2,58 +2,58 @@
 
 [文档导航](README.md) · [逐 ID 台账](PATCH_LEDGER.md)
 
-配置来自默认值、显式 TOML 和环境变量，按此顺序覆盖。同一来源内，单补丁配置优先于
-通用 attention 配置；更高来源的通用字段仍覆盖更低来源的单补丁字段。列表整体替换，
-不合并。完整样例见 [training-musa-adaptor.toml](../examples/configs/training-musa-adaptor.toml)。
+配置来自内置默认值、包内置 `config.toml`、用户 TOML 文件和 `AUTOLOAD` / `DISABLE`
+环境变量，按此顺序覆盖；用户文件整体替换包内置配置，不做逐字段合并。同一来源内，
+单补丁配置优先于通用 attention 配置；更高来源的通用字段仍覆盖更低来源的单补丁字段。
+列表整体替换，不合并。完整样例见
+[training-musa-adaptor.toml](../examples/configs/training-musa-adaptor.toml)。
 
 ## 启动与冻结
 
 自动加载默认按白名单侦测 ms-swift / Megatron-Bridge。
-`TRAINING_MUSA_ADAPTOR_AUTOLOAD=1` 跳过侦测并强制打开，`=0` 关闭；
+`TRAINING_MUSA_ADAPTOR_AUTOLOAD=1` 跳过侦测并强制打开，`=0` 关闭自动通道；
 `TORCH_DEVICE_BACKEND_AUTOLOAD=0` 会关闭 PyTorch 整个设备后端自动加载通道，包括本库。
-显式 `tma.install()` 不依赖自动通道。总开关 `TRAINING_MUSA_ADAPTOR_ENABLED=0` 阻止两种
-入口激活；它不会在训练运行中自动撤销已经安装的对象。
+显式 `tma.install()` 不依赖自动通道；不再有统一总开关，不安装本库或 `AUTOLOAD=0`
+即保持原路径。
 
 Miles 自动激活排除优先于白名单和 `AUTOLOAD=1`：
 
-- `MILES_MUSA_PATCH_AT_STARTUP` 为 `1/true/yes/miles`（忽略大小写和两侧空格），
-  或当前已有 `miles` / `miles.*` 模块处于导入链时，自动入口不注册或安装补丁引擎。
+- 当前已有 `miles` / `miles.*` 模块处于导入链时，自动入口不注册补丁引擎、不安装
+  watcher；强制模式同样被排除。
 - 仅安装 Miles，或只导入 `miles_plugins`，不构成排除条件；检测不主动导入 Miles，
   也不查询其包元数据。Miles 间接导入 Bridge 时，仍优先按 Miles 排除。
 - Torch 已安装的框架检测器会在实际激活边界再次检查 Miles，命中时移除检测器。
   包本身仍可被 import，具体补丁不因这一操作应用。
+- 默认策略为排除；在 TOML `[activation]` 中设 `miles = "allow"` 可放行自动激活。
 - 这是自动通道策略，显式 `tma.install()` 仍按原契约执行。
-  已安装引擎后再出现 Miles 不会自动回滚已有补丁；需要从启动起排除时，必须在 Python
-  启动前设置启动标记，并将其传入 Ray 的 `runtime_env.env_vars`。
+  排除检测只看激活时刻的导入链：已激活引擎后再导入 Miles 不会自动回滚已有补丁；
+  需要从启动起排除时，应保证 Miles 在激活边界之前被导入（例如 Ray worker 先导入
+  Miles，再进入 torch / Bridge）。
 
-启动阶段只读 ENABLED / AUTOLOAD 和上述 Miles 运行信号；完整配置在首次相关执行边界解析并冻结。
-显式 `install()` 立即冻结，DEBUG 也随之固定。所有 rank 应在启动前得到相同配置；
-后续实验使用新进程。
+启动阶段只用标准库 tomllib 读取所选文件的 `[activation]`，另读 `AUTOLOAD` 环境变量；
+完整配置在首次相关执行边界解析并冻结。显式 `install()` 立即冻结。所有 rank 应在
+启动前得到相同配置；后续实验使用新进程。
 
 ## 环境变量
 
 | 变量 | 默认值 | 取值与含义 |
 |---|---|---|
-| `TRAINING_MUSA_ADAPTOR_ENABLED` | `1` | 总开关 |
-| `TRAINING_MUSA_ADAPTOR_AUTOLOAD` | `auto` | 白名单自动侦测；`0` 关闭，`1` 强制激活；Miles 排除优先于此自动通道 |
-| `MILES_MUSA_PATCH_AT_STARTUP` | 未设置 | Miles 现有启动标记；`1/true/yes/miles` 阻止 adaptor 自动激活，不影响显式 install |
-| `TRAINING_MUSA_ADAPTOR_CONFIG` | 未设置 | TOML 文件路径，不搜索默认位置 |
-| `TRAINING_MUSA_ADAPTOR_ONLY` | 空 | 补丁 ID / suite 白名单 |
-| `TRAINING_MUSA_ADAPTOR_DISABLE` | 空 | 补丁 ID / suite 排除列表 |
-| `TRAINING_MUSA_ADAPTOR_ATTN_POLICY` | `auto` | `auto / prefer / force / upstream` |
-| `TRAINING_MUSA_ADAPTOR_ATTN_IMPLS` | 空 | 逗号分隔、有顺序的实现名 |
-| `TRAINING_MUSA_ADAPTOR_ATTN_FALLBACK` | `reference` | `reference / upstream / error` |
-| `TRAINING_MUSA_ADAPTOR_DEBUG` | `0` | 以 INFO 记录补丁状态，应用需配置 logger |
+| `TRAINING_MUSA_ADAPTOR_AUTOLOAD` | `auto` | 自动通道：`auto` 按白名单侦测 ms-swift / Megatron-Bridge，`1`（或 `true`）强制激活，`0`（或 `false`）关闭；Miles 排除优先于此 |
+| `TRAINING_MUSA_ADAPTOR_CONFIG` | 未设置 | 用户 TOML 文件路径，整体替换包内置 `config.toml`，不搜索默认位置 |
+| `TRAINING_MUSA_ADAPTOR_DISABLE` | 空 | 逗号分隔补丁 ID / suite 排除列表 |
 
+只有上表三个环境变量；其他 `TRAINING_MUSA_ADAPTOR_*` 名称（包括已退役的
+`ENABLED` / `ONLY` / `DEBUG` / `ATTN_*`）一律报 `ConfigError`，防止拼写错误静默失效。
 布尔值接受 `0/1/true/false`，列表使用逗号，不使用 JSON 数组。
-未知变量、字段、ID、实现名、重复项或列表中的空项报错。
+未知字段、ID、实现名、重复项或列表中的空项同样报错。
 `install(config_path="/absolute/path/config.toml")` 在选择文件时优先于 CONFIG 环境变量；
-环境变量仍覆盖该文件内的字段。
+`AUTOLOAD` / `DISABLE` 环境变量仍覆盖该文件中的对应字段。
 
 ## 按 suite 或 ID 选择
 
-**ONLY 非空时忽略 DISABLE，但两个列表仍会校验。** ONLY 同时筛选设备 Hook 和前置补丁，
-不会自动补齐依赖。只排除局部功能时优先用 DISABLE。
+**`only` 非空时忽略 `disable`，但两个列表仍会校验。** `only` 只能在 TOML 文件
+`[patches]` 中设置；它同时筛选设备 Hook 和前置补丁，不会自动补齐依赖。`disable`
+在文件与环境变量中均可设置。只排除局部功能时优先用 `disable`。
 
 ```bash
 python3 -m training_musa_adaptor list --suites
@@ -79,11 +79,11 @@ export TRAINING_MUSA_ADAPTOR_DISABLE=megatron
 
 Suite 表示适配职责，不从补丁 ID 前缀或被替换的库名推导。比如 `torch.distributed.clean-teardown`
 属于 `megatron`，而早期排序准备属于 `platform`。保留 `torch_ops` 这个配置名及现有成员关系，
-使目录重组不改变已有 ONLY / DISABLE 的含义。权威注册在
+使目录重组不改变已有 only / disable 的含义。权威注册在
 [`patches/__init__.py`](../src/training_musa_adaptor/patches/__init__.py)。
 
 前置示例：`deepspeed.lr-scheduler.zero-warmup` 需要
-`deepspeed.lr-scheduler.zero-warmup-initial-lr`。用 ONLY 手工选择时应包含二者或整个
+`deepspeed.lr-scheduler.zero-warmup-initial-lr`。用 `only` 手工选择时应包含二者或整个
 `deepspeed` suite。只选消费者会得到 `skipped` 和具体前置原因。
 
 ## Attention 实现选择
@@ -111,6 +111,10 @@ force / upstream 将 fallback 归一化为 error，并记录在配置 notes 中�
 ## TOML 示例
 
 ```toml
+[activation]
+autoload = "auto"
+miles = "exclude"
+
 [patches]
 only = []
 disable = []
@@ -131,6 +135,7 @@ export TRAINING_MUSA_ADAPTOR_CONFIG=/absolute/path/config.toml
 python3 -m training_musa_adaptor config
 ```
 
-TOML 没有 `[runtime]` 表，也没有 ENABLED / AUTOLOAD / DEBUG 字段。
+TOML 没有 `[runtime]` 表。启动开关在 `[activation]` 中（`autoload` 取 `auto / force / off`，
+`miles` 取 `exclude / allow`），`AUTOLOAD` 环境变量覆盖 `autoload`。
 `patch_options` 仅接受补丁明确声明的选项；当前只有上述 attention 调用点。
 配置输出包含字段来源、suite 展开结果和归一化原因，只冻结当前诊断进程。

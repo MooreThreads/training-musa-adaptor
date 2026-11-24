@@ -142,7 +142,7 @@ def test_real_activation_does_not_import_sglang():
             "and u.find_spec('sgl_kernel')",
         ],
         env=dict(
-            env, TRAINING_MUSA_ADAPTOR_ENABLED="0", TORCH_DEVICE_BACKEND_AUTOLOAD="0"
+            env, TRAINING_MUSA_ADAPTOR_AUTOLOAD="0", TORCH_DEVICE_BACKEND_AUTOLOAD="0"
         ),
         capture_output=True,
         text=True,

@@ -79,11 +79,17 @@ def test_pair_gates(engine, stub_module, monkeypatch, package, version, allowed,
             factory.assert_not_called()
 
 
-def test_parent_only_does_not_enable_companion(engine, stub_module, monkeypatch, specs):
+def test_parent_only_does_not_enable_companion(
+    engine, stub_module, monkeypatch, specs, tmp_path
+):
+    from tests.conftest import write_patch_config
+
     versions = {"transformers": "5.16.1", "deepspeed": "0.19.7", "torch-musa": "2.7.1"}
     monkeypatch.setattr(_compat, "distribution_version", lambda name: versions[name])
     assert specs[1].requires == (specs[0].id,)
-    monkeypatch.setenv("TRAINING_MUSA_ADAPTOR_ONLY", specs[1].id)
+    monkeypatch.setenv(
+        "TRAINING_MUSA_ADAPTOR_CONFIG", write_patch_config(tmp_path, only=[specs[1].id])
+    )
     target, originals, _, factories = register_pair(engine, stub_module, specs)
     engine.install()
     assert target.state is originals[0] and target.parent is originals[1]

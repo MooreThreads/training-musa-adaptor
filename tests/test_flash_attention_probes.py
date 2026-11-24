@@ -216,13 +216,13 @@ def test_native_musa_gate(version, allowed, patch_id):
         "import transformers.utils; import training_musa_adaptor as tma; tma.install()",
     ],
 )
-def test_native_musa_real_import_order(imports):
+def test_native_musa_real_import_order(imports, tmp_path):
     import importlib.metadata
     import subprocess
 
     from packaging.version import Version
 
-    from tests.conftest import integration_env
+    from tests.conftest import integration_env, write_patch_config
 
     hf = Version(importlib.metadata.version("transformers"))
     if not Version("5.16") <= hf < Version("5.18"):
@@ -249,8 +249,9 @@ print(True)
         ],
         env=integration_env(
             {
-                "TRAINING_MUSA_ADAPTOR_AUTOLOAD": "1",
-                "TRAINING_MUSA_ADAPTOR_ONLY": NATIVE_ID + "," + NATIVE_ID + "-public",
+                "TRAINING_MUSA_ADAPTOR_CONFIG": write_patch_config(
+                    tmp_path, only=[NATIVE_ID, NATIVE_ID + "-public"]
+                )
             }
         ),
         text=True,

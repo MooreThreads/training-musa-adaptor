@@ -97,13 +97,13 @@ def test_unknown_provider_rejects(stub_module, monkeypatch, probe):
 
 
 @pytest.mark.musa
-def test_real_flash256():
+def test_real_flash256(tmp_path):
     import importlib.util
     import subprocess
     import sys
     from pathlib import Path
 
-    from tests.conftest import integration_env
+    from tests.conftest import integration_env, write_patch_config
 
     if importlib.util.find_spec("torch_musa") is None:
         pytest.skip("torch_musa unavailable")
@@ -111,8 +111,14 @@ def test_real_flash256():
         [sys.executable, str(Path(__file__).with_name("sdpa_flash256_smoke.py"))],
         env=integration_env(
             {
-                "TRAINING_MUSA_ADAPTOR_ONLY": "torch.ops.sdpa.flash-head256-local-fa3,mate,"
-                "torch.musa-graph.relaxed-capture-allocation"
+                "TRAINING_MUSA_ADAPTOR_CONFIG": write_patch_config(
+                    tmp_path,
+                    only=[
+                        "torch.ops.sdpa.flash-head256-local-fa3",
+                        "mate",
+                        "torch.musa-graph.relaxed-capture-allocation",
+                    ],
+                )
             }
         ),
         capture_output=True,

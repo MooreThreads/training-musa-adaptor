@@ -3,8 +3,9 @@
 import copy
 import importlib
 import json
-import os
+import tempfile
 import time
+from pathlib import Path
 from unittest.mock import patch as mock_patch
 
 # The development patches are intentionally not in the default registry until
@@ -80,18 +81,18 @@ def run(model_name, prefix):
         with mock_patch.object(
             patch, "make_helpers", wraps=patch.make_helpers
         ) as helpers:
-            with mock_patch.dict(
-                os.environ,
-                {
-                    "TRAINING_MUSA_ADAPTOR_ONLY": ",".join(
-                        p.id
-                        for p in patch.PATCHES
-                        if p.target.startswith(module.__name__ + ":")
-                    ),
-                    "TRAINING_MUSA_ADAPTOR_DISABLE": "",
-                },
-            ):
-                engine.install()
+            with tempfile.TemporaryDirectory() as directory:
+                config = Path(directory) / "patches.toml"
+                config.write_text(
+                    "[patches]\nonly = [{}]\n".format(
+                        ", ".join(
+                            f'"{p.id}"'
+                            for p in patch.PATCHES
+                            if p.target.startswith(module.__name__ + ":")
+                        )
+                    )
+                )
+                engine.install(config_path=str(config))
             assert all(
                 row["status"] == "applied" for row in engine.report()["patches"]
             ), engine.report()

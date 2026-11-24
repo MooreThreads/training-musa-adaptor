@@ -152,7 +152,7 @@ def test_real_transformer_engine_import(disabled):
     env = integration_env()
     probe = subprocess.run(
         [sys.executable, "-c", "import transformer_engine.pytorch"],
-        env=dict(env, TRAINING_MUSA_ADAPTOR_ENABLED="0"),
+        env=dict(env, TRAINING_MUSA_ADAPTOR_AUTOLOAD="0"),
         capture_output=True,
         text=True,
     )

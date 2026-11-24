@@ -76,10 +76,10 @@ flowchart TD
 `torch_backend_autoload()`。该回调只读取启动开关；默认进入白名单侦测模式，等待
 ms-swift 或 Megatron-Bridge 的真实导入边界；`TRAINING_MUSA_ADAPTOR_AUTOLOAD=0` 直接返回，
 `=1` 则跳过侦测并立即注册、安装 watcher。
-自动入口和实际白名单激活回调均先检查 Miles 运行上下文：启动标记
-`MILES_MUSA_PATCH_AT_STARTUP=1/true/yes/miles` 或已进入导入链的 `miles` / `miles.*`。
-命中时停止自动激活并移除已有检测器，不注册补丁，不安装 watcher；该排除也优先于 `AUTOLOAD=1`。
-只安装 Miles 不触发排除；检测不导入框架或查询包元数据。已激活引擎不自动回滚，显式 install 不受该策略限制。
+自动入口和实际白名单激活回调均先检查 Miles 运行上下文：已进入导入链的 `miles` / `miles.*`
+模块。命中时停止自动激活并移除已有检测器，不注册补丁，不安装 watcher；该排除也优先于
+`AUTOLOAD=1`，但可通过 `[activation] miles = "allow"` 放行。只安装 Miles 不触发排除；
+检测不导入框架或查询包元数据。已激活引擎不自动回滚，显式 install 不受该策略限制。
 轻量定义、安装 watcher，完整 TOML 与版本解析在安全边界进行。仅导入本包不安装任何补丁。
 测试强制自动入口的子进程须设置 `TRAINING_MUSA_ADAPTOR_AUTOLOAD=1`；默认模式测试
 应验证白名单侦测和普通 torch 进程不激活，以及 Torch→Miles→Bridge/Swift 时保持未激活。

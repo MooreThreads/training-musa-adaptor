@@ -653,7 +653,6 @@ def test_factory_shim_compat_end_to_end_subprocess():
     env = dict(
         os.environ,
         TORCH_DEVICE_BACKEND_AUTOLOAD="1",
-        TRAINING_MUSA_ADAPTOR_ENABLED="1",
         TRAINING_MUSA_ADAPTOR_AUTOLOAD="1",
         OMP_NUM_THREADS="1",
     )

@@ -972,7 +972,7 @@ PATCHES = (
             "dispatch, keeping padded offsets and zero-gradient edges for "
             "empty sequences.  CP, FP8 DPA, special softmax, windowed "
             "attention and max-logit stay upstream.  Policy comes from "
-            "[attention] / TRAINING_MUSA_ADAPTOR_ATTN_* / "
+            "[attention] / "
             'patch_options."megatron.te.attention.capability-dispatch".'
         ),
         upstream=(

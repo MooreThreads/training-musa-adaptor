@@ -1,19 +1,23 @@
-"""Configuration: env switches, explicit TOML, freeze.
+"""Configuration: packaged default TOML, user TOML, env switches, freeze.
 
 Sources, lowest to highest priority::
 
-    built-in defaults  <  explicit TOML file  <  environment variables
+    built-in defaults
+      < packaged default ``config.toml`` (inside the package)
+      < user TOML file (``install(config_path=...)`` or
+        ``TRAINING_MUSA_ADAPTOR_CONFIG``)
+      < environment variables
 
 Within one source, patch-specific options win over operator-generic ones.
-``install(config_path=...)`` selects the file explicitly and wins over
-``TRAINING_MUSA_ADAPTOR_CONFIG``.  The master switch
-(``TRAINING_MUSA_ADAPTOR_ENABLED=0``) is a hard exit that no file or API
-call can override.
+Lists replace lower layers whole; fields merge per key.
+``TRAINING_MUSA_ADAPTOR_AUTOLOAD=0`` disables only the automatic entry
+point channel -- the explicit API has no master switch.  Unknown fields,
+patch IDs, implementation names, enums or types raise
+:class:`ConfigError` -- nothing silently falls back to auto.
 
-Bootstrap reads only ENABLED/AUTOLOAD; everything else is parsed at the
-first relevant import boundary and frozen there.  Unknown fields, patch
-IDs, implementation names, enums or types raise :class:`ConfigError` --
-nothing silently falls back to auto.
+Bootstrap (``import torch``) reads only the ``[activation]`` section with
+stdlib ``tomllib``; everything else is parsed at the first relevant import
+boundary and frozen there.
 """
 
 from __future__ import annotations
@@ -21,6 +25,7 @@ from __future__ import annotations
 import os
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
@@ -42,19 +47,22 @@ _TRUTHY = {"1", "true"}
 _FALSY = {"0", "false"}
 
 _KNOWN_ENV = {
-    "ENABLED",
     "AUTOLOAD",
     "CONFIG",
-    "ONLY",
     "DISABLE",
-    "ATTN_POLICY",
-    "ATTN_IMPLS",
-    "ATTN_FALLBACK",
-    "DEBUG",
 }
 
 _POLICIES = ("auto", "prefer", "force", "upstream")
 _FALLBACKS = ("reference", "upstream", "error")
+_AUTOLOAD_MODES = ("auto", "force", "off")
+_MILES_MODES = ("exclude", "allow")
+#: top-level sections any configuration TOML may declare.
+_FILE_SECTIONS = frozenset({"activation", "patches", "attention", "patch_options"})
+
+
+def _packaged_config_path() -> str:
+    """The packaged default ``config.toml`` shipped next to the package."""
+    return str(Path(__file__).resolve().parent.parent / "config.toml")
 
 
 def _parse_bool(raw: str, name: str) -> bool:
@@ -66,6 +74,17 @@ def _parse_bool(raw: str, name: str) -> bool:
     raise ConfigError(
         f"{ENV_PREFIX}_{name}={raw!r} is not a boolean; use 0/1/true/false"
     )
+
+
+def _parse_autoload_env(raw: str) -> str:
+    lowered = raw.strip().lower()
+    if lowered == "auto":
+        return "auto"
+    if lowered in _TRUTHY:
+        return "force"
+    if lowered in _FALSY:
+        return "off"
+    raise ConfigError(f"{ENV_PREFIX}_AUTOLOAD={raw!r} is not a mode; use 0/1/auto")
 
 
 def _parse_id_list(raw: str, name: str) -> tuple[str, ...]:
@@ -80,6 +99,32 @@ def _parse_id_list(raw: str, name: str) -> tuple[str, ...]:
     if len(set(parts)) != len(parts):
         raise ConfigError(f"{ENV_PREFIX}_{name}={raw!r} contains duplicates")
     return tuple(parts)
+
+
+def _parse_activation(data: Mapping[str, Any], path: str) -> dict[str, str]:
+    """Validate ``[activation]``; return only the fields the file provides."""
+    section = data.get("activation", {})
+    if not isinstance(section, dict):
+        raise ConfigError(f"{path}: activation must be a TOML table")
+    unknown = set(section) - {"autoload", "miles"}
+    if unknown:
+        raise ConfigError(f"{path}: [activation] unknown field(s): {sorted(unknown)}")
+    parsed: dict[str, str] = {}
+    if "autoload" in section:
+        value = section["autoload"]
+        if not isinstance(value, str) or value not in _AUTOLOAD_MODES:
+            raise ConfigError(
+                f"{path}: activation.autoload {value!r} must be one of {_AUTOLOAD_MODES}"
+            )
+        parsed["autoload"] = value
+    if "miles" in section:
+        value = section["miles"]
+        if not isinstance(value, str) or value not in _MILES_MODES:
+            raise ConfigError(
+                f"{path}: activation.miles {value!r} must be one of {_MILES_MODES}"
+            )
+        parsed["miles"] = value
+    return parsed
 
 
 @dataclass(frozen=True)
@@ -102,10 +147,10 @@ class Selection:
 class Config:
     """Frozen effective configuration."""
 
-    enabled: bool
     autoload: bool
     autoload_mode: str
-    debug: bool
+    #: how the automatic channel treats a detected Miles process
+    miles: str
     only: tuple[str, ...]
     disable: tuple[str, ...]
     #: suite names as configured (before expansion into only/disable)
@@ -115,17 +160,20 @@ class Config:
     operators: Mapping[str, Selection]
     #: patch id -> Selection (patch_options, only for declaring patches)
     patch_options: Mapping[str, Selection]
+    #: user file actually used, if any (explicit install path or env pointer)
     config_path: str | None
-    #: field path -> source ("defaults" | "file" | "env")
+    #: packaged default file the configuration started from
+    default_config_path: str
+    #: field path -> source ("defaults" | "packaged" | "file" | "env" | "normalized")
     sources: Mapping[str, str]
     #: human-readable notes (priority decisions, normalizations)
     notes: tuple[str, ...]
 
     def patch_enabled(self, patch_id: str, registered: set[str]) -> bool:
-        """ONLY/DISABLE selection rules:
+        """only/disable selection rules:
 
-        - ONLY non-empty: whitelist; DISABLE is ignored entirely.
-        - ONLY empty: the default set minus DISABLE.
+        - only non-empty: whitelist; disable is ignored entirely.
+        - only empty: the default set minus disable.
         """
         if self.only:
             return patch_id in self.only
@@ -139,10 +187,9 @@ class Config:
 
     def as_dict(self) -> dict[str, Any]:
         return {
-            "enabled": self.enabled,
             "autoload": self.autoload,
             "autoload_mode": self.autoload_mode,
-            "debug": self.debug,
+            "miles": self.miles,
             "patches": {
                 "only": list(self.only),
                 "disable": list(self.disable),
@@ -156,6 +203,7 @@ class Config:
                 key: value.as_dict() for key, value in self.patch_options.items()
             },
             "config_path": self.config_path,
+            "default_config_path": self.default_config_path,
             "sources": dict(sorted(self.sources.items())),
             "notes": list(self.notes),
         }
@@ -267,39 +315,45 @@ class ConfigManager:
         self._config_path_override: str | None = None
         self._frozen = False
         self._config: Config | None = None
+        self._activation: tuple[str, str] | None = None
 
     # -- early bootstrap switches (stdlib only) -------------------------------
 
-    def _early(self, name: str, default: bool) -> bool:
-        raw = os.environ.get(f"{ENV_PREFIX}_{name}")
-        if raw is None:
-            return default
-        return _parse_bool(raw, name)
+    def _user_config_path(self) -> str | None:
+        return self._config_path_override or os.environ.get(f"{ENV_PREFIX}_CONFIG")
 
-    def enabled(self) -> bool:
-        return self._early("ENABLED", True)
+    def _bootstrap_activation(self) -> tuple[str, str]:
+        """Read only ``[activation]`` (stdlib tomllib) from the user file
+        when one is selected, else from the packaged default ``config.toml``.
+        Cached per process; cleared by :meth:`set_config_path` and
+        :meth:`reset_for_tests`."""
+        if self._activation is None:
+            path = self._user_config_path() or _packaged_config_path()
+            parsed = _parse_activation(_load_toml(path), path)
+            self._activation = (
+                parsed.get("autoload", "auto"),
+                parsed.get("miles", "exclude"),
+            )
+        return self._activation
 
     def autoload_mode(self) -> str:
         """Return ``off``, ``force`` or the default ``auto`` bootstrap mode."""
-        if not self.enabled():
-            return "off"
+        if self._config is not None:
+            return self._config.autoload_mode
         raw = os.environ.get(f"{ENV_PREFIX}_AUTOLOAD")
-        if raw is None or raw.strip().lower() == "auto":
-            return "auto"
-        lowered = raw.strip().lower()
-        if lowered in _TRUTHY:
-            return "force"
-        if lowered in _FALSY:
-            return "off"
-        raise ConfigError(f"{ENV_PREFIX}_AUTOLOAD={raw!r} is not a mode; use 0/1/auto")
+        if raw is not None:
+            return _parse_autoload_env(raw)
+        return self._bootstrap_activation()[0]
 
     def autoload_enabled(self) -> bool:
         return self.autoload_mode() != "off"
 
-    def debug(self) -> bool:
+    def miles_mode(self) -> str:
+        """``exclude`` (default) or ``allow``: how the automatic channel
+        treats a process with loaded ``miles`` / ``miles.*`` modules."""
         if self._config is not None:
-            return self._config.debug
-        return self._early("DEBUG", False)
+            return self._config.miles
+        return self._bootstrap_activation()[1]
 
     # -- explicit file selection -------------------------------------------------
 
@@ -308,6 +362,7 @@ class ConfigManager:
         if self._frozen:
             raise ConfigError("configuration already frozen; start a new process")
         self._config_path_override = path
+        self._activation = None
 
     # -- freeze ------------------------------------------------------------------
 
@@ -336,7 +391,7 @@ class ConfigManager:
         patch declares (``policy``/``implementations``/``fallback``);
         ``available_impls`` maps operator key -> declared implementation
         names.  Both come from the patch set at the first boundary.
-        ``patch_suites`` maps patch id -> suite name; ONLY/DISABLE entries
+        ``patch_suites`` maps patch id -> suite name; only/disable entries
         naming a suite expand to every patch id of that suite.
         """
         if self._config is not None:
@@ -368,35 +423,46 @@ class ConfigManager:
     ) -> Config:
         notes: list[str] = []
         sources: dict[str, str] = {}
-        enabled = True
-        autoload = True
         autoload_mode = "auto"
-        debug = False
+        miles = "exclude"
         only: tuple[str, ...] = ()
         disable: tuple[str, ...] = ()
         operators: dict[str, Selection] = {key: Selection() for key in _OPERATOR_KEYS}
         patch_options: dict[str, Selection] = {}
 
         attn_impls = available_impls.get("attention", frozenset())
+        default_config_path = _packaged_config_path()
+        user_path = self._user_config_path()
 
-        # ---- TOML file (explicit path beats the env pointer) ----------------
-        config_path = self._config_path_override or os.environ.get(
-            f"{ENV_PREFIX}_CONFIG"
-        )
-        if config_path:
-            data = _load_toml(config_path)
-            unknown = set(data) - {"patches", "attention", "patch_options"}
+        # ---- TOML layers: packaged default, then the user file ----------------
+        seen: set[str] = set()
+        for path, source in (
+            (default_config_path, "packaged"),
+            (user_path, "file"),
+        ):
+            if path is None or path in seen:
+                continue
+            seen.add(path)
+            data = _load_toml(path)
+            unknown = set(data) - _FILE_SECTIONS
             if unknown:
                 raise ConfigError(
-                    f"{config_path}: unknown top-level section(s): {sorted(unknown)}"
+                    f"{path}: unknown top-level section(s): {sorted(unknown)}"
                 )
+            parsed_activation = _parse_activation(data, path)
+            if "autoload" in parsed_activation:
+                autoload_mode = parsed_activation["autoload"]
+                sources["activation.autoload"] = source
+            if "miles" in parsed_activation:
+                miles = parsed_activation["miles"]
+                sources["activation.miles"] = source
             patches_section = data.get("patches", {})
             if not isinstance(patches_section, dict):
-                raise ConfigError(f"{config_path}: patches must be a TOML table")
+                raise ConfigError(f"{path}: patches must be a TOML table")
             unknown = set(patches_section) - {"only", "disable"}
             if unknown:
                 raise ConfigError(
-                    f"{config_path}: [patches] unknown field(s): {sorted(unknown)}"
+                    f"{path}: [patches] unknown field(s): {sorted(unknown)}"
                 )
             for key in ("only", "disable"):
                 if key in patches_section:
@@ -406,17 +472,15 @@ class ConfigManager:
                         for item in value
                     ):
                         raise ConfigError(
-                            f"{config_path}: patches.{key} must be a list of patch ids"
+                            f"{path}: patches.{key} must be a list of patch ids"
                         )
                     if len(set(value)) != len(value):
-                        raise ConfigError(
-                            f"{config_path}: patches.{key} contains duplicates"
-                        )
+                        raise ConfigError(f"{path}: patches.{key} contains duplicates")
                     if key == "only":
                         only = tuple(value)
                     else:
                         disable = tuple(value)
-                    sources[f"patches.{key}"] = "file"
+                    sources[f"patches.{key}"] = source
             if "attention" in data:
                 operators["attention"] = _selection_from(
                     data["attention"],
@@ -424,15 +488,15 @@ class ConfigManager:
                     context="attention",
                     available_impls=attn_impls,
                     sources=sources,
-                    source="file",
+                    source=source,
                 )
             options = data.get("patch_options", {})
             if not isinstance(options, dict):
-                raise ConfigError(f"{config_path}: patch_options must be a TOML table")
+                raise ConfigError(f"{path}: patch_options must be a TOML table")
             for patch_id, section in options.items():
                 if patch_id not in registered_patch_ids:
                     raise ConfigError(
-                        f"{config_path}: patch_options for unknown patch id {patch_id!r}"
+                        f"{path}: patch_options for unknown patch id {patch_id!r}"
                     )
                 if not isinstance(section, dict):
                     raise ConfigError(
@@ -442,7 +506,7 @@ class ConfigManager:
                 unknown = set(section) - declared
                 if unknown:
                     raise ConfigError(
-                        f"{config_path}: patch_options.{patch_id!r} fields "
+                        f"{path}: patch_options.{patch_id!r} fields "
                         f"{sorted(unknown)} are not declared by the patch "
                         f"(declared: {sorted(declared)})"
                     )
@@ -454,10 +518,10 @@ class ConfigManager:
                 patch_options[patch_id] = _selection_from(
                     section,
                     base=operators["attention"],
-                    context=f'patch_options."{patch_id}"',
+                    context=context,
                     available_impls=attn_impls,
                     sources=sources,
-                    source="file",
+                    source=source,
                 )
 
         # ---- environment ----------------------------------------------------
@@ -469,38 +533,18 @@ class ConfigManager:
                 raise ConfigError(
                     f"unknown environment variable {name!r}; see README.md (Configuration / 配置)"
                 )
-        if (raw := os.environ.get(f"{ENV_PREFIX}_ENABLED")) is not None:
-            enabled = _parse_bool(raw, "ENABLED")
-            sources["enabled"] = "env"
         if (raw := os.environ.get(f"{ENV_PREFIX}_AUTOLOAD")) is not None:
-            lowered = raw.strip().lower()
-            if lowered == "auto":
-                autoload_mode = "auto"
-            elif lowered in _TRUTHY:
-                autoload_mode = "force"
-            elif lowered in _FALSY:
-                autoload_mode = "off"
-            else:
-                raise ConfigError(
-                    f"{ENV_PREFIX}_AUTOLOAD={raw!r} is not a mode; use 0/1/auto"
-                )
-            autoload = autoload_mode != "off"
-            sources["autoload"] = "env"
-        if (raw := os.environ.get(f"{ENV_PREFIX}_DEBUG")) is not None:
-            debug = _parse_bool(raw, "DEBUG")
-            sources["debug"] = "env"
-        if (raw := os.environ.get(f"{ENV_PREFIX}_ONLY")) is not None:
-            only = _parse_id_list(raw, "ONLY")
-            sources["patches.only"] = "env"
+            autoload_mode = _parse_autoload_env(raw)
+            sources["activation.autoload"] = "env"
         if (raw := os.environ.get(f"{ENV_PREFIX}_DISABLE")) is not None:
             disable = _parse_id_list(raw, "DISABLE")
             sources["patches.disable"] = "env"
 
         # ---- suite expansion ------------------------------------------------
-        # ONLY/DISABLE entries may name a registered suite; such an entry
+        # only/disable entries may name a registered suite; such an entry
         # expands to every patch id of that suite (registry order, deduped).
-        # Expansion happens after both sources are collected: environment
-        # replaces the file's lists entirely, so the last source wins whole.
+        # Expansion happens after all sources are collected: a higher layer
+        # replaces lower lists entirely, so the last source wins whole.
         only_suites: tuple[str, ...] = ()
         disable_suites: tuple[str, ...] = ()
         if patch_suites:
@@ -537,44 +581,15 @@ class ConfigManager:
                         f"in {list_name}"
                     )
 
-        # ONLY takes precedence over DISABLE; both lists are validated.
+        # only takes precedence over disable; both lists are validated.
         unknown_ids = (set(only) | set(disable)) - registered_patch_ids
         if unknown_ids:
             raise ConfigError(
-                f"unknown patch id(s) in ONLY/DISABLE: {sorted(unknown_ids)}; "
+                f"unknown patch id(s) in only/disable: {sorted(unknown_ids)}; "
                 "run `training-musa-adaptor list` for registered ids"
             )
         if only and disable:
-            notes.append("ONLY is non-empty: whitelist mode, DISABLE is ignored")
-
-        attn_section: dict[str, Any] = {}
-        if (raw := os.environ.get(f"{ENV_PREFIX}_ATTN_POLICY")) is not None:
-            attn_section["policy"] = raw
-        if (raw := os.environ.get(f"{ENV_PREFIX}_ATTN_IMPLS")) is not None:
-            attn_section["implementations"] = list(_parse_id_list(raw, "ATTN_IMPLS"))
-        if (raw := os.environ.get(f"{ENV_PREFIX}_ATTN_FALLBACK")) is not None:
-            attn_section["fallback"] = raw
-        if attn_section:
-            operators["attention"] = _selection_from(
-                attn_section,
-                base=operators["attention"],
-                context="attention",
-                available_impls=attn_impls,
-                sources=sources,
-                source="env",
-            )
-
-        # Higher-priority generic environment values override file-specific
-        # values too. Merge only supplied fields, before validating combinations.
-        for patch_id, selection in patch_options.items():
-            patch_options[patch_id] = _selection_from(
-                attn_section,
-                base=selection,
-                context=f'patch_options."{patch_id}"',
-                available_impls=attn_impls,
-                sources=sources,
-                source="env",
-            )
+            notes.append("only is non-empty: whitelist mode, disable is ignored")
 
         # ---- validation + normalization ------------------------------------
         _validate_selection(operators["attention"], "attention")
@@ -587,25 +602,25 @@ class ConfigManager:
                 selection, f'patch_options."{patch_id}"', notes, sources
             )
 
-        for field in ("enabled", "autoload", "debug"):
-            sources.setdefault(field, "defaults")
+        sources.setdefault("activation.autoload", "defaults")
+        sources.setdefault("activation.miles", "defaults")
         for key in ("only", "disable", "only_suites", "disable_suites"):
             sources.setdefault(f"patches.{key}", "defaults")
         for field in ("policy", "implementations", "fallback"):
             sources.setdefault(f"attention.{field}", "defaults")
 
         return Config(
-            enabled=enabled,
-            autoload=autoload,
+            autoload=autoload_mode != "off",
             autoload_mode=autoload_mode,
-            debug=debug,
+            miles=miles,
             only=only,
             disable=disable,
             only_suites=only_suites,
             disable_suites=disable_suites,
             operators=MappingProxyType(operators),
             patch_options=MappingProxyType(patch_options),
-            config_path=config_path,
+            config_path=user_path,
+            default_config_path=default_config_path,
             sources=MappingProxyType(sources),
             notes=tuple(notes),
         )
@@ -615,3 +630,4 @@ class ConfigManager:
         self._frozen = False
         self._config = None
         self._config_path_override = None
+        self._activation = None

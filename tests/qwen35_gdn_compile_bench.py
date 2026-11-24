@@ -3,9 +3,10 @@
 import argparse
 import importlib
 import json
-import os
 import statistics
+import tempfile
 import time
+from pathlib import Path
 from unittest.mock import patch
 
 import torch
@@ -78,14 +79,14 @@ def main():
         return 1000 * (middle - begin), 1000 * (end - middle)
 
     try:
-        with patch.dict(
-            os.environ,
-            {
-                "TRAINING_MUSA_ADAPTOR_ONLY": ",".join(p.id for p in selected),
-                "TRAINING_MUSA_ADAPTOR_DISABLE": "",
-            },
-        ):
-            engine.install()
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "patches.toml"
+            config.write_text(
+                "[patches]\nonly = [{}]\n".format(
+                    ", ".join(f'"{p.id}"' for p in selected)
+                )
+            )
+            engine.install(config_path=str(config))
         assert all(r["status"] == "applied" for r in engine.report()["patches"])
         compiled = (model_cls.forward, type(model.norm).forward)
         # Keep one compiled bundle alive while alternating the two class

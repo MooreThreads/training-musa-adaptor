@@ -500,7 +500,9 @@ def test_scatter_musa_int32_promoted(monkeypatch):
 
 
 @pytest.mark.parametrize("selection", ["both", "only", "disable"])
-def test_scatter_binds_while_torch_root_is_initializing(engine, monkeypatch, selection):
+def test_scatter_binds_while_torch_root_is_initializing(
+    engine, monkeypatch, selection, tmp_path
+):
     import inspect
 
     from training_musa_adaptor._engine import compat as _compat
@@ -512,7 +514,12 @@ def test_scatter_binds_while_torch_root_is_initializing(engine, monkeypatch, sel
     monkeypatch.setattr(_compat, "distribution_version", lambda name: "2.7.1")
     monkeypatch.setattr(torch.__spec__, "_initializing", True)
     if selection == "only":
-        monkeypatch.setenv("TRAINING_MUSA_ADAPTOR_ONLY", SCATTER_ID)
+        from tests.conftest import write_patch_config
+
+        monkeypatch.setenv(
+            "TRAINING_MUSA_ADAPTOR_CONFIG",
+            write_patch_config(tmp_path, only=[SCATTER_ID]),
+        )
     elif selection == "disable":
         monkeypatch.setenv("TRAINING_MUSA_ADAPTOR_DISABLE", SCATTER_I_ID)
     engine.register(specs)

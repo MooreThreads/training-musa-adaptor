@@ -144,6 +144,41 @@ def stub_module(monkeypatch):
     return make
 
 
+def write_patch_config(
+    directory, *, only=(), disable=(), attention=None, name="patches.toml"
+) -> str:
+    """Write a minimal ``[patches]``/``[attention]`` TOML file and return
+    its path.
+
+    Subprocess and worker tests use it with ``TRAINING_MUSA_ADAPTOR_CONFIG``
+    to select a patch subset or steer attention options (``only``/``disable``
+    and ``[attention]`` are file-only; the retired ONLY/DISABLE/ATTN_*
+    environment switches are hard errors now).  ``attention`` maps option
+    fields to a string or list value.
+    """
+    from pathlib import Path
+
+    def _toml(value):
+        if isinstance(value, str):
+            return f'"{value}"'
+        return "[{}]".format(", ".join(f'"{item}"' for item in value))
+
+    lines = ["[patches]"]
+    if only:
+        lines.append("only = [{}]".format(", ".join(f'"{item}"' for item in only)))
+    if disable:
+        lines.append(
+            "disable = [{}]".format(", ".join(f'"{item}"' for item in disable))
+        )
+    if attention:
+        lines.append("[attention]")
+        for key, value in attention.items():
+            lines.append(f"{key} = {_toml(value)}")
+    path = Path(directory) / name
+    path.write_text("\n".join(lines) + "\n")
+    return str(path)
+
+
 def integration_env(extra: dict | None = None) -> dict:
     """Environment for subprocess integration tests: adaptor on, importable."""
     from pathlib import Path

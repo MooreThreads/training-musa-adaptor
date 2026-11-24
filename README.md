@@ -28,11 +28,11 @@ DeepSpeed、PEFT，以及 Megatron-Bridge / mcore-bridge 的指定调用点。
 自定义导入 spec 和已错过的导入前 Hook 仍需提前显式安装。仅 `import training_musa_adaptor`
 不会安装补丁。详见[架构与生命周期](docs/design.md)。
 
-**Miles 自动激活排除：** 若 `MILES_MUSA_PATCH_AT_STARTUP` 为 `1/true/yes/miles`，
-或激活前已有 `miles` / `miles.*` 模块进入导入链，则自动通道保持未激活，即使 Miles
-间接导入 Bridge 或设置了 `AUTOLOAD=1`。只安装 Miles 不触发排除；包本身仍可导入。
-显式 `tma.install()` 保留为手动入口；已经激活后再导入 Miles 不会自动撤销补丁。
-使用 Miles 启动标记应在 Python / Ray worker 启动前设置，详见[配置说明](docs/configuration.md#启动与冻结)。
+**Miles 自动激活排除：** 若激活前已有 `miles` / `miles.*` 模块进入导入链，则自动通道
+保持未激活，即使 Miles 间接导入 Bridge 或设置了 `AUTOLOAD=1`。只安装 Miles 不触发排除；
+包本身仍可导入。显式 `tma.install()` 保留为手动入口；已经激活后再导入 Miles 不会自动
+撤销补丁。默认策略为排除，可在配置文件 `[activation]` 中设 `miles = "allow"` 放行，
+详见[配置说明](docs/configuration.md#启动与冻结)。
 
 ## 快速上手
 
@@ -108,17 +108,17 @@ FP8 专家 `batched_mm` / `grouped_mm` 提供限定的 MUSA 动态 block 组合�
 
 ## 配置
 
-配置优先级为 **默认值 < 显式 TOML < 环境变量**；首次相关执行边界冻结配置，显式
-`install()` 立即冻结。变更配置后使用新进程。无需配置文件也可以使用默认集合。
+配置优先级为 **内置默认值 < 包内置配置 < 用户 TOML 文件 < 环境变量**；首次相关执行边界
+冻结配置，显式 `install()` 立即冻结。变更配置后使用新进程。无需配置文件也可以使用默认集合。
 
 | 常用变量 | 默认值 | 用途 |
 |---|---|---|
-| `TRAINING_MUSA_ADAPTOR_ENABLED` | `1` | 总开关；`0` 同时关闭自动和显式激活 |
-| `TRAINING_MUSA_ADAPTOR_AUTOLOAD` | `auto` | 自动识别 ms-swift / Megatron-Bridge；`0` 关闭，`1` 强制开启；Miles 排除优先于自动激活 |
-| `TRAINING_MUSA_ADAPTOR_CONFIG` | 未设置 | 指定 TOML 文件，无隐式文件搜索 |
+| `TRAINING_MUSA_ADAPTOR_AUTOLOAD` | `auto` | 自动识别 ms-swift / Megatron-Bridge；`0` 关闭自动通道，`1` 强制开启；Miles 排除优先于自动激活 |
+| `TRAINING_MUSA_ADAPTOR_CONFIG` | 未设置 | 指定用户 TOML 文件（整体覆盖包内置默认配置），无隐式文件搜索 |
 | `TRAINING_MUSA_ADAPTOR_DISABLE` | 空 | 排除补丁 ID 或 suite |
-| `TRAINING_MUSA_ADAPTOR_ONLY` | 空 | 白名单；非空时忽略 DISABLE，不自动启用依赖 |
-| `TRAINING_MUSA_ADAPTOR_DEBUG` | `0` | 以 INFO 记录补丁状态，应用需配置日志输出 |
+
+白名单 `only` 只能在 TOML 文件 `[patches]` 中设置（非空时忽略 `disable`，不自动启用
+依赖）；除上表三个变量外，其他 `TRAINING_MUSA_ADAPTOR_*` 名称一律报错。
 
 例如，排除一个补丁或查看 Torch 计算适配集合：
 

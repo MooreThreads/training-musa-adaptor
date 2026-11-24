@@ -26,18 +26,22 @@ def test_cpu_project_delegates_and_keeps_public_ops(dtype):
 
 
 @pytest.mark.musa
-def test_real_ple_scalars_and_gradients():
+def test_real_ple_scalars_and_gradients(tmp_path):
     import importlib.util
     import os
     import subprocess
     import sys
     from pathlib import Path
 
+    from tests.conftest import write_patch_config
+
     if importlib.util.find_spec("torch_musa") is None:
         pytest.skip("torch_musa unavailable")
     script = Path(__file__).with_name("gemma4_ple_smoke.py")
     env = dict(os.environ, TORCH_DEVICE_BACKEND_AUTOLOAD="0")
-    env["TRAINING_MUSA_ADAPTOR_ONLY"] = "torch.musa-graph.relaxed-capture-allocation"
+    env["TRAINING_MUSA_ADAPTOR_CONFIG"] = write_patch_config(
+        tmp_path, only=["torch.musa-graph.relaxed-capture-allocation"]
+    )
     env["PYTHONPATH"] = (
         str(script.parents[1] / "src") + os.pathsep + env.get("PYTHONPATH", "")
     )

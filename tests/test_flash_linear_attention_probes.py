@@ -153,7 +153,6 @@ def test_unpatched_gate_stays_closed_when_fla_present(tmp_path):
             tmp_path,
             {
                 "TRAINING_MUSA_ADAPTOR_AUTOLOAD": "0",
-                "TRAINING_MUSA_ADAPTOR_ENABLED": "0",
             },
         ),
     )
@@ -168,6 +167,8 @@ def test_unpatched_gate_stays_closed_when_fla_present(tmp_path):
     ],
 )
 def test_patched_gate_opens_when_fla_present(tmp_path, imports):
+    from tests.conftest import write_patch_config
+
     _require_musa_transformers()
     lines = _probe(
         imports + _CALL,
@@ -175,7 +176,9 @@ def test_patched_gate_opens_when_fla_present(tmp_path, imports):
             tmp_path,
             {
                 "TRAINING_MUSA_ADAPTOR_AUTOLOAD": "1",
-                "TRAINING_MUSA_ADAPTOR_ONLY": NATIVE_ID,
+                "TRAINING_MUSA_ADAPTOR_CONFIG": write_patch_config(
+                    tmp_path, only=[NATIVE_ID]
+                ),
             },
         ),
     )

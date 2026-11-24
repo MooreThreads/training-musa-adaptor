@@ -67,7 +67,7 @@ class TestRMSNormMusa:
         assert "MEGATRON-LOADED: False" in result.stdout
         assert "ATTN-PATCH: pending" in result.stdout
 
-    def test_master_switch_disables_everything(self):
+    def test_autoload_off_disables_automatic_channel(self):
         result = _run(
             """
             import torch
@@ -78,7 +78,7 @@ class TestRMSNormMusa:
             by_id = {p["id"]: p["status"] for p in rep["patches"]}
             print("STATUS:", by_id.get("transformers.qwen3-vl.text-rms-norm.fused-torch", "absent"))
             """,
-            env_extra={"TRAINING_MUSA_ADAPTOR_ENABLED": "0"},
+            env_extra={"TRAINING_MUSA_ADAPTOR_AUTOLOAD": "0"},
         )
         assert result.returncode == 0, result.stderr
         assert "STATUS: applied" not in result.stdout

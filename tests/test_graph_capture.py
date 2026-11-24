@@ -106,19 +106,25 @@ def test_gate_bounds(engine, stub_module, monkeypatch, version, applies):
 
 
 @pytest.mark.musa
-def test_real_capture_of_fresh_allocations():
+def test_real_capture_of_fresh_allocations(tmp_path):
     import importlib.util
     import subprocess
     import sys
     from pathlib import Path
 
-    from tests.conftest import integration_env
+    from tests.conftest import integration_env, write_patch_config
 
     if importlib.util.find_spec("torch_musa") is None:
         pytest.skip("torch_musa unavailable")
     result = subprocess.run(
         [sys.executable, str(Path(__file__).with_name("graph_capture_smoke.py"))],
-        env=integration_env({"TRAINING_MUSA_ADAPTOR_ONLY": patch.PATCHES[0].id}),
+        env=integration_env(
+            {
+                "TRAINING_MUSA_ADAPTOR_CONFIG": write_patch_config(
+                    tmp_path, only=[patch.PATCHES[0].id]
+                )
+            }
+        ),
         capture_output=True,
         text=True,
         timeout=300,

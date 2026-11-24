@@ -7,7 +7,7 @@ from unittest.mock import Mock
 import pytest
 import torch
 
-from tests.conftest import integration_env
+from tests.conftest import integration_env, write_patch_config
 from training_musa_adaptor._engine import compat as _compat
 from training_musa_adaptor.patches.transformers import model_loading as patch
 
@@ -105,7 +105,7 @@ def test_loading_gate_rejects_before_mutation(
 
 @pytest.mark.musa
 @pytest.mark.parametrize("only_layers", [False, True])
-def test_real_single_device_metadata_and_dispatch(only_layers):
+def test_real_single_device_metadata_and_dispatch(only_layers, tmp_path):
     import importlib.util
     import subprocess
     import sys
@@ -120,7 +120,11 @@ def test_real_single_device_metadata_and_dispatch(only_layers):
         else "transformers.loading.single-device-map-metadata"
     )
     env = integration_env(
-        {"TRAINING_MUSA_ADAPTOR_ONLY": expected + ",torch.cuda.compat-layer"}
+        {
+            "TRAINING_MUSA_ADAPTOR_CONFIG": write_patch_config(
+                tmp_path, only=[expected, "torch.cuda.compat-layer"]
+            )
+        }
         if only_layers
         else {}
     )
