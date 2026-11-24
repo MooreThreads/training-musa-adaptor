@@ -2,7 +2,7 @@
 
 原 SFT 工作区 `hook/ckpt_fast_validation.py` 已迁入
 [`patches/torch/checkpoint_validation.py`](../src/training_musa_adaptor/patches/torch/checkpoint_validation.py)。
-两个 AttrPatch 属于 `torch_ops` suite，沿用 adaptor 自动激活、ONLY/DISABLE、report 和 uninstall。
+两个 AttrPatch 属于 `torch_ops` suite，沿用 adaptor 自动激活、only/disable、report 和 uninstall。
 训练入口不再导入外部 `hook`，无需修改 PyTorch 文件。
 
 | Patch ID | 目标 |

@@ -194,7 +194,7 @@ kernel：单 token causal 解码使用 packed noncausal，多 query causal 通�
 分块在线 softmax 与无 atomic 的 GQA 后向，不物化完整注意力矩阵；未知 provider、
 非目标设备/dtype、dropout、辅助返回值、ALiBi 和 paged block table 仍交原入口。
 packed offsets 与最大长度须满足原生 FA2 数据契约。HF 必须能够加载本地 FA2；
-单独 ONLY 此 ID 不会自动启用通用 CUDA-to-MUSA 接口兼容，也不隐式启用其他 patch。
+单独 only 此 ID 不会自动启用通用 CUDA-to-MUSA 接口兼容，也不隐式启用其他 patch。
 
 Torch/MUSA 2.9 的 `triton.fla.fp32-chunk-ieee.torch29` 仅在 `mudnn.allow_tf32=False`
 时，为已审计的八个 FLA GDN/common FP32、BT=64 kernel 使用 IEEE 编译选项，

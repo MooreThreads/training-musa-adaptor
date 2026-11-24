@@ -172,7 +172,7 @@ TrainingSuite 发版自动同号，两个数字相等不构成兼容声明。`MA
 ### 配置与实现选择
 
 配置来源和所有公开变量以[配置参考](docs/configuration.md)与 `_engine/config.py` 为准。新增字段必须带
-schema 校验、优先级/冻结测试、诊断和文档；普通单实现补丁使用 ONLY/DISABLE 即可，
+schema 校验、优先级/冻结测试、诊断和文档；普通单实现补丁使用 only/disable 即可，
 不要新增 per-patch 环境旋钮或建立第二套配置读取路径。
 
 多实现调用点将框架签名、布局与返回值转换留在 patch，共享选择放在 ops。必须满足：

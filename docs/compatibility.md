@@ -28,9 +28,9 @@ Transformers 各使用阶段的相关适配与应验证的行为：
 | 前反向与生成 | SDPA mask / 布局 / decode、模型 norm / 位置 / reduction / MoE / SSM 修复 | dtype、全遮蔽行、cache、dropout、重算与梯度 |
 | 量化与输入 | FP8 block / tensor-scale、UE8M0、GGUF 元数据和可选 PyAV 音频路径 | 量化语义、饱和、scale、provider 错误和输入内容 |
 
-这些能力由 `transformers`、`torch_ops`、`platform` 等 suite 共同提供，不要用
-`ONLY=transformers` 期待自动补齐设备层、Torch 或 DeepSpeed 依赖；通常保持默认集合，
-只在对照测试中 DISABLE 某项补丁。
+这些能力由 `transformers`、`torch_ops`、`platform` 等 suite 共同提供，不要在
+文件层用 `only = ["transformers"]` 期待自动补齐设备层、Torch 或 DeepSpeed 依赖；
+通常保持默认集合，只在对照测试中 disable 某项补丁。
 
 ## 软件栈与证据
 
