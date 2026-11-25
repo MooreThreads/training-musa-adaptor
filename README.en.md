@@ -31,14 +31,18 @@ python3 -m training_musa_adaptor config
 export TRAINING_MUSA_ADAPTOR_AUTOLOAD=1
 ```
 
-**Automatic activation defaults to `auto`:** PyTorch's installed `torch.backends` entry
-point waits for ms-swift or Megatron-Bridge. `AUTOLOAD=1` forces the automatic channel;
-`AUTOLOAD=0` disables it. An already-imported `miles` / `miles.*` module excludes automatic
-activation, including force mode and indirect Bridge imports. Merely having Miles installed
-does not exclude other workloads, and importing the adaptor remains allowed. Explicit
-`tma.install()` stays usable; importing Miles after activation does not undo patches.
-Exclusion is the default policy; set `miles = "allow"` under `[activation]` in the config
-file to permit automatic activation instead.
+**Automatic activation defaults to `on-framework`:** PyTorch's installed
+`torch.backends` entry point waits for any ONE allowlisted framework
+(ms-swift or Megatron-Bridge) and activates then, as if forced.
+`AUTOLOAD=1` forces the automatic channel; `AUTOLOAD=0` disables it; an
+empty framework whitelist makes `on-framework` equivalent to `off`.
+**Megatron patch provider:** set `megatron_patches = "megatron-musa-titan"`
+under `[activation]` in the config file to hand this package's `megatron`
+suite to the external provider: those patches stay skipped (delegation wins
+over `only` / `disable`), and the adaptor arms the provider's own startup
+switch at `import torch`.  The provider must be on `PYTHONPATH` from
+process start, otherwise it is a configuration error.  The selection is
+orthogonal to the activation mode and has no environment override.
 Each worker activates independently. Use identical software and configuration across workers.
 `PYTHONPATH` alone does not install the entry point.
 Declared attribute patches also complete when a standard framework module first imports
@@ -90,7 +94,7 @@ explicit `install()` freezes it immediately. Use a new process for configuration
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `TRAINING_MUSA_ADAPTOR_AUTOLOAD` | `auto` | Detect ms-swift / Megatron-Bridge; `0` disables the automatic channel, `1` forces automatic activation; Miles exclusion takes precedence |
+| `TRAINING_MUSA_ADAPTOR_AUTOLOAD` | `on-framework` | Detect ms-swift / Megatron-Bridge; `0` disables the automatic channel, `1` forces automatic activation; the three mode names `force` / `off` / `on-framework` are also accepted |
 | `TRAINING_MUSA_ADAPTOR_CONFIG` | unset | User TOML path that replaces the packaged defaults wholesale; no implicit search |
 | `TRAINING_MUSA_ADAPTOR_DISABLE` | empty | Comma-separated patch ID / suite exclusions |
 

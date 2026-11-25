@@ -73,16 +73,20 @@ flowchart TD
 ### 自动与显式入口
 
 安装后的 `torch.backends` entry point 在 `import torch` 的末尾调用
-`torch_backend_autoload()`。该回调只读取启动开关；默认进入白名单侦测模式，等待
-ms-swift 或 Megatron-Bridge 的真实导入边界；`TRAINING_MUSA_ADAPTOR_AUTOLOAD=0` 直接返回，
-`=1` 则跳过侦测并立即注册、安装 watcher。
-自动入口和实际白名单激活回调均先检查 Miles 运行上下文：已进入导入链的 `miles` / `miles.*`
-模块。命中时停止自动激活并移除已有检测器，不注册补丁，不安装 watcher；该排除也优先于
-`AUTOLOAD=1`，但可通过 `[activation] miles = "allow"` 放行。只安装 Miles 不触发排除；
-检测不导入框架或查询包元数据。已激活引擎不自动回滚，显式 install 不受该策略限制。
+`torch_backend_autoload()`。该回调只读取启动开关：`[activation] autoload` 三值
+`force / off / on-framework`（内置默认 force，包内置配置为 on-framework），
+`TRAINING_MUSA_ADAPTOR_AUTOLOAD` 以同名值加 0/1 别名覆盖文件值。on-framework
+等待 `frameworks` 白名单中任一框架（ms-swift / Megatron-Bridge）的真实导入边界，
+空白名单等效 off；force 跳过侦测并立即注册、安装 watcher；off 直接返回。
+回调在处理模式之前布防外部 Megatron provider：`megatron_patches =
+"megatron-musa-titan"` 把本库 megatron 套件让渡给外部实现（让渡优先于
+only/disable 门控），并以 `setdefault` 布防 provider 自身的启动开关。布防与
+通道模式正交，通道 off 时同样生效；provider 须自进程启动起位于 PYTHONPATH，
+缺失记为配置错误，自动通道记录后跳过模式处理，显式 install 在该错误上抛出；
+已设置的同名开关不被覆盖。
 轻量定义、安装 watcher，完整 TOML 与版本解析在安全边界进行。仅导入本包不安装任何补丁。
 测试强制自动入口的子进程须设置 `TRAINING_MUSA_ADAPTOR_AUTOLOAD=1`；默认模式测试
-应验证白名单侦测和普通 torch 进程不激活，以及 Torch→Miles→Bridge/Swift 时保持未激活。
+应验证白名单侦测、普通 torch 进程不激活，以及空白名单与 off 的等效性。
 入口提前返回后空转通过。
 
 显式 `tma.install(config_path=...)` 立即解析并冻结配置，处理已经完整导入的属性目标。

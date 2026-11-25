@@ -22,16 +22,18 @@ DeepSpeed、PEFT，以及 Megatron-Bridge / mcore-bridge 的指定调用点。
 | 开发、测试和维护补丁 | 显式注册、延迟加载、目标所有权保护与有边界的撤销 |
 
 安装后，PyTorch 可以通过 `torch.backends` entry point 激活适配器。
-**自动加载默认按白名单识别 ms-swift / Megatron-Bridge；也可用 `TRAINING_MUSA_ADAPTOR_AUTOLOAD=1` 强制开启或 `0` 关闭。
+**自动加载默认按白名单识别 ms-swift / Megatron-Bridge；也可用 `TRAINING_MUSA_ADAPTOR_AUTOLOAD=1` 强制开启或 `0` 关闭。**
 激活后，引擎监听相关模块的真实导入边界：导入前运行准备 Hook，导入后替换目标属性。
 普通框架模块若在自身导入过程中首次加载 torch，已声明的属性补丁也会在该导入完成前交付。
 自定义导入 spec 和已错过的导入前 Hook 仍需提前显式安装。仅 `import training_musa_adaptor`
 不会安装补丁。详见[架构与生命周期](docs/design.md)。
 
-**Miles 自动激活排除：** 若激活前已有 `miles` / `miles.*` 模块进入导入链，则自动通道
-保持未激活，即使 Miles 间接导入 Bridge 或设置了 `AUTOLOAD=1`。只安装 Miles 不触发排除；
-包本身仍可导入。显式 `tma.install()` 保留为手动入口；已经激活后再导入 Miles 不会自动
-撤销补丁。默认策略为排除，可在配置文件 `[activation]` 中设 `miles = "allow"` 放行，
+**Megatron 补丁 provider：** 在配置文件 `[activation]` 中设
+`megatron_patches = "megatron-musa-titan"` 可把本库的 `megatron` 套件整体交给外部的
+megatron-musa-titan 适配：这些补丁保持 skipped（让渡优先于 only / disable），
+adaptor 在 `import torch` 时布防该 provider 自己的启动开关。provider 须自进程启动起
+位于 `PYTHONPATH`，否则按配置错误处理；该选择与自动通道模式正交（通道关闭时同样
+布防），且无环境变量覆盖。默认 `megatron_patches = "adaptor"` 由本库自行适配，
 详见[配置说明](docs/configuration.md#启动与冻结)。
 
 ## 快速上手
@@ -113,7 +115,7 @@ FP8 专家 `batched_mm` / `grouped_mm` 提供限定的 MUSA 动态 block 组合�
 
 | 常用变量 | 默认值 | 用途 |
 |---|---|---|
-| `TRAINING_MUSA_ADAPTOR_AUTOLOAD` | `auto` | 自动识别 ms-swift / Megatron-Bridge；`0` 关闭自动通道，`1` 强制开启；Miles 排除优先于自动激活 |
+| `TRAINING_MUSA_ADAPTOR_AUTOLOAD` | `on-framework` | 自动识别 ms-swift / Megatron-Bridge（任一命中即激活）；`1` 强制开启，`0` 关闭自动通道；也可直接指定 `force` / `off` / `on-framework` |
 | `TRAINING_MUSA_ADAPTOR_CONFIG` | 未设置 | 指定用户 TOML 文件（整体覆盖包内置默认配置），无隐式文件搜索 |
 | `TRAINING_MUSA_ADAPTOR_DISABLE` | 空 | 排除补丁 ID 或 suite |
 

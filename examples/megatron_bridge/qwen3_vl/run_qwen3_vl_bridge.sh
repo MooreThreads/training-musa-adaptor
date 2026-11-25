@@ -74,7 +74,8 @@ for module, dist in (("megatron.bridge", "megatron-bridge"), ("megatron.core", "
     print(f"{dist} {version} from {spec.submodule_search_locations[0]}")
 PY
 
-# The adaptor activates when megatron.bridge is imported (AUTOLOAD=auto);
+# The adaptor activates when megatron.bridge is imported (the automatic
+# on-framework channel);
 # no activation environment variable is required here.
 
 # MUSA / MCCL runtime and TE flash attention (as in the validated runs).

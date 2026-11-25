@@ -1,11 +1,11 @@
 """training-musa-adaptor -- adapt upstream training frameworks to MUSA GPUs.
 
 Quick start: install the package -- automatic activation is on by default
-(the packaged default ``config.toml`` resolves ``autoload = "auto"``, which
-detects allowlisted frameworks)::
+(the packaged default ``config.toml`` resolves ``autoload = "on-framework"``,
+which waits for any ONE allowlisted framework)::
 
     pip install --no-deps .
-    torchrun --nproc_per_node=8 pretrain_gpt.py ...   # auto detection
+    torchrun --nproc_per_node=8 pretrain_gpt.py ...   # on-framework detection
     TRAINING_MUSA_ADAPTOR_AUTOLOAD=1 torchrun ...     # force mode
 
 The ``torch.backends`` entry point makes PyTorch call
@@ -20,17 +20,18 @@ API is for diagnostics, custom integration and tests::
     tma.apply(patch_ids=("transformers.qwen3-vl.text-rms-norm.fused-torch",))
     tma.uninstall()
 
-A detected Miles process (loaded ``miles`` / ``miles.*`` modules) excludes
-the automatic channel, force mode included, unless the resolved
-``[activation] miles = "allow"`` says otherwise; explicit ``install()``
-is never excluded.
+``[activation] megatron_patches`` optionally delegates this package's
+``megatron`` suite to the external ``megatron-musa-titan`` provider: those
+patches stay skipped, the provider's own startup switch is armed at
+``import torch``, and the provider must be on ``PYTHONPATH`` from process
+start.  The selection is orthogonal to the activation mode and file-only.
 
 Switches -- environment beats both TOML layers; the packaged default
 ``config.toml`` is the base, a user file selected by
 ``TRAINING_MUSA_ADAPTOR_CONFIG`` overrides it::
 
-    TRAINING_MUSA_ADAPTOR_AUTOLOAD=auto  detect allowlisted frameworks (default)
-    TRAINING_MUSA_ADAPTOR_AUTOLOAD=1     force automatic activation (except Miles)
+    TRAINING_MUSA_ADAPTOR_AUTOLOAD=on-framework  wait for allowlisted frameworks
+    TRAINING_MUSA_ADAPTOR_AUTOLOAD=1     force automatic activation
     TRAINING_MUSA_ADAPTOR_AUTOLOAD=0     disable the automatic channel only
     TRAINING_MUSA_ADAPTOR_CONFIG=path    user TOML ([activation]/[patches]/[attention])
     TRAINING_MUSA_ADAPTOR_DISABLE=a,b    patch ID denylist

@@ -10,25 +10,25 @@
 
 ## 启动与冻结
 
-自动加载默认按白名单侦测 ms-swift / Megatron-Bridge。
-`TRAINING_MUSA_ADAPTOR_AUTOLOAD=1` 跳过侦测并强制打开，`=0` 关闭自动通道；
+自动加载默认（包内置配置）为 `on-framework`：按 `frameworks` 白名单侦测
+ms-swift / Megatron-Bridge，任一真实导入即激活，等效 `AUTOLOAD=1`；
+白名单为空时等效 `off`。`[activation] autoload` 三值：`force` 在
+`import torch` 末尾立即激活，`off` 关闭自动通道，`on-framework` 即上述侦测。
+`TRAINING_MUSA_ADAPTOR_AUTOLOAD=1`（force）/ `=0`（off）覆盖文件值。
 `TORCH_DEVICE_BACKEND_AUTOLOAD=0` 会关闭 PyTorch 整个设备后端自动加载通道，包括本库。
 显式 `tma.install()` 不依赖自动通道；不再有统一总开关，不安装本库或 `AUTOLOAD=0`
 即保持原路径。
 
-Miles 自动激活排除优先于白名单和 `AUTOLOAD=1`：
+Megatron 补丁 provider（`[activation] megatron_patches`，仅文件层生效）：
 
-- 当前已有 `miles` / `miles.*` 模块处于导入链时，自动入口不注册补丁引擎、不安装
-  watcher；强制模式同样被排除。
-- 仅安装 Miles，或只导入 `miles_plugins`，不构成排除条件；检测不主动导入 Miles，
-  也不查询其包元数据。Miles 间接导入 Bridge 时，仍优先按 Miles 排除。
-- Torch 已安装的框架检测器会在实际激活边界再次检查 Miles，命中时移除检测器。
-  包本身仍可被 import，具体补丁不因这一操作应用。
-- 默认策略为排除；在 TOML `[activation]` 中设 `miles = "allow"` 可放行自动激活。
-- 这是自动通道策略，显式 `tma.install()` 仍按原契约执行。
-  排除检测只看激活时刻的导入链：已激活引擎后再导入 Miles 不会自动回滚已有补丁；
-  需要从启动起排除时，应保证 Miles 在激活边界之前被导入（例如 Ray worker 先导入
-  Miles，再进入 torch / Bridge）。
+- 默认 `adaptor`：本库 `megatron` 套件按正常门控适配。
+- `megatron-musa-titan`：该套件让渡给外部 provider——相关补丁一律记 `skipped`
+  （让渡优先于 `only` / `disable` 门控），并在 `import torch` 时布防 provider
+  自己的启动开关（`PRETRAIN_MUSA_PATCH_AT_STARTUP`，仅在该开关未设置时写入 `1`）。
+- provider 须自进程启动起位于 `PYTHONPATH`（以包含 `titan` 的非空路径条目识别），
+  否则按 `ConfigError` 处理：自动通道记录错误并跳过后续模式处理，显式
+  `tma.install()` 在该错误上抛出。
+- 该选择与 autoload 模式正交：通道 `off` 时同样布防。
 
 启动阶段只用标准库 tomllib 读取所选文件的 `[activation]`，另读 `AUTOLOAD` 环境变量；
 完整配置在首次相关执行边界解析并冻结。显式 `install()` 立即冻结。所有 rank 应在
@@ -38,13 +38,15 @@ Miles 自动激活排除优先于白名单和 `AUTOLOAD=1`：
 
 | 变量 | 默认值 | 取值与含义 |
 |---|---|---|
-| `TRAINING_MUSA_ADAPTOR_AUTOLOAD` | `auto` | 自动通道：`auto` 按白名单侦测 ms-swift / Megatron-Bridge，`1`（或 `true`）强制激活，`0`（或 `false`）关闭；Miles 排除优先于此 |
+| `TRAINING_MUSA_ADAPTOR_AUTOLOAD` | `on-framework` | 自动通道模式：`force` 在 `import torch` 立即激活，`off` 关闭，`on-framework` 按白名单侦测（空白名单等效 `off`）；`1` / `0` 分别为 `force` / `off` 别名 |
 | `TRAINING_MUSA_ADAPTOR_CONFIG` | 未设置 | 用户 TOML 文件路径，整体替换包内置 `config.toml`，不搜索默认位置 |
 | `TRAINING_MUSA_ADAPTOR_DISABLE` | 空 | 逗号分隔补丁 ID / suite 排除列表 |
 
 只有上表三个环境变量；其他 `TRAINING_MUSA_ADAPTOR_*` 名称（包括已退役的
 `ENABLED` / `ONLY` / `DEBUG` / `ATTN_*`）一律报 `ConfigError`，防止拼写错误静默失效。
-布尔值接受 `0/1/true/false`，列表使用逗号，不使用 JSON 数组。
+`AUTOLOAD` 只接受三种模式名与 0/1 别名，其余取值（含 `true` / `false`）报错；
+`megatron_patches` / `frameworks` / `only` 仅文件层可设。
+列表使用逗号，不使用 JSON 数组。
 未知字段、ID、实现名、重复项或列表中的空项同样报错。
 `install(config_path="/absolute/path/config.toml")` 在选择文件时优先于 CONFIG 环境变量；
 `AUTOLOAD` / `DISABLE` 环境变量仍覆盖该文件中的对应字段。
@@ -112,8 +114,9 @@ force / upstream 将 fallback 归一化为 error，并记录在配置 notes 中�
 
 ```toml
 [activation]
-autoload = "auto"
-miles = "exclude"
+autoload = "on-framework"
+frameworks = ["ms-swift", "megatron-bridge"]
+megatron_patches = "adaptor"
 
 [patches]
 only = []
@@ -135,7 +138,9 @@ export TRAINING_MUSA_ADAPTOR_CONFIG=/absolute/path/config.toml
 python3 -m training_musa_adaptor config
 ```
 
-TOML 没有 `[runtime]` 表。启动开关在 `[activation]` 中（`autoload` 取 `auto / force / off`，
-`miles` 取 `exclude / allow`），`AUTOLOAD` 环境变量覆盖 `autoload`。
+TOML 没有 `[runtime]` 表。启动开关在 `[activation]` 中：`autoload` 取
+`force / off / on-framework`（`AUTOLOAD` 环境变量覆盖，含 0/1 别名）；
+`frameworks` 为 on-framework 白名单（空表等效 `off`）；`megatron_patches` 取
+`adaptor / megatron-musa-titan`。三者中只有 `autoload` 有环境变量覆盖。
 `patch_options` 仅接受补丁明确声明的选项；当前只有上述 attention 调用点。
 配置输出包含字段来源、suite 展开结果和归一化原因，只冻结当前诊断进程。

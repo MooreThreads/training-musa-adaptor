@@ -2,8 +2,9 @@
 #
 # 选择配置文件并启用适配器（二选一）：
 #   export TRAINING_MUSA_ADAPTOR_CONFIG=/absolute/path/to/this-file.toml
-#   （自动通道默认 AUTOLOAD=auto：导入 ms-swift / Megatron-Bridge 时激活；
-#     TRAINING_MUSA_ADAPTOR_AUTOLOAD=1 在 import torch 时立即激活，0 关闭自动通道）
+#   （自动通道默认 AUTOLOAD=on-framework：导入 ms-swift / Megatron-Bridge 任一
+#     框架时激活；TRAINING_MUSA_ADAPTOR_AUTOLOAD=1 在 import torch 时立即激活，
+#     0 关闭自动通道）
 #   （或）在训练入口显式安装：
 #       import training_musa_adaptor as tma
 #       tma.install(config_path="/absolute/path/to/this-file.toml")
@@ -22,15 +23,23 @@
 # ---------------------------------------------------------------------------
 # 启动行为（bootstrap 仅用标准库 tomllib 读取本节）
 # ---------------------------------------------------------------------------
-# autoload：自动通道模式 auto / force / off，对应环境变量 TRAINING_MUSA_ADAPTOR_AUTOLOAD
-#   的 auto / 1 / 0；环境变量覆盖本节。
-# miles：Miles 自动激活排除策略。exclude（默认）在激活时刻检测到已导入的
-#   miles / miles.* 模块时保持未激活（强制模式同样被排除）；allow 放行自动激活。
-#   显式 tma.install() 不受该策略限制。
+# autoload：自动通道模式 force / off / on-framework，环境变量
+#   TRAINING_MUSA_ADAPTOR_AUTOLOAD 用同名值覆盖（另接受 0/1 作为 off/force 别名）。
+#   force 在 import torch 末尾立即激活；off 关闭自动通道（显式 install 不受影响）；
+#   on-framework 等待 frameworks 白名单中任一框架导入，空表等效 off。
+# frameworks：on-framework 模式等待的框架白名单（任一命中即激活，等效 force）；
+#   未知名字为配置错误。仅文件层生效。
+# megatron_patches：Megatron 补丁 provider。adaptor（默认）由本库 megatron 套件
+#   按正常门控适配；megatron-musa-titan 把该套件让渡给外部 provider（这些补丁
+#   一律 skipped，让渡优先于 only/disable），并在 import torch 时布防 provider
+#   自身的启动开关（已设置的同名开关不覆盖）。provider 须自进程启动起位于
+#   PYTHONPATH，否则按配置错误处理。该字段仅文件层生效，且与 autoload 模式正交
+#   （通道关闭时同样布防）。
 
 [activation]
-autoload = "auto"
-miles = "exclude"
+autoload = "on-framework"
+frameworks = ["ms-swift", "megatron-bridge"]
+megatron_patches = "adaptor"
 
 # ---------------------------------------------------------------------------
 # 补丁启用范围
@@ -47,7 +56,9 @@ miles = "exclude"
 # ---------------------------------------------------------------------------
 
 [patches]
-# 例：一键禁用整个 megatron 适配套件（交给另一套 Megatron MUSA 适配时使用）
+# 例：禁用整个 megatron 适配套件（要把该套件整体交给外部 megatron-musa-titan
+#     provider 时，改用上面的 [activation] megatron_patches = "megatron-musa-titan"，
+#     让渡优先于本列表）
 # disable = ["megatron"]
 
 # 例：禁用 transformers 的 RMSNorm 融合补丁（保留其余全部补丁）

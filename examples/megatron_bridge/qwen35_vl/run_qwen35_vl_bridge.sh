@@ -85,7 +85,8 @@ PY
 export TORCHDYNAMO_DISABLE="${TORCHDYNAMO_DISABLE:-1}"
 unset TORCH_DEVICE_BACKEND_AUTOLOAD
 
-# The adaptor activates when megatron.bridge is imported (AUTOLOAD=auto);
+# The adaptor activates when megatron.bridge is imported (the automatic
+# on-framework channel);
 # no activation environment variable is required here.
 
 # MUSA / MCCL runtime and TE flash attention (as in the validated runs).
