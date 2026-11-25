@@ -3,20 +3,27 @@
 # This file is the maintenance source of truth and ships as package data
 # next to the package.  The automatic entry point and
 # `training-musa-adaptor config` both start from it; a user file selected
-# by TRAINING_MUSA_ADAPTOR_CONFIG overrides it, and environment variables
-# override both.  Keep only stable public settings here: one-off
-# experiments, per-model choices and machine-specific paths belong in a
-# user file, never in this one.
+# by TRAINING_MUSA_ADAPTOR_CONFIG overrides it field by field (lists
+# replace whole), and environment variables override both.  Keep only
+# stable public settings here: one-off experiments, per-model choices and
+# machine-specific paths belong in a user file, never in this one.
 
 [activation]
-# auto follows normal framework detection (ms-swift / Megatron-Bridge);
-# force installs the automatic watcher at `import torch`; off disables the
-# automatic channel (tests / emergency isolation only).
-autoload = "auto"
-# exclude skips automatic activation when a Miles process is detected via
-# loaded miles / miles.* modules; allow keeps the adaptor automatic inside
-# a Miles process.  Explicit install() is never excluded.
-miles = "exclude"
+# Automatic-channel mode: "force" = install at the end of `import torch`;
+# "off" = the channel is fully off (the explicit API is never switched
+# off); "on-framework" = wait for any ONE framework listed below and
+# activate then, as if AUTOLOAD=1.  The built-in source default is
+# "force"; this packaged file sets "on-framework".
+# TRAINING_MUSA_ADAPTOR_AUTOLOAD overrides the mode from files with the
+# same three values, or 0/1 as aliases for off/force: =1 forces
+# installation at `import torch`; =0 disables the automatic channel
+# including this detection.
+autoload = "on-framework"
+# Framework names the on-framework channel waits for; any one hit
+# activates.  Unknown names are configuration errors (supported set:
+# ms-swift, megatron-bridge).  An empty list makes "on-framework"
+# equivalent to "off".
+frameworks = ["ms-swift", "megatron-bridge"]
 
 [patches]
 disable = []

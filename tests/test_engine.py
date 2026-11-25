@@ -349,13 +349,13 @@ def test_packaged_default_config_is_the_base_layer(engine):
     engine.install()
 
     data = engine.report()["config"]
-    assert data["autoload_mode"] == "auto"
-    assert data["miles"] == "exclude"
+    assert data["autoload"] == "on-framework"
+    assert data["frameworks"] == ["ms-swift", "megatron-bridge"]
     assert data["config_path"] is None
     assert data["default_config_path"].endswith("config.toml")
     sources = data["sources"]
     assert sources["activation.autoload"] == "packaged"
-    assert sources["activation.miles"] == "packaged"
+    assert sources["activation.frameworks"] == "packaged"
     assert sources["patches.disable"] == "packaged"
     assert sources["patches.only"] == "defaults"
 
@@ -374,17 +374,18 @@ def test_user_file_layers_over_packaged_env_beats_file(
     )
     config = tmp_path / "layered.toml"
     config.write_text(
-        '[activation]\nautoload = "off"\n\n[patches]\ndisable = ["t.layered"]\n'
+        '[activation]\nautoload = "off"\nframeworks = []\n\n'
+        '[patches]\ndisable = ["t.layered"]\n'
     )
     engine.install(config_path=str(config))
 
     assert module.value == 1
     data = engine.report()["config"]
-    assert data["autoload_mode"] == "off"
-    assert data["autoload"] is False
+    assert data["autoload"] == "off"
     assert data["patches"]["disable"] == ["t.layered"]
     assert data["config_path"] == str(config)
     assert data["sources"]["activation.autoload"] == "file"
+    assert data["sources"]["activation.frameworks"] == "file"
     assert data["sources"]["patches.disable"] == "file"
 
     monkeypatch.setenv("TRAINING_MUSA_ADAPTOR_AUTOLOAD", "1")
@@ -401,8 +402,7 @@ def test_user_file_layers_over_packaged_env_beats_file(
         second.install(config_path=str(config))
         assert module.value == 2
         data = second.report()["config"]
-        assert data["autoload_mode"] == "force"
-        assert data["autoload"] is True
+        assert data["autoload"] == "force"
         assert data["patches"]["disable"] == []
         assert data["sources"]["activation.autoload"] == "env"
         assert data["sources"]["patches.disable"] == "env"
@@ -410,11 +410,43 @@ def test_user_file_layers_over_packaged_env_beats_file(
         second.uninstall()
 
 
-def test_invalid_activation_value_is_config_error(engine, tmp_path):
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("1", "force"),
+        ("force", "force"),
+        ("0", "off"),
+        ("off", "off"),
+        ("on-framework", "on-framework"),
+    ],
+)
+def test_env_autoload_vocabulary_freezes(engine, monkeypatch, raw, expected):
+    """The AUTOLOAD switch takes the same three modes as the file field plus
+    the 0/1 aliases; the env layer is the frozen source."""
+    monkeypatch.setenv("TRAINING_MUSA_ADAPTOR_AUTOLOAD", raw)
+    engine.install()
+    data = engine.report()["config"]
+    assert data["autoload"] == expected
+    assert data["sources"]["activation.autoload"] == "env"
+
+
+@pytest.mark.parametrize("value", ["sometimes", "auto", "detect"])
+def test_invalid_activation_value_is_config_error(engine, tmp_path, value):
     config = tmp_path / "bad_activation.toml"
-    config.write_text('[activation]\nautoload = "sometimes"\n')
+    config.write_text(f'[activation]\nautoload = "{value}"\n')
     with pytest.raises(ConfigError, match="activation.autoload"):
         engine.install(config_path=str(config))
+
+
+def test_on_framework_without_whitelist_resolves_to_off(engine, tmp_path):
+    """An on-framework mode with an empty whitelist could never activate; it
+    resolves to "off" (surfaced as a note) instead of erroring."""
+    config = tmp_path / "no-whitelist.toml"
+    config.write_text('[activation]\nautoload = "on-framework"\nframeworks = []\n')
+    engine.install(config_path=str(config))
+    data = engine.report()["config"]
+    assert data["autoload"] == "off"
+    assert any("on-framework" in note for note in data["notes"])
 
 
 def test_duplicate_patch_id_is_rejected(engine):

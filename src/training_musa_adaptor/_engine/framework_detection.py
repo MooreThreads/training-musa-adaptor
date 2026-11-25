@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 __all__ = [
     "FRAMEWORK_MARKERS",
+    "KNOWN_FRAMEWORKS",
     "DETECTOR_MARKER",
     "FrameworkDetector",
     "framework_already_importing",
@@ -17,8 +18,15 @@ __all__ = [
 # framework is actually part of this process's import graph; installed package
 # metadata alone is not evidence that the framework is being used.
 FRAMEWORK_MARKERS: tuple[tuple[str, str], ...] = (
-    ("megatron.bridge", "megatron_bridge"),
-    ("swift", "ms_swift"),
+    ("megatron.bridge", "megatron-bridge"),
+    ("swift", "ms-swift"),
+)
+
+#: framework names the configuration may list under ``[activation]
+#: frameworks`` (one vocabulary: config values, detection names and the
+#: reported ``detected_framework`` all use these).
+KNOWN_FRAMEWORKS: tuple[str, ...] = tuple(
+    framework for _, framework in FRAMEWORK_MARKERS
 )
 
 DETECTOR_MARKER = "__training_musa_adaptor_framework_detector__"
@@ -31,15 +39,20 @@ def _framework_for(fullname: str) -> str | None:
     return None
 
 
-def framework_already_importing() -> str | None:
+def framework_already_importing(frameworks: Iterable[str]) -> str | None:
     """Return the first allowlisted framework already present in sys.modules.
 
-    A module can be present while its ``__spec__._initializing`` flag is true;
-    that is exactly the framework-first/torch-inside-framework case we need to
+    Only frameworks named in ``frameworks`` (the configured allowlist)
+    count; everything else in ``sys.modules`` is ignored.  A module can be
+    present while its ``__spec__._initializing`` flag is true; that is
+    exactly the framework-first/torch-inside-framework case we need to
     catch.  We intentionally treat both partially and fully initialized
     modules as a positive signal.
     """
+    allowed = tuple(frameworks)
     for marker, framework in FRAMEWORK_MARKERS:
+        if framework not in allowed:
+            continue
         if marker in sys.modules:
             return framework
         prefix = marker + "."
@@ -85,10 +98,13 @@ class _DetectingLoader:
 
 
 class FrameworkDetector:
-    """One-shot meta-path detector for the small framework allowlist."""
+    """One-shot meta-path detector for the configured framework allowlist."""
 
-    def __init__(self, activate: Callable[[str], None]) -> None:
+    def __init__(
+        self, activate: Callable[[str], None], frameworks: Iterable[str]
+    ) -> None:
         self._activate = activate
+        self._frameworks = tuple(frameworks)
         self._installed = False
         setattr(self, DETECTOR_MARKER, True)
 
@@ -107,7 +123,7 @@ class FrameworkDetector:
 
     def find_spec(self, fullname, path=None, target=None):
         framework = _framework_for(fullname)
-        if framework is None:
+        if framework is None or framework not in self._frameworks:
             return None
         spec = _find_spec_without_detector(fullname, path, target, self)
         if spec is None or spec.loader is None:

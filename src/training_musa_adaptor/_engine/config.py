@@ -10,14 +10,20 @@ Sources, lowest to highest priority::
 
 Within one source, patch-specific options win over operator-generic ones.
 Lists replace lower layers whole; fields merge per key.
-``TRAINING_MUSA_ADAPTOR_AUTOLOAD=0`` disables only the automatic entry
-point channel -- the explicit API has no master switch.  Unknown fields,
+The built-in source default for ``[activation] autoload`` is ``force``;
+the packaged ``config.toml`` sets ``on-framework`` with a framework
+whitelist -- importing any one allowlisted framework activates as if
+``AUTOLOAD=1``.  ``TRAINING_MUSA_ADAPTOR_AUTOLOAD`` takes the same modes
+as the field plus the ``0``/``1`` aliases for off/force and overrides the
+file value: ``1`` forces the channel at ``import torch``; ``0`` disables
+it including that detection.  The explicit API has no master switch.  Unknown fields,
 patch IDs, implementation names, enums or types raise
 :class:`ConfigError` -- nothing silently falls back to auto.
 
-Bootstrap (``import torch``) reads only the ``[activation]`` section with
-stdlib ``tomllib``; everything else is parsed at the first relevant import
-boundary and frozen there.
+Bootstrap (``import torch``) reads only the ``[activation]`` section from
+both TOML layers (packaged default, then the user file; fields merge per
+key) with stdlib ``tomllib``; everything else is parsed at the first
+relevant import boundary and frozen there.
 """
 
 from __future__ import annotations
@@ -27,9 +33,10 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any
+from typing import Any, NamedTuple
 
 from .errors import ConfigError
+from .framework_detection import KNOWN_FRAMEWORKS
 
 __all__ = ["ENV_PREFIX", "Config", "ConfigManager"]
 
@@ -43,9 +50,6 @@ PATCH_OPTION_FIELDS = {
     ATTENTION_PATCH_ID: frozenset({"policy", "implementations", "fallback"})
 }
 
-_TRUTHY = {"1", "true"}
-_FALSY = {"0", "false"}
-
 _KNOWN_ENV = {
     "AUTOLOAD",
     "CONFIG",
@@ -54,8 +58,7 @@ _KNOWN_ENV = {
 
 _POLICIES = ("auto", "prefer", "force", "upstream")
 _FALLBACKS = ("reference", "upstream", "error")
-_AUTOLOAD_MODES = ("auto", "force", "off")
-_MILES_MODES = ("exclude", "allow")
+_AUTOLOAD_MODES = ("force", "off", "on-framework")
 #: top-level sections any configuration TOML may declare.
 _FILE_SECTIONS = frozenset({"activation", "patches", "attention", "patch_options"})
 
@@ -65,26 +68,22 @@ def _packaged_config_path() -> str:
     return str(Path(__file__).resolve().parent.parent / "config.toml")
 
 
-def _parse_bool(raw: str, name: str) -> bool:
-    lowered = raw.strip().lower()
-    if lowered in _TRUTHY:
-        return True
-    if lowered in _FALSY:
-        return False
-    raise ConfigError(
-        f"{ENV_PREFIX}_{name}={raw!r} is not a boolean; use 0/1/true/false"
-    )
-
-
 def _parse_autoload_env(raw: str) -> str:
+    """The AUTOLOAD switch takes the same vocabulary as the
+    ``[activation] autoload`` field plus the 0/1 aliases: ``1`` forces
+    and ``0`` disables the automatic channel including framework
+    detection."""
     lowered = raw.strip().lower()
-    if lowered == "auto":
-        return "auto"
-    if lowered in _TRUTHY:
+    if lowered == "force" or lowered == "1":
         return "force"
-    if lowered in _FALSY:
+    if lowered == "off" or lowered == "0":
         return "off"
-    raise ConfigError(f"{ENV_PREFIX}_AUTOLOAD={raw!r} is not a mode; use 0/1/auto")
+    if lowered == "on-framework":
+        return "on-framework"
+    raise ConfigError(
+        f"{ENV_PREFIX}_AUTOLOAD={raw!r} is not a mode; "
+        "use force/off/on-framework or 0/1"
+    )
 
 
 def _parse_id_list(raw: str, name: str) -> tuple[str, ...]:
@@ -101,15 +100,15 @@ def _parse_id_list(raw: str, name: str) -> tuple[str, ...]:
     return tuple(parts)
 
 
-def _parse_activation(data: Mapping[str, Any], path: str) -> dict[str, str]:
+def _parse_activation(data: Mapping[str, Any], path: str) -> dict[str, Any]:
     """Validate ``[activation]``; return only the fields the file provides."""
     section = data.get("activation", {})
     if not isinstance(section, dict):
         raise ConfigError(f"{path}: activation must be a TOML table")
-    unknown = set(section) - {"autoload", "miles"}
+    unknown = set(section) - {"autoload", "frameworks"}
     if unknown:
         raise ConfigError(f"{path}: [activation] unknown field(s): {sorted(unknown)}")
-    parsed: dict[str, str] = {}
+    parsed: dict[str, Any] = {}
     if "autoload" in section:
         value = section["autoload"]
         if not isinstance(value, str) or value not in _AUTOLOAD_MODES:
@@ -117,13 +116,23 @@ def _parse_activation(data: Mapping[str, Any], path: str) -> dict[str, str]:
                 f"{path}: activation.autoload {value!r} must be one of {_AUTOLOAD_MODES}"
             )
         parsed["autoload"] = value
-    if "miles" in section:
-        value = section["miles"]
-        if not isinstance(value, str) or value not in _MILES_MODES:
+    if "frameworks" in section:
+        raw = section["frameworks"]
+        if not isinstance(raw, (list, tuple)) or any(
+            not isinstance(item, str) or not item or "," in item for item in raw
+        ):
             raise ConfigError(
-                f"{path}: activation.miles {value!r} must be one of {_MILES_MODES}"
+                f"{path}: activation.frameworks must be a list of framework names"
             )
-        parsed["miles"] = value
+        if len(set(raw)) != len(raw):
+            raise ConfigError(f"{path}: activation.frameworks must not repeat")
+        unknown_names = [item for item in raw if item not in KNOWN_FRAMEWORKS]
+        if unknown_names:
+            raise ConfigError(
+                f"{path}: activation.frameworks has unknown name(s) {unknown_names}; "
+                f"known frameworks: {list(KNOWN_FRAMEWORKS)}"
+            )
+        parsed["frameworks"] = tuple(raw)
     return parsed
 
 
@@ -147,10 +156,10 @@ class Selection:
 class Config:
     """Frozen effective configuration."""
 
-    autoload: bool
-    autoload_mode: str
-    #: how the automatic channel treats a detected Miles process
-    miles: str
+    #: resolved automatic-channel mode ("force" | "off" | "on-framework")
+    autoload: str
+    #: framework names the on-framework channel waits for
+    frameworks: tuple[str, ...]
     only: tuple[str, ...]
     disable: tuple[str, ...]
     #: suite names as configured (before expansion into only/disable)
@@ -188,8 +197,7 @@ class Config:
     def as_dict(self) -> dict[str, Any]:
         return {
             "autoload": self.autoload,
-            "autoload_mode": self.autoload_mode,
-            "miles": self.miles,
+            "frameworks": list(self.frameworks),
             "patches": {
                 "only": list(self.only),
                 "disable": list(self.disable),
@@ -308,6 +316,19 @@ def _normalize_fallback(
     return selection
 
 
+class _ActivationSpec(NamedTuple):
+    """Layered ``[activation]`` fields as the bootstrap resolves them.
+
+    ``autoload`` is the three-value mode (``force`` / ``off`` /
+    ``on-framework``; the built-in source default is ``force``):
+    ``on-framework`` consults ``frameworks``, the other two ignore it.
+    An empty whitelist under ``on-framework`` resolves to ``off``.
+    """
+
+    autoload: str
+    frameworks: tuple[str, ...]
+
+
 class ConfigManager:
     """Deferred-parse, freeze-once configuration holder."""
 
@@ -315,45 +336,69 @@ class ConfigManager:
         self._config_path_override: str | None = None
         self._frozen = False
         self._config: Config | None = None
-        self._activation: tuple[str, str] | None = None
+        self._activation: _ActivationSpec | None = None
 
     # -- early bootstrap switches (stdlib only) -------------------------------
 
     def _user_config_path(self) -> str | None:
         return self._config_path_override or os.environ.get(f"{ENV_PREFIX}_CONFIG")
 
-    def _bootstrap_activation(self) -> tuple[str, str]:
-        """Read only ``[activation]`` (stdlib tomllib) from the user file
-        when one is selected, else from the packaged default ``config.toml``.
-        Cached per process; cleared by :meth:`set_config_path` and
-        :meth:`reset_for_tests`."""
+    def _bootstrap_activation(self) -> _ActivationSpec:
+        """Read only ``[activation]`` (stdlib tomllib) with the same
+        layering as the full build: packaged default first, then the user
+        file; fields merge per key.  Cached per process; cleared by
+        :meth:`set_config_path` and :meth:`reset_for_tests`."""
         if self._activation is None:
-            path = self._user_config_path() or _packaged_config_path()
-            parsed = _parse_activation(_load_toml(path), path)
-            self._activation = (
-                parsed.get("autoload", "auto"),
-                parsed.get("miles", "exclude"),
+            merged: dict[str, Any] = {"autoload": "force"}
+            seen: set[str] = set()
+            for path in (_packaged_config_path(), self._user_config_path()):
+                if path is None or path in seen:
+                    continue
+                seen.add(path)
+                merged.update(_parse_activation(_load_toml(path), path))
+            spec = _ActivationSpec(
+                autoload=merged["autoload"],
+                frameworks=merged.get("frameworks", ()),
             )
+            if spec.autoload == "on-framework" and not spec.frameworks:
+                # Vacuous on-framework (empty whitelist) can never activate;
+                # resolve to "off" so the bootstrap answers "off" directly.
+                spec = spec._replace(autoload="off")
+            self._activation = spec
         return self._activation
 
-    def autoload_mode(self) -> str:
-        """Return ``off``, ``force`` or the default ``auto`` bootstrap mode."""
+    def bootstrap_autoload(self) -> str:
+        """Resolved automatic-channel mode: ``force`` / ``off`` /
+        ``on-framework`` (the frozen value once the configuration is
+        frozen).
+
+        ``on-framework`` consults the framework whitelist: importing any
+        one allowlisted framework activates as if ``AUTOLOAD=1``.  The
+        AUTOLOAD environment variable takes the same three values plus
+        the 0/1 aliases and overrides the file mode: ``1`` forces, ``0``
+        disables the automatic channel including detection.
+        """
         if self._config is not None:
-            return self._config.autoload_mode
+            return self._config.autoload
         raw = os.environ.get(f"{ENV_PREFIX}_AUTOLOAD")
-        if raw is not None:
-            return _parse_autoload_env(raw)
-        return self._bootstrap_activation()[0]
+        if raw is None:
+            return self._bootstrap_activation().autoload
+        mode = _parse_autoload_env(raw)
+        if mode == "on-framework" and not self._bootstrap_activation().frameworks:
+            # An env-declared on-framework consults the file whitelist; a
+            # vacuous (empty) one resolves to "off", as on the file path.
+            return "off"
+        return mode
 
     def autoload_enabled(self) -> bool:
-        return self.autoload_mode() != "off"
+        return self.bootstrap_autoload() != "off"
 
-    def miles_mode(self) -> str:
-        """``exclude`` (default) or ``allow``: how the automatic channel
-        treats a process with loaded ``miles`` / ``miles.*`` modules."""
+    def bootstrap_frameworks(self) -> tuple[str, ...]:
+        """Framework whitelist the automatic channel waits for (the frozen
+        value once the configuration is frozen)."""
         if self._config is not None:
-            return self._config.miles
-        return self._bootstrap_activation()[1]
+            return self._config.frameworks
+        return self._bootstrap_activation().frameworks
 
     # -- explicit file selection -------------------------------------------------
 
@@ -423,8 +468,11 @@ class ConfigManager:
     ) -> Config:
         notes: list[str] = []
         sources: dict[str, str] = {}
-        autoload_mode = "auto"
-        miles = "exclude"
+        # built-in source defaults: automatic channel forced on, no
+        # framework whitelist (the packaged config.toml sets on-framework
+        # plus its whitelist)
+        autoload: str = "force"
+        frameworks: tuple[str, ...] = ()
         only: tuple[str, ...] = ()
         disable: tuple[str, ...] = ()
         operators: dict[str, Selection] = {key: Selection() for key in _OPERATOR_KEYS}
@@ -451,11 +499,11 @@ class ConfigManager:
                 )
             parsed_activation = _parse_activation(data, path)
             if "autoload" in parsed_activation:
-                autoload_mode = parsed_activation["autoload"]
+                autoload = parsed_activation["autoload"]
                 sources["activation.autoload"] = source
-            if "miles" in parsed_activation:
-                miles = parsed_activation["miles"]
-                sources["activation.miles"] = source
+            if "frameworks" in parsed_activation:
+                frameworks = parsed_activation["frameworks"]
+                sources["activation.frameworks"] = source
             patches_section = data.get("patches", {})
             if not isinstance(patches_section, dict):
                 raise ConfigError(f"{path}: patches must be a TOML table")
@@ -533,9 +581,21 @@ class ConfigManager:
                 raise ConfigError(
                     f"unknown environment variable {name!r}; see README.md (Configuration / 配置)"
                 )
-        if (raw := os.environ.get(f"{ENV_PREFIX}_AUTOLOAD")) is not None:
-            autoload_mode = _parse_autoload_env(raw)
+        env_autoload = os.environ.get(f"{ENV_PREFIX}_AUTOLOAD")
+        if env_autoload is not None:
+            # Same vocabulary as the file field (0/1 are off/force
+            # aliases); absolute in both directions, overriding the mode.
+            autoload = _parse_autoload_env(env_autoload)
             sources["activation.autoload"] = "env"
+        if autoload == "on-framework" and not frameworks:
+            # Vacuous on-framework (empty whitelist, from files or env)
+            # can never activate; resolve to "off" rather than erroring,
+            # with a visible note.
+            notes.append(
+                "activation.autoload 'on-framework' has an empty "
+                "activation.frameworks whitelist; treating it as 'off'"
+            )
+            autoload = "off"
         if (raw := os.environ.get(f"{ENV_PREFIX}_DISABLE")) is not None:
             disable = _parse_id_list(raw, "DISABLE")
             sources["patches.disable"] = "env"
@@ -603,16 +663,15 @@ class ConfigManager:
             )
 
         sources.setdefault("activation.autoload", "defaults")
-        sources.setdefault("activation.miles", "defaults")
+        sources.setdefault("activation.frameworks", "defaults")
         for key in ("only", "disable", "only_suites", "disable_suites"):
             sources.setdefault(f"patches.{key}", "defaults")
         for field in ("policy", "implementations", "fallback"):
             sources.setdefault(f"attention.{field}", "defaults")
 
         return Config(
-            autoload=autoload_mode != "off",
-            autoload_mode=autoload_mode,
-            miles=miles,
+            autoload=autoload,
+            frameworks=frameworks,
             only=only,
             disable=disable,
             only_suites=only_suites,
