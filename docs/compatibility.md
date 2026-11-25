@@ -2,9 +2,9 @@
 
 [文档导航](README.md) · [逐 ID 台账](PATCH_LEDGER.md)
 
-本库按经过核实的调用契约适配框架。版本门控限定某项补丁可以尝试应用的范围，
-设备与输入检查进一步决定实际路径；两者都不能代替数值或完整训练验证。
-本页解释能力边界，逐项验证状态以[台账](PATCH_LEDGER.md)为准。
+本库按经过核实的调用契约适配框架：版本门控限定某项补丁可以尝试应用的范围，设备与
+输入检查进一步决定实际路径，两者都不能代替数值或完整训练验证。逐项验证状态以
+[台账](PATCH_LEDGER.md)为准。
 
 ## 适配领域
 
@@ -32,38 +32,32 @@ Transformers 各使用阶段的相关适配与应验证的行为：
 文件层用 `only = ["transformers"]` 期待自动补齐设备层、Torch 或 DeepSpeed 依赖；
 通常保持默认集合，只在对照测试中 disable 某项补丁。
 
-## 软件栈与证据
+## 已核对的软件栈
 
-台账中的主要历史设备记录对应 `torch / torch_musa 2.7.1`、
-`Transformer Engine 2.0.0+651a47b7`、`Megatron Core 0.16.1` 和 `transformers 5.16.1`，
-另有 Core 0.19 与 Bridge 0.4.2 / 0.6.2 专项记录。具体 build、源码、设备和运行条件
-以[台账](PATCH_LEDGER.md)及各示例 README 为准。
-这些记录不是自动选择依赖的安装清单，也不是对门控范围内全部版本的兼容承诺。
+| 软件栈 | 已核对内容 |
+|---|---|
+| torch / torch_musa 2.7.1（`>=2.7.1,<2.7.2`） | 台账主要历史设备记录：TE 2.0.0、Megatron-Core 0.16.1、transformers 5.16.1（transformers 门控 `>=5.16.1,<5.20`） |
+| RC5：torch / torch_musa 2.9.0.post1（Python 3.12） | 指定 Qwen 训练配置的 eager 路径：TE 2.13.0、MATE / flash-attn-3 0.2.8、flash-attn 2.8.3.post2、tilelang-musa 0.1.12+musa.4、transformers 5.16.1 |
+| Megatron-Core 0.19；Megatron-Bridge 0.4.2 / 0.6.2 | 专项记录 |
 
-RC5（Torch / torch_musa 2.9.0.post1、TE 2.13.0+213a232e）的指定 Qwen 训练配置、
-所需 attention 修复与实测结论已收敛进台账及各示例 README。
-该范围只覆盖 eager 路径，不扩展为 TE 2.13 全量接口、原生 FA2 的全部形状或 compile 的验收。
+具体 build、源码、设备和运行条件以[台账](PATCH_LEDGER.md)及各示例 README 为准：
+这不是安装清单，也不是门控范围内全部版本的兼容承诺。RC5 范围只覆盖 eager 路径，
+不扩展为 TE 2.13 全量接口、原生 FA2 的全部形状或 compile 的验收。设备层在 torchada
+缺失时使用本库原生 Python fallback，该 fallback 不包含 torchada 的 C++ 扩展翻译和
+CUDA 扩展构建适配。
 
-2026-10-14 的历史核查中， transformers 补丁门控为 `>=5.16.1,<5.20`，torch / torch_musa 为
-`>=2.7.1,<2.7.2`（该轮镜像为 transformers 5.19.0、torch / torch_musa 2.7.1.post1）；
-该轮完成了 5.16.0–5.19.0 逐目标源码与调用点核对、契约差异处理和单元 + 真实栈回归，
-上游已修复或契约变化的目标按记录收窄。设备层在 torchada 缺失时使用本库原生 fallback；
-该 fallback 不包含 torchada 的 C++ 扩展翻译和 CUDA 扩展构建适配。该轮镜像的
-`kernels` 缺失、mate / flash-attn-3 为 0.2.3 等差异与未完成验收以台账记录为准。
+RC5 旧版镜像（flash-attn 2.8.3.post1 / MATE 0.2.4 / tilelang-musa 0.1.12+musa.2，
+2026-10-16）不再支持：其上 D=256 THD 会进入 muDNN 报错，MATE 0.2.4 backward 会
+编译失败；只为该栈存在的 `flash-attn.varlen-causal-window.musa` 与 7 个
+`mate.tilelang.*` 补丁已随新栈删除。
 
-2026-10-19 镜像为 torch / torch_musa 2.9.0.post1、TE 2.13.0、MATE/FA3 0.2.4、
-torchada 0.1.97，Transformers 经用户更新为 5.16.1。按逐目标核查扩展 151 个补丁，
-另新增 SGLang 厂商快照变体；旧 TE2.0、DeviceMesh 等门控没有整体放宽。该轮执行了
-两 rank ZeRO 恢复与局部设备验证；MATE/TVM 后向问题和未验证范围见[台账](PATCH_LEDGER.md)。
+2026-10-14 至 10-26 的逐目标源码核查（transformers 5.16.0–5.19.0、151 个补丁
+扩展、SGLang 厂商快照变体、两 rank ZeRO 恢复与局部设备验证）结论已收敛进台账及
+各示例 README；旧 TE2.0、DeviceMesh 等门控没有整体放宽，上游已修复或契约变化的
+目标按记录收窄。本包自身版本与 TrainingSuite 版本相互独立，规则见
+[贡献指南](../CONTRIBUTING.md)。
 
-2026-10-26 的 RC5 更新版镜像为 Python 3.12、MATE 0.2.8、flash-attn 2.8.3.post2、flash-attn-3 0.2.8+musa、
-tilelang-musa 0.1.12+musa.4、TE 2.13.0+4d33acc2，同时 RC5 旧版（2026-10-16 镜像）不再支持：只为该栈
-（flash-attn 2.8.3.post1 / MATE 0.2.4 / tilelang-musa 0.1.12+musa.2）存在的
-`flash-attn.varlen-causal-window.musa` 与 7 个 `mate.tilelang.*` 已删除（新栈已原生修复），
-其余 FA/MATE 门控按新版本源码与设备核对后调整。在 RC5 旧版镜像上继续使用本包时，D=256 THD
-会进入 muDNN 报错、MATE 0.2.4 backward 会编译失败。决策与证据见[台账](PATCH_LEDGER.md)。
-
-本包自身版本与 TrainingSuite 版本相互独立；版本变更规则见[贡献指南](../CONTRIBUTING.md)。
+## 证据层级
 
 | 证据层级 | 能证明什么 |
 |---|---|
@@ -73,22 +67,25 @@ tilelang-musa 0.1.12+musa.4、TE 2.13.0+4d33acc2，同时 RC5 旧版（2026-10-1
 | 框架 / 多 rank 验证 | 指定模型、负载和并行组合下的运行行为 |
 | 恢复与训练验证 | 对应配置的 optimizer / RNG / checkpoint 连续性 |
 
-测试文件存在、进程退出正常或 patch 状态为 applied 均不能代替这些验证。
-性能结论必须来自同栈、同输入的基准，不能由使用了“融合”实现推导。
+测试文件存在、进程退出正常或 patch 状态为 applied 均不能代替这些验证；性能结论
+必须来自同栈、同输入的基准，不能由使用了“融合”实现推导。
 
 ## 已知边界
 
-- 历史 torch_musa 2.7.1 的 compile / inductor / Dynamo fullgraph 路径不作为本项目
-  已支持能力。包含 compile 的上游测试按实际调用链单独记录，不能改写为通过。
-  eager Triton / TileLang JIT 和预热后的 eager graph 捕获需要分别判断与验证。
-  2.9 镜像的版本门控核查未执行 compile / Inductor 验收，不能继承旧栈的延期分类或声明通过。
-- 原生 TE DPA、部分框架先导入顺序、完整 ms-swift / mcore-bridge 训练与恢复仍有台账所列缺口。
-- graph 支持取决于具体 provider、分配与同步行为。单个 SiLU / FP8 replay 通过不能证明整个
-  训练图适用，旧 TE 图接口的限制也不能推广为所有 eager graph 都不可用。
-- FP64 主机计算桥保留精度与输出设备，但有传输成本；它不是所有 FP64 运算的透明高性能支持。
-- FP8 block / tensor-scale 和 UE8M0 编码修复不提供完整 DeepGEMM 计算支持；grouped / batched
-  expert 路径仍有未验证范围。
-- checkpoint、通信、offload 和 RNG 必须单独验收。配置切换和卸载不保证复原全部进程状态。
+- 历史 torch_musa 2.7.1 的 compile / inductor / Dynamo fullgraph 路径不作为已支持
+  能力；包含 compile 的上游测试按实际调用链单独记录，不能改写为通过。2.9 镜像的
+  版本门控核查未执行 compile / Inductor 验收，不能继承旧栈的延期分类或声明通过。
+  eager Triton / TileLang JIT 和预热后的 eager graph 捕获分别判断与验证。
+- 原生 TE DPA、部分框架先导入顺序、完整 ms-swift / mcore-bridge 训练与恢复仍有
+  台账所列缺口。
+- graph 支持取决于具体 provider、分配与同步行为：单个 SiLU / FP8 replay 通过不能
+  证明整个训练图适用，旧 TE 图接口的限制也不能推广为所有 eager graph 都不可用。
+- FP64 主机计算桥保留精度与输出设备，但有传输成本，不是所有 FP64 运算的透明
+  高性能支持。
+- FP8 block / tensor-scale 和 UE8M0 编码修复不提供完整 DeepGEMM 计算支持；
+  grouped / batched expert 路径仍有未验证范围。
+- checkpoint、通信、offload 和 RNG 必须单独验收；配置切换和卸载不保证复原全部
+  进程状态。
 
 ## 升级与退役
 

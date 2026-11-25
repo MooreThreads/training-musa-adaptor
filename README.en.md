@@ -3,24 +3,63 @@
 [中文](README.md) · [Documentation](docs/README.md) · [Contributing](CONTRIBUTING.md)
 
 A Python runtime adaptor for running upstream training frameworks on Moore Threads MUSA
-GPUs. It applies scoped compatibility repairs at module import boundaries and selects
-suitable compute implementations at integrated call sites. Keep your existing model,
-training entry point and configuration without maintaining a modified upstream source tree.
+GPUs. At framework import time it applies scoped compatibility repairs to selected
+functions, methods and initialization boundaries, and chooses suitable compute
+implementations at integrated call sites. Keep your existing model, training entry point
+and configuration — no forked upstream source tree to maintain.
 
-Adaptations cover selected PyTorch, Transformers, Megatron-Core, Transformer Engine,
-DeepSpeed, PEFT, Megatron-Bridge and mcore-bridge interfaces. Support is specific to each
-patch, software stack and workload. See [capabilities and limits](docs/compatibility.md)
-and the [per-patch validation ledger](docs/PATCH_LEDGER.md).
+Adaptations cover selected PyTorch device interfaces and operators, Transformers,
+Megatron-Core, Transformer Engine, DeepSpeed, PEFT, Megatron-Bridge and mcore-bridge
+call sites. **Support is per patch, per software stack and per workload**: see
+[capabilities and limits](docs/compatibility.md) and the [per-patch validation
+ledger](docs/PATCH_LEDGER.md). Installing this package does not validate every model or
+training mode.
 
-Selected non-FP8 RC5 patches use audited version ranges.
+## What it does
+
+| Need | Mechanism |
+|---|---|
+| Existing code uses CUDA-style device interfaces | torchada bridges MUSA with verified device contracts |
+| A framework or operator has a specific MUSA gap | Scoped patches gated by version, device and input; other inputs keep the original path |
+| One call site has multiple compute implementations | Capability checks before execution, attention implementation chosen by configuration; execution errors propagate unchanged |
+| Investigating or verifying adaptations | Select by suite / patch ID; query status, reasons and the effective configuration |
+| Developing, testing and maintaining patches | Explicit registration, lazy loading, ownership protection and bounded undo |
+
+## Automatic activation
+
+No setup is required after installation. PyTorch's installed `torch.backends` entry point
+enables the automatic channel at the end of `import torch`. The packaged default
+configuration (`config.toml`) is `on-framework`: it waits for an allowlisted import of
+ms-swift or Megatron-Bridge and activates then, as if forced; an empty whitelist is
+equivalent to `off`. To control the channel manually, set
+`TRAINING_MUSA_ADAPTOR_AUTOLOAD`: `1` forces activation, `0` disables the channel; the
+mode names `force` / `off` / `on-framework` are also accepted.
+
+Once activated, the engine watches real import boundaries: preparation hooks run before
+a module executes, and target attributes are replaced afterwards. Attribute patches also
+complete when a standard framework module first imports PyTorch from its own module
+body. Importing `training_musa_adaptor` alone patches nothing. See the
+[lifecycle guide](docs/design.md).
+
+**Megatron patch provider:** set `megatron_patches = "megatron-musa-titan"` under
+`[activation]` in the config file to hand this package's `megatron` suite to the external
+megatron-musa-titan adaptor: those patches stay skipped (delegation wins over
+`only` / `disable`), and this adaptor arms the provider's own startup switch at
+`import torch`. The provider must be on `PYTHONPATH` from process start, otherwise it is
+a configuration error. The selection is orthogonal to the activation mode (armed even
+when the channel is off) and has no environment override. The default
+`megatron_patches = "adaptor"` keeps this package's own adaptation; see the
+[configuration reference](docs/configuration.md#启动与冻结).
 
 ## Quick start
 
-Use Python **3.12+** (the maintained training image uses Python 3.12; the older Python 3.10
-image is no longer supported) and preinstall matching MUSA drivers, `torch`, `torch_musa`,
-`torchada` and your target framework. Optional providers depend on the selected path.
-Lightweight package dependencies are `packaging`.
-The adaptor intentionally does not install or upgrade the vendor stack.
+### 1. Environment and installation
+
+Use Python **3.12+** (the maintained training image uses Python 3.12; the older Python
+3.10 image is no longer supported) and preinstall matching MUSA drivers, `torch`,
+`torch_musa`, `torchada` and your target framework. Optional accelerators depend on the
+selected path. The only lightweight dependency is `packaging`; the adaptor intentionally
+does not install or upgrade the vendor stack.
 
 From this repository, using the training interpreter:
 
@@ -28,31 +67,22 @@ From this repository, using the training interpreter:
 python3 -m pip install --no-deps .
 python3 -m training_musa_adaptor list --suites
 python3 -m training_musa_adaptor config
-export TRAINING_MUSA_ADAPTOR_AUTOLOAD=1
 ```
 
-**Automatic activation defaults to `on-framework`:** PyTorch's installed
-`torch.backends` entry point waits for any ONE allowlisted framework
-(ms-swift or Megatron-Bridge) and activates then, as if forced.
-`AUTOLOAD=1` forces the automatic channel; `AUTOLOAD=0` disables it; an
-empty framework whitelist makes `on-framework` equivalent to `off`.
-**Megatron patch provider:** set `megatron_patches = "megatron-musa-titan"`
-under `[activation]` in the config file to hand this package's `megatron`
-suite to the external provider: those patches stay skipped (delegation wins
-over `only` / `disable`), and the adaptor arms the provider's own startup
-switch at `import torch`.  The provider must be on `PYTHONPATH` from
-process start, otherwise it is a configuration error.  The selection is
-orthogonal to the activation mode and has no environment override.
-Each worker activates independently. Use identical software and configuration across workers.
-`PYTHONPATH` alone does not install the entry point.
-Declared attribute patches also complete when a standard framework module first imports
-PyTorch from its own module body. For custom import specs or before-exec hooks whose
-boundary was missed, install before importing the target; see the [lifecycle guide](docs/design.md).
+Development installation uses `--no-deps -e .`. Setting `PYTHONPATH` alone does not
+install the autoload entry point. Use identical software and configuration across
+workers.
 
-For a small no-download forward/backward check, use an applicable Transformers version
-containing Qwen3-VL and run in a fresh process:
+### 2. Check a real call site in a fresh process
 
-```python
+The following check needs an applicable Transformers version containing Qwen3-VL; it
+downloads no model and does not need Megatron. It verifies activation and one
+forward/backward pass; broader numerical checks live in the
+[RMSNorm tests](tests/integration/test_rms_norm_musa.py).
+
+```bash
+export TRAINING_MUSA_ADAPTOR_AUTOLOAD=1
+python3 - <<'PY'
 import torch
 import torch_musa
 from transformers.models.qwen3_vl.modeling_qwen3_vl import Qwen3VLTextRMSNorm
@@ -67,183 +97,85 @@ y = norm(x)
 y.float().square().mean().backward()
 assert torch.isfinite(y).all().item()
 assert torch.isfinite(x.grad).all().item()
+print("MUSA RMSNorm forward/backward OK")
+PY
 ```
 
-This checks activation and one forward/backward pass, not numerical equivalence or complete
-training. Broader checks live in the [RMSNorm tests](tests/integration/test_rms_norm_musa.py).
-For explicit integration, call `tma.install()` before importing target frameworks.
-Importing the adaptor alone does not patch anything. Development installation uses `--no-deps -e .`.
+### 3. Launch your existing training command
 
-For dedicated Python/bash launchers defaulting to Qwen3.5-4B on eight devices
-(TP=2, PP=1), see the [Qwen3.5 example](examples/megatron_bridge/qwen35_vl/README.md).
-It also records the Qwen3.8-27B and Qwen3.5-35B-A3B launch configurations and historical
-1,000-step stress runs. These validate execution; HF numerical alignment and checkpoint
-recovery remain unverified. The Qwen3.8 swish output-gate limitation is documented there.
-The [Qwen3 text SFT example](examples/megatron_bridge/qwen3_sft/README.md) targets
-pristine Bridge 0.6.2 with Adam/Muon configs, Tulu 3 cleaning, multi-node launchers
-and a model-weight roundtrip script. See its README for validation limits.
-For ms-swift video SFT and text CPT/DPO, see the [quick start](examples/ms_swift/README.md). Use the updated training image with all dependencies preinstalled. Check the bundled packages before running; no pip installation or constraints-based dependency setup is needed.
+Keep `TRAINING_MUSA_ADAPTOR_AUTOLOAD=1` and run your existing `python` or `torchrun`
+command in the same environment; each worker activates independently.
 
-## Configuration and suites
+`examples/` contains sample launch scripts for Megatron-Bridge and ms-swift: the
+[Qwen3-VL multimodal](examples/megatron_bridge/qwen3_vl/README.md),
+[Qwen3 text SFT](examples/megatron_bridge/qwen3_sft/README.md) and
+[Qwen3.5-series](examples/megatron_bridge/qwen35_vl/README.md) examples under
+`examples/megatron_bridge/`, and the ms-swift [quick start](examples/ms_swift/README.md)
+(video SFT, text CPT / DPO). Each example documents its environment checks, launch steps
+and validation boundaries in its README.
 
-Priority is **built-in defaults < packaged config.toml < user TOML file < environment**.
-Within a source, patch-specific
-options override generic attention options; lists replace rather than merge.
-Automatic activation freezes configuration at the first relevant execution boundary;
-explicit `install()` freezes it immediately. Use a new process for configuration changes.
+## Configuration
+
+Priority is **built-in defaults < packaged config.toml < user TOML file < environment**;
+lists replace rather than merge. Without `TRAINING_MUSA_ADAPTOR_CONFIG`, the packaged
+`config.toml` defaults are used — no configuration file is required. Configuration
+freezes at the first relevant execution boundary; use a new process for changes.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `TRAINING_MUSA_ADAPTOR_AUTOLOAD` | `on-framework` | Detect ms-swift / Megatron-Bridge; `0` disables the automatic channel, `1` forces automatic activation; the three mode names `force` / `off` / `on-framework` are also accepted |
+| `TRAINING_MUSA_ADAPTOR_AUTOLOAD` | `on-framework` | Detect ms-swift / Megatron-Bridge (activation on the first hit); `1` forces activation, `0` disables the channel; the mode names `force` / `off` / `on-framework` are also accepted |
 | `TRAINING_MUSA_ADAPTOR_CONFIG` | unset | User TOML path that replaces the packaged defaults wholesale; no implicit search |
 | `TRAINING_MUSA_ADAPTOR_DISABLE` | empty | Comma-separated patch ID / suite exclusions |
 
-These three are the only `TRAINING_MUSA_ADAPTOR_*` variables; any other name raises an
-error. The `only` whitelist is file-only (`[patches]`); nonempty `only` overrides `disable`.
-Both lists are validated. Prerequisites are not implicitly
-enabled. Prefer `disable` for a narrow exclusion. Suites group adaptation responsibilities,
-not target-library prefixes. `torch_ops` remains the stable selector for Torch runtime
-repairs in `patches/torch/`; early sort hooks remain in `platform`. Existing suite membership
-and registration order are preserved.
-The `ms_swift` suite owns Swift host-control synchronization; `flash_attn` owns
-the audited MUSA dense GQA gradient repair. These selectors do not change model
-parameters or attention masks. Version and hardware evidence is recorded in the
-[patch ledger](docs/PATCH_LEDGER.md).
+The `only` whitelist is file-only (`[patches]`); nonempty `only` overrides `disable`, and
+prerequisites are not implicitly enabled. Both lists are validated. Apart from the three
+variables above, any other `TRAINING_MUSA_ADAPTOR_*` name raises an error. For example,
+exclude one patch or list the Torch operator adaptations:
 
 ```bash
+export TRAINING_MUSA_ADAPTOR_DISABLE=transformers.qwen3-vl.text-rms-norm.fused-torch
 python3 -m training_musa_adaptor list --suite torch_ops
-export TRAINING_MUSA_ADAPTOR_DISABLE=megatron
 ```
 
-Attention configuration controls the integrated Megatron dispatcher, not all Transformers
-attention or PyTorch SDPA calls. Force refuses unsupported MUSA inputs; upstream preserves
-original arguments. Execution errors propagate without retrying a different kernel.
-See the [complete configuration reference](docs/configuration.md) and
+Full fields, suite boundaries, attention policies and priority examples: the
+[configuration reference](docs/configuration.md) and the
 [commented TOML sample](examples/configs/training-musa-adaptor.toml).
 
-## Diagnostics and limitations
+## Diagnostics
 
-The Zaya Q/K norm variant for the current 2.9 stack preserves output dtype/layout
-and uses FP64 intermediates for small-norm gradient accuracy. Fused device kernels
-handle ordinary first-order training; differentiable device rules retain higher
-derivatives and function transforms. Operator-level MUSA eager and Inductor checks pass; upstream whole-model
-compilation/static-cache restrictions remain.
-The debug `torch.compile(..., backend="eager")` backend executes vendor FP64 ATen
-CPU fallbacks, so it is not a device-only path. Other compiler backends are not covered.
+```bash
+python3 -m training_musa_adaptor list             # all registered patches and targets
+python3 -m training_musa_adaptor list --suites    # configurable suites and patch counts
+python3 -m training_musa_adaptor config          # effective configuration of this environment
+python3 -m training_musa_adaptor report --json   # status of the current CLI process
+```
 
-On the audited MUSA-only 2.9 build, `torch.compiler.cudagraph_mark_step_begin()`
-advances the native MUSA graph iteration counter, allowing multiple compiled
-calls in one logical iteration to share state. Native iteration-boundary semantics
-remain in effect; outputs are not automatically retained across iterations.
-Enable the adaptor before creating compiled functions. CUDA/HIP builds and
-third-party public markers retain their original entry point.
+The CLI reports its own process. To confirm behavior inside training, query the actual
+worker:
 
-For Accelerate 1.12, the `accelerate` suite creates a missing sampler generator
-on CPU when the getter reports MUSA but index factories still use CPU. Seeds
-and epoch reseeding are retained. Real MUSA factories keep their MUSA generators,
-including through the existing Torch 2.9 RandomSampler adaptation. Explicit
-generators and non-MUSA defaults retain their original behavior.
-The vendor gate is limited to torch_musa 2.9.0; see the [ledger](docs/PATCH_LEDGER.md)
-for source and device validation scope.
+```python
+import json
+import training_musa_adaptor as tma
 
-For the audited torch_musa 2.9.0 FusedAdamW initializer, new step counters are
-explicitly allocated on CPU even under local/global MUSA device defaults.
-Moments follow the parameters. The patch verifies source, bytecode and signatures,
-and rejects counters that are not CPU float32 strided singletons before each group's
-update kernel. The independent `cpu-step-restore` variant keeps the native legacy
-conversion on CPU under MUSA defaults, preserving `super()`, hooks and subclass behavior.
-Installed files and ambient defaults stay unchanged. Tensor-format checkpoints are
-not automatically migrated; cross-optimizer interchange and optimizer graph capture
-remain outside the supported scope. Unknown source is declined.
+print(json.dumps(tma.report(), indent=2, default=str))
+```
 
-For the audited MUSA `flash-attn 2.8.3.post2` (which natively serves unequal dense causal
-attention for widths that are multiples of 8 but still rejects others such as 4/12),
-unequal dense Q/K adaptation retains native flash kernels. Single-token causal decoding uses packed noncausal attention;
-other causal calls align Q to preserve bottom-right masking. For Q shorter than K,
-this adds computation that can approach K-squared work; no throughput gain is claimed.
-Only verified dtypes/head widths and ordinary full-window requests are selected.
-Softcap, dropout and auxiliary returns are not newly supported. Warmed-up native
-graph capture of these dense unequal routes is validated, including values and
-Q/K/V gradients after inputs and incoming gradients change. This does not establish
-arbitrary packed, compiled or KV-cache capture support.
-Exact gates and validation scope are recorded in the [patch ledger](docs/PATCH_LEDGER.md).
+`applied` means the binding or Hook was installed, not that every input used an
+accelerated kernel; `pending` means the target has not been imported; `skipped` means a
+gate / configuration / whitelist rejection (reasons included in the report); `failed`
+means a factory or application error. Import order, version gates and undo limits:
+[lifecycle guide](docs/design.md) and [configuration reference](docs/configuration.md).
 
-The independent `transformers.flash-attention.fa2-features.musa` patch adds dense
-softcap/window and packed causal/softcap/window for the audited native provider.
-MTGPU Triton tiled online softmax and non-atomic GQA backward avoid a full attention
-matrix. Unknown providers, unsupported devices/dtypes, dropout, auxiliary returns,
-ALiBi and paged block tables delegate to the original entry point. Packed offsets
-and maximum lengths must satisfy the native FA2 contract. HF must be able to load
-local FA2; selecting only this ID does not bootstrap CUDA-to-MUSA interfaces or enable other patches.
+## Validation boundaries
 
-On Torch/MUSA 2.9, `triton.fla.fp32-chunk-ieee.torch29` applies IEEE compile options
-to eight audited FLA GDN/common FP32 kernels with BT=64 when `mudnn.allow_tf32=False`.
-This fixes Qwen3-Next cached single-token/chunk precision differences. Explicit
-Triton precision choices remain authoritative; the older 2.7 and KDA-specific
-scopes are unchanged. Initial forward/backward JIT compilation can take minutes.
-
-
-
-For the audited Torch 2.9.0.post1 (`0fabc3ba`) / torch_musa 2.9.0.post1 build,
-the graph-tree TLS repair compiles and caches a small host-only C++ extension
-at the first relevant import. A C++ compiler and Ninja must already be available.
-The wheel includes its source; installed Torch files are not modified. Enable
-the adaptor before importing graph modules. Validation boundaries are recorded in the
-[patch ledger](docs/PATCH_LEDGER.md).
-
-For the codec-less `torchvision 0.22.1+6b25dcc` build, a scoped HF image and
-annotation fallback uses installed Pillow JPEG/zlib support. 16-bit color or
-gray-alpha PNG additionally requires installed OpenCV, imported only on that
-path. Dependencies are never installed or upgraded automatically. RGB and
-UNCHANGED PNG/JPEG retain bit depth and explicit EXIF policy; other formats,
-modes, and Pillow's relaxed truncation policy use the original entry point.
-Public torchvision functions remain unchanged. Validation boundaries are recorded in the
-[patch ledger](docs/PATCH_LEDGER.md).
-
-The CLI reports its own process. Query the actual training worker with `tma.report()`.
-Applied means the binding or Hook was installed, not that every input used an accelerated
-kernel. Read `detail` for pending, skipped or failed patches. `last_attention_dispatch`,
-when present, records the last successful dispatcher call per site.
-
-`apply(patch_ids=(... ,))` imports named targets; normal configuration still governs patches
-triggered by those imports. `uninstall()` restores only objects still owned by the adaptor
-and cannot undo every imported-library effect, existing instance or compilation cache.
-Run cleanup outside active training; incomplete cleanup must be retried before reinstalling.
-
-Use `TRAINING_MUSA_ADAPTOR_AUTOLOAD=0` (and no explicit `tma.install()`) in a fresh process
-for an unpatched comparison.
-Do not run another engine that writes the same targets. Historical hardware results do not
-establish support for other stacks. The maintained torch_musa 2.7.1 stack has compile /
-inductor limitations; eager JIT and graph capture require separate validation. Some
-fallbacks involve host copies or synchronization. Full training, recovery and parallel
-configuration coverage must be checked independently.
-
-FP8 expert `batched_mm` / `grouped_mm` dispatch has a scoped MUSA dynamic-block composition; supported inputs, gradient limits and performance costs are recorded in the [patch ledger](docs/PATCH_LEDGER.md).
+Per-patch applicability and validation status live only in the
+[per-patch ledger](docs/PATCH_LEDGER.md); overall capabilities, known gaps and stack
+records are in [compatibility](docs/compatibility.md). Numerics, gradients, RNG,
+communication, recovery, offload and graph behavior each require their own validation.
+No in-training hot switching is promised, and some fallbacks involve host copies or
+synchronization. For an unpatched comparison, set `TRAINING_MUSA_ADAPTOR_AUTOLOAD=0`
+in a fresh process.
 
 The maintained guides are in Chinese: [architecture](docs/design.md),
 [testing](docs/testing.md) and [contributing](CONTRIBUTING.md).
-On Linux, commit/push checks reserve four physical cores with their SMT siblings
-from the inherited CPU mask and use the remaining CPUs. Math-library pools stay
-single-threaded, compiler/Black workers are capped at two, and CPU priority is lowered.
-`TMA_CI_RESERVED_CORES`, `TMA_CI_MAX_CPUS` and `TMA_CI_NUM_THREADS` configure the limits; see
-[CI resource limits](docs/testing.md#ci-资源限制). These apply to CI descendants only.
 License: [LICENSE](LICENSE). Attribution: [NOTICE](NOTICE).
-
-FP8 / UE8M0 / precision patches register their applicability conditions and validation
-boundaries per ID. Summary: FP8 linear adaptation preserves custom public loaders set
-before installation; FP16 SiLU has an independent precision patch and adds HF
-SiLUActivation support in expert dispatch; local FP8 on-load quantization with an
-explicit `device_map={"": "musa:0"}` and FP8 automatic mapping (including the actual
-MUSA CUDA alias) pass small-model quantization and fresh-process recovery; Accelerate
-FP8 `.dat` offload has paired byte writer/reader patches; UE8M0 has synchronous
-dtype-only `Tensor.to(torch.float32)` decoding, on-device scale decoding and
-layout-preservation patches; ASR preprocessing preserves plain audio input
-dictionaries; explicit Flash-only MUSA SDPA with head_dim=256 has a local FA3 path
-(scoped GQA/AMP forward/backward and prewarmed graph replay); native image processors
-accept common integer image_mean/image_std values. Per-patch exact boundaries are in
-the [patch ledger](docs/PATCH_LEDGER.md).
-
-The `torch_ops` suite includes vectorized checkpoint shard/plan metadata
-validation, replacing external entrypoint hooks. It is gated to torch and
-torch_musa 2.9.0.post1 and supports per-ID disable and uninstall. See
-[checkpoint validation](docs/CHECKPOINT_VALIDATION.md) for source audits and tests.

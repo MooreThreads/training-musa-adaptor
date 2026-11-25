@@ -1,16 +1,16 @@
 # 文档导航
 
-从[项目首页](../README.md)完成安装与首次运行，再按需要进入以下文档。
+从[项目首页](../README.md)完成安装与首次运行，再按要完成的事情进入对应文档。
 
 | 你要完成的事情 | 阅读入口 |
 |---|---|
 | 判断项目是否适用于自己的框架和负载 | [能力与兼容性](compatibility.md) |
 | 开启、排除补丁或选择 attention 实现 | [配置参考](configuration.md)、[TOML 样例](../examples/configs/training-musa-adaptor.toml) |
-| 运行 Megatron-Bridge 多模态示例 | [Qwen3-VL 示例](../examples/megatron_bridge/qwen3_vl/README.md)、[Qwen3.5 系列专用 Python / bash 入口](../examples/megatron_bridge/qwen35_vl/README.md) |
+| 运行 Megatron-Bridge / ms-swift 示例 | [Qwen3-VL 多模态](../examples/megatron_bridge/qwen3_vl/README.md)、[Qwen3 文本 SFT](../examples/megatron_bridge/qwen3_sft/README.md)、[Qwen3.5 系列](../examples/megatron_bridge/qwen35_vl/README.md)、[ms-swift 快速开始](../examples/ms_swift/README.md) |
 | 理解补丁为何生效、何时生效和如何撤销 | [架构与生命周期](design.md) |
 | 开发一个补丁或修改公共机制 | [贡献指南](../CONTRIBUTING.md) |
 | 选择正确的测试层级 | [测试与验证](testing.md) |
-| 查询某个补丁的真实验证范围 | [逐 ID 台账](PATCH_LEDGER.md) |
+| 查询某个补丁或 checkpoint 校验的真实验证范围 | [逐 ID 台账](PATCH_LEDGER.md)、[checkpoint 校验](CHECKPOINT_VALIDATION.md) |
 
 用户指南说明当前使用方法，源码定义实际行为，台账记录验证范围。
 2026-11-24 起不再维护 `docs/archive/` 归档目录：历史结论已并入台账与各文档的行内

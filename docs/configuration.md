@@ -2,6 +2,8 @@
 
 [文档导航](README.md) · [逐 ID 台账](PATCH_LEDGER.md)
 
+本页逐字段说明配置取值、优先级与冻结语义；常见用法见 [README](../README.md)。
+
 配置来自内置默认值、包内置 `config.toml`、用户 TOML 文件和 `AUTOLOAD` / `DISABLE`
 环境变量，按此顺序覆盖；用户文件整体替换包内置配置，不做逐字段合并。同一来源内，
 单补丁配置优先于通用 attention 配置；更高来源的通用字段仍覆盖更低来源的单补丁字段。
@@ -16,8 +18,7 @@ ms-swift / Megatron-Bridge，任一真实导入即激活，等效 `AUTOLOAD=1`�
 `import torch` 末尾立即激活，`off` 关闭自动通道，`on-framework` 即上述侦测。
 `TRAINING_MUSA_ADAPTOR_AUTOLOAD=1`（force）/ `=0`（off）覆盖文件值。
 `TORCH_DEVICE_BACKEND_AUTOLOAD=0` 会关闭 PyTorch 整个设备后端自动加载通道，包括本库。
-显式 `tma.install()` 不依赖自动通道；不再有统一总开关，不安装本库或 `AUTOLOAD=0`
-即保持原路径。
+不再有统一总开关：不安装本库或 `AUTOLOAD=0` 即保持原路径。
 
 Megatron 补丁 provider（`[activation] megatron_patches`，仅文件层生效）：
 
@@ -26,12 +27,11 @@ Megatron 补丁 provider（`[activation] megatron_patches`，仅文件层生效�
   （让渡优先于 `only` / `disable` 门控），并在 `import torch` 时布防 provider
   自己的启动开关（`PRETRAIN_MUSA_PATCH_AT_STARTUP`，仅在该开关未设置时写入 `1`）。
 - provider 须自进程启动起位于 `PYTHONPATH`（以包含 `titan` 的非空路径条目识别），
-  否则按 `ConfigError` 处理：自动通道记录错误并跳过后续模式处理，显式
-  `tma.install()` 在该错误上抛出。
+  否则按配置错误处理：自动通道记录错误并跳过后续模式处理。
 - 该选择与 autoload 模式正交：通道 `off` 时同样布防。
 
 启动阶段只用标准库 tomllib 读取所选文件的 `[activation]`，另读 `AUTOLOAD` 环境变量；
-完整配置在首次相关执行边界解析并冻结。显式 `install()` 立即冻结。所有 rank 应在
+完整配置在首次相关执行边界解析并冻结。所有 rank 应在
 启动前得到相同配置；后续实验使用新进程。
 
 ## 环境变量
@@ -48,8 +48,6 @@ Megatron 补丁 provider（`[activation] megatron_patches`，仅文件层生效�
 `megatron_patches` / `frameworks` / `only` 仅文件层可设。
 列表使用逗号，不使用 JSON 数组。
 未知字段、ID、实现名、重复项或列表中的空项同样报错。
-`install(config_path="/absolute/path/config.toml")` 在选择文件时优先于 CONFIG 环境变量；
-`AUTOLOAD` / `DISABLE` 环境变量仍覆盖该文件中的对应字段。
 
 ## 按 suite 或 ID 选择
 
