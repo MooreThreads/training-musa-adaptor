@@ -19,6 +19,13 @@ idempotent :meth:`~training_musa_adaptor._engine.registry.Engine.install`:
    config path), used by diagnostics, custom integration and tests.  It
    has no master switch.
 
+``[activation] megatron_patches`` is orthogonal to both channels:
+selecting the external ``megatron-musa-titan`` provider delegates this
+package's ``megatron`` suite to it (those patches stay skipped) and arms
+the provider's own startup switch at ``import torch`` -- the provider
+must be on ``PYTHONPATH`` from process start, and the selection holds
+even when a channel is off.
+
 ``import training_musa_adaptor`` itself never installs anything.
 """
 
@@ -28,6 +35,7 @@ import logging
 import sys
 
 from ._engine import Engine
+from ._engine.config import prepare_external_megatron_patches
 from ._engine.framework_detection import FrameworkDetector, framework_already_importing
 
 __all__ = [
@@ -148,8 +156,27 @@ def report() -> dict:
     if bootstrap_errors:
         data["bootstrap_errors"] = list(bootstrap_errors)
     data["autoload"] = ENGINE.config.bootstrap_autoload()
+    data["megatron_patches"] = ENGINE.config.bootstrap_megatron_patches()
     data["detected_framework"] = detected_framework
     return data
+
+
+def _prepare_megatron_provider_early() -> bool:
+    """Arm the external Megatron patch provider at ``import torch``.
+
+    Orthogonal to the autoload mode: a selected provider is armed even
+    when the automatic channel is off, because the provider has its own
+    activation switch.  A failure is recorded, not raised here; the
+    caller then aborts mode handling, and the saved error surfaces at
+    the next relevant boundary (the explicit channel raises from it).
+    """
+    try:
+        if ENGINE.config.bootstrap_megatron_patches() == "megatron-musa-titan":
+            prepare_external_megatron_patches()
+        return True
+    except Exception as exc:  # noqa: BLE001 - never break `import torch`
+        _record_activation_failure(exc, detector_armed=False)
+        return False
 
 
 def torch_backend_autoload() -> None:
@@ -158,15 +185,18 @@ def torch_backend_autoload() -> None:
     Runs inside ``import torch``; an exception here would break every
     process in the environment.  Only the layered ``[activation]`` section
     and the AUTOLOAD switch are read (stdlib tomllib, no packaging or
-    framework imports) and the lightweight watcher is installed; full
-    config parsing is deferred to the first relevant import boundary,
-    where a saved initialization error is then raised.
+    framework imports), a selected external Megatron provider is armed,
+    and the lightweight watcher is installed; full config parsing is
+    deferred to the first relevant import boundary, where a saved
+    initialization error is then raised.
     """
     try:
         # Explicit install may precede import torch. Its backend entry point
         # must not add a detector beside the already-active import watcher:
         # their delegated spec lookups would recursively call each other.
         if ENGINE._installed:
+            return
+        if not _prepare_megatron_provider_early():
             return
         mode = ENGINE.config.bootstrap_autoload()
         if mode == "off":

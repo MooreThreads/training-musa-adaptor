@@ -1,4 +1,6 @@
-# 环境隔离: 覆盖 TRAINING_MUSA_ADAPTOR_* 前缀;
+# 环境隔离: 覆盖 TRAINING_MUSA_ADAPTOR_* 前缀; 外部 provider 开关
+# PRETRAIN_MUSA_PATCH_AT_STARTUP 由被测代码直接 setdefault 写入, delenv 对
+# 本来缺席的变量不做登记, 必须显式恢复, 否则泄漏给同进程后续测试;
 # 合成 sys.modules 条目集中登记、autouse 清理; 每个测试后就地清理进程级
 # activation.ENGINE(不替换对象).
 """Shared pytest fixtures."""
@@ -18,18 +20,33 @@ os.environ["TORCH_DEVICE_BACKEND_AUTOLOAD"] = "0"
 
 from training_musa_adaptor._engine import Engine  # noqa: E402
 
+#: The external Megatron provider's startup switch, armed by the code under
+#: test via ``os.environ.setdefault``.  Isolated like the adaptor's own
+#: prefix: ``monkeypatch.delenv`` on a name that is absent registers
+#: nothing, so a value written mid-test would leak past teardown.
+_PROVIDER_SWITCH = "PRETRAIN_MUSA_PATCH_AT_STARTUP"
+
 
 @pytest.fixture(autouse=True)
 def _isolate_env(monkeypatch):
     """Drop every adaptor switch before each test.
 
     monkeypatch restores the pre-test environment afterwards, which also
-    removes any switch the test itself set.
+    removes any switch the test itself set.  The provider switch is
+    restored manually: the code under test writes it directly, and no
+    monkeypatch record exists for a name that was absent pre-test.
     """
     for name in list(os.environ):
         # RUN_INTEGRATION is a test-suite switch, not adaptor configuration.
         if name.startswith("TRAINING_MUSA_ADAPTOR_"):
             monkeypatch.delenv(name, raising=False)
+    saved = os.environ.pop(_PROVIDER_SWITCH, None)
+    try:
+        yield
+    finally:
+        os.environ.pop(_PROVIDER_SWITCH, None)
+        if saved is not None:
+            os.environ[_PROVIDER_SWITCH] = saved
 
 
 #: Names of synthetic modules created via fake_package/stub_module (or

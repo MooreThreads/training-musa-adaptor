@@ -1,13 +1,15 @@
 # 要点: Hook 边界在真实 exec_module——find_spec 查询不触发 Hook、已加载模块的
 # Hook 标 phase_missed、namespace trigger 标 failed; only/disable 未知 ID 报
 # ConfigError（TOML 文件或 DISABLE 环境变量）; 点号 target 写法拒绝; Hook 版本
-# 门控在 exec 边界评估; apply(patch_ids) 必填校验。
+# 门控在 exec 边界评估; apply(patch_ids) 必填校验; megatron_patches 委派的套件
+# 先于 only/disable 跳过, provider 缺失时冻结报错。
 """Tests for the patch engine itself (no GPU, no framework required)."""
 
 from __future__ import annotations
 
 import importlib
 import importlib.util
+import os
 import sys
 
 import pytest
@@ -351,11 +353,14 @@ def test_packaged_default_config_is_the_base_layer(engine):
     data = engine.report()["config"]
     assert data["autoload"] == "on-framework"
     assert data["frameworks"] == ["ms-swift", "megatron-bridge"]
+    assert data["megatron_patches"] == "adaptor"
+    assert data["patches"]["delegated_suites"] == []
     assert data["config_path"] is None
     assert data["default_config_path"].endswith("config.toml")
     sources = data["sources"]
     assert sources["activation.autoload"] == "packaged"
     assert sources["activation.frameworks"] == "packaged"
+    assert sources["activation.megatron_patches"] == "packaged"
     assert sources["patches.disable"] == "packaged"
     assert sources["patches.only"] == "defaults"
 
@@ -447,6 +452,90 @@ def test_on_framework_without_whitelist_resolves_to_off(engine, tmp_path):
     data = engine.report()["config"]
     assert data["autoload"] == "off"
     assert any("on-framework" in note for note in data["notes"])
+
+
+def test_megatron_titan_delegates_suite_and_arms_provider(
+    engine, stub_module, tmp_path, monkeypatch
+):
+    """Selecting the external provider skips the delegated suite here, keeps
+    other suites applying and arms the provider's own startup switch."""
+    provider_dir = tmp_path / "megatron-musa-titan"
+    provider_dir.mkdir()
+    monkeypatch.setenv("PYTHONPATH", str(provider_dir))
+    module = stub_module("fake_provider", a=1, b=1)
+    engine.register(
+        [
+            AttrPatch(id="mg.one", target="fake_provider:a", replace=lambda old: 2),
+            AttrPatch(id="ops.two", target="fake_provider:b", replace=lambda old: 3),
+        ],
+        patch_suites={"mg.one": "megatron", "ops.two": "torch_ops"},
+    )
+    config = tmp_path / "titan.toml"
+    config.write_text('[activation]\nmegatron_patches = "megatron-musa-titan"\n')
+    engine.install(config_path=str(config))
+
+    assert module.a == 1  # the delegated suite never applies here
+    assert module.b == 3  # suites outside the delegation keep applying
+    report = engine.report()
+    records = {r["id"]: r for r in report["patches"]}
+    assert records["mg.one"]["status"] == "skipped"
+    assert "delegated" in records["mg.one"]["detail"]
+    assert records["ops.two"]["status"] == "applied"
+    data = report["config"]
+    assert data["megatron_patches"] == "megatron-musa-titan"
+    assert data["patches"]["delegated_suites"] == ["megatron"]
+    assert data["sources"]["activation.megatron_patches"] == "file"
+    assert any("delegated" in note for note in data["notes"])
+    assert os.environ["PRETRAIN_MUSA_PATCH_AT_STARTUP"] == "1"
+
+
+def test_delegation_wins_over_only_whitelist(
+    engine, stub_module, tmp_path, monkeypatch
+):
+    """Delegation is checked before only/disable: a whitelisted patch of a
+    delegated suite is still skipped, never applied."""
+    provider_dir = tmp_path / "megatron-musa-titan"
+    provider_dir.mkdir()
+    monkeypatch.setenv("PYTHONPATH", str(provider_dir))
+    module = stub_module("fake_delegated_only", a=1)
+    engine.register(
+        [
+            AttrPatch(
+                id="mg.only", target="fake_delegated_only:a", replace=lambda old: 2
+            )
+        ],
+        patch_suites={"mg.only": "megatron"},
+    )
+    config = tmp_path / "titan-only.toml"
+    config.write_text(
+        '[activation]\nmegatron_patches = "megatron-musa-titan"\n\n'
+        '[patches]\nonly = ["mg.only"]\n'
+    )
+    engine.install(config_path=str(config))
+
+    assert module.a == 1
+    record = engine.report()["patches"][0]
+    assert record["status"] == "skipped"
+    assert "delegated" in record["detail"]
+
+
+def test_megatron_titan_missing_from_pythonpath_is_config_error(
+    engine, tmp_path, monkeypatch
+):
+    """Delegating without the provider on PYTHONPATH fails configuration."""
+    monkeypatch.setenv("PYTHONPATH", "")
+    config = tmp_path / "titan-missing.toml"
+    config.write_text('[activation]\nmegatron_patches = "megatron-musa-titan"\n')
+    with pytest.raises(ConfigError, match="PYTHONPATH"):
+        engine.install(config_path=str(config))
+
+
+@pytest.mark.parametrize("value", ["sometimes", "titan", "adaptor;"])
+def test_unknown_megatron_patches_value_is_config_error(engine, tmp_path, value):
+    config = tmp_path / "bad-provider.toml"
+    config.write_text(f'[activation]\nmegatron_patches = "{value}"\n')
+    with pytest.raises(ConfigError, match="megatron_patches"):
+        engine.install(config_path=str(config))
 
 
 def test_duplicate_patch_id_is_rejected(engine):

@@ -537,6 +537,108 @@ def test_unknown_framework_name_is_config_error(tmp_path):
     )
 
 
+def test_megatron_titan_arms_provider_even_when_autoload_off(tmp_path):
+    """Provider selection is orthogonal to the channel mode: the entry point
+    arms the external provider's own startup switch even with autoload=off,
+    without installing anything."""
+    config = tmp_path / "titan-off.toml"
+    config.write_text(
+        '[activation]\nautoload = "off"\nmegatron_patches = "megatron-musa-titan"\n'
+    )
+    provider_dir = tmp_path / "megatron-musa-titan"
+    provider_dir.mkdir()
+    _run(
+        """
+        import os
+        import training_musa_adaptor as m
+        from training_musa_adaptor import activation
+        m.torch_backend_autoload()
+        assert not activation.ENGINE._installed
+        assert not activation._registered
+        assert not activation.bootstrap_errors
+        assert activation.report()["megatron_patches"] == "megatron-musa-titan"
+        assert os.environ["PRETRAIN_MUSA_PATCH_AT_STARTUP"] == "1"
+        """,
+        TRAINING_MUSA_ADAPTOR_CONFIG=str(config),
+        PYTHONPATH=str(provider_dir),
+    )
+
+
+def test_megatron_titan_preserves_preset_provider_switch(tmp_path):
+    """The provider's startup switch is armed with setdefault: a value the
+    process already set is never overwritten."""
+    config = tmp_path / "titan-preset.toml"
+    config.write_text('[activation]\nmegatron_patches = "megatron-musa-titan"\n')
+    provider_dir = tmp_path / "megatron-musa-titan"
+    provider_dir.mkdir()
+    _run(
+        """
+        import os
+        import training_musa_adaptor as m
+        from training_musa_adaptor import activation
+        m.torch_backend_autoload()
+        assert not activation.bootstrap_errors
+        assert os.environ["PRETRAIN_MUSA_PATCH_AT_STARTUP"] == "0"
+        """,
+        TRAINING_MUSA_ADAPTOR_CONFIG=str(config),
+        PYTHONPATH=str(provider_dir),
+        PRETRAIN_MUSA_PATCH_AT_STARTUP="0",
+    )
+
+
+def test_megatron_titan_without_pythonpath_records_error(tmp_path):
+    """Delegating without the provider on PYTHONPATH must not break
+    `import torch`: the failure is recorded, the channel stays inert, and
+    the saved error blocks the explicit channel."""
+    config = tmp_path / "titan-missing.toml"
+    config.write_text('[activation]\nmegatron_patches = "megatron-musa-titan"\n')
+    _run(
+        """
+        import os
+        import training_musa_adaptor as m
+        from training_musa_adaptor import activation
+        m.torch_backend_autoload()  # must not raise
+        assert not activation.ENGINE._installed
+        assert not activation._registered
+        assert activation._detector is None
+        assert activation.bootstrap_errors
+        first = activation.bootstrap_errors[0]
+        assert first["type"] == "ConfigError"
+        assert "PYTHONPATH" in first["message"]
+        assert "PRETRAIN_MUSA_PATCH_AT_STARTUP" not in os.environ
+        try:
+            m.install()
+            raise AssertionError("install() must surface the saved error")
+        except Exception as exc:
+            assert "PYTHONPATH" in str(exc)
+        """,
+        TRAINING_MUSA_ADAPTOR_CONFIG=str(config),
+        PYTHONPATH="",
+    )
+
+
+@pytest.mark.parametrize("value", ["sometimes", "titan", "adaptor;"])
+def test_invalid_megatron_patches_value_records_bootstrap_error(tmp_path, value):
+    """An unknown provider name must not break `import torch`."""
+    config = tmp_path / "bad-provider.toml"
+    config.write_text(f'[activation]\nmegatron_patches = "{value}"\n')
+    _run(
+        """
+        import training_musa_adaptor as m
+        from training_musa_adaptor import activation
+        m.torch_backend_autoload()  # must not raise
+        assert not activation.ENGINE._installed
+        assert not activation._registered
+        assert activation._detector is None
+        assert activation.bootstrap_errors
+        first = activation.bootstrap_errors[0]
+        assert first["type"] == "ConfigError"
+        assert "megatron_patches" in first["message"]
+        """,
+        TRAINING_MUSA_ADAPTOR_CONFIG=str(config),
+    )
+
+
 def test_removed_miles_field_is_unknown(tmp_path):
     """The retired [activation] miles field is an unknown-field error."""
     config = tmp_path / "miles.toml"

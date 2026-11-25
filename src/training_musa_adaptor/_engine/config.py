@@ -16,7 +16,13 @@ whitelist -- importing any one allowlisted framework activates as if
 ``AUTOLOAD=1``.  ``TRAINING_MUSA_ADAPTOR_AUTOLOAD`` takes the same modes
 as the field plus the ``0``/``1`` aliases for off/force and overrides the
 file value: ``1`` forces the channel at ``import torch``; ``0`` disables
-it including that detection.  The explicit API has no master switch.  Unknown fields,
+it including that detection.  ``[activation] megatron_patches`` selects
+the Megatron patch provider: ``adaptor`` (default) applies this package's
+own ``megatron`` suite; ``megatron-musa-titan`` delegates that suite to
+the external provider (its patches stay skipped) and arms the provider's
+own startup switch, which requires the provider on ``PYTHONPATH`` at
+process start; the field has no environment override.  The explicit API
+has no master switch.  Unknown fields,
 patch IDs, implementation names, enums or types raise
 :class:`ConfigError` -- nothing silently falls back to auto.
 
@@ -38,7 +44,12 @@ from typing import Any, NamedTuple
 from .errors import ConfigError
 from .framework_detection import KNOWN_FRAMEWORKS
 
-__all__ = ["ENV_PREFIX", "Config", "ConfigManager"]
+__all__ = [
+    "ENV_PREFIX",
+    "Config",
+    "ConfigManager",
+    "prepare_external_megatron_patches",
+]
 
 ENV_PREFIX = "TRAINING_MUSA_ADAPTOR"
 
@@ -59,6 +70,10 @@ _KNOWN_ENV = {
 _POLICIES = ("auto", "prefer", "force", "upstream")
 _FALLBACKS = ("reference", "upstream", "error")
 _AUTOLOAD_MODES = ("force", "off", "on-framework")
+#: Megatron patch providers: this package's own suite or the external one.
+_MEGATRON_PATCH_PROVIDERS = ("adaptor", "megatron-musa-titan")
+#: adaptor suites the external provider takes over when it is selected.
+_DELEGATED_SUITES = ("megatron",)
 #: top-level sections any configuration TOML may declare.
 _FILE_SECTIONS = frozenset({"activation", "patches", "attention", "patch_options"})
 
@@ -86,6 +101,28 @@ def _parse_autoload_env(raw: str) -> str:
     )
 
 
+def prepare_external_megatron_patches() -> None:
+    """Arm the external Megatron patch provider (``megatron-musa-titan``).
+
+    The provider must be importable from ``PYTHONPATH`` at process start
+    (a non-empty entry containing ``titan``, matched case-insensitively):
+    the automatic channel may arm it at ``import torch``, before any
+    framework import could still extend the path.  The provider's own
+    startup switch ``PRETRAIN_MUSA_PATCH_AT_STARTUP`` is then set with
+    ``setdefault`` so a pre-existing value is never overwritten.  The
+    call is idempotent; raises :class:`ConfigError` when the provider is
+    missing from the path.
+    """
+    path = os.environ.get("PYTHONPATH", "")
+    if not any("titan" in entry.lower() for entry in path.split(os.pathsep) if entry):
+        raise ConfigError(
+            "activation.megatron_patches=megatron-musa-titan requires the "
+            "external provider on PYTHONPATH at process start "
+            f"(no entry contains 'titan': PYTHONPATH={path!r})"
+        )
+    os.environ.setdefault("PRETRAIN_MUSA_PATCH_AT_STARTUP", "1")
+
+
 def _parse_id_list(raw: str, name: str) -> tuple[str, ...]:
     """Comma-separated list: whitespace trimmed; empty string means an
     empty list; duplicates, empty middle items and commas inside an ID or
@@ -105,7 +142,7 @@ def _parse_activation(data: Mapping[str, Any], path: str) -> dict[str, Any]:
     section = data.get("activation", {})
     if not isinstance(section, dict):
         raise ConfigError(f"{path}: activation must be a TOML table")
-    unknown = set(section) - {"autoload", "frameworks"}
+    unknown = set(section) - {"autoload", "frameworks", "megatron_patches"}
     if unknown:
         raise ConfigError(f"{path}: [activation] unknown field(s): {sorted(unknown)}")
     parsed: dict[str, Any] = {}
@@ -133,6 +170,14 @@ def _parse_activation(data: Mapping[str, Any], path: str) -> dict[str, Any]:
                 f"known frameworks: {list(KNOWN_FRAMEWORKS)}"
             )
         parsed["frameworks"] = tuple(raw)
+    if "megatron_patches" in section:
+        value = section["megatron_patches"]
+        if not isinstance(value, str) or value not in _MEGATRON_PATCH_PROVIDERS:
+            raise ConfigError(
+                f"{path}: activation.megatron_patches {value!r} must be one of "
+                f"{_MEGATRON_PATCH_PROVIDERS}"
+            )
+        parsed["megatron_patches"] = value
     return parsed
 
 
@@ -160,11 +205,15 @@ class Config:
     autoload: str
     #: framework names the on-framework channel waits for
     frameworks: tuple[str, ...]
+    #: Megatron patch provider ("adaptor" | "megatron-musa-titan")
+    megatron_patches: str
     only: tuple[str, ...]
     disable: tuple[str, ...]
     #: suite names as configured (before expansion into only/disable)
     only_suites: tuple[str, ...]
     disable_suites: tuple[str, ...]
+    #: suite names delegated to the external provider (skipped here)
+    delegated_suites: tuple[str, ...]
     #: operator key ("attention") -> Selection
     operators: Mapping[str, Selection]
     #: patch id -> Selection (patch_options, only for declaring patches)
@@ -198,11 +247,13 @@ class Config:
         return {
             "autoload": self.autoload,
             "frameworks": list(self.frameworks),
+            "megatron_patches": self.megatron_patches,
             "patches": {
                 "only": list(self.only),
                 "disable": list(self.disable),
                 "only_suites": list(self.only_suites),
                 "disable_suites": list(self.disable_suites),
+                "delegated_suites": list(self.delegated_suites),
             },
             "operators": {
                 key: value.as_dict() for key, value in self.operators.items()
@@ -323,10 +374,13 @@ class _ActivationSpec(NamedTuple):
     ``on-framework``; the built-in source default is ``force``):
     ``on-framework`` consults ``frameworks``, the other two ignore it.
     An empty whitelist under ``on-framework`` resolves to ``off``.
+    ``megatron_patches`` selects the Megatron patch provider
+    (``adaptor`` / ``megatron-musa-titan``; file-only, no env override).
     """
 
     autoload: str
     frameworks: tuple[str, ...]
+    megatron_patches: str = "adaptor"
 
 
 class ConfigManager:
@@ -349,7 +403,10 @@ class ConfigManager:
         file; fields merge per key.  Cached per process; cleared by
         :meth:`set_config_path` and :meth:`reset_for_tests`."""
         if self._activation is None:
-            merged: dict[str, Any] = {"autoload": "force"}
+            merged: dict[str, Any] = {
+                "autoload": "force",
+                "megatron_patches": "adaptor",
+            }
             seen: set[str] = set()
             for path in (_packaged_config_path(), self._user_config_path()):
                 if path is None or path in seen:
@@ -359,6 +416,7 @@ class ConfigManager:
             spec = _ActivationSpec(
                 autoload=merged["autoload"],
                 frameworks=merged.get("frameworks", ()),
+                megatron_patches=merged["megatron_patches"],
             )
             if spec.autoload == "on-framework" and not spec.frameworks:
                 # Vacuous on-framework (empty whitelist) can never activate;
@@ -399,6 +457,14 @@ class ConfigManager:
         if self._config is not None:
             return self._config.frameworks
         return self._bootstrap_activation().frameworks
+
+    def bootstrap_megatron_patches(self) -> str:
+        """Megatron patch provider (the frozen value once the configuration
+        is frozen): ``adaptor`` or ``megatron-musa-titan``.  File-only --
+        there is no environment override."""
+        if self._config is not None:
+            return self._config.megatron_patches
+        return self._bootstrap_activation().megatron_patches
 
     # -- explicit file selection -------------------------------------------------
 
@@ -470,9 +536,10 @@ class ConfigManager:
         sources: dict[str, str] = {}
         # built-in source defaults: automatic channel forced on, no
         # framework whitelist (the packaged config.toml sets on-framework
-        # plus its whitelist)
+        # plus its whitelist), Megatron patches from this package
         autoload: str = "force"
         frameworks: tuple[str, ...] = ()
+        megatron_patches: str = "adaptor"
         only: tuple[str, ...] = ()
         disable: tuple[str, ...] = ()
         operators: dict[str, Selection] = {key: Selection() for key in _OPERATOR_KEYS}
@@ -504,6 +571,9 @@ class ConfigManager:
             if "frameworks" in parsed_activation:
                 frameworks = parsed_activation["frameworks"]
                 sources["activation.frameworks"] = source
+            if "megatron_patches" in parsed_activation:
+                megatron_patches = parsed_activation["megatron_patches"]
+                sources["activation.megatron_patches"] = source
             patches_section = data.get("patches", {})
             if not isinstance(patches_section, dict):
                 raise ConfigError(f"{path}: patches must be a TOML table")
@@ -596,6 +666,18 @@ class ConfigManager:
                 "activation.frameworks whitelist; treating it as 'off'"
             )
             autoload = "off"
+        delegated_suites: tuple[str, ...] = ()
+        if megatron_patches == "megatron-musa-titan":
+            # Delegating arms the external provider now (its startup switch
+            # must be set before any framework import may trigger it) and
+            # removes the delegated suites from this package's schedule.
+            prepare_external_megatron_patches()
+            delegated_suites = _DELEGATED_SUITES
+            notes.append(
+                "megatron_patches=megatron-musa-titan: suite(s) "
+                f"{list(_DELEGATED_SUITES)} are delegated to the external "
+                "provider and will not apply"
+            )
         if (raw := os.environ.get(f"{ENV_PREFIX}_DISABLE")) is not None:
             disable = _parse_id_list(raw, "DISABLE")
             sources["patches.disable"] = "env"
@@ -664,6 +746,7 @@ class ConfigManager:
 
         sources.setdefault("activation.autoload", "defaults")
         sources.setdefault("activation.frameworks", "defaults")
+        sources.setdefault("activation.megatron_patches", "defaults")
         for key in ("only", "disable", "only_suites", "disable_suites"):
             sources.setdefault(f"patches.{key}", "defaults")
         for field in ("policy", "implementations", "fallback"):
@@ -672,10 +755,12 @@ class ConfigManager:
         return Config(
             autoload=autoload,
             frameworks=frameworks,
+            megatron_patches=megatron_patches,
             only=only,
             disable=disable,
             only_suites=only_suites,
             disable_suites=disable_suites,
+            delegated_suites=delegated_suites,
             operators=MappingProxyType(operators),
             patch_options=MappingProxyType(patch_options),
             config_path=user_path,

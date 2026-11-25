@@ -223,7 +223,14 @@ class Engine:
             record.status == "failed" and record.detail.startswith("import failed:")
         ):
             return
-        if not self.config.config.patch_enabled(patch.id, set(self._records)):
+        suite = self._patch_suites.get(patch.id)
+        if suite is not None and suite in self.config.config.delegated_suites:
+            record.status, record.detail = (
+                "skipped",
+                f"suite {suite!r} is delegated to an external patch provider "
+                "by configuration",
+            )
+        elif not self.config.config.patch_enabled(patch.id, set(self._records)):
             record.status, record.detail = "skipped", "disabled by configuration"
         elif isinstance(patch, AttrPatch):
             self._attrs.setdefault(patch.module_name, []).append(patch)
