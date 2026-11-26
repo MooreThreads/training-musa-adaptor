@@ -608,6 +608,45 @@ def test_broadcast_mask_cpu_preserves_call_and_exception():
     assert original.call_count == 2
 
 
+# All five broadcast-mask-family ids share one audited gate declaration, so
+# the version matrix below runs once on the family's first id; every id
+# still pins its own declaration and apply path.  Generic version-parsing
+# semantics (vendor suffix / interval bounds) live in test_version_gates.py.
+_BROADCAST_IDS = (
+    "torch.ops.sdpa.materialize-broadcast-mask",
+    "torch.ops.sdpa.unit-stride-operands",
+    "torch.ops.sdpa.odd-half-head-math",
+    "torch.ops.sdpa.empty-additive-rows",
+    "torch.ops.sdpa.fp32-single-query-math",
+)
+_BROADCAST_GATES = ("torch_musa >=2.7.1,<2.10.0",)
+
+
+@pytest.mark.parametrize("patch_id", _BROADCAST_IDS)
+def test_broadcast_mask_gate_declaration_and_apply(
+    engine, stub_module, monkeypatch, patch_id
+):
+    from dataclasses import replace
+    from unittest.mock import Mock
+
+    from training_musa_adaptor._engine import compat as _compat
+
+    versions = {"torch": "2.7.1", "torch-musa": "2.7.1"}
+    monkeypatch.setattr(_compat, "distribution_version", lambda name: versions[name])
+    spec = next(p for p in _torch_ops.PATCHES if p.id == patch_id)
+    assert spec.version_gates == _BROADCAST_GATES
+    old, new = object(), object()
+    target = stub_module("broadcast_mask_gate_target", value=old)
+    factory = Mock(return_value=new)
+    engine.register(
+        [replace(spec, target="broadcast_mask_gate_target:value", replace=factory)]
+    )
+    engine.install()
+    record = engine.report()["patches"][0]
+    assert record["status"] == "applied" and target.value is new
+    factory.assert_called_once_with(old)
+
+
 @pytest.mark.parametrize(
     "torch_version,musa_version,accepted",
     [
@@ -622,18 +661,8 @@ def test_broadcast_mask_cpu_preserves_call_and_exception():
         ("2.7.1", "2.9.1", True),
     ],
 )
-@pytest.mark.parametrize(
-    "patch_id",
-    [
-        "torch.ops.sdpa.materialize-broadcast-mask",
-        "torch.ops.sdpa.unit-stride-operands",
-        "torch.ops.sdpa.odd-half-head-math",
-        "torch.ops.sdpa.empty-additive-rows",
-        "torch.ops.sdpa.fp32-single-query-math",
-    ],
-)
 def test_broadcast_mask_version_gate(
-    engine, stub_module, monkeypatch, torch_version, musa_version, accepted, patch_id
+    engine, stub_module, monkeypatch, torch_version, musa_version, accepted
 ):
     from dataclasses import replace
     from unittest.mock import Mock
@@ -645,7 +674,7 @@ def test_broadcast_mask_version_gate(
     old, new = object(), object()
     target = stub_module("broadcast_mask_gate_target", value=old)
     factory = Mock(return_value=new)
-    spec = next(p for p in _torch_ops.PATCHES if p.id == patch_id)
+    spec = next(p for p in _torch_ops.PATCHES if p.id == _BROADCAST_IDS[0])
     engine.register(
         [replace(spec, target="broadcast_mask_gate_target:value", replace=factory)]
     )

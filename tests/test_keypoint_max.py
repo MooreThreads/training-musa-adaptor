@@ -8,6 +8,12 @@ import pytest
 from training_musa_adaptor._engine import compat as _compat
 from training_musa_adaptor.patches.transformers import model_shapes as patch
 
+# Both max-layout ids share one audited gate declaration, so the version
+# boundary matrix runs once on a representative id; each id still pins its
+# own declaration and apply path.  Generic version-parsing semantics (rc /
+# vendor suffix / interval bounds) live in test_version_gates.py.
+_MAX_LAYOUT_GATES = ("transformers >=5.16.1,<5.20", "torch_musa >=2.7.1,<2.7.2")
+
 
 @pytest.mark.parametrize(
     "patch_id",
@@ -16,6 +22,21 @@ from training_musa_adaptor.patches.transformers import model_shapes as patch
         "transformers.superglue.matching.max-layout",
     ],
 )
+def test_gate_declaration_and_apply(engine, stub_module, monkeypatch, patch_id):
+    versions = {"transformers": "5.16.1", "torch-musa": "2.7.1", "torch": "2.7.1"}
+    monkeypatch.setattr(_compat, "distribution_version", lambda name: versions[name])
+    spec = next(p for p in patch.PATCHES if p.id == patch_id)
+    assert spec.version_gates == _MAX_LAYOUT_GATES
+    target = stub_module("keypoint_max_gate", value=object())
+    old, new = target.value, object()
+    factory = Mock(return_value=new)
+    engine.register([replace(spec, target="keypoint_max_gate:value", replace=factory)])
+    engine.install()
+    record = engine.report()["patches"][0]
+    assert record["status"] == "applied" and target.value is new
+    factory.assert_called_once_with(old)
+
+
 @pytest.mark.parametrize(
     "package,version,allowed",
     [
@@ -30,14 +51,17 @@ from training_musa_adaptor.patches.transformers import model_shapes as patch
         ("torch-musa", "2.7.2", False),
     ],
 )
-def test_gate(engine, stub_module, monkeypatch, package, version, allowed, patch_id):
+def test_gate_boundaries(engine, stub_module, monkeypatch, package, version, allowed):
+    # Representative id; both ids' declarations are pinned per id above.
     versions = {"transformers": "5.16.1", "torch-musa": "2.7.1", "torch": "2.7.1"}
     versions[package] = version
     monkeypatch.setattr(_compat, "distribution_version", lambda name: versions[name])
     target = stub_module("keypoint_max_gate", value=object())
     old, new = target.value, object()
     factory = Mock(return_value=new)
-    spec = next(p for p in patch.PATCHES if p.id == patch_id)
+    spec = next(
+        p for p in patch.PATCHES if p.id == "transformers.lightglue.matching.max-layout"
+    )
     engine.register([replace(spec, target="keypoint_max_gate:value", replace=factory)])
     engine.install()
     record = engine.report()["patches"][0]
@@ -93,7 +117,36 @@ def test_cpu_and_subclass_inputs_delegate_unchanged():
         assert calls[-1][0] is value and calls[-1][1] == 3
 
 
+# The .torch29 variants of both models share one audited declaration, so the
+# version matrix runs once on a representative model; each model still pins
+# its own declaration and apply path.
+_TORCH29_GATES = ("transformers>=5.16.1,<5.20", "torch_musa>=2.9.0,<2.10.0")
+
+
 @pytest.mark.parametrize("model", ["lightglue", "superglue"])
+def test_torch29_declaration_and_apply(engine, stub_module, monkeypatch, model):
+    versions = {
+        "transformers": "5.16.1",
+        "torch": "2.9.0.post1",
+        "torch-musa": "2.9.0.post1",
+    }
+    monkeypatch.setattr(_compat, "distribution_version", versions.get)
+    spec = next(
+        p
+        for p in patch.PATCHES
+        if p.id == f"transformers.{model}.matching.max-layout.torch29"
+    )
+    assert spec.version_gates == _TORCH29_GATES
+    target = stub_module("matching29_gate", value=object())
+    before, after = target.value, object()
+    factory = Mock(return_value=after)
+    engine.register([replace(spec, target="matching29_gate:value", replace=factory)])
+    engine.install()
+    record = engine.report()["patches"][0]
+    assert record["status"] == "applied" and target.value is after
+    factory.assert_called_once_with(before)
+
+
 @pytest.mark.parametrize(
     "package,version,allowed",
     [
@@ -107,9 +160,10 @@ def test_cpu_and_subclass_inputs_delegate_unchanged():
         ("torch-musa", "2.10.0", False),
     ],
 )
-def test_torch29_gate(
-    engine, stub_module, monkeypatch, model, package, version, allowed
+def test_torch29_gate_boundaries(
+    engine, stub_module, monkeypatch, package, version, allowed
 ):
+    # Representative model; both models' declarations are pinned per id above.
     versions = {
         "transformers": "5.16.1",
         "torch": "2.9.0.post1",
@@ -123,7 +177,7 @@ def test_torch29_gate(
     spec = next(
         p
         for p in patch.PATCHES
-        if p.id == f"transformers.{model}.matching.max-layout.torch29"
+        if p.id == "transformers.lightglue.matching.max-layout.torch29"
     )
     engine.register([replace(spec, target="matching29_gate:value", replace=factory)])
     engine.install()

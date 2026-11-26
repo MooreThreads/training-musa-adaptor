@@ -8,6 +8,13 @@ import pytest
 from training_musa_adaptor._engine import compat as _compat
 from training_musa_adaptor.patches.transformers import zero_init_shapes as patch
 
+# The 23 ids below share one audited gate declaration, so the version boundary
+# matrix runs once on a representative id; each id still pins its own
+# declaration and apply path.  Generic version-parsing semantics (rc /
+# vendor suffix / interval bounds) live in test_version_gates.py.
+_AUDITED_GATES = ("transformers >=5.16.1,<5.20", "deepspeed >=0.19.3,<0.20")
+_REPRESENTATIVE_ID = "transformers.t5gemma2.zero3.initialize-shape-children"
+
 
 @pytest.mark.parametrize(
     "patch_id",
@@ -36,6 +43,28 @@ from training_musa_adaptor.patches.transformers import zero_init_shapes as patch
         "transformers.wav2vec2-conformer.zero3.initialize-audio-children",
     ],
 )
+def test_gate_declaration_and_apply(engine, stub_module, monkeypatch, patch_id):
+    monkeypatch.setattr(
+        _compat,
+        "distribution_version",
+        lambda name: {
+            "transformers": "5.16.1",
+            "torch-musa": "2.7.1",
+            "deepspeed": "0.19.3",
+        }[name],
+    )
+    spec = next(p for p in patch.PATCHES if p.id == patch_id)
+    assert spec.version_gates == _AUDITED_GATES
+    target = stub_module("shape_child_gate", value=object())
+    old, new = target.value, object()
+    factory = Mock(return_value=new)
+    engine.register([replace(spec, target="shape_child_gate:value", replace=factory)])
+    engine.install()
+    record = engine.report()["patches"][0]
+    assert record["status"] == "applied" and target.value is new
+    factory.assert_called_once_with(old)
+
+
 @pytest.mark.parametrize(
     "package,version,allowed",
     [
@@ -51,14 +80,14 @@ from training_musa_adaptor.patches.transformers import zero_init_shapes as patch
         ("deepspeed", "0.20.0", False),
     ],
 )
-def test_gate(engine, stub_module, monkeypatch, package, version, allowed, patch_id):
+def test_gate_boundaries(engine, stub_module, monkeypatch, package, version, allowed):
     versions = {"transformers": "5.16.1", "torch-musa": "2.7.1", "deepspeed": "0.19.7"}
     versions[package] = version
     monkeypatch.setattr(_compat, "distribution_version", lambda name: versions[name])
     target = stub_module("shape_child_gate", value=object())
     old, new = target.value, object()
     factory = Mock(return_value=new)
-    spec = next(p for p in patch.PATCHES if p.id == patch_id)
+    spec = next(p for p in patch.PATCHES if p.id == _REPRESENTATIVE_ID)
     engine.register([replace(spec, target="shape_child_gate:value", replace=factory)])
     engine.install()
     record = engine.report()["patches"][0]

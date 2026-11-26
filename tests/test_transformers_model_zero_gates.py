@@ -24,6 +24,27 @@ NEW_ZERO_IDS = {
     "transformers.patchtst.zero3.initialize-nested-gather",
 }
 
+# Gate families of the double-fallback round: the wide-window ids dropped
+# their torch_musa clause in the 2026-11-12 gate-minimalism round, the rest
+# keep the direct vendor pin.  The model_initialization members are pinned
+# inside test_declared_pins_match_audited_deployment; the model_shapes
+# members are listed here so the same test can pin them, too.
+_WIDE_GATES = ("transformers >=5.16.1,<5.20",)
+_PINNED_GATES = ("transformers >=5.16.1,<5.20", "torch_musa >=2.7.1,<2.7.2")
+_SHAPES_WIDE = {
+    "transformers.gemma4.ple.scalar-opmath",
+    "transformers.bark.flash.cache-head-layout",
+    "transformers.qwen4-exp.eager.masked-rows",
+}
+_SHAPES_PINNED = {
+    "transformers.zaya.qk-norm.contiguous-operand",
+    "transformers.qwen4-exp.qsa.cpu-scatter-indices",
+    "transformers.patchtst.batchnorm.contiguous-input",
+    "transformers.deepseek-v3.router.valid-topk-indices",
+    "transformers.kimi-k25.position.weighted-bags",
+    "transformers.eomt.sdpa.fp32-additive-mask",
+}
+
 
 def test_declared_pins_match_audited_deployment():
     # The audited wide-window ids dropped their torch_musa clause in the
@@ -35,9 +56,15 @@ def test_declared_pins_match_audited_deployment():
         "transformers.oneformer.loss.contiguous-cross-entropy",
     }
     for item in model_initialization.PATCHES + moe_counts.PATCHES:
-        expected = ("transformers >=5.16.1,<5.20",)
-        if item.id in musa_pinned:
-            expected += ("torch_musa >=2.7.1,<2.7.2",)
+        expected = _PINNED_GATES if item.id in musa_pinned else _WIDE_GATES
+        assert item.version_gates == expected
+    # The model_shapes members of the same double-fallback round split across
+    # the same two audited families.
+    shapes = _SHAPES_WIDE | _SHAPES_PINNED
+    selected_shapes = [item for item in model_shapes.PATCHES if item.id in shapes]
+    assert len(selected_shapes) == 9
+    for item in selected_shapes:
+        expected = _WIDE_GATES if item.id in _SHAPES_WIDE else _PINNED_GATES
         assert item.version_gates == expected
     selected = [item for item in zero_init.PATCHES if item.id in NEW_ZERO_IDS]
     assert len(selected) == 8
@@ -132,8 +159,45 @@ def test_moe_registry_dependency_is_explicit_and_not_implicitly_enabled(
         "transformers.oneformer.loss.contiguous-cross-entropy",
     ],
 )
+def test_double_fallback_applies_at_supported_versions(
+    engine, stub_module, monkeypatch, patch_id
+):
+    # Family membership and gate declarations are pinned per id by
+    # test_declared_pins_match_audited_deployment; this test proves each id
+    # still resolves, registers and applies through the real engine.
+    versions = {"transformers": "5.16.1", "torch-musa": "2.7.1"}
+    monkeypatch.setattr(_compat, "distribution_version", lambda name: versions[name])
+    original, replacement = object(), object()
+    target = stub_module("double_fallback_target", value=original)
+    factory = Mock(return_value=replacement)
+    item = next(
+        p
+        for p in model_initialization.PATCHES + model_shapes.PATCHES
+        if p.id == patch_id
+    )
+    engine.register(
+        [replace(item, target="double_fallback_target:value", replace=factory)]
+    )
+    engine.install()
+    record = engine.report()["patches"][0]
+    assert record["status"] == "applied"
+    factory.assert_called_once_with(original)
+    assert target.value is replacement
+
+
 @pytest.mark.parametrize(
-    "transformers_version,musa_version,allowed_exact,allowed_musa_free",
+    "patch_id,wide_window",
+    [
+        # One representative per audited family: every id's declaration is
+        # pinned per id (test_declared_pins_match_audited_deployment) and its
+        # apply path proven above, so the version matrix runs once per family
+        # instead of once per patch.
+        ("transformers.bark.flash.cache-head-layout", True),
+        ("transformers.gemma3n.initialize.half-constant-buffers", False),
+    ],
+)
+@pytest.mark.parametrize(
+    "transformers_version,musa_version,allowed_pinned,allowed_wide",
     [
         ("5.16.0", "2.7.1", False, False),
         ("5.16.1rc1", "2.7.1", False, False),
@@ -155,24 +219,17 @@ def test_double_fallback_gate_boundaries(
     stub_module,
     monkeypatch,
     patch_id,
+    wide_window,
     transformers_version,
     musa_version,
-    allowed_exact,
-    allowed_musa_free,
+    allowed_pinned,
+    allowed_wide,
 ):
-    # The audited wide-window ids below dropped their torch_musa clause in the
+    # The wide-window representative dropped its torch_musa clause in the
     # 2026-11-12 gate-minimalism round, so every musa version is accepted and
-    # only the transformers window decides; the remaining ids keep their
-    # direct ">=2.7.1,<2.7.2" vendor contract and use allowed_exact.
-    musa_free = {
-        "transformers.gemma4.ple.scalar-opmath",
-        "transformers.bark.flash.cache-head-layout",
-        "transformers.ibert.quant.fixed-point-double-round",
-        "transformers.ibert.quant.residual-gradient-slot",
-        "transformers.qwen4-exp.eager.masked-rows",
-        "transformers.oneformer.loss.double-exp",
-    }
-    allowed = allowed_musa_free if patch_id in musa_free else allowed_exact
+    # only the transformers window decides; the pinned representative keeps
+    # its direct ">=2.7.1,<2.7.2" vendor contract.
+    allowed = allowed_wide if wide_window else allowed_pinned
     versions = {"transformers": transformers_version, "torch-musa": musa_version}
     monkeypatch.setattr(_compat, "distribution_version", lambda name: versions[name])
     original, replacement = object(), object()
