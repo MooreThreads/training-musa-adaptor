@@ -54,6 +54,7 @@ CONTRACTS = [
         "replace_graph_exit.__exit__",
         "self, exc_type, exc_value, traceback",
     ),
+    ("megatron.moe_host_ready", "replace_preprocess.preprocess", "self, routing_map"),
     (
         "torch.triton_bench",
         "replace_do_bench.do_bench",

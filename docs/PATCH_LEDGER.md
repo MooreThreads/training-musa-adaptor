@@ -95,16 +95,10 @@ Swift Megatron 导入、Swift SFT 的 LSE 前向与梯度，以及原生回退�
 | `megatron.embeddings.rope-fusion.unfused-fallback` | 同上 | 已实现（已验证；门控收窄为 core <0.19，） | ✅硬件 smoke |
 | `megatron.embeddings.rope-fusion.unfused-fallback.core19` | 同上 | 已实现（core≥0.19 变体：dispatcher 新增 `mla_rotary_interleaved`，MLA/DSA/absorbed-MLA/dynamic inference 调用方按关键字传入；降级逻辑与 <0.19 共用） | ✅单元；✅硬件 0.19 上游单测全量无回归；⚠️ 专项硬件用例待验收 |
 | `megatron.embeddings.fused-rope-thd.apex.core17` | 同上 | 已实现（core≥0.17 变体：thd 调用点新增 interleaved=） | ✅单元（torch-free 桩）；⚠️ |
-| `triton.musa.autotune-current-stream` | [patches/torch/triton_bench.py](../src/training_musa_adaptor/patches/torch/triton_bench.py) | 已实现；仅厂商 Triton 3.2.0 实际签名 + torch_musa 2.9.0.post1；benchmark 改为当前 stream 同步，保留调优与计时 | ✅单元及两 rank pending-MCCL 对照。122B 单独启用此补丁时，热缓存首步通过，冷缓存仍出现 EP AllGather 超时。 |
-| `megatron.ssm.gated-delta-rule.tilelang` | [patches/megatron/ssm.py](../src/training_musa_adaptor/patches/megatron/ssm.py) + [ops/gated_delta_rule.py](../src/training_musa_adaptor/ops/gated_delta_rule.py) | 已实现（已验证范围见右栏） | ✅硬件 smoke 全链路。2026-10-29 的 122B 运行中，首次 JIT 造成 rank 迟到，触发 EP MCCL AllGather 超时。当时同时启用 EP 控制补丁和 Triton 计时修复，冷、热缓存各完成 1 步并保存 checkpoint-1（loss 12.9044857，grad_norm≈19.67）。 |
+| `megatron.moe.ep-host-ready` | [patches/megatron/moe_host_ready.py](../src/training_musa_adaptor/patches/megatron/moe_host_ready.py) | 已实现；仅 Megatron-Core 0.19.2 / torch_musa 2.9.0.post1，eager、expert TP=1、EP>1、非容量填充 alltoall dispatcher；native preprocess 前增加 EP 子组 Gloo rendezvous | ✅单元；✅8 rank / 两个 EP=4 子组 / 210 秒偏斜下真实 dispatcher counts/splits 对 CPU 参考；原版裸计数通信同条件触发 MCCL AllGather ContextSwitchTimeout。✅122B PP=2/EP=4、GDN 启用，空缓存与预热各 1 步退出 0、loss 12.9044857、grad_norm≈19.67、checkpoint-1 保存；未验长跑/恢复， |
+| `triton.musa.autotune-current-stream` | [patches/torch/triton_bench.py](../src/training_musa_adaptor/patches/torch/triton_bench.py) | 已实现；仅厂商 Triton 3.2.0 实际签名 + torch_musa 2.9.0.post1；benchmark 改为当前 stream 同步，保留调优与计时 | ✅单元及两 rank pending-MCCL 对照；单独启用可通过预热 122B，但冷缓存仍因 EP 长等待挂起，需要独立 EP 修复 |
+| `megatron.ssm.gated-delta-rule.tilelang` | [patches/megatron/ssm.py](../src/training_musa_adaptor/patches/megatron/ssm.py) + [ops/gated_delta_rule.py](../src/training_musa_adaptor/ops/gated_delta_rule.py) | 已实现（已验证范围见右栏） | ✅硬件 smoke 全链路；⚠️；2026-10-29 122B 挂起定位到首次 JIT 的 rank 偏斜触发 EP MCCL AllGather 超时，另修复 autotune 全设备同步风险；GDN kernel 保持原实现，新增控制补丁后冷/热缓存 1 步均退出 0， |
 | `mcore_bridge.ssm.gated-delta-rule.tilelang` | [patches/mcore_bridge/ssm.py](../src/training_musa_adaptor/patches/mcore_bridge/ssm.py) | 已实现 | ✅单元；⚠️ mcore-bridge 未安装时真实桥接路径未跑（单元桩验证）；⚠️ |
-
-2026-11-27 退役 `megatron.moe.ep-host-ready`，MoE 分发使用 Megatron 原生的
-`MoEAlltoAllTokenDispatcher.preprocess`。旧补丁在首次前向创建 Gloo 子组，Miles 权重同步后，
-同一 EP 组的 rank 可能生成不同组名，导致建组超时。从 TOML `[patches]` 的 `only`、`disable`
-及环境变量 `TRAINING_MUSA_ADAPTOR_DISABLE` 中移除旧 ID，避免触发 `ConfigError`。
-在 `training-suite:v2.2.0` 中禁用该补丁，Miles Qwen3-30B-A3B 16K 三机完成了两个优化器步。
-历史 EP=4 对照中，单个 rank 迟到 210 秒曾触发原生 MCCL 的 `ContextSwitchTimeout`。
 
 2026-10-15 GDN 可选依赖核查：`megatron.ssm.gated-delta-rule.tilelang`、
 `mcore_bridge.ssm.gated-delta-rule.tilelang`、`transformers.qwen3_5.gated-delta-rule.tilelang`
