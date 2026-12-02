@@ -116,7 +116,12 @@ PATCHES = (
         replace=replace_layer_spec,
         # Bridge v1.0.0..v1.6.5 (all 26 tags) retain this assignment. Core
         # 0.17rc0 returns ModuleSpec; 0.18 introduces partial(MLP.as_mlp_submodule).
-        # <1.7 / <0.20 are unreviewed future lines, not known breaking versions.
+        # v1.7.0/v1.7.1 rename the anchor to the private
+        # _build_decoder_layer_specs and drop get_transformer_layer_spec
+        # (defs 1->0, new hook 0->1), so the upper bound stops before 1.7:
+        # a 1.7.x variant is a known unimplemented gap, not a conservative
+        # bound. Core <0.20 stays at its audited line pending the core
+        # family rounds.
         version_gates=("mcore-bridge >=1.0,<1.7", "megatron-core >=0.18,<0.20"),
         rationale="The HF GDN fallback loader assigns mlp.submodules.linear_fc1, but Core 0.18+ represents dense MLPs as callable partial builders; Qwen3.5 dense construction raises before attention.",
         strategy="On MUSA, replace exactly that assignment by a closure-bound helper addressing the audited partial's MLPSubmodules. Preserve its builder, kwargs, fc2/activation, all other layer-spec construction and old ModuleSpec errors. No upstream globals or installed sources are modified.",

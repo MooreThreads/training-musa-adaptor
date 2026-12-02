@@ -41,9 +41,14 @@ def test_cpu_layout_and_projection_hooks_preserved(factory):
         (0, "transformers", "5.16.1", True),
         (0, "transformers", "5.19.0", True),
         (0, "transformers", "5.20.0", False),
+        # timm.attention-pool.query.contiguous: timm >=1.0.16,<1.0.32
+        # (forward contract unchanged through 1.0.31; the upper bound is a
+        # conservative audited boundary, not a proven incompatibility)
         (1, "timm", "1.0.15", False),
         (1, "timm", "1.0.16", True),
-        (1, "timm", "1.0.17", False),
+        (1, "timm", "1.0.17", True),
+        (1, "timm", "1.0.31", True),
+        (1, "timm", "1.0.32", False),
     ],
 )
 def test_gates(engine, stub_module, monkeypatch, index, package, version, allowed):

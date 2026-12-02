@@ -46,7 +46,7 @@ def test_original_exception_identity_no_retry(factory):
     "package,version",
     [
         ("torch-musa", "2.7.0"),
-        ("torch-musa", "2.10.0"),
+        ("torch-musa", "2.14"),
     ],
 )
 @pytest.mark.parametrize("spec", patch.PATCHES)
@@ -109,7 +109,10 @@ def test_real_silu_contracts(dtype, index, tmp_path):
     assert '"graph_exact": true' in result.stdout
 
 
-@pytest.mark.parametrize("version", ["2.7.1", "2.7.1+vendor", "2.8.0", "2.9.0.post1"])
+@pytest.mark.parametrize(
+    "version",
+    ["2.7.1", "2.7.1+vendor", "2.8.0", "2.9.0.post1", "2.10.0", "2.13.0.post1"],
+)
 @pytest.mark.parametrize("spec", patch.PATCHES)
 def test_supported_gate_applies(engine, stub_module, monkeypatch, version, spec):
     from training_musa_adaptor._engine import compat as _compat

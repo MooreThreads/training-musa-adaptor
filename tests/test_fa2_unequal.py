@@ -55,7 +55,7 @@ def test_loader_preserves_other_slots_and_custom_providers(monkeypatch):
     assert caught.value is error
 
 
-def test_provider_digest_and_namespace_boundaries(tmp_path, monkeypatch):
+def test_provider_contract_and_namespace_boundaries(tmp_path, monkeypatch):
     from training_musa_adaptor.patches import flash_attn
 
     path = tmp_path / "musa.py"
@@ -70,10 +70,7 @@ def test_provider_digest_and_namespace_boundaries(tmp_path, monkeypatch):
     exec("def flash_attn_func(): pass\ndef flash_attn_varlen_func(): pass", namespace)
     dense, varlen = namespace["flash_attn_func"], namespace["flash_attn_varlen_func"]
     dense.__module__ = varlen.__module__ = "flash_attn.flash_attn_interface"
-    digest = Mock(return_value=SimpleNamespace(hexdigest=lambda: patch._BACKEND_SHA))
-    monkeypatch.setattr(patch.hashlib, "sha256", digest)
     assert patch.native_provider(dense, varlen)
-    digest.assert_called_once_with(source)
     # Default installation also wraps the public FA API. Those independently
     # gated wrappers must not disable the HF feature/unequal-length selectors.
     monkeypatch.setattr(flash_attn, "distribution_version", lambda _: "0.2.8")
@@ -93,8 +90,6 @@ def test_provider_digest_and_namespace_boundaries(tmp_path, monkeypatch):
     exec("def dense_fwd(): return 42", vars(backend))
     assert not patch.native_provider(dense, varlen)
     backend.dense_fwd = original_body
-    digest.return_value = SimpleNamespace(hexdigest=lambda: "different")
-    assert not patch.native_provider(dense, varlen)
     assert not patch.native_provider(lambda: None, varlen)
     path.unlink()
     assert not patch.native_provider(dense, varlen)
@@ -138,7 +133,7 @@ def test_gate(engine, stub_module, monkeypatch, package, version, allowed, patch
         "torch": "2.9.0.post1",
         "torch-musa": "2.9.0.post1",
         "flash-attn": "2.8.3.post2",
-        "triton": "3.2.0",
+        "triton-musa": "3.2.0+musa5.3.0",
     }
     versions[package] = version
     monkeypatch.setattr(compat, "distribution_version", versions.get)
@@ -247,7 +242,13 @@ def test_feature_loader_slots_capability_and_independent_wrapping(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "version,allowed", [("3.1.0", False), ("3.2.0", True), ("3.3.0", False)]
+    "version,allowed",
+    [
+        ("3.1.0", False),
+        ("3.2.0", True),
+        ("3.2.0+musa5.3.0", True),
+        ("3.3.0", False),
+    ],
 )
 def test_feature_triton_gate(engine, stub_module, monkeypatch, version, allowed):
     from training_musa_adaptor._engine import compat
@@ -257,7 +258,7 @@ def test_feature_triton_gate(engine, stub_module, monkeypatch, version, allowed)
         "torch": "2.9.0.post1",
         "torch-musa": "2.9.0.post1",
         "flash-attn": "2.8.3.post2",
-        "triton": version,
+        "triton-musa": version,
     }
     monkeypatch.setattr(compat, "distribution_version", versions.get)
     before, after = object(), object()

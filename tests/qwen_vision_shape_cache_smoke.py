@@ -10,6 +10,7 @@ import torch_musa  # noqa: F401
 from torch.overrides import TorchFunctionMode
 
 from training_musa_adaptor._engine import Engine
+from training_musa_adaptor._engine.compat import check_version_gate
 from training_musa_adaptor.patches.transformers import qwen_vision_shape_cache as patch
 from training_musa_adaptor.patches.transformers import vision_rope
 
@@ -114,7 +115,25 @@ def check(module_name, class_name, combined):
         ):
             engine.install()
             rows = engine.report()["patches"]
-            assert all(row["status"] == "applied" for row in rows), rows
+            # Mechanically derived from each row's own version gates with the
+            # engine's evaluator: a patch whose gates
+            # all match the installed stack must apply; an out-of-range patch
+            # must be skipped with the exact gate detail (e.g.
+            # shape-cache.rotary beyond the audited <5.17 window, or the
+            # vision-rope family above 5.16.1). No row's outcome is left
+            # unexplained, and nothing is treated as applied that is not.
+            for row in rows:
+                verdicts = [check_version_gate(gate) for gate in row["version_gates"]]
+                blocked = [detail for is_blocked, detail in verdicts if is_blocked]
+                assert row["status"] == ("skipped" if blocked else "applied"), row
+                if blocked:
+                    assert row["detail"] == f"version gate: {blocked[0]}", row
+            # The rotary companion is the only caller of _Cache.attach, so the
+            # attachment counts asserted below follow from whether it applied.
+            rotary_installed = any(
+                row["id"].endswith(".rotary") and row["status"] == "applied"
+                for row in rows
+            )
             assert inspect.signature(
                 cls.forward, follow_wrapped=False
             ) == inspect.signature(native, follow_wrapped=False)
@@ -138,7 +157,9 @@ def check(module_name, class_name, combined):
                             parameter.grad, wanted, atol=0.03, rtol=0.03, msg=name
                         )
                 assert builds.call_count == (1 if index < 2 else index)
-                assert attachments.call_count == (1 if index < 2 else index)
+                assert attachments.call_count == (
+                    (1 if index < 2 else index) if rotary_installed else 0
+                )
             # Explicit partial kwargs are delegated unchanged, even None.
             with GridReads() as reads:
                 delegated = tensors(model(pixel_sets[0], grids[0], position_ids=None))
@@ -146,12 +167,12 @@ def check(module_name, class_name, combined):
             for got, wanted in zip(delegated, references[0][0], strict=True):
                 torch.testing.assert_close(got, wanted, atol=0.03, rtol=0.03)
             assert builds.call_count == 3
-            assert attachments.call_count == 3
+            assert attachments.call_count == (3 if rotary_installed else 0)
             # Updating values in the same grid object must not reuse stale metadata.
             grids[0].copy_(torch.tensor([[2, 2, 4], [1, 2, 4]], device="musa"))
             tensors(model(pixel_sets[0], grids[0]))
             assert builds.call_count == 4
-            assert attachments.call_count == 4
+            assert attachments.call_count == (4 if rotary_installed else 0)
             for arguments in ((), (pixel_sets[0],), (pixel_sets[0], grids[0], 1)):
                 try:
                     model(*arguments)

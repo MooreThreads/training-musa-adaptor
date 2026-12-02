@@ -15,9 +15,11 @@ def _missing_codecs() -> frozenset[str]:
     from PIL import features
     from torchvision._internally_replaced_utils import _get_extension_path
 
+    # Since torchvision 0.26 a failed image-extension load leaves the image
+    # ops namespace empty, so image._jpeg_version can be absent even on a
+    # build compiled without the codecs; the marker strings in image.so are
+    # then the only build evidence.
     jpeg_version = getattr(torch.ops.image, "_jpeg_version", None)
-    if jpeg_version is None:
-        return frozenset()
     try:
         binary = Path(_get_extension_path("image")).read_bytes()
     except (OSError, ImportError):
@@ -30,7 +32,7 @@ def _missing_codecs() -> frozenset[str]:
         missing.add("PNG")
     if (
         b"decode_jpeg: torchvision not compiled with libjpeg support" in binary
-        and jpeg_version() == -1
+        and (jpeg_version is None or jpeg_version() == -1)
         and features.check("jpg")
     ):
         missing.add("JPEG")
@@ -117,6 +119,22 @@ def _native_alias(original: Any, module: Any, name: str) -> bool:
     )
 
 
+def _read_file(path: Any) -> Any:
+    import torch
+    from torchvision.io import image as tv_image
+
+    if getattr(torch.ops.image, "read_file", None) is not None:
+        return tv_image.read_file(str(path))
+    # The image extension did not load (torchvision 0.26+ vendor build), so
+    # read_file's op is unavailable; keep its uint8 1-D byte-tensor contract
+    # and its RuntimeError rejection for unreadable files.
+    try:
+        raw = Path(str(path)).read_bytes()
+    except OSError as error:
+        raise RuntimeError(f"read_file failed for {path!r}") from error
+    return torch.frombuffer(bytearray(raw), dtype=torch.uint8)
+
+
 def _decoder(original: Any) -> Any:
     import torch
     from PIL import ImageFile
@@ -133,9 +151,7 @@ def _decoder(original: Any) -> Any:
     def decode_image(input, mode=ImageReadMode.UNCHANGED, apply_exif_orientation=False):
         if torch.jit.is_scripting() or torch.jit.is_tracing():
             return original(input, mode, apply_exif_orientation)
-        encoded = (
-            input if isinstance(input, torch.Tensor) else tv_image.read_file(str(input))
-        )
+        encoded = input if isinstance(input, torch.Tensor) else _read_file(input)
         if (
             type(encoded) is not torch.Tensor
             or encoded.device.type != "cpu"
@@ -185,14 +201,22 @@ def replace_annotation_read(original: Any) -> Any:
 
     @functools.wraps(original)
     def read_image(path, mode=ImageReadMode.UNCHANGED, apply_exif_orientation=False):
-        return decode(tv_image.read_file(path), mode, apply_exif_orientation)
+        return decode(_read_file(path), mode, apply_exif_orientation)
 
     return read_image
 
 
+# torchvision 0.22–0.28 audited against upstream tags v0.22.0–v0.29.2
+# (io/image.py, extension.py, csrc decode_png/decode_jpeg.cpp): the
+# decode_image/read_image/read_file signatures, ImageReadMode handling and the
+# compiled marker strings are unchanged. 0.26+ reports a failed image-extension
+# load by leaving the ops namespace empty; the probe and the read_file
+# fallback handle that. The upper bound <0.29 is a conservative audited
+# boundary, not a proven incompatibility: 0.29 deprecates the image codecs in
+# favour of TorchCodec and pairs with torch 2.14, outside this stack.
 _GATES = (
     "transformers>=5.16.1,<5.20",
-    "torchvision >=0.22,<0.23",
+    "torchvision >=0.22,<0.29",
 )
 PATCHES = (
     AttrPatch(
@@ -202,7 +226,7 @@ PATCHES = (
         version_gates=_GATES,
         rationale="This vendor torchvision extension was built without PNG/JPEG codecs; HF encoded-image inputs therefore fail before preprocessing.",
         strategy="At the HF alias only, preselect missing codecs using extension build markers, native JPEG capability and Pillow features. Decode CPU RGB/UNCHANGED PNG/JPEG without changing URL/base64/path routing or default EXIF policy. Preserve uint16 color via optional OpenCV; delegate other formats/modes/invalid tensors and do not retry decoder failures.",
-        upstream="torchvision 0.21/0.22 decode_image/read_image and vendor 6b25dcc C++ PNG/JPEG mode contracts audited; public torchvision entry points remain unchanged.",
+        upstream="torchvision 0.21/0.22 decode_image/read_image and vendor 6b25dcc C++ PNG/JPEG mode contracts audited; public torchvision entry points remain unchanged. 0.23–0.28 audited (tags v0.22.0–v0.29.2: io/image.py, extension.py, csrc decode_png/decode_jpeg.cpp): signatures, enum and marker strings unchanged; 0.26+ signals a failed image-extension load via _assert_has_image_ops with an empty ops namespace, so the probe accepts binary markers when image._jpeg_version is absent and the wrapper falls back to a Python byte read when read_file's op is unavailable; 0.29 excluded (codecs deprecated for TorchCodec, extension renamed image_stable).",
         remove_when="The vendor wheel provides the native codecs and HF image/annotation inputs pass without the fallback.",
     ),
 ) + tuple(
@@ -212,8 +236,8 @@ PATCHES = (
         replace=replace_annotation_read,
         version_gates=_GATES,
         rationale="Panoptic annotation PNG reads hit the same codec-less torchvision build outside the general HF image loader.",
-        strategy="Bind only this annotation read alias to the same CPU decoder; keep native read_file, UNCHANGED palette IDs, alpha, bit depth, and all annotation processing/device placement unchanged.",
-        upstream="HF DETR/ConditionalDETR/DeformableDETR read_image(annotation_path) aliases; same torchvision vendor build/source capability checks as the image loader.",
+        strategy="Bind only this annotation read alias to the same CPU decoder; keep read_file's uint8 byte-tensor contract (Python byte read when its op is unavailable), UNCHANGED palette IDs, alpha, bit depth, and all annotation processing/device placement unchanged.",
+        upstream="HF DETR/ConditionalDETR/DeformableDETR read_image(annotation_path) aliases; same torchvision vendor build/source capability checks as the image loader. Transformers 5.17.0–5.19.0 keep the direct torchvision.io read_image import and the annotation_path call site (tag source check).",
         remove_when="Native annotation decoding succeeds with the vendor wheel; retain independent ID/color and 16-bit regression coverage.",
     )
     for model in (

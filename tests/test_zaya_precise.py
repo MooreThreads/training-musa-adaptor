@@ -170,9 +170,10 @@ def test_missing_or_foreign_provider_declines(selected, monkeypatch):
         ("torch-musa", "2.8.0", False),
         ("torch-musa", "2.9.0.post1", True),
         ("torch-musa", "2.9.1", True),
-        ("triton", "3.1.0", False),
-        ("triton", "3.2.0", True),
-        ("triton", "3.3.0", False),
+        ("triton-musa", "3.1.0", False),
+        ("triton-musa", "3.2.0", True),
+        ("triton-musa", "3.2.0+musa5.3.0", True),
+        ("triton-musa", "3.3.0", False),
     ],
 )
 def test_version_gates(engine, stub_module, monkeypatch, package, version, allowed):
@@ -180,7 +181,7 @@ def test_version_gates(engine, stub_module, monkeypatch, package, version, allow
         "transformers": "5.16.1",
         "torch": "2.9.0.post1",
         "torch-musa": "2.9.0.post1",
-        "triton": "3.2.0",
+        "triton-musa": "3.2.0",
     }
     versions[package] = version
     monkeypatch.setattr(compat, "distribution_version", versions.get)

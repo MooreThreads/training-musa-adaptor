@@ -70,14 +70,33 @@ def wrap_apply_rotary_pos_emb_absolute(original):
 # Registration
 # ---------------------------------------------------------------------------
 
-#: Targets source-verified identical (or contract-compatible) on Megatron-Bridge
-#: 0.4.2 and 0.6.2, the two supported releases; releases in between are not reviewed.
-_BRIDGE_042_062 = ("megatron-bridge >=0.4.2,<0.6.3",)
+#: Target digest-verified identical across Megatron-Bridge 0.4.2-0.7.1
+#: (0.7.0-0.7.1 changes are docstring/comment only); <0.8 is a conservative
+#: re-check bound (no 0.8 tag exists upstream at audit time).
+_BRIDGE_STABLE_GATES = ("megatron-bridge >=0.4.2,<0.8",)
 _ROPE = "megatron.bridge.models.qwen_vl.modelling_qwen3_vl.rope"
+#: mrope gate: the mcore-bridge clause covers v1.6.2..v1.6.5 plus v1.7.x.
+#: Every apply_rope_fusion consumer segment (gpt_model / transformer_layer /
+#: mtp_layer / mtp / parser) is text-equal across v1.6.0..v1.7.1 except the
+#: 1.7.x MTP-init block moving to model/mtp.py, which keeps rope fusion on
+#: the backbone and disables it only for MTP layers (v1.7.1 mtp.py uses
+#: _shift_rope and a copied config); v1.7.1's parser forces apply_rope_fusion
+#: off only for mimo_v2. <1.8 is a conservative re-check bound (no 1.8 tag
+#: upstream). megatron-core v0.19.2..v0.20.1: the apply_rope_fusion consumer
+#: surface on the qwen3-vl mRoPE line is additive-only -- the rope_utils.py
+#: fused dispatcher gains defaulted parameters (inverse /
+#: mla_output_remove_interleaving / max_seqlen) plus extra warning
+#: fallbacks, MultimodalRotaryEmbedding is unchanged, and transformer_config
+#: keeps mrope_section (its rope-related edits are MLA-only); <0.21 is a
+#: conservative re-check bound (no core_v0.21 tag; audited tip
+#: core_v0.20.1). transformers v5.16.1..v5.19.0: rope_scaling/mrope_section
+#: config fields are unchanged and the swift 4.6.1 target still clears
+#: apply_rope_fusion for mRoPE; <5.20 is a conservative re-check bound
+#: (5.20+ sources unaudited).
 _MCORE_BRIDGE_GATE = (
-    "mcore-bridge >=1.6.2,<1.7",
-    "megatron-core >=0.16,<0.20",
-    "transformers >=5.16,<5.17",
+    "mcore-bridge >=1.6.2,<1.8",
+    "megatron-core >=0.16,<0.21",
+    "transformers >=5.16,<5.20",
 )
 
 
@@ -126,7 +145,7 @@ PATCHES = (
         id="megatron.bridge.qwen3-vl.rope.musa-fused",
         target=f"{_ROPE}:apply_rotary_pos_emb_absolute",
         replace=_rope_factory,
-        version_gates=_BRIDGE_042_062,
+        version_gates=_BRIDGE_STABLE_GATES,
         rationale=(
             "Qwen3-VL applies its absolute (per-token) rotary frequencies with "
             "Megatron's unfused _apply_rotary_pos_emb_bshd in every vision and "

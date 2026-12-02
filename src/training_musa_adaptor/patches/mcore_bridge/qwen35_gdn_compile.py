@@ -465,6 +465,13 @@ PATCHES = (
         id="mcore_bridge.qwen35.gdn.compile-helpers",
         target=f"{_OWNER}:GatedDeltaNet.forward",
         replace=replace_gdn,
+        # GatedDeltaNet.forward's try-wrapped QKV/GQA/decay regions -- the
+        # structure this AST rewrite needs -- exist exactly on v1.6.2..v1.6.5
+        # (ast.Try count 1 vs 0 on v1.6.0/v1.6.1/v1.7.0/v1.7.1), so both
+        # mcore-bridge bounds sit on verified structure lines: 1.6.2 = first
+        # line with the try shape, <1.7 = its removal; a 1.7.x variant is a
+        # known unimplemented gap. torch_musa <2.10.0: the 2.13 stack is not
+        # re-verified for this compile path; fla-core audited at 0.5.2.
         version_gates=(
             "mcore-bridge >=1.6.2,<1.7",
             "megatron-core >=0.19,<0.20",

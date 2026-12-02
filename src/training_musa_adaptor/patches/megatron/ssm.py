@@ -28,10 +28,16 @@ PATCHES = (
         rebind_prefixes=("megatron",),
         # megatron/core/ssm/gated_delta_net.py:chunk_gated_delta_rule exists
         # from core_v0.16.0. core_v0.19.0 turns it into a package whose
-        # __init__ re-exports the same flash-linear-attention binding, so the
-        # target still resolves there (verified through core_v0.19.0, the
-        # newest release line in the checkout).
-        version_gates=("megatron-core >=0.16,<0.20",),
+        # __init__ re-exports the same flash-linear-attention binding; the
+        # package surface, common.py's FLA import and gdn.py's
+        # `self.gated_delta_rule = chunk_gated_delta_rule` binding are
+        # unchanged through core_v0.19.2 / core_v0.20.0 / core_v0.20.1
+        # (newest tag; installed copy digest == checkout), and 0.20.x still
+        # defaults gdn_kernel_backend to "fla" with the training-path call
+        # form (q/k/v/g/beta + initial_state/output_final_state/
+        # use_qk_l2norm_in_kernel/cu_seqlens) inside the dispatcher envelope.
+        # <0.21 is a conservative re-check bound: no core_v0.21 tag exists.
+        version_gates=("megatron-core >=0.16,<0.21",),
         replace=_replace,
         rationale=(
             "Megatron's GatedDeltaNet computes the chunked gated delta rule with "

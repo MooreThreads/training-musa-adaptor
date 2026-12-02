@@ -12,7 +12,7 @@ from ..._engine.compat import module_source_contains
 
 # 2.7.1 and 2.9.0.post1 targets/callers audited; no torch_musa 2.8 line.
 # <2.9.1 is an unaudited-release boundary, not a known incompatibility.
-# Evidence: 2026-10-19 image version-gate audit (docs/PATCH_LEDGER.md).
+# Evidence: docs/PATCH_LEDGER.md, image version-gate audit round.
 
 
 def replace_sdpa(original: Any) -> Any:
@@ -172,13 +172,13 @@ PATCHES = (
         target="torch.nn.functional:scaled_dot_product_attention",
         replace=replace_sdpa,
         version_gates=(
-            "torch_musa >=2.7.1,<2.10.0",
+            "torch_musa >=2.7.1,<2.14",
             "flash-attn-3 >=0.2.4,<0.2.9,!=0.2.7",
             "mate >=0.2.4,<0.2.9,!=0.2.7",
         ),
         rationale="Native MUSA Flash-only SDPA rejects 256-wide GQA although the installed local FA3 provider can execute its forward and backward.",
         strategy="Preflight plain same-device 4D tensors, width256, FP16/BF16 effective autocast dtype, integral GQA, no mask/dropout, noncausal or square causal, and exclusively enabled Flash backend. Convert BHLD to BLHD and call the lazily imported native FA3 provider; preserve scale, gradients and autocast output dtype. Unsupported requests, deterministic mode and preexisting/replaced provider functions delegate. Verify provider identity before reusing its cached handle. No math fallback or retry; graph capture requires prior provider/kernel warmup.",
-        upstream="PyTorch v2.6.0/v2.7.1/v2.8.0 SDPA schemas are identical; flash_attn_3 0.2.3-0.2.6+musa and MATE 0.2.3-0.2.6 source/independent FP64 forward-backward probes audited (installed 0.2.3 exposes flash_attn_func(q,k,v,softmax_scale=,causal=)). flash_attn_3 0.2.8+musa / MATE 0.2.8 re-audited on Torch/MUSA 2.9.0.post1: interface markers unchanged, independent FP64 256-wide GQA forward/backward correct, native Flash-only SDPA still rejects width 256. 0.2.7 was never audited and stays excluded.",
+        upstream="PyTorch v2.6.0/v2.7.1/v2.8.0 SDPA schemas are identical; flash_attn_3 0.2.3-0.2.6+musa and MATE 0.2.3-0.2.6 source/independent FP64 forward-backward probes audited (installed 0.2.3 exposes flash_attn_func(q,k,v,softmax_scale=,causal=)). flash_attn_3 0.2.8+musa / MATE 0.2.8 re-audited on Torch/MUSA 2.9.0.post1: interface markers unchanged, independent FP64 256-wide GQA forward/backward correct, native Flash-only SDPA still rejects width 256. 0.2.7 was never audited and stays excluded. Torch/MUSA 2.13.0.post1: the unpatched Flash-only head256 SDPA path hard-crashes (SIGFPE, exit 136, before any case output; recorded in the full-suite baseline), so the patch remains required on 2.13; <2.14 is the audited conservative upper boundary of the torch_musa window.",
         remove_when="Remove when native MUSA Flash-only head256 SDPA passes original GQA, independent forward/backward, autocast, layout and graph regressions without local FA3 dispatch.",
     ),
 )

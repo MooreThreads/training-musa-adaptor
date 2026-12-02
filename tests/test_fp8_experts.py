@@ -99,15 +99,18 @@ def test_inherited_binding_undo_preserves_later_registration(
 
 
 @pytest.mark.parametrize(
-    "package,version",
+    "package,version,applied",
     [
-        ("transformers", "5.15.1"),
-        ("transformers", "5.20.0"),
-        ("kernels", "0.15.9"),
-        ("kernels", "0.17.0"),
+        ("transformers", "5.15.1", False),
+        ("transformers", "5.20.0", False),
+        ("kernels", "0.15.9", False),
+        ("kernels", "0.20.0", False),
+        # In-window kernels lines apply; the gate is ">=0.16,<0.20".
+        ("kernels", "0.17.0", True),
+        ("kernels", "0.19.1", True),
     ],
 )
-def test_gate_rejection(engine, stub_module, monkeypatch, package, version):
+def test_gate_boundaries(engine, stub_module, monkeypatch, package, version, applied):
     from training_musa_adaptor._engine import compat
 
     versions = {
@@ -120,7 +123,8 @@ def test_gate_rejection(engine, stub_module, monkeypatch, package, version):
     monkeypatch.setattr(compat, "distribution_version", lambda name: versions[name])
     target = stub_module("expert_gate_target", selected=object())
     before = target.selected
-    factory = Mock()
+    replacement = object()
+    factory = Mock(return_value=replacement)
     engine.register(
         [
             replace(
@@ -130,9 +134,14 @@ def test_gate_rejection(engine, stub_module, monkeypatch, package, version):
     )
     engine.install()
     record = engine.report()["patches"][0]
-    assert record["status"] == "skipped" and "does not match" in record["detail"]
-    assert target.selected is before
-    factory.assert_not_called()
+    if applied:
+        assert record["status"] == "applied"
+        assert target.selected is replacement
+        factory.assert_called_once_with(before)
+    else:
+        assert record["status"] == "skipped" and "does not match" in record["detail"]
+        assert target.selected is before
+        factory.assert_not_called()
 
 
 @pytest.mark.skip(

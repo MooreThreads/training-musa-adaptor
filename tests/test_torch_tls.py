@@ -19,7 +19,7 @@ def clean_owned_tls():
 @pytest.mark.parametrize(
     "torch_version,musa_version,allowed",
     [
-        # Since the 2026-11-12 gate-minimalism round the gate carries only the
+        # The gate carries only the
         # torch_musa release-line window; the exact torch build is probed by
         # tls._BUILD inside the factory, not pinned here.
         ("2.9.0.post1", "2.9.0.post1", True),

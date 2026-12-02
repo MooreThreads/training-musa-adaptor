@@ -132,7 +132,7 @@ def test_gate_binding_and_restore(
 ):
     from training_musa_adaptor._engine import compat
 
-    versions = {"triton": triton, "torch-musa": musa}
+    versions = {"triton-musa": triton, "torch-musa": musa}
     monkeypatch.setattr(compat, "distribution_version", versions.get)
     original = bench[0].__wrapped__
     target = stub_module("triton.testing", do_bench=original)

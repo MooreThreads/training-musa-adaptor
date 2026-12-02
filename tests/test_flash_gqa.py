@@ -223,3 +223,52 @@ def test_gate(engine, stub_module, monkeypatch, version, allowed):
         factory.assert_not_called()
     engine.uninstall()
     assert module.func is old
+
+
+@pytest.mark.parametrize(
+    "version,allowed",
+    [
+        # The torch_musa window extends to <2.14.
+        # Native 256-wide dense still hard-crashes on 2.13 (SIGFPE at the
+        # equal-head MHA S=512 probe case) while the MATE route verifies
+        # clean, so 2.10-2.13 admit; the lower bound was born at 2.9.0.
+        ("2.8.9", False),
+        ("2.9.0", True),
+        ("2.10.0", True),
+        ("2.13.0.post1", True),
+        ("2.13.0.post1+ea6d1ac", True),
+        ("2.14", False),
+        ("2.14.0rc1", False),
+    ],
+)
+def test_torch_musa_gate(engine, stub_module, monkeypatch, version, allowed):
+    from training_musa_adaptor._engine import compat
+
+    versions = {
+        "flash-attn": "2.8.3.post2",
+        "torch": "2.9.0.post1",
+        "torch-musa": version,
+        "mate": "0.2.8",
+    }
+    monkeypatch.setattr(compat, "distribution_version", versions.get)
+    old = object()
+    module = stub_module("flash_gqa_musa_gate", func=old)
+    factory = Mock(return_value=object())
+    engine.register(
+        [
+            replace(
+                patch.PATCHES[0],
+                target="flash_gqa_musa_gate:func",
+                replace=factory,
+                rebind_prefixes=(),
+            )
+        ]
+    )
+    engine.install()
+    record = engine.report()["patches"][0]
+    assert record["status"] == ("applied" if allowed else "skipped")
+    if not allowed:
+        assert "does not match" in record["detail"] and module.func is old
+        factory.assert_not_called()
+    engine.uninstall()
+    assert module.func is old

@@ -1,7 +1,9 @@
 # 契约要点: torchao 缺失/版本足够 -> 探针原样返回; 存在但低于 peft 最低版本 ->
 # 探针的 ImportError 降级为 False (dispatch_torchao 探针语境的原始语义);
 # 非 torchao 的 ImportError 原样透传; 门控 >=0.19,<0.22 (0.14-0.18 最低 0.4.0,
-# torchao 0.9.0 通过, 补丁不必要也不应生效); dispatch_torchao 按值绑定探针,
+# torchao 0.9.0 通过, 补丁不必要也不应生效; 0.21.1-0.21.3 sdist 与 0.21.0
+# 同款 raise, 界内整线覆盖; 0.22.0 上游已改为 warn+return False, 上界为
+# 已证实排除边界而非保守核查边界); dispatch_torchao 按值绑定探针,
 # 只验证 peft.import_utils 边界补丁对已导入 dispatcher 的先后关系用注释说明,
 # 不在桩里复刻上游模块结构。
 """peft torchao probe compatibility patch tests."""
@@ -89,9 +91,16 @@ def test_wrapper_preserves_metadata_and_repeat_calls():
         ("0.19.1", True),
         ("0.20.0", True),
         ("0.21.0", True),
+        # 0.21.1-0.21.3: import_utils.py identical to 0.21.0 (diff-verified
+        # sdists), so the gate covers the whole 0.21.x line.
+        ("0.21.1", True),
+        ("0.21.2", True),
+        ("0.21.3", True),
         ("0.18.1", False),  # minimum is 0.4.0 there; torchao 0.9.0 passes
         ("0.14.0", False),
-        ("0.22.0", False),  # conservative verification boundary
+        # 0.22.0 replaces the probe's raise with warnings.warn + return
+        # False -- upstream fixed the defect, so the boundary is verified.
+        ("0.22.0", False),
     ],
 )
 def test_version_gate_bounds(monkeypatch, installed, applies):

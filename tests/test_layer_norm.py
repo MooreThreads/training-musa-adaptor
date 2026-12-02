@@ -163,7 +163,7 @@ def test_availability_flags_require_installed_fallback(
         ),
         (
             "megatron.te.norm.unfused-musa.core17",
-            ("megatron-core >=0.17.0rc0,<0.20", "transformer_engine >=2.0,<2.1"),
+            ("megatron-core >=0.17.0rc0,<0.21", "transformer_engine >=2.0,<2.1"),
         ),
     ],
 )
@@ -222,6 +222,13 @@ def test_te_norm_gates_split_at_core_0_17():
         "0.17.0": "megatron.te.norm.unfused-musa.core17",
         "0.18.0": "megatron.te.norm.unfused-musa.core17",
         "0.19.1": "megatron.te.norm.unfused-musa.core17",
+        # core_v0.20.0 and core_v0.20.1 keep the four-argument TENorm.__new__
+        # unchanged (verified in /home/Megatron-LM-v0.20.1
+        # extensions/transformer_engine.py:1171-1192; the 0.20.0 tag differs
+        # only outside TENorm), so the core17 variant still owns the 0.20
+        # release lines. <0.21 is the check boundary.
+        "0.20.0": "megatron.te.norm.unfused-musa.core17",
+        "0.20.1": "megatron.te.norm.unfused-musa.core17",
     }
     for version, owner in expected.items():
         hits = [

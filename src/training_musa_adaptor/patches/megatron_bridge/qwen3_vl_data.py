@@ -509,16 +509,20 @@ def wrap_qwen2_5_collate_062(original):
 # Registration
 # ---------------------------------------------------------------------------
 
-_BRIDGE_GATE = ("megatron-bridge >=0.4.2,<0.4.3",)
+_BRIDGE_042_VARIANT_GATES = ("megatron-bridge >=0.4.2,<0.4.3",)
 _PADDING = "megatron.bridge.training.utils.padding_utils"
 _ENCODER = "megatron.bridge.recipes.qwen_vl.data.energon.task_encoder"
 _ENCODER_UPSTREAM = (
     "Megatron-Bridge 0.4.2 recipes/qwen_vl/data/energon/task_encoder.py:"
 )
-_BRIDGE_062_GATE = ("megatron-bridge >=0.6.2,<0.6.3",)
-#: Targets source-verified identical (or contract-compatible) on Megatron-Bridge
-#: 0.4.2 and 0.6.2, the two supported releases; releases in between are not reviewed.
-_BRIDGE_042_062 = ("megatron-bridge >=0.4.2,<0.6.3",)
+#: 062-family data wrappers: packed-input passthrough plus try/except safety
+#: fallback to upstream ids, verified against 0.6.2-0.7.1 source (qwen2_5_collate_fn
+#: signature identical, encode_batch body identical); <0.8 is a conservative
+#: re-check bound (no 0.8 tag exists upstream at audit time).
+_BRIDGE_062_VARIANT_GATES = ("megatron-bridge >=0.6.2,<0.8",)
+#: 3D positional-ids correction: 3D/2D/None branches source-stable across
+#: 0.4.2-0.7.1; <0.8 is a conservative re-check bound (no 0.8 tag upstream).
+_BRIDGE_STABLE_GATES = ("megatron-bridge >=0.4.2,<0.8",)
 _ENCODER_062 = "megatron.bridge.models.qwen_vl.data.energon"
 _ENCODER_062_UPSTREAM = "Megatron-Bridge 0.6.2 models/qwen_vl/data/energon.py:"
 _COLLATE_062 = "megatron.bridge.models.qwen_vl.data.collate_fn"
@@ -536,7 +540,7 @@ PATCHES = (
         id="megatron.bridge.qwen3-vl.data.null-media-fields.bridge062",
         target=f"{_COLLATE_062}:qwen2_5_collate_fn",
         replace=_data_wrapper("wrap_qwen2_5_collate_062"),
-        version_gates=_BRIDGE_062_GATE,
+        version_gates=_BRIDGE_062_VARIANT_GATES,
         rationale=(
             "HuggingFace's JSON loader unions nested content fields and adds "
             "image=None to text parts when one conversation contains both text "
@@ -562,7 +566,7 @@ PATCHES = (
         id="megatron.bridge.padding.position-ids.mrope-3d",
         target=f"{_PADDING}:pad_or_truncate_pos_to_len",
         replace=_data_wrapper("wrap_pad_or_truncate_pos_to_len"),
-        version_gates=_BRIDGE_042_062,
+        version_gates=_BRIDGE_STABLE_GATES,
         rationale=(
             "The step pads position ids with pad_or_truncate_pos_to_len, which only "
             "knows [B, S] ids; the task-encoder MRoPE ids are [3, B, S] (16017891)."
@@ -582,7 +586,7 @@ PATCHES = (
         id="megatron.bridge.qwen3-vl.task-encoder.mrope-batch",
         target=f"{_ENCODER}:QwenVLTaskEncoder.batch",
         replace=_data_wrapper("wrap_batch"),
-        version_gates=_BRIDGE_GATE,
+        version_gates=_BRIDGE_042_VARIANT_GATES,
         rationale=(
             "Qwen3-VL recomputes MRoPE ids in every model forward with get_rope_index: "
             "per-sample Python loops over device tensors with .item()/.tolist() reads, "
@@ -608,7 +612,7 @@ PATCHES = (
         id="megatron.bridge.qwen3-vl.task-encoder.visual-inputs",
         target=f"{_ENCODER}:QwenVLTaskEncoder.encode_batch",
         replace=_data_wrapper("wrap_encode_batch"),
-        version_gates=_BRIDGE_GATE,
+        version_gates=_BRIDGE_042_VARIANT_GATES,
         rationale=(
             "encode_batch builds Qwen2_5_VLVisualInputs(pixel_values, image_grid_thw) "
             "only, so energon video batches reach the model without their pixels; the "
@@ -631,7 +635,7 @@ PATCHES = (
         id="megatron.bridge.qwen3-vl.task-encoder.mrope-batch.bridge062",
         target=f"{_ENCODER_062}:QwenVLTaskEncoder.batch",
         replace=_data_wrapper("wrap_batch_062"),
-        version_gates=_BRIDGE_062_GATE,
+        version_gates=_BRIDGE_062_VARIANT_GATES,
         rationale=(
             "Megatron-Bridge 0.6.2 still recomputes MRoPE ids in every Qwen3-VL model "
             "forward with get_rope_index (per-sample Python loops over device tensors, "
@@ -655,7 +659,7 @@ PATCHES = (
         id="megatron.bridge.qwen3-vl.task-encoder.visual-inputs.bridge062",
         target=f"{_ENCODER_062}:QwenVLTaskEncoder.encode_batch",
         replace=_data_wrapper("wrap_encode_batch_062"),
-        version_gates=_BRIDGE_062_GATE,
+        version_gates=_BRIDGE_062_VARIANT_GATES,
         rationale=(
             "The model locates vision tokens with a bool mask, a device-synchronising "
             "nonzero per forward (f5cd96a9). 0.6.2 already carries video tensors in "

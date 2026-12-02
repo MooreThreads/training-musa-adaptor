@@ -712,13 +712,20 @@ def module(name: str):
 # Registration
 # ---------------------------------------------------------------------------
 
-_BRIDGE_GATE = ("megatron-bridge >=0.4.2,<0.4.3",)
+_BRIDGE_042_VARIANT_GATES = ("megatron-bridge >=0.4.2,<0.4.3",)
 _STEP = STEP
 _STEP_UPSTREAM = "Megatron-Bridge 0.4.2 models/qwen_vl/qwen3_vl_step.py:"
 _GET_BATCH_ID = "megatron.bridge.qwen3-vl.step.get-batch.first-stage-pixels"
 _PACK_ID = "megatron.bridge.qwen3-vl.step.pack-or-pad.no-host-sync"
 _FORWARD_STEP_ID = "megatron.bridge.qwen3-vl.step.forward-step.batch-positions"
-_BRIDGE_062_GATE = ("megatron-bridge >=0.6.2,<0.6.3",)
+#: get-batch/pack-or-pad digests match upstream 0.4.2, 0.5.0 and 0.5.1 and
+#: drift at 0.6.0, so <0.6 excludes the drifted release line.
+_BRIDGE_042_051 = ("megatron-bridge >=0.4.2,<0.6",)
+#: 062 get-batch/_pad_and_pack digests match upstream 0.6.0-0.7.0 and drift
+#: at 0.7.1, so <0.7.1 excludes the drifted release line.
+_BRIDGE_062_071 = ("megatron-bridge >=0.6.2,<0.7.1",)
+#: 062 forward_step digest matches upstream 0.6.0/0.6.2 and drifts at 0.7.0.
+_BRIDGE_062_VARIANT_GATES = ("megatron-bridge >=0.6.2,<0.7",)
 _STEP_062_UPSTREAM = "Megatron-Bridge 0.6.2 models/qwen_vl/qwen3_vl_step.py:"
 _GET_BATCH_062_ID = _GET_BATCH_ID + ".bridge062"
 _PACK_062_ID = "megatron.bridge.qwen3-vl.step.pad-and-pack.no-host-sync.bridge062"
@@ -743,7 +750,7 @@ PATCHES = (
         replace=_step_function(
             "get_batch_from_iterator", "GET_BATCH_FROM_ITERATOR_SHA", _GET_BATCH_ID
         ),
-        version_gates=_BRIDGE_GATE,
+        version_gates=_BRIDGE_042_051,
         rationale=(
             "Every pipeline stage copies all visual_inputs tensors, including the "
             "pixel batch, to the device although only the first stage runs the "
@@ -768,7 +775,7 @@ PATCHES = (
         replace=_step_function(
             "pack_or_pad_batch_sequences", "PACK_OR_PAD_SHA", _PACK_ID
         ),
-        version_gates=_BRIDGE_GATE,
+        version_gates=_BRIDGE_042_051,
         rationale=(
             "Packed-sequence metadata is built every step even when packing is off and "
             "then discarded, and max_seqlen comes from seqlens.max().item(), a host "
@@ -792,7 +799,7 @@ PATCHES = (
         target=f"{_STEP}:forward_step",
         replace=_step_function("forward_step", "FORWARD_STEP_SHA", _FORWARD_STEP_ID),
         requires=(_PACK_ID,),
-        version_gates=_BRIDGE_GATE,
+        version_gates=_BRIDGE_042_VARIANT_GATES,
         rationale=(
             "The step clones the whole token batch on every call, always drops the "
             "batch position_ids so the model recomputes MRoPE with get_rope_index, and "
@@ -821,7 +828,7 @@ PATCHES = (
             "GET_BATCH_FROM_ITERATOR_062_SHA",
             _GET_BATCH_062_ID,
         ),
-        version_gates=_BRIDGE_062_GATE,
+        version_gates=_BRIDGE_062_071,
         rationale=(
             "Megatron-Bridge 0.6.2 still copies every visual_inputs tensor, including "
             "the pixel batch, to the device on every pipeline stage although only the "
@@ -845,7 +852,7 @@ PATCHES = (
         replace=_step_function(
             "pad_and_pack_qwen3_vl_step_062", "PAD_AND_PACK_062_SHA", _PACK_062_ID
         ),
-        version_gates=_BRIDGE_062_GATE,
+        version_gates=_BRIDGE_062_071,
         rationale=(
             "Megatron-Bridge 0.6.2 builds the packed-sequence metadata every step and "
             "reads max_seqlen with seqlens.max().item(), a host sync, although every "
@@ -870,7 +877,7 @@ PATCHES = (
         replace=_step_function(
             "forward_step_062", "FORWARD_STEP_062_SHA", _FORWARD_STEP_062_ID
         ),
-        version_gates=_BRIDGE_062_GATE,
+        version_gates=_BRIDGE_062_VARIANT_GATES,
         rationale=(
             "Megatron-Bridge 0.6.2 still clones the whole token batch on every call and "
             "drops the batch position_ids, so the model recomputes MRoPE with "

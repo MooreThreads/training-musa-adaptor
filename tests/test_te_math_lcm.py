@@ -73,7 +73,15 @@ def _run_hook(engine, fake_package, monkeypatch, version):
         ("2.13.0", True),
         ("2.13.0+4d33acc2", True),
         ("2.13.0+213a232e", True),
-        ("2.14.0rc0", False),
+        # The gate extends to <2.21, so a same-base
+        # prerelease of the old 2.14 boundary flips in while the new 2.21
+        # boundary keeps its own prereleases out (PEP 440, prereleases=True).
+        ("2.14.0rc0", True),
+        ("2.14.0", True),
+        ("2.20.2", True),
+        ("2.20.2+14b44a12", True),
+        ("2.21.0", False),
+        ("2.21.0rc0", False),
     ],
 )
 def test_gate_and_restore(

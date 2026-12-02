@@ -40,7 +40,7 @@ def replace_small_head_reference(original: Any) -> Any:
             "transformers",
             "torch",
             "torch-musa",
-            "triton",
+            "triton-musa",
             "fla-core",
         )
     ):
@@ -179,18 +179,29 @@ PATCHES = tuple(
             "shapes, unknown FLA keywords and missing torch-musa-op-extension delegate "
             "to the captured function."
         ),
-        # The current installed Qwen3.5 source is Transformers 5.16.1 and
-        # torch-musa 2.9.0.post1.  Its module-local torch_chunk binding has
-        # the same audited call contract as the later source, while the
-        # TileLang extension is built for this 2.9 stack.
+        # Audited line: the module-level torch_chunk_gated_delta_rule and
+        # torch_recurrent_gated_delta_rule bindings are contract-equal across
+        # v5.16.1..v5.19.0 (signature, parameter names/defaults, return
+        # structure and decorators unchanged; 5.17 only rewrites the
+        # reference internals with solve_triangular), and
+        # Qwen3_5GatedDeltaNet calls them by module-global names in every
+        # audited version, so the AttrPatch replacement stays visible; the
+        # use_kernelized_func decorators (q35 since 5.16.1, q35m since 5.17)
+        # only attach opt-in kernelize attributes and do not bypass the
+        # default call path. torch_musa follows the shared TileLang
+        # dispatcher line (megatron.ssm): the 2.13 stack passed the TileLang
+        # JIT/dispatch hardware smoke. <5.20 and <2.14 are conservative
+        # re-check bounds (no audited sources/tags beyond 5.19.0 / 2.13).
         version_gates=(
-            "transformers >=5.16,<5.17",
-            "torch_musa >=2.9.0,<2.10.0",
+            "transformers >=5.16,<5.20",
+            "torch_musa >=2.9.0,<2.14",
         ),
         upstream=(
             f"transformers/models/{model}/modeling_{model}.py:"
             "torch_chunk_gated_delta_rule and Qwen3_5GatedDeltaNet.forward, "
-            "Transformers 5.16.1"
+            "Transformers 5.16.1..5.19.0 (module-level binding contract "
+            "unchanged; 5.17 rewrites the reference internals; q35m gains "
+            "use_kernelized_func in 5.17)"
         ),
         remove_when=(
             "Remove when the Transformers Qwen3.5 path selects a validated "
@@ -209,7 +220,7 @@ PATCHES += (
         version_gates=(
             "transformers >=5.16.1,<5.17",
             "torch_musa >=2.9.0,<2.10.0",
-            "triton >=3.2,<3.3",
+            "triton_musa >=3.2,<3.3",
             "fla-core >=0.5,<0.6",
             "kernels >=0.16,<0.17",
         ),

@@ -200,10 +200,11 @@ def module(name: str):
 # Registration
 # ---------------------------------------------------------------------------
 
-_BRIDGE_GATE = ("megatron-bridge >=0.4.2,<0.4.3",)
-#: Targets source-verified identical (or contract-compatible) on Megatron-Bridge
-#: 0.4.2 and 0.6.2, the two supported releases; releases in between are not reviewed.
-_BRIDGE_042_062 = ("megatron-bridge >=0.4.2,<0.6.3",)
+_BRIDGE_042_VARIANT_GATES = ("megatron-bridge >=0.4.2,<0.4.3",)
+#: chatml.webdataset helpers are source-verified byte-identical across
+#: Megatron-Bridge 0.4.2-0.7.1; <0.8 is a conservative re-check bound
+#: (no 0.8 release exists yet).
+_BRIDGE_STABLE_GATES = ("megatron-bridge >=0.4.2,<0.8",)
 _ENERGON = PROVIDER
 _UTILS = UTILS
 _VIDEO_HANDLER_ID = "megatron.bridge.energon.chatml.path-payloads"
@@ -230,7 +231,7 @@ PATCHES = (
         id="megatron.bridge.energon.provider.optional-test-loader",
         target=f"{_ENERGON}:EnergonProvider",
         replace=_energon_provider,
-        version_gates=_BRIDGE_GATE,
+        version_gates=_BRIDGE_042_VARIANT_GATES,
         rationale=(
             "Energon has no test split, so EnergonProvider builds a second "
             "validation dataloader iterator for the test slot and starts another "
@@ -252,7 +253,7 @@ PATCHES = (
         id=_VIDEO_HANDLER_ID,
         target=f"{_UTILS}:videohandler",
         replace=_video_handler,
-        version_gates=_BRIDGE_042_062,
+        version_gates=_BRIDGE_STABLE_GATES,
         rationale=(
             "The energon ChatML decoder only accepts pickled image bytes in jpgs/mp4s/"
             "videos fields, so preparing a WebDataset copies every image into the "
@@ -274,7 +275,7 @@ PATCHES = (
         target=f"{_UTILS}:ChatMLWebdataset.__init__",
         replace=_chatml_init,
         requires=(_VIDEO_HANDLER_ID,),
-        version_gates=_BRIDGE_042_062,
+        version_gates=_BRIDGE_STABLE_GATES,
         rationale=(
             "Relative path payloads need a root, which the dataset's "
             ".nv-meta/dataset.yaml passes to ChatMLWebdataset as vision_root; the "

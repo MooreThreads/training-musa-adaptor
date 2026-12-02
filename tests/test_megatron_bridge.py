@@ -287,7 +287,13 @@ BRIDGE_SCRIPT = textwrap.dedent("""
 
     # Every module a Bridge patch targets, on 0.4.2 or 0.6.2. A release that lacks
     # one (0.6.2 removed the recipes energon task encoder and EnergonProvider) may
-    # only miss the module itself or one of its parent packages.
+    # only miss the module itself or one of its parent packages. The mrope patch
+    # (mcore_bridge.qwen35.mrope-rope-fusion) lives in the megatron_bridge suite
+    # but targets Swift's model-config helper, so that module is imported too:
+    # since the gate covers the installed stack, this import
+    # is what gives the autoloaded engine the patch's exec boundary. Without it
+    # the patch stays pending while in_range is True, and the assertion below
+    # must expose that (including on a machine without Swift installed).
     for name in (
         "megatron.bridge.models.qwen_vl.modelling_qwen3_vl.model",
         "megatron.bridge.models.qwen_vl.qwen3_vl_step",
@@ -298,6 +304,7 @@ BRIDGE_SCRIPT = textwrap.dedent("""
         "megatron.bridge.data.energon.task_encoder_utils",
         "megatron.bridge.recipes.run_plugins",
         "megatron.bridge.training.pretrain",
+        "swift.megatron.model.utils",
     ):
         try:
             importlib.import_module(name)
@@ -314,8 +321,21 @@ BRIDGE_SCRIPT = textwrap.dedent("""
     report = {r["id"]: r for r in tma.report()["patches"]}
     from inspect import signature
     from megatron.bridge.models.qwen_vl.modelling_qwen3_vl.utils import Qwen3VLVisionPatchEmbed
-    from megatron.bridge.models.qwen_vl.modelling_qwen3_vl.attention import Qwen3VLSelfAttention
-    for replacement in (Qwen3VLVisionPatchEmbed.__init__, Qwen3VLSelfAttention.forward):
+    # attention.padding-mask stops before the upstream 0.7.0 fix (>=0.4.2,<0.7):
+    # on 0.7.1 it is gated off, so Qwen3VLSelfAttention.forward keeps its
+    # upstream form. Check the implementation-level signature of every wrapper
+    # the engine actually applied, and require at least one to be applied.
+    wrapped = []
+    if report["megatron.bridge.qwen3-vl.vision.patch-embed.linear"]["status"] == "applied":
+        wrapped.append(Qwen3VLVisionPatchEmbed.__init__)
+    if report["megatron.bridge.qwen3-vl.attention.padding-mask"]["status"] == "applied":
+        from megatron.bridge.models.qwen_vl.modelling_qwen3_vl.attention import (
+            Qwen3VLSelfAttention,
+        )
+
+        wrapped.append(Qwen3VLSelfAttention.forward)
+    assert wrapped
+    for replacement in wrapped:
         assert signature(replacement, follow_wrapped=False) == signature(replacement.__wrapped__)
     try:
         import megatron.bridge.data.energon.energon_provider as energon_provider
@@ -325,10 +345,13 @@ BRIDGE_SCRIPT = textwrap.dedent("""
         [f.name for f in __import__("dataclasses").fields(energon_provider.EnergonProvider)]
         if energon_provider else None
     )
+    import typing as _typing
+
     print("RESULT" + json.dumps({
         "version": megatron.bridge.__version__,
         "status": {i: [report[i]["status"], report[i]["detail"]] for i in ids},
         "in_range": in_range,
+        "typing_self_module": getattr(_typing.Self, "__module__", None),
         "energon_fields": fields,
         "energon_target": energon_provider.EnergonProvider.__module__ + "."
         + energon_provider.EnergonProvider.__qualname__ if energon_provider else None,
@@ -382,10 +405,25 @@ def bridge_result():
 def test_bridge_patches_apply_against_reviewed_upstream(bridge_result):
     """In-range patches apply; out-of-range ones are gated (or never reached
     because the release no longer has their target module)."""
+    typing_self = "megatron.bridge.python310.typing-self"
     wrong = {}
     for pid, (status, detail) in bridge_result["status"].items():
         if bridge_result["in_range"][pid]:
-            ok = status == "applied"
+            if pid == typing_self and sys.version_info >= (3, 11):
+                # typing.Self exists on this interpreter, so this hook cannot
+                # apply anything: if its boundary fires it declines (skipped,
+                # "hook declined to run"), and on Bridge 0.7.1 the engine
+                # activates mid-way through the package's own __init__ (its
+                # import chain pulls torch), past megatron.bridge's
+                # before-exec boundary; in-flight observation only tracks
+                # AttrPatch targets and eager recovery scans are forbidden,
+                # so the hook may stay pending. Either way typing.Self must
+                # remain the stdlib's own (asserted below).
+                ok = status == "pending" or (
+                    status == "skipped" and detail == "hook declined to run"
+                )
+            else:
+                ok = status == "applied"
         else:
             ok = status == "pending" or (
                 status == "skipped"
@@ -394,6 +432,9 @@ def test_bridge_patches_apply_against_reviewed_upstream(bridge_result):
         if not ok:
             wrong[pid] = (status, detail)
     assert not wrong, (bridge_result["version"], wrong)
+    if sys.version_info >= (3, 11):
+        # The python310 hook never rewrote typing.Self on this interpreter.
+        assert bridge_result["typing_self_module"] == "typing"
 
 
 def _require_applied(bridge_result, *patch_ids):
@@ -854,6 +895,145 @@ def test_mrope_uses_standard_disable(
     assert module.get_mcore_model_config(args, None).apply_rope_fusion is not disabled
     assert row["status"] == ("skipped" if disabled else "applied")
     if disabled:
+        assert module.get_mcore_model_config is original
+    engine.uninstall()
+    assert module.get_mcore_model_config is original
+
+
+@pytest.mark.parametrize(
+    ("installed", "applied"),
+    [
+        ("1.6.1", False),
+        ("1.6.2rc1", False),
+        ("1.6.2", True),
+        ("1.6.5", True),
+        ("1.7.0", True),
+        ("1.7.1", True),
+        ("1.7.1+vendor", True),
+        ("1.8rc0", False),
+        ("1.8", False),
+        ("1.9", False),
+    ],
+)
+def test_mrope_gate_mcore_bridge_clause(
+    installed, applied, engine, stub_module, monkeypatch
+):
+    """The mcore-bridge clause: v1.6.2..v1.6.5
+    plus the audited v1.7.x lines are in; a prerelease of the floor or of the
+    bound version stays out (PEP 440 ``>=V`` / ``<V``); vendor suffixes stay
+    on the line; ``<1.8`` is the conservative re-check bound (no 1.8 tag
+    upstream). The sibling clauses stay pinned in-range at their own audited
+    lines."""
+    from training_musa_adaptor.patches.megatron_bridge import qwen3_vl_rope
+
+    versions = {
+        "mcore-bridge": installed,
+        "megatron-core": "0.19.2",
+        "transformers": "5.16.1",
+        "torch-musa": "2.9.0.post1",
+    }
+    monkeypatch.setattr(_compat, "distribution_version", versions.get)
+    spec = qwen3_vl_rope.PATCHES[0]
+
+    def original(args, hf_config):
+        return types.SimpleNamespace(
+            position_embedding_type="mrope",
+            apply_rope_fusion=False,
+            attention_scaling=1,
+        )
+
+    module = stub_module("swift.megatron.model.utils", get_mcore_model_config=original)
+    engine.register((spec,))
+    engine.install()
+    row = engine.report()["patches"][0]
+    args = types.SimpleNamespace(
+        packing=False,
+        padding_free=False,
+        context_parallel_size=1,
+        apply_rope_fusion=True,
+    )
+    if applied:
+        assert row["status"] == "applied"
+        assert module.get_mcore_model_config is not original
+        assert module.get_mcore_model_config(args, None).apply_rope_fusion is True
+    else:
+        assert row["status"] == "skipped"
+        assert "mcore-bridge" in row["detail"]
+        assert installed in row["detail"]
+        assert module.get_mcore_model_config is original
+    engine.uninstall()
+    assert module.get_mcore_model_config is original
+
+
+@pytest.mark.parametrize(
+    ("name", "version", "applied"),
+    [
+        # The sibling clauses carry their own audited evidence --
+        # megatron-core additive-only
+        # through core_v0.20.1, transformers config fields unchanged through
+        # v5.19.0 -- so the in-range lines apply with the mcore-bridge clause
+        # held at the current stack, and each clause still declines the gate
+        # independently past its conservative re-check bound. Interior
+        # prereleases pass; a prerelease of the floor or of the bound
+        # version stays out (PEP 440 >=V / <V).
+        ("megatron-core", "0.19.2", True),
+        ("megatron-core", "0.20.0", True),
+        ("megatron-core", "0.20.1", True),
+        ("megatron-core", "0.20.1+vendor", True),
+        ("megatron-core", "0.21.0rc0", False),
+        ("megatron-core", "0.21", False),
+        ("transformers", "5.16.1", True),
+        ("transformers", "5.17", True),
+        ("transformers", "5.19.0", True),
+        ("transformers", "5.19.0+vendor", True),
+        ("transformers", "5.20.0rc1", False),
+        ("transformers", "5.20", False),
+    ],
+)
+def test_mrope_gate_sibling_clauses(
+    name, version, applied, engine, stub_module, monkeypatch
+):
+    """The megatron-core and transformers clauses of the mrope gate: the
+    audited in-range lines apply while the
+    mcore-bridge clause sits at the current stack, and each clause still
+    declines the gate on its own past its re-check bound (<0.21 / <5.20)."""
+    from training_musa_adaptor.patches.megatron_bridge import qwen3_vl_rope
+
+    versions = {
+        "mcore-bridge": "1.7.1",
+        "megatron-core": "0.19.2",
+        "transformers": "5.16.1",
+        "torch-musa": "2.9.0.post1",
+    }
+    versions[name] = version
+    monkeypatch.setattr(_compat, "distribution_version", versions.get)
+    spec = qwen3_vl_rope.PATCHES[0]
+
+    def original(args, hf_config):
+        return types.SimpleNamespace(
+            position_embedding_type="mrope",
+            apply_rope_fusion=False,
+            attention_scaling=1,
+        )
+
+    module = stub_module("swift.megatron.model.utils", get_mcore_model_config=original)
+    engine.register((spec,))
+    engine.install()
+    row = engine.report()["patches"][0]
+    args = types.SimpleNamespace(
+        packing=False,
+        padding_free=False,
+        context_parallel_size=1,
+        apply_rope_fusion=True,
+    )
+    if applied:
+        assert row["status"] == "applied"
+        assert module.get_mcore_model_config is not original
+        assert module.get_mcore_model_config(args, None).apply_rope_fusion is True
+    else:
+        assert row["status"] == "skipped"
+        assert name in row["detail"]
+        assert version in row["detail"]
         assert module.get_mcore_model_config is original
     engine.uninstall()
     assert module.get_mcore_model_config is original

@@ -137,7 +137,11 @@ def replace_videomt_query_read(original: Any) -> Any:
 
 _GATES = (
     "transformers>=5.16.1,<5.20",
-    "accelerate >=1.12,<1.13",
+    # add_hook_to_module symbol-identical and AlignDevicesHook eager
+    # onload/offload forward lifecycle preserved across v1.12.0-v1.16.0;
+    # <1.17 is a conservative review boundary (v1.16.0
+    # is the latest upstream tag, no 1.17 release line audited).
+    "accelerate >=1.12,<1.17",
 )
 PATCHES = (
     AttrPatch(
@@ -147,7 +151,7 @@ PATCHES = (
         version_gates=_GATES,
         rationale="EOMT reads query.weight directly, bypassing Accelerate materialization when that child parameter is offloaded to meta.",
         strategy="Only intercept the exact full weight[None,:,:] read of the default, hooked meta Embedding inside the original forward. Call that same child with ordered query IDs so its existing hooks load/offload normally. Preserve normal parameters, custom embeddings/options, unrelated slicing, and all original model logic.",
-        upstream="EOMT forward is AST-identical in HF v5.15.1/v5.16.1/v5.19.0. Accelerate add_hook_to_module and AlignDevicesHook pre/post-forward audited in v1.11.0/v1.12.0; runtime pinned to 1.12.0.",
+        upstream="EOMT forward is AST-identical in HF v5.15.1/v5.16.1/v5.19.0. Accelerate add_hook_to_module and AlignDevicesHook pre/post-forward audited in v1.11.0/v1.12.0 and through v1.16.0: add_hook_to_module is symbol-identical v1.12.0-v1.16.0, AlignDevicesHook.__init__ is byte-identical, and the eager onload/offload forward lifecycle is preserved by the v1.14 SCB-statistics helper and the v1.16 _onload_weights/_offload_weights extraction; runtime now accelerate 1.16.0.",
         remove_when="Native EOMT accesses its query through an offload-aware child call and CPU/disk offload, repeated forwards and normal query gradients pass without this patch.",
     ),
     AttrPatch(
@@ -157,7 +161,7 @@ PATCHES = (
         version_gates=_GATES,
         rationale="Both initial and propagated VideoMT frame queries read query.weight outside the child module offload hooks.",
         strategy="Use the same exact meta-query slice repair on every frame, retaining propagated-query update and final device conversion. Let Accelerate own all load/offload state; do not preload the full model or change placement budgets.",
-        upstream="VideoMT forward is AST-identical in HF v5.15.1/v5.16.1/v5.19.0; query is constructed with the default nn.Embedding contract. Accelerate 1.12 hook lifecycle is used unchanged.",
+        upstream="VideoMT forward is AST-identical in HF v5.15.1/v5.16.1/v5.19.0; query is constructed with the default nn.Embedding contract. Accelerate 1.12-1.16 hook lifecycle is used unchanged (add_hook_to_module symbol-identical, AlignDevicesHook eager pre/post-forward onload/offload preserved).",
         remove_when="Native multi-frame VideoMT query reads support CPU/disk offload with identical outputs and proper post-forward offloading without this patch.",
     ),
 )

@@ -83,7 +83,7 @@ def replace_cli_main(original: Any) -> Any:
     return main
 
 
-_GATES = ("ms-swift >=4.0.0,<4.6.1",)
+_GATES = ("ms-swift >=4.0.0,<4.7.0",)
 _UPSTREAM = (
     "Audited swift/cli/{sft,pt,rlhf}.py module bodies and the "
     "swift.pipelines.train.{sft,pretrain,rlhf} *_main entries across every v4 tag "
@@ -94,13 +94,19 @@ _UPSTREAM = (
     "*_main; *_main()' route matches the caller contract in all of them. v3.x is "
     "excluded: through the v3 tail v3.12.6 (8773ecd0) swift.pipelines does not "
     "exist and swift/cli/{sft,pt,rlhf}.py call swift.llm entries instead. "
-    "<4.6.1 is an unaudited conservative boundary, not a "
-    "proven incompatibility. torch/torch_musa gates removed 2026-11-11: cleanup is "
+    "v4.6.1 (58808cc) is audited and included: "
+    "swift/cli/{sft,pt,rlhf}.py and swift/pipelines/train/{sft,pretrain,rlhf}.py "
+    "are byte-identical to v4.6.0 (ad818a2c) (0-diff on every file), so the "
+    "module-body caller contract and the *_main entries are unchanged. v4.6.1 "
+    "is the tail tag of the 4.6 line (upstream ls-remote), so the upper bound "
+    "moves to the next unaudited release line: <4.7.0 is an unaudited "
+    "conservative boundary, not a proven incompatibility. torch/torch_musa "
+    "gates are not declared: cleanup is "
     "decided at runtime by world ownership, MCCL backend and torch.musa "
     "availability, and the distribution presence check above is retained; hardware "
     "validation stays tied to the torch/torch_musa 2.9.0.post1 stack. Megatron "
     "already cleans up and is not targeted. Full comparison table in the ledger's "
-    "2026-11-11 ms-swift gate-extension record."
+    "ms-swift gate-extension record."
 )
 
 PATCHES = tuple(

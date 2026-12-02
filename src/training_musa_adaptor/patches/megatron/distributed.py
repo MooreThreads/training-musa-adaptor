@@ -141,9 +141,9 @@ PATCHES = (
         run=_install_clean_teardown,
         undo=_uninstall_clean_teardown,
         # torch-level teardown policy; baseline is the current megatron
-        # package layout (core_v0.6.0). Verified through core_v0.19.0, the
+        # package layout (core_v0.6.0). Verified through core_v0.20.1, the
         # newest release line in the checkout.
-        version_gates=("megatron-core >=0.6,<0.20",),
+        version_gates=("megatron-core >=0.6,<0.21",),
         rationale=(
             "MUSA bring-up runs that left process groups alive at interpreter exit "
             "showed MCCL watchdog/finalization errors. The affected entry points "
@@ -209,9 +209,9 @@ PATCHES = (
         target="megatron.core.pipeline_parallel.bridge_communicator:dist",
         # megatron/core/pipeline_parallel/bridge_communicator.py (with its
         # new_subgroups_by_enumeration call and module-level dist global)
-        # exists from core_v0.15.0, unchanged through core_v0.19.0, the
-        # newest release line in the checkout.
-        version_gates=("megatron-core >=0.15,<0.20",),
+        # exists from core_v0.15.0, unchanged through core_v0.20.1 (call
+        # site :241), the newest release line in the checkout.
+        version_gates=("megatron-core >=0.15,<0.21",),
         replace=_subgroups_distributed_proxy,
         rationale=(
             "The bridge communicator creates its boundary broadcast subgroups "
@@ -249,9 +249,10 @@ PATCHES = (
         target="megatron.core.hyper_comm_grid:dist",
         # megatron/core/hyper_comm_grid.py (with its
         # new_subgroups_by_enumeration call and module-level dist global)
-        # exists from core_v0.14.0, unchanged through core_v0.19.0, the
-        # newest release line in the checkout.
-        version_gates=("megatron-core >=0.14,<0.20",),
+        # exists from core_v0.14.0, unchanged through core_v0.20.1 (call
+        # site :259 passes backend by keyword), the newest release line in
+        # the checkout.
+        version_gates=("megatron-core >=0.14,<0.21",),
         replace=_subgroups_distributed_proxy,
         rationale=(
             "HyperCommGrid creates its process groups with "
@@ -279,9 +280,9 @@ PATCHES = (
         # megatron/core/models/mimo/comm/colocated_communicator.py (module-level
         # dist global; new_subgroups_by_enumeration(..., backend='nccl') at
         # lines 92 and 104) first appears in core_v0.18.0 (absent in
-        # core_v0.17.0) and is unchanged in core_v0.19.0, the newest release
+        # core_v0.17.0) and is unchanged in core_v0.20.1, the newest release
         # line in the checkout.
-        version_gates=("megatron-core >=0.18,<0.20",),
+        version_gates=("megatron-core >=0.18,<0.21",),
         replace=_subgroups_distributed_proxy,
         rationale=(
             "ColocatedBridgeCommunicator builds its gather groups with "

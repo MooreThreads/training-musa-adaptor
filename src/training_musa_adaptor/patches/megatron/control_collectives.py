@@ -176,9 +176,10 @@ PATCHES = (
         target="megatron.training.checkpointing:torch",
         # megatron/training/checkpointing.py (save_checkpoint's barriers)
         # exists from core_v0.6.0; the barriers still run through the module
-        # torch global at core_v0.19.0, the newest release line in the
+        # torch global at core_v0.20.1 (save_checkpoint :674, barriers
+        # :1113/:1394 fully qualified), the newest release line in the
         # checkout.
-        version_gates=("megatron-core >=0.6,<0.20",),
+        version_gates=("megatron-core >=0.6,<0.21",),
         replace=_checkpoint_torch,
         rationale="MCCL device barriers can exceed the device watchdog during slow checkpoint I/O.",
         strategy=(
@@ -197,8 +198,10 @@ PATCHES = (
         requires=("megatron.training.checkpoint.host-barrier-proxy",),
         target="megatron.training.checkpointing:save_checkpoint",
         # Same module envelope as host-barrier-proxy; verified through
-        # core_v0.19.0, the newest release line in the checkout.
-        version_gates=("megatron-core >=0.6,<0.20",),
+        # core_v0.20.1 (the wrapper binds upstream's call shape dynamically
+        # with inspect.signature().bind), the newest release line in the
+        # checkout.
+        version_gates=("megatron-core >=0.6,<0.21",),
         replace=_checkpoint_save,
         rationale="All ranks must create the checkpoint host group before diverging into disk I/O.",
         strategy=(
@@ -217,8 +220,10 @@ PATCHES = (
         target="megatron.core.safe_globals:SAFE_GLOBALS",
         # megatron/core/safe_globals.py exists from core_v0.14.0;
         # SAFE_GLOBALS is still the list register_safe_globals iterates at
-        # core_v0.19.0, the newest release line in the checkout.
-        version_gates=("megatron-core >=0.14,<0.20",),
+        # core_v0.20.1, the newest release line in the checkout. <0.21 is a
+        # conservative check boundary: no core_v0.21 tag exists at audit
+        # time.
+        version_gates=("megatron-core >=0.14,<0.21",),
         replace=_signal_globals,
         rationale="Python 3.10 pickles Signals by signal.SIGTERM names, not only the Signals class.",
         strategy=(

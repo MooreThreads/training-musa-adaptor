@@ -889,9 +889,12 @@ PATCHES: tuple[AttrPatch | HookPatch, ...] = (
         # core_v0.17.0 adds retain_pinned_cpu_buffers (seven-argument public
         # wrapper, passed positionally by TransformerBlock); unchanged in
         # core_v0.18.0; core_v0.19.0 only adds a TE >= 2.10 branch inside the
-        # same seven-argument wrapper. Verified through core_v0.19.0, the
-        # newest release line in the checkout.
-        version_gates=("megatron-core >=0.17.0rc0,<0.20",),
+        # same seven-argument wrapper; core_v0.20.1 keeps both the wrapper
+        # signature and TransformerBlock's positional seven-argument call
+        # (verified in the /home/Megatron-LM-v0.20.1 checkout: extensions
+        # transformer_engine.py:3764-3804, transformer_block.py:307-317).
+        # <0.21 is a conservative check boundary, not a known breaking point.
+        version_gates=("megatron-core >=0.17.0rc0,<0.21",),
         replace=_cpu_offload_context_by_signature_core17,
         rationale=(
             "Same MUSA TE fork mismatch as the <0.17 patch on the core_v0.17.0+ "
@@ -1197,13 +1200,23 @@ PATCHES += (
     HookPatch(
         id="transformer_engine.math-lcm.restore-variadic",
         # transformer_engine/__init__.py calls py_patch() and then imports
-        # .pytorch, so this boundary runs right after math.lcm was replaced.
+        # .pytorch, so this boundary runs right after math.lcm was replaced
+        # (verified on both the 2.13 line and the 2.20.2 root layout).
         trigger="transformer_engine.pytorch",
         run=_restore_variadic_lcm,
         undo=_undo_variadic_lcm,
-        version_gates=("transformer_engine >=2.13,<2.14",),
+        # Audited: py_patch is byte-identical on the 2.13 vendor line
+        # (4d33acc2, eea8c7ef, 2f2df9fb) and on installed 2.20.2+14b44a12;
+        # git -L over 7e48fa1b..14b44a12 shows it introduced once (993659ac)
+        # and never changed, so every vendor build on that lineage carries
+        # the same broken (3.9, 0) float guard. The identity check in the
+        # factory declines any build whose math.lcm is not exactly TE's
+        # nested 2-argument closure. <2.21 is the conservative boundary
+        # after the audited 2.20.2 line (2.21 source not fetched, not a
+        # proven incompatibility).
+        version_gates=("transformer_engine >=2.13,<2.21",),
         rationale=(
-            "The MUSA TE 2.13 root __init__ py_patch() guards with "
+            "The MUSA TE 2.13 and 2.20.2 root __init__ py_patch() guards with "
             "sys.version_info >= (3.9, 0); 3 >= 3.9 is False, so on every Python "
             "it replaces the interpreter-wide math.lcm with a 2-argument lcm(a, b). "
             "Megatron-Bridge 0.6.2 calls math.lcm(*cp_multiples, *sp_multiples) "
@@ -1222,7 +1235,14 @@ PATCHES += (
             "MUSA TE 2.13.0+4d33acc2 transformer_engine/__init__.py:py_patch "
             "(called at import, before `from . import pytorch`); callers "
             "Megatron-Bridge 0.6.2 training/config.py (collate padding multiple) "
-            "and Megatron-Core 0.19 optimizer/param_layout.py"
+            "and Megatron-Core 0.19 optimizer/param_layout.py; the "
+            "installed 2.20.2+14b44a12 root __init__.py lines 91-98 carry the "
+            "same py_patch (called at line 101, before `from . import pytorch` "
+            "at line 170); git -L over 7e48fa1b..14b44a12 shows a single "
+            "introducing commit (993659ac) and no later change; the same guard "
+            "form is present in 4d33acc2, eea8c7ef and 2f2df9fb, and the "
+            "runtime TypeError (lcm() takes 2 positional arguments but 3 were "
+            "given) reproduces on the 2.20.2 + torch 2.13 stack."
         ),
         remove_when=(
             "Remove when the MUSA TE guard compares sys.version_info >= (3, 9) "
@@ -1289,18 +1309,22 @@ def replace_musa_autocast_dtype(original: Any) -> Any:
 
 # The 4d33acc2 exact pin rejected the installed 2.13.0+2f2df9fb vendor build
 # even though its helper source is AST-identical (only the gate kept the patch
-# off). The gate now covers the audited 2.13 vendor line: the factory AST
-# comparison stays the per-build applicability proof, and <2.14 is a
-# conservative audit boundary (no 2.14 source fetched, not a proven
-# incompatibility).
+# off). The gate now covers the audited 2.13 and 2.20.2 vendor lines: the
+# factory AST comparison stays the per-build applicability proof, and the
+# torch_musa window follows the per-device autocast contract (musa dtype
+# query verified at runtime on 2.13.0.post1; across 2.9.1..2.13 core/amp
+# sees only 64e0e516, which adds float32 to the supported autocast dtypes
+# and does not touch the per-device state the query reads). <2.21 / <2.14
+# are conservative boundaries after the audited lines, not proven
+# incompatibilities.
 PATCHES += (
     AttrPatch(
         id="te.musa.autocast-dtype.te2134d33",
         target="transformer_engine.pytorch.utils:torch_get_autocast_gpu_dtype",
         replace=replace_musa_autocast_dtype,
         version_gates=(
-            "transformer-engine>=2.13,<2.14",
-            "torch_musa>=2.9.0,<2.10.0",
+            "transformer-engine>=2.13,<2.21",
+            "torch_musa>=2.9.0,<2.14",
         ),
         rebind_prefixes=("transformer_engine.pytorch",),
         rationale="The MUSA TE fork still reads CUDA autocast dtype, so a BF16 MUSA context selects CUDA's default FP16 in TE linear layers.",
@@ -1313,7 +1337,13 @@ PATCHES += (
             "AST-identical, callers pytorch/module/base.py and "
             "pytorch/transformer.py under the rebind prefix (ops/fused import "
             "sites absent on that build); helper unchanged at 1fa7f46e and "
-            "816c5998."
+            "816c5998. The installed 2.20.2+14b44a12 pytorch/utils.py "
+            "helper byte-identical (git -L over 7e48fa1b..14b44a12: zero "
+            "commits touching it); callers remain pytorch/module/base.py and "
+            "pytorch/transformer.py under the rebind prefix; the defect "
+            "reproduces at runtime on the 2.20.2 + torch_musa 2.13.0.post1 "
+            "stack (BF16 MUSA autocast context: helper returns float16, "
+            "torch.get_autocast_dtype('musa') answers bfloat16)."
         ),
         remove_when="Remove when vendor TE reads the MUSA dtype and BF16/FP16 mixed precision plus checkpoint tests pass with the patch disabled.",
     ),

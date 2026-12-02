@@ -16,7 +16,7 @@ VERSIONS = {
     "transformers": "5.16.1",
     "torch": "2.9.0.post1",
     "torch-musa": "2.9.0.post1",
-    "triton": "3.2.0",
+    "triton-musa": "3.2.0",
     "fla-core": "0.5.2",
     "kernels": "0.16.2",
 }
@@ -204,7 +204,8 @@ def test_unknown_hub_class_and_execution_errors_are_preserved(binding):
         ("transformers", "5.17.0", False),
         ("torch-musa", "2.8.0", False),
         ("torch-musa", "2.9.1", True),
-        ("triton", "3.3.0", False),
+        ("triton-musa", "3.2.0+musa5.3.0", True),
+        ("triton-musa", "3.3.0", False),
         ("fla-core", "0.4.9", False),
         ("kernels", "0.17.0", False),
     ],

@@ -261,6 +261,7 @@ def test_metadata_and_boundary_documented():
         ("0.19.5", False),  # get_norm_dtype first appears in the 0.19.6 sdist
         ("0.19.6", True),
         ("0.19.7", True),
+        ("0.19.9", True),  # sdist-audited: get_norm_dtype byte-identical
         ("0.19.3+3791c4da", False),  # installed MUSA fork guards the reduction itself
         ("0.18.9", False),
         ("0.17.2", False),
@@ -465,6 +466,64 @@ def test_fused_adam_gate_boundaries(engine, stub_module, monkeypatch, package, v
     assert "does not match" in record["detail"] or "not installed" in record["detail"]
     factory.assert_not_called()
     assert target.load is original
+
+
+@pytest.mark.parametrize(
+    "ds,apex_version,accepted",
+    [
+        ("0.19.3", "0.1", True),
+        ("0.19.3+d9080f7f", "0.1", True),  # vendor local build inside the 0.19.3 line
+        ("0.19.3+3791c4da", "0.1", True),
+        ("0.19.3.post1", "0.1", True),  # post release stays inside the line
+        ("0.19.3rc1", "0.1", False),  # pre-release below the floor
+        ("0.19.2", "0.1", False),
+        ("0.19.4", "0.1", False),  # first release line without op_builder/musa/
+        ("0.19.7", "0.1", False),
+        ("0.19.9", "0.1", False),  # installed editable tree, musa/ absent
+        ("0.20.0", "0.1", False),
+        ("0.19.3", "0.2", False),  # apex clause rejects out-of-range provider
+        # apex-absent is not a gate row: missing metadata defers to probes,
+        # covered by test_fused_adam_missing_metadata_declines_before_source_probe.
+    ],
+)
+@pytest.mark.parametrize(
+    "patch_id",
+    [
+        "deepspeed.fused-adam.musa-builder-apex",
+        "deepspeed.fused-adam.local-musa-apex.vendor-builder",
+    ],
+)
+def test_musa_builder_gate_boundaries(
+    engine, stub_module, monkeypatch, patch_id, ds, apex_version, accepted
+):
+    from dataclasses import replace
+
+    versions = {
+        "torch": "2.7.1",
+        "deepspeed": ds,
+        "torch-musa": "2.7.1",
+        "apex": apex_version,
+    }
+    monkeypatch.setattr(_compat, "distribution_version", lambda name: versions[name])
+    spec = next(p for p in _deepspeed.PATCHES if p.id == patch_id)
+    original = object()
+    target = stub_module("musa_builder_gate_target", load=original)
+    factory = Mock(return_value=object())
+    engine.register(
+        [replace(spec, target="musa_builder_gate_target:load", replace=factory)]
+    )
+    engine.install()
+    if accepted:
+        factory.assert_called_once_with(original)
+        assert target.load is factory.return_value
+    else:
+        factory.assert_not_called()
+        record = engine.report()["patches"][0]
+        assert record["status"] == "skipped"
+        assert (
+            "does not match" in record["detail"] or "not installed" in record["detail"]
+        )
+        assert target.load is original
 
 
 @pytest.mark.musa

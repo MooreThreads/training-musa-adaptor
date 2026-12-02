@@ -129,8 +129,8 @@ def test_explicit_environment_and_unknown_vendor_decline(launch_runtime, monkeyp
 @pytest.mark.parametrize(
     "package,version",
     [
-        ("triton", "3.1.0"),
-        ("triton", "3.3.0"),
+        ("triton-musa", "3.1.0"),
+        ("triton-musa", "3.3.0"),
         ("fla-core", "0.4.9"),
         ("fla-core", "0.6.0"),
         ("torch-musa", "2.10.0"),
@@ -141,7 +141,7 @@ def test_precision_gate_rejects_before_factory(
 ):
     from dataclasses import replace
 
-    versions = {"triton": "3.2.0", "fla-core": "0.5.2", "torch-musa": "2.7.1"}
+    versions = {"triton-musa": "3.2.0", "fla-core": "0.5.2", "torch-musa": "2.7.1"}
     versions[package] = version
     monkeypatch.setattr(_compat, "distribution_version", lambda name: versions[name])
     target = stub_module("fla_precision_target", run=object())
@@ -252,7 +252,7 @@ def test_precision_variants_do_not_overlap(
     from dataclasses import replace
 
     versions = {
-        "triton": "3.2.0",
+        "triton-musa": "3.2.0",
         "fla-core": "0.5.2",
         "torch": torch_version,
         "torch-musa": musa_version,

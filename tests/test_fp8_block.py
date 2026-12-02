@@ -59,13 +59,17 @@ def test_cpu_and_unknown_factory_preserve_original(routing):
 
 
 @pytest.mark.parametrize(
-    "package,value",
+    "package,value,applied",
     [
-        ("transformers", "5.20.0"),
-        ("kernels", "0.17.0"),
+        ("transformers", "5.20.0", False),
+        ("kernels", "0.15.9", False),
+        ("kernels", "0.20.0", False),
+        # In-window kernels lines apply; the gate is ">=0.16,<0.20".
+        ("kernels", "0.17.0", True),
+        ("kernels", "0.19.1", True),
     ],
 )
-def test_version_rejection(engine, stub_module, monkeypatch, package, value):
+def test_version_boundaries(engine, stub_module, monkeypatch, package, value, applied):
     from dataclasses import replace
 
     from training_musa_adaptor._engine import compat as _compat
@@ -80,15 +84,21 @@ def test_version_rejection(engine, stub_module, monkeypatch, package, value):
     monkeypatch.setattr(_compat, "distribution_version", lambda name: versions[name])
     original = object()
     target = stub_module("fp8_gate_target", linear=original)
-    factory = Mock()
+    replacement = object()
+    factory = Mock(return_value=replacement)
     engine.register(
         [replace(patch.PATCHES[0], target="fp8_gate_target:linear", replace=factory)]
     )
     engine.install()
     r = engine.report()["patches"][0]
-    assert r["status"] == "skipped" and "does not match" in r["detail"]
-    assert target.linear is original
-    factory.assert_not_called()
+    if applied:
+        assert r["status"] == "applied"
+        assert target.linear is replacement
+        factory.assert_called_once_with(original)
+    else:
+        assert r["status"] == "skipped" and "does not match" in r["detail"]
+        assert target.linear is original
+        factory.assert_not_called()
 
 
 @pytest.mark.skip(

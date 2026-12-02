@@ -24,8 +24,7 @@ NEW_ZERO_IDS = {
     "transformers.patchtst.zero3.initialize-nested-gather",
 }
 
-# Gate families of the double-fallback round: the wide-window ids dropped
-# their torch_musa clause in the 2026-11-12 gate-minimalism round, the rest
+# Gate families: the wide-window ids declare no torch_musa clause, the rest
 # keep the direct vendor pin.  The model_initialization members are pinned
 # inside test_declared_pins_match_audited_deployment; the model_shapes
 # members are listed here so the same test can pin them, too.
@@ -47,9 +46,9 @@ _SHAPES_PINNED = {
 
 
 def test_declared_pins_match_audited_deployment():
-    # The audited wide-window ids dropped their torch_musa clause in the
-    # 2026-11-12 gate-minimalism round (pure-Python fixes with no vendor-stack
-    # contract); only the three narrow-window ids keep the direct musa pin.
+    # The wide-window ids declare no torch_musa clause (pure-Python fixes
+    # with no vendor-stack contract); only the three narrow-window ids keep
+    # the direct musa pin.
     musa_pinned = {
         "transformers.gemma3n.initialize.half-constant-buffers",
         "transformers.reformer.initialize.half-constant-buffers",
@@ -225,9 +224,9 @@ def test_double_fallback_gate_boundaries(
     allowed_pinned,
     allowed_wide,
 ):
-    # The wide-window representative dropped its torch_musa clause in the
-    # 2026-11-12 gate-minimalism round, so every musa version is accepted and
-    # only the transformers window decides; the pinned representative keeps
+    # The wide-window representative declares no torch_musa clause, so every
+    # musa version is accepted and only the transformers window decides; the
+    # pinned representative keeps
     # its direct ">=2.7.1,<2.7.2" vendor contract.
     allowed = allowed_wide if wide_window else allowed_pinned
     versions = {"transformers": transformers_version, "torch-musa": musa_version}

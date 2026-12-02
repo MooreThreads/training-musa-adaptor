@@ -158,10 +158,15 @@ PATCHES = (
         target="megatron.training.arguments:validate_args",
         # --profile/use_pytorch_profiler exists from core_v0.9.0 (declared
         # via the config argparse meta since core_v0.16.0, moved to
-        # training/config/common_config.py in core_v0.17.0); training.py
-        # still consumes args.use_pytorch_profiler through core_v0.19.0, the
-        # newest release line in the checkout.
-        version_gates=("megatron-core >=0.9,<0.20",),
+        # training/config/common_config.py in core_v0.17.0). At core_v0.20.1
+        # the field is collected into cfg.profiling by argument_utils
+        # profiling_config_from_args (ArgumentGroupFactory does not exclude
+        # use_pytorch_profiler; use_pytorch = args.profile and use_pytorch)
+        # and training.py consumes cfg.profiling.use_pytorch_profiler, so
+        # the wrapper's validated-namespace write still lands. <0.21 is a
+        # conservative check boundary: no core_v0.21 tag exists at audit
+        # time.
+        version_gates=("megatron-core >=0.9,<0.21",),
         replace=_enable_pytorch_profile_validate_args,
         rationale=(
             "Bare --profile enters cudaProfilerStart/Stop and emit_nvtx in "
@@ -256,9 +261,10 @@ PATCHES = (
         rebind_prefixes=("megatron",),
         target="megatron.training.training:set_jit_fusion_options",
         # core_v0.19.0: set_jit_fusion_options(tp_size=None), called from
-        # training.py as set_jit_fusion_options(tp_size=...). core_v0.19.0 is
-        # the newest release line in the checkout.
-        version_gates=("megatron-core >=0.19,<0.20",),
+        # training.py as set_jit_fusion_options(tp_size=...). The same
+        # tp_size contract holds through core_v0.20.1 (initialize.py:537,
+        # training.py:1788), the newest release line in the checkout.
+        version_gates=("megatron-core >=0.19,<0.21",),
         replace=_noop_set_jit_fusion_options_core19,
         rationale=(
             "Same startup-warmup policy as the <0.19 patch on the core_v0.19.0 "
@@ -283,8 +289,9 @@ PATCHES = (
         id="megatron.training.initialize.set-jit-fusion-options.noop.core19",
         rebind_prefixes=("megatron",),
         target="megatron.training.initialize:set_jit_fusion_options",
-        # Same core_v0.19.0 tp_size contract as the training.py alias.
-        version_gates=("megatron-core >=0.19,<0.20",),
+        # Same core_v0.19.0 tp_size contract as the training.py alias
+        # (verified through core_v0.20.1).
+        version_gates=("megatron-core >=0.19,<0.21",),
         replace=_noop_set_jit_fusion_options_core19,
         rationale=(
             "initialize.py defines the core_v0.19.0 helper (tp_size=None) that "
@@ -306,9 +313,10 @@ PATCHES = (
         rebind_prefixes=("megatron",),
         target="megatron.training.arguments:validate_args",
         # The DP overlap flags (overlap_grad_reduce et al.) exist from
-        # core_v0.6.0 and are still declared in arguments.py at core_v0.19.0,
-        # the newest release line in the checkout.
-        version_gates=("megatron-core >=0.6,<0.20",),
+        # core_v0.6.0 and are still declared in arguments.py at core_v0.20.1,
+        # the newest release line in the checkout. <0.21 is a conservative
+        # check boundary: no core_v0.21 tag exists at audit time.
+        version_gates=("megatron-core >=0.6,<0.21",),
         replace=_ignore_overlap_flags_validate_args,
         rationale=(
             "The observed MUSA TE fused-wgrad integration can leave param.grad "

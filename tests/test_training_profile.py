@@ -95,6 +95,7 @@ def test_jit_warmup_gates_split_at_core_0_19():
             ("0.17.0", base),
             ("0.18.0", base),
             ("0.19.1", base + ".core19"),
+            ("0.20.1", base + ".core19"),
         ):
             hits = [
                 pid

@@ -118,17 +118,26 @@ def test_unknown_source_declines(registration, monkeypatch, source):
 
 @pytest.mark.parametrize("patch_index", [0, 1])
 @pytest.mark.parametrize(
-    "package,version,allowed",
+    "package,version,allowed_by_index",
     [
-        ("torch-musa", "2.8.0", False),
-        ("torch-musa", "2.9.0.post1", True),
-        ("torch-musa", "2.9.1", True),
+        # bmm keeps the 2.10 boundary (defect reproduces as fixed on
+        # 2.13.0.post1); baddbmm extends to <2.14 (defect persists; engine
+        # exec-boundary routing and wrapper parity verified on 2.13.0.post1).
+        ("torch-musa", "2.8.0", (False, False)),
+        ("torch-musa", "2.9.0.post1", (True, True)),
+        ("torch-musa", "2.9.1", (True, True)),
+        ("torch-musa", "2.10.0", (False, True)),
+        ("torch-musa", "2.13.0.post1", (False, True)),
+        ("torch-musa", "2.14", (False, False)),
     ],
 )
-def test_gate(engine, tmp_path, monkeypatch, package, version, allowed, patch_index):
+def test_gate(
+    engine, tmp_path, monkeypatch, package, version, allowed_by_index, patch_index
+):
     import importlib
     import sys
 
+    allowed = allowed_by_index[patch_index]
     versions = {"torch": "2.9.0.post1", "torch-musa": "2.9.0.post1"}
     versions[package] = version
     monkeypatch.setattr(patch.compat, "distribution_version", versions.get)

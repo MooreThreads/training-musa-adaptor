@@ -150,7 +150,8 @@ def test_unproven_aliases_keep_original_index(setup_index, case):
         ("accelerate", "1.13.0", True),
         ("accelerate", "1.14.0", True),
         ("accelerate", "1.15.0", True),
-        ("accelerate", "1.16.0", False),
+        ("accelerate", "1.16.0", True),
+        ("accelerate", "1.17.0", False),
     ],
 )
 def test_tied_index_gate(engine, stub_module, monkeypatch, package, version, allowed):

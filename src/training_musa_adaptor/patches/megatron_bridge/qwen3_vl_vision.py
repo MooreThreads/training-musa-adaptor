@@ -341,11 +341,14 @@ def wrap_forward_062(original):
 # Registration
 # ---------------------------------------------------------------------------
 
-_BRIDGE_GATE = ("megatron-bridge >=0.4.2,<0.4.3",)
-_BRIDGE_062_GATE = ("megatron-bridge >=0.6.2,<0.6.3",)
-#: Targets source-verified identical (or contract-compatible) on Megatron-Bridge
-#: 0.4.2 and 0.6.2, the two supported releases; releases in between are not reviewed.
-_BRIDGE_042_062 = ("megatron-bridge >=0.4.2,<0.6.3",)
+_BRIDGE_042_VARIANT_GATES = ("megatron-bridge >=0.4.2,<0.4.3",)
+#: 0.6.2 forward variant: the FORWARD_062 digest matches upstream 0.5.0-0.7.0
+#: and drifts at 0.7.1, so <0.7.1 excludes the drifted release line.
+_BRIDGE_062_VARIANT_GATES = ("megatron-bridge >=0.6.2,<0.7.1",)
+#: Helper targets source-verified identical (or contract-compatible) across
+#: Megatron-Bridge 0.4.2-0.7.1; <0.8 is a conservative re-check bound
+#: (no 0.8 tag exists upstream).
+_BRIDGE_STABLE_GATES = ("megatron-bridge >=0.4.2,<0.8",)
 _VISION = "megatron.bridge.models.qwen_vl.modelling_qwen3_vl.vision_model"
 _VISION_RATIONALE = (
     "Every vision forward rebuilds per-image metadata from the device grid_thw: "
@@ -376,7 +379,7 @@ def _vision_record(
     strategy: str,
     requires: tuple[str, ...] = (),
     *,
-    gates: tuple[str, ...] = _BRIDGE_042_062,
+    gates: tuple[str, ...] = _BRIDGE_STABLE_GATES,
     reviewed: str = "0.4.2/0.6.2",
 ) -> AttrPatch:
     patch_id = _vision_id(method)
@@ -456,7 +459,7 @@ PATCHES = (
         "passed to the three helpers; split sizes are computed from it. Requires the "
         "three helper patches, whose replacements accept that extra argument.",
         requires=_HELPER_IDS,
-        gates=_BRIDGE_GATE,
+        gates=_BRIDGE_042_VARIANT_GATES,
         reviewed="0.4.2",
     ),
     AttrPatch(
@@ -464,7 +467,7 @@ PATCHES = (
         target=f"{_VISION}:Qwen3VLVisionModel.forward",
         replace=_forward_062,
         requires=_HELPER_IDS,
-        version_gates=_BRIDGE_062_GATE,
+        version_gates=_BRIDGE_062_VARIANT_GATES,
         rationale=_VISION_RATIONALE.format(
             what="grid_thw is read by each helper separately and split sizes come from "
             "a device prod().tolist()"

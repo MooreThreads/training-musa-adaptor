@@ -118,7 +118,7 @@ PATCHES = (
         version_gates=(
             "transformers >=5.16.1,<5.20",
             "torch_musa >=2.9.0,<2.10.0",
-            "triton >=3.2,<3.3",
+            "triton_musa >=3.2,<3.3",
         ),
         rationale="The original strided norm backward fails in muDNN; a layout-only repair still exceeds the independent reference for small-norm FP32 gradients.",
         strategy="For plain four-dimensional MUSA inputs, use device FP64 accumulation with original epsilon, scale, output dtype/layout and learned temperature. Fused eager first-order kernels avoid activation host copies; GPU differentiable rules retain higher derivatives, forward AD and vmap. Compiler tracing exposes an ATen expression validated under Inductor. Preserve original CPU, subclass, unsupported shape/provider and invalid-call behavior; never retry after execution failure.",

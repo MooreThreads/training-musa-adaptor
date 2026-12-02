@@ -360,7 +360,7 @@ def test_thd_core17_variant_keeps_the_0_17_call_contract(stub_module):
         for p in _rope.PATCHES
         if p.id == "megatron.embeddings.fused-rope-thd.apex.core17"
     )
-    assert patch.version_gates == ("megatron-core >=0.17.0rc0,<0.20",)
+    assert patch.version_gates == ("megatron-core >=0.17.0rc0,<0.21",)
     assert patch.replace(Recorder("te-thd")) is None  # a TE-provided kernel always wins
 
     wrapper = patch.replace(None)
@@ -373,9 +373,11 @@ def test_thd_core17_variant_keeps_the_0_17_call_contract(stub_module):
         wrapper(sentinel_t, cu, freqs, cp_size=2)
 
 
-def test_thd_gates_tile_core_0_13_through_0_19_without_gaps_or_overlap():
+def test_thd_gates_tile_core_0_13_through_0_20_without_gaps_or_overlap():
     """The 0.13-0.16 binding and the core17 variant must tile the release
-    lines: exactly one of them applies for any core in 0.13..0.19."""
+    lines: exactly one of them applies for any core in 0.13..0.20 (the
+    six-argument fused call is unchanged through core_v0.20.1; see the
+    version_gates comment)."""
     from packaging.specifiers import SpecifierSet
     from packaging.version import Version
 
@@ -398,6 +400,11 @@ def test_thd_gates_tile_core_0_13_through_0_19_without_gaps_or_overlap():
         "0.17.0",
         "0.18.0",
         "0.19.0",
+        # core_v0.20.0 and core_v0.20.1 keep the try-import binding and the
+        # six-argument fused call identical (verified in
+        # /home/Megatron-LM-v0.20.1 rope_utils.py:396-403).
+        "0.20.0",
+        "0.20.1",
     ):
         hits = [
             pid
@@ -668,6 +675,21 @@ def test_dispatcher_gates_split_at_core_0_19():
             )
         ]
         assert len(hits) == 1, (version, hits)
+    # core_v0.20.0 breaks the core19 dispatcher contract: apply_rotary_pos_emb
+    # gains inverse, mla_output_remove_interleaving and max_seqlen, and the
+    # 0.20.1 attention/MLA callers pass max_seqlen= explicitly, which the
+    # fixed-signature core19 wrapper cannot accept. <0.20 is a confirmed
+    # boundary; 0.20.x has no owner until a core20 variant exists (known
+    # gap, tracked in the ledger).
+    for version in ("0.20.0", "0.20.1"):
+        hits = [
+            pid
+            for pid, specs in gates.items()
+            if SpecifierSet(specs[0].split(" ", 1)[1], prereleases=True).contains(
+                Version(version)
+            )
+        ]
+        assert hits == [], (version, hits)
 
 
 # --- hardware round --------------------------------------------------------

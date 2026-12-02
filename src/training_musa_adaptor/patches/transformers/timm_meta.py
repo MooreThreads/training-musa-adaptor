@@ -148,7 +148,7 @@ PATCHES: tuple[AttrPatch, ...] = (
         version_gates=("timm >=1.0.16,<1.0.17",),
         rationale="EVA converts its scalar linspace drop-path schedule to Python floats; an enclosing meta context otherwise makes item() fail.",
         strategy="Within the original constructor, recognize only its direct linspace call by code identity. If its native result is meta, regenerate only that scalar schedule on CPU. Preserve constructor signature, native errors, non-meta behavior, user layers, and all parameter/buffer allocation contexts.",
-        upstream="EVA constructor audited against timm v1.0.15/v1.0.16/v1.0.17; this signature variant is pinned to 1.0.16. No copying of model construction or parameter initialization.",
+        upstream="EVA constructor audited across timm v1.0.15-v1.0.31 tag sources: the 39-parameter pass-through matches only v1.0.16 - v1.0.17 adds no_embed_class/rope_mixed_mode/rope_temperature (54 parameters by 1.0.31), a confirmed exclusion boundary, not an unaudited one. From v1.0.21 the constructor delegates drop-path planning to calculate_drop_path_rates (timm.layers.drop, device='cpu'), natively fixing the meta item() failure, so remove_when is met on newer stacks. No copying of model construction or parameter initialization.",
         remove_when="Native EVA meta construction preserves parameter/buffer placement and matches the CPU drop-path schedule; all original four-model meta/init nodes pass without this patch.",
     ),
 )
@@ -201,11 +201,11 @@ PATCHES += (
         replace=replace_timm_rotary_buffer_init,
         version_gates=(
             "transformers>=5.16.1,<5.20",
-            "timm >=1.0.16,<1.0.17",
+            "timm >=1.0.16,<1.0.18",
         ),
         rationale="After EVA meta construction, to_empty leaves RotaryEmbeddingCat.pos_embed uninitialized; HF only recognizes reconstruction APIs absent in timm 1.0.16.",
         strategy="After native initialization, reconstruct only the exact old fixed-grid non-pixel rotary class's nonpersistent pos_embed with its native constructor formula. Copy into the existing buffer on its actual device and dtype; preserve original return, persistence, aliases, custom classes and newer native initialization APIs.",
-        upstream="HF TimmWrapperPreTrainedModel._init_weights is identical in v5.15.1/v5.16.1/v5.19.0; old timm constructor/get_embed audited across v1.0.15/v1.0.16/v1.0.17. Only 1.0.16 is enabled.",
+        upstream="HF TimmWrapperPreTrainedModel._init_weights identical in v5.15.1/v5.16.1/v5.17.0/v5.19.0; 5.17 dispatches init_non_persistent_buffers/_get_pos_embed_values natively. RotaryEmbeddingCat audited across timm v1.0.15-v1.0.29 tag sources: the 1.0.17 constructor and pos_embed buffer formula stay identical (only get_embed gains temperature forwarding); 1.0.18 adds _get_pos_embed_values so the patch is no longer applicable there (designed self-disable plus native HF dispatch) - <1.0.18 is the applicability boundary, not a proven failure; 1.0.31 rebuilds the class on _RotaryEmbeddingBase with native init_non_persistent_buffers.",
         remove_when="Native HF/timm initialization restores fixed-grid nonpersistent rotary buffers after meta/to_empty and original buffer initialization/offload regressions pass without this patch.",
     ),
 )

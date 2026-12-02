@@ -6,7 +6,10 @@
 # - RandomSampler 归一化仅在 musa 生效：musa generator → 同种子 CPU
 #   generator（序列逐位一致）；CPU/CUDA generator 与 None 原样透传；
 # - scatter 仅提升 musa int32 index；原地/非原地、src/value、梯度、int64 与
-#   非 MUSA 透传均有覆盖；门控 torch_musa >=2.7,<2.8（实际核查版本）。
+#   非 MUSA 透传均有覆盖；SDPA/scatter 门控保持 torch_musa >=2.7,<2.8（实际
+#   核查版本），六个补丁（sampler/short-value-pad/
+#   long-right-replicate/multinomial double×2/unit-stride）门控到 <2.14
+#   （2.13.0.post1 缺陷持续且修复路径已设备验证；2.14 为未核实发布边界）。
 """Operator-repair patch tests (SDPA bool mask, scatter index, sampler)."""
 
 from __future__ import annotations
@@ -73,15 +76,27 @@ def test_registration_and_suite():
 
 
 @pytest.mark.parametrize(
-    "patch_id,gate,admits_2_8",
+    "patch_id,gate,boundary,admits_2_13",
     [
-        (SDPA_ID, ("torch_musa >=2.7,<2.8",), False),
-        (SCATTER_ID, ("torch_musa >=2.7,<2.8",), False),
-        (SCATTER_I_ID, ("torch_musa >=2.7,<2.8",), False),
-        (SAMPLER_ID, ("torch_musa >=2.7,<2.10.0",), True),
+        (SDPA_ID, ("torch_musa >=2.7,<2.8",), "2.8", False),
+        (SCATTER_ID, ("torch_musa >=2.7,<2.8",), "2.8", False),
+        (SCATTER_I_ID, ("torch_musa >=2.7,<2.8",), "2.8", False),
+        (SAMPLER_ID, ("torch_musa >=2.7,<2.14",), "2.14", True),
+        (
+            "torch.ops.sdpa.short-value-pad",
+            ("torch_musa >=2.7.1,<2.14",),
+            "2.14",
+            True,
+        ),
+        (
+            "torch.ops.pad.long-right-replicate",
+            ("torch_musa >=2.7.1,<2.14",),
+            "2.14",
+            True,
+        ),
     ],
 )
-def test_gates_are_scoped_to_verified_build(patch_id, gate, admits_2_8):
+def test_gates_are_scoped_to_verified_build(patch_id, gate, boundary, admits_2_13):
     patch = next(p for p in _torch_ops.PATCHES if p.id == patch_id)
     assert patch.version_gates == gate
     from training_musa_adaptor._engine import compat as _compat
@@ -89,12 +104,18 @@ def test_gates_are_scoped_to_verified_build(patch_id, gate, admits_2_8):
     distribution, specifier = _compat.parse_version_gate(gate[0])
     spec = _compat._specifier_set(distribution, specifier)
     assert spec.contains("2.7.1")
-    # Vendor policy: the sampler follows the relaxed vendor window (the 2.8
-    # line is admitted; <2.10.0 is a maintenance boundary, not an audited
-    # incompatibility), while the SDPA/scatter fixes keep their audited
-    # narrow <2.8 scope.
-    assert spec.contains("2.8.0") is admits_2_8
-    assert not spec.contains("2.10.0")
+    # Vendor policy: the sampler,
+    # short-value-pad and long-right-replicate defects persist on
+    # 2.13.0.post1 (device-verified), so their gates extend to <2.14 — the
+    # 2.14 line is the unverified release boundary, not an audited
+    # incompatibility — and the 2.8 vendor build stays admitted. The
+    # SDPA/scatter fixes keep their audited narrow <2.8 scope (2.13 fixed
+    # the original premises; retirement candidates, see the ledger). PEP 440
+    # range checks ignore the vendor local build suffix.
+    assert spec.contains("2.8.0") is admits_2_13
+    assert spec.contains("2.13.0.post1") is admits_2_13
+    assert spec.contains("2.13.0.post1+ea6d1ac") is admits_2_13
+    assert not spec.contains(boundary)
 
 
 # ---------------------------------------------------------------------------
@@ -380,7 +401,7 @@ def test_explicit_cpu_and_none_untouched():
     assert sampler_none.generator is None  # torch built its own inside iter
 
 
-@pytest.mark.parametrize("version", ["2.7.1", "2.9.0.post1"])
+@pytest.mark.parametrize("version", ["2.7.1", "2.9.0.post1", "2.13.0.post1"])
 @pytest.mark.parametrize("factory_device", ["cpu", "musa"])
 def test_sampler_normalization_respects_torch29_factory(
     monkeypatch, version, factory_device
@@ -406,7 +427,11 @@ def test_sampler_normalization_respects_torch29_factory(
         yield owner.generator
 
     result = list(_replace(SAMPLER_ID)(original)(sampler))[0]
-    if version.startswith("2.9") and factory_device == "musa":
+    # 2.13.0.post1 rides the same modern probe route as the 2.9 line with
+    # the same probe semantics (device-verified:
+    # default-musa factories keep the native musa generator pairing, so the
+    # factory probe decides instead of unconditional CPU normalization).
+    if version != "2.7.1" and factory_device == "musa":
         assert result is generator
     else:
         assert result.device.type == "cpu" and result.initial_seed() == 1234
@@ -608,23 +633,34 @@ def test_broadcast_mask_cpu_preserves_call_and_exception():
     assert original.call_count == 2
 
 
-# All five broadcast-mask-family ids share one audited gate declaration, so
-# the version matrix below runs once on the family's first id; every id
-# still pins its own declaration and apply path.  Generic version-parsing
-# semantics (vendor suffix / interval bounds) live in test_version_gates.py.
+# The four broadcast-mask-family ids kept one audited gate declaration:
+# 2.13.0.post1 native fixed the original
+# premises (device-verified), so they stay narrow and are retirement
+# candidates rather than window-extension candidates. unit-stride-operands
+# split off — its defect persists on 2.13 (muDNN flash rejects the
+# transposed-contiguous K/V layout, "Validate k stride", device-verified) —
+# so its gate extends to <2.14 and it pins its own declaration here.
+# Generic version-parsing semantics (vendor suffix / interval bounds) live
+# in test_version_gates.py.
 _BROADCAST_IDS = (
     "torch.ops.sdpa.materialize-broadcast-mask",
-    "torch.ops.sdpa.unit-stride-operands",
     "torch.ops.sdpa.odd-half-head-math",
     "torch.ops.sdpa.empty-additive-rows",
     "torch.ops.sdpa.fp32-single-query-math",
 )
 _BROADCAST_GATES = ("torch_musa >=2.7.1,<2.10.0",)
+_UNIT_STRIDE_ID = "torch.ops.sdpa.unit-stride-operands"
+_UNIT_STRIDE_GATES = ("torch_musa >=2.7.1,<2.14",)
+_GATE_ROWS = tuple(
+    pytest.param(patch_id, _BROADCAST_GATES, id=patch_id) for patch_id in _BROADCAST_IDS
+) + (
+    pytest.param(_UNIT_STRIDE_ID, _UNIT_STRIDE_GATES, id=_UNIT_STRIDE_ID),
+)
 
 
-@pytest.mark.parametrize("patch_id", _BROADCAST_IDS)
+@pytest.mark.parametrize("patch_id,gates", _GATE_ROWS)
 def test_broadcast_mask_gate_declaration_and_apply(
-    engine, stub_module, monkeypatch, patch_id
+    engine, stub_module, monkeypatch, patch_id, gates
 ):
     from dataclasses import replace
     from unittest.mock import Mock
@@ -634,7 +670,7 @@ def test_broadcast_mask_gate_declaration_and_apply(
     versions = {"torch": "2.7.1", "torch-musa": "2.7.1"}
     monkeypatch.setattr(_compat, "distribution_version", lambda name: versions[name])
     spec = next(p for p in _torch_ops.PATCHES if p.id == patch_id)
-    assert spec.version_gates == _BROADCAST_GATES
+    assert spec.version_gates == gates
     old, new = object(), object()
     target = stub_module("broadcast_mask_gate_target", value=old)
     factory = Mock(return_value=new)
@@ -653,12 +689,15 @@ def test_broadcast_mask_gate_declaration_and_apply(
         ("2.7.1", "2.7.1", True),
         ("2.7.1+vendor", "2.7.1+vendor", True),
         ("2.7.1", "2.7.0", False),
-        # musa 2.9.1 became acceptable when the broadcast-mask family moved to
-        # "torch_musa >=2.7.1,<2.10.0" (2026-11-12 window extension); the paired
-        # torch clause was dropped in the same gate-minimalism round — torch and
-        # torch_musa ship version-matched, so the musa window alone carries the
-        # vendor boundary and no torch-version row can be declined any more.
+        # musa 2.9.1 is acceptable because the broadcast-mask family gate is
+        # "torch_musa >=2.7.1,<2.10.0"; the paired torch clause is not declared
+        # (torch and torch_musa ship version-matched, so the musa window alone
+        # carries the vendor boundary and no torch-version row can be declined).
         ("2.7.1", "2.9.1", True),
+        # The family stays narrow: 2.13.0.post1 native fixed the original
+        # premises (device-verified), so these ids
+        # are retirement candidates rather than window-extension candidates.
+        ("2.7.1", "2.13.0.post1", False),
     ],
 )
 def test_broadcast_mask_version_gate(
@@ -677,6 +716,53 @@ def test_broadcast_mask_version_gate(
     spec = next(p for p in _torch_ops.PATCHES if p.id == _BROADCAST_IDS[0])
     engine.register(
         [replace(spec, target="broadcast_mask_gate_target:value", replace=factory)]
+    )
+    engine.install()
+    record = engine.report()["patches"][0]
+    if accepted:
+        assert record["status"] == "applied" and target.value is new
+        factory.assert_called_once_with(old)
+    else:
+        assert record["status"] == "skipped" and "does not match" in record["detail"]
+        assert target.value is old
+        factory.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "musa_version,accepted",
+    [
+        ("2.7.1", True),
+        ("2.10.0", True),
+        ("2.13.0.post1", True),
+        ("2.13.0.post1+ea6d1ac", True),
+        ("2.13.1", True),
+        ("2.7.0", False),
+        ("2.14", False),
+        ("2.14.0rc1", False),
+    ],
+)
+def test_unit_stride_operands_version_gate(
+    engine, stub_module, monkeypatch, musa_version, accepted
+):
+    from dataclasses import replace
+    from unittest.mock import Mock
+
+    from training_musa_adaptor._engine import compat as _compat
+
+    # muDNN flash rejects the transposed-
+    # contiguous K/V layout ("Validate k stride") on 2.13.0.post1
+    # (device-verified), so the gate admits 2.10-2.13. 2.14 is the
+    # unverified release boundary; a same-base prerelease of it stays out
+    # (2.14.0rc1 is not < 2.14 under PEP 440 prerelease rules), while the
+    # vendor local build suffix is ignored by range checks.
+    versions = {"torch": "2.7.1", "torch-musa": musa_version}
+    monkeypatch.setattr(_compat, "distribution_version", lambda name: versions[name])
+    spec = next(p for p in _torch_ops.PATCHES if p.id == _UNIT_STRIDE_ID)
+    old, new = object(), object()
+    target = stub_module("unit_stride_gate_target", value=old)
+    factory = Mock(return_value=new)
+    engine.register(
+        [replace(spec, target="unit_stride_gate_target:value", replace=factory)]
     )
     engine.install()
     record = engine.report()["patches"][0]

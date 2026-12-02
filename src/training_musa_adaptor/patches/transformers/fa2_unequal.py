@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import functools
-import hashlib
 import math
 import sys
 from importlib.util import find_spec
@@ -12,8 +11,6 @@ from types import CodeType, FunctionType
 from typing import Any
 
 from ..._engine import AttrPatch
-
-_BACKEND_SHA = "a65b91d272da4a52b8055cd66817f6a4be98456d2b958849eb989c79dcf2fda6"
 
 
 def _unwrap_local(function):
@@ -90,10 +87,8 @@ def native_provider(dense, varlen) -> bool:
     if not path.is_file():
         return False
     source = path.read_bytes()
-    if hashlib.sha256(source).hexdigest() != _BACKEND_SHA:
-        return False
-    # File identity alone cannot reject a same-module monkeypatch. Compare the
-    # runtime backend bodies without executing source or importing it again.
+    # Compare the runtime backend bodies with the file's compiled code to
+    # reject same-module monkeypatches without executing or importing it.
     module_code = compile(source, str(path), "exec", dont_inherit=True)
     codes = {
         code.co_name: code
@@ -519,10 +514,10 @@ PATCHES = (
             "transformers >=5.16.1,<5.20",
             "flash-attn >=2.8.3,<2.9",
         ),
-        rationale="The audited 2.8.3.post1 FA2 provider rejected unequal dense Q/K, including one-token generation. 2.8.3.post2 adds a native bottom-right mask for head dims that are multiples of 8, but still rejects unequal dense calls with other widths (e.g. 4/12: head_size should be a multiple of 8), which this route pads to 64.",
+        rationale="The audited FA2 providers reject unequal dense Q/K, including one-token generation. 2.8.3.post2 adds a native bottom-right mask for head dims that are multiples of 8: on 2.8.3.post4 unequal h=64 dense succeeds through that route while narrower widths still fail from the muDNN layer (RuntimeError 'RunFlash MUDNN failed' after 'Validate bhsd dense dim' in GetFlashFwdWorkspaceSizeV2). This route pads narrow heads to 64.",
         strategy="Keep native flash kernels: noncausal and single-query causal use true packed noncausal FA2; other causal calls align only Q to equal K length and restore bottom-right zero rows. Preserve original scale when padding narrow heads; multi-query causal Q<K adds dummy queries and can approach K-squared work. Use the same route during warmed-up native graph capture. Equal lengths, unsupported features, other devices/providers and all remaining loader slots delegate unchanged; no kernel-error retry.",
-        upstream="HF v5.16.1-v5.19.0 loader calling/return contract audited with the existing FA2 bridge. Vendor flash-attn 2.8.3.post2 musa.py SHA a65b91d272da is verified before wrapping; against the audited 2.8.3.post1 (a132846) it only adds the native dense bottom-right mask and the (-1,0) MATE route, dense/varlen signatures and the remaining rejections are unchanged. The factory SHA check is exact to this vendor source, not a claim about all FA2 providers.",
-        remove_when="Remove when native FA2 serves unequal dense Q/K for every width this route accepts (post2 still rejects non-multiples of 8) with bottom-right causal values/gradients, GQA, narrow-head scale and generation parity; separately validate softcap/window/auxiliary and capture capabilities.",
+        upstream="HF v5.16.1-v5.19.0 loader calling/return contract audited with the existing FA2 bridge. Vendor flash-attn 2.8.3.post4: unequal h=64 dense succeeds through the native bottom-right mask while narrow-width, softcap and window calls still raise, matching the audited post2/post1 defect surface. native_provider accepts the vendor backend only when its four dense/varlen functions match the file's compiled code.",
+        remove_when="Remove when native FA2 serves unequal dense Q/K for every width this route accepts (post4 still rejects narrow widths from the muDNN layer; multiples of 8 already pass natively) with bottom-right causal values/gradients, GQA, narrow-head scale and generation parity; separately validate softcap/window/auxiliary and capture capabilities.",
     ),
     AttrPatch(
         id="transformers.flash-attention.fa2-features.musa",
@@ -531,11 +526,11 @@ PATCHES = (
         version_gates=(
             "transformers >=5.16.1,<5.20",
             "flash-attn >=2.8.3,<2.9",
-            "triton >=3.2,<3.3",
+            "triton_musa >=3.2,<3.3",
         ),
         rationale="The audited MUSA FA2 provider rejects softcap/window and unequal packed causal; MATE backward does not implement these contracts correctly on this build.",
         strategy="Use local tiled online-softmax forward and deterministic non-atomic GQA backward for dense softcap/window or packed causal/softcap/window. Preserve bottom-right masking, scale, dtype and gradients; unsupported options and unknown providers delegate before execution, with no retry. No full attention matrix or CPU offsets transfer.",
-        upstream="HF v5.16.1-v5.19 loader contract and vendor FA2 2.8.3.post2 signatures/source digest audited with the dense unequal patch (post2 still rejects dense softcap/window and unequal packed causal); independent MTGPU Triton 3.2.0 kernel validated on the Torch/MUSA 2.9.0 line. Bounds exclude unverified later compiler/provider builds.",
+        upstream="HF v5.16.1-v5.19 loader contract and vendor FA2 2.8.3.post4 signatures audited with the dense unequal patch; post4 still rejects dense softcap/window with live NotImplementedError. The tiled Triton kernel is validated on the Torch/MUSA 2.9.0 line with the MTGPU Triton 3.2.0 compiler; bounds exclude unverified later compiler/provider builds.",
         remove_when="Retire after native MUSA FA2 provides validated softcap/window and unequal packed causal forward/backward, deterministic GQA, checkpoint and capture behavior.",
     ),
 )

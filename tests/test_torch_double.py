@@ -55,16 +55,23 @@ def test_ordinary_reductions_keep_fullgraph_contract():
 @pytest.mark.parametrize(
     "torch_version,musa_version,allowed",
     [
-        # Gate minimalism (2026-11-12) retired the bare-torch clause; the
-        # vendor window is carried by torch_musa alone, so only the musa
-        # axis still distinguishes rows.
+        # The bare-torch clause is not declared; the vendor window is carried
+        # by torch_musa alone, so only the musa axis distinguishes rows. The
+        # window extends to <2.14: muDNN v3500 still rejects the FP64 routes
+        # this family bridges (12/14 device-probe failures on 2.13.0.post1);
+        # 2.14 itself stays the unverified boundary, and a same-base
+        # prerelease of it stays out.
         ("2.7.1", "2.7.1", True),
         ("2.7.1+vendor", "2.7.1+vendor", True),
         ("2.7.1", "2.7.0", False),
         ("2.7.1", "2.7.1rc1", False),
         ("2.9.0.post1", "2.9.0.post1", True),
         ("2.9.0.post1", "2.9.1", True),
-        ("2.9.0.post1", "2.10.0", False),
+        ("2.9.0.post1", "2.10.0", True),
+        ("2.9.0.post1", "2.13.0.post1", True),
+        ("2.9.0.post1", "2.13.0.post1+ea6d1ac", True),
+        ("2.9.0.post1", "2.14", False),
+        ("2.9.0.post1", "2.14.0rc1", False),
     ],
 )
 def test_gates(

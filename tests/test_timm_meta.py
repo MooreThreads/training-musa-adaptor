@@ -53,13 +53,21 @@ def test_native_factory_error_and_mode_cleanup():
         assert torch.linspace(0, 1, 2).device.type == "meta"
 
 
-@pytest.mark.parametrize("index", [0, 1])
 @pytest.mark.parametrize(
-    "package,version,allowed",
+    "index,package,version,allowed",
     [
-        ("timm", "1.0.15", False),
-        ("timm", "1.0.16", True),
-        ("timm", "1.0.17", False),
+        # timm.eva.drop-path.cpu-plan: timm >=1.0.16,<1.0.17
+        # (the 39-parameter pass-through matches only 1.0.16)
+        (0, "timm", "1.0.15", False),
+        (0, "timm", "1.0.16", True),
+        (0, "timm", "1.0.17", False),
+        # transformers.timm.rotary-cat.nonpersistent-init: timm >=1.0.16,<1.0.18
+        # (1.0.17 keeps the constructor formula; 1.0.18 adds
+        # _get_pos_embed_values, so the patch is no longer applicable)
+        (1, "timm", "1.0.15", False),
+        (1, "timm", "1.0.16", True),
+        (1, "timm", "1.0.17", True),
+        (1, "timm", "1.0.18", False),
     ],
 )
 def test_version_gates(

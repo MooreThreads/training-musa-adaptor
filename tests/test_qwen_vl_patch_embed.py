@@ -94,14 +94,25 @@ def test_factory_declines_changed_signature(monkeypatch):
     "hf_version,musa_version,allowed",
     [
         # Only transformers is gated; the vendor stack is not part of this
-        # patch's contract (2026-11-12 minimalism round). musa_version is
+        # patch's contract. musa_version is
         # kept as an axis because the factory path below still consults it.
+        # The gate is >=5.16.0,<5.20 over the v5.16.1..v5.19.0 text-equal
+        # audit, and this table is the mechanical recalculation under that
+        # bound: the
+        # interior prerelease 5.17.0rc1 now passes per the engine's
+        # documented vendor-rc policy, while the floor's own rc and the
+        # bound's own rc still stay out (PEP 440 >=V / <V). <5.20 is a
+        # conservative re-check bound (5.20+ sources unaudited).
         ("5.15.1", "2.9.0", False),
         ("5.16.0rc1", "2.9.0", False),
         ("5.16.0", "2.9.0", True),
         ("5.16.1+vendor", "2.9.0.post1", True),
-        ("5.17.0rc1", "2.9.0", False),
-        ("5.17.0", "2.9.0", False),
+        ("5.17.0rc1", "2.9.0", True),
+        ("5.17.0", "2.9.0", True),
+        ("5.19.0", "2.9.0", True),
+        ("5.19.0+vendor", "2.9.0.post1", True),
+        ("5.20.0rc1", "2.9.0", False),
+        ("5.20.0", "2.9.0", False),
         ("5.16.1", "2.9.1", True),
         ("5.16.1", None, False),
     ],

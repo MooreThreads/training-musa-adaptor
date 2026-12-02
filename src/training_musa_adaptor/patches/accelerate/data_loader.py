@@ -19,10 +19,14 @@ MUSA generator already attached. Both boundaries use the exact zero-length
 randperm/randint factory, not a generic ``torch.empty`` allocation.
 
 Version gates: ``SeedableRandomSampler.__iter__`` is source-identical from
-accelerate v1.11.0 through v1.15.0 (wheels v1.12.0-v1.14.0 diffed, plus
-the installed v1.15.0 distribution; the class body is byte-identical); the
+accelerate v1.11.0 through v1.15.0 (wheels v1.12.0-v1.14.0 diffed; the
+class body is byte-identical); v1.16.0 only drops the ``hasattr`` fallback
+around ``torch.get_default_device()`` in the generator construction (a
+branch never taken on torch lines that define the API), and the installed
+1.16.0 distribution matches the v1.16.0 tag symbol byte-for-byte. The
 >=1.12 lower bound follows the audited container stack, not a contract
-change, and <1.16 is a conservative review boundary, not an observed
+change, and <1.17 is a conservative review boundary (v1.16.0 is the latest
+upstream tag; no 1.17 release line has been audited), not an observed
 incompatibility. Device validation covers the
 Torch-MUSA 2.9.0 line only; later stacks need separate device checks.
 """
@@ -75,7 +79,7 @@ PATCHES = (
         id="accelerate.seedable-random-sampler.cpu-generator-musa",
         target="accelerate.data_loader:SeedableRandomSampler.__iter__",
         replace=replace_seedable_random_sampler_iter,
-        version_gates=("accelerate >=1.12,<1.16",),
+        version_gates=("accelerate >=1.12,<1.17",),
         rationale=(
             "SeedableRandomSampler.__iter__ builds its generator on "
             "torch.get_default_device() when none was passed; with a musa "
@@ -103,8 +107,12 @@ PATCHES = (
             "huggingface/accelerate "
             "src/accelerate/data_loader.py:SeedableRandomSampler.__iter__, "
             "source-identical from v1.11.0 through v1.15.0 (wheel diffs "
-            "v1.12.0-v1.14.0; installed distribution 1.15.0); torch_musa audited "
-            "at 2.9.0.post1+08d66e7. "
+            "v1.12.0-v1.14.0); v1.16.0 only removes the "
+            "hasattr(torch, get_default_device) fallback in the generator "
+            "construction, a branch never taken on torch lines that define "
+            "the API, and the installed 1.16.0 distribution matches the "
+            "v1.16.0 tag symbol byte-for-byte (symbol audit); "
+            "torch_musa audited at 2.9.0.post1+08d66e7. "
             "The queried Torch APIs are get_default_device and CPU Generator; "
             "the factory bounds applicability to the audited Torch APIs; later "
             "vendor stacks are unvalidated, not a demonstrated API break. Migrated from "

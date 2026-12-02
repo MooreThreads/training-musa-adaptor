@@ -44,6 +44,9 @@ EXTENDED = (
     "torch.ops.sdpa.flash-head256-local-fa3",
     "torch.distributed.init_process_group.musa-backend",
     "torch.distributed.new_group.musa-backend",
+    "torch.ops.silu.bf16-fp32-intermediates",
+    "torch.ops.silu.fp16-fp32-intermediates",
+    "torch.inductor.baddbmm.musa-singleton-strides",
     "transformers.flash-attention.loader.failure-atomic",
     "transformers.fp8.dynamic-block-musa",
     "transformers.fp8.static-block-musa",
@@ -60,6 +63,7 @@ EXTENDED = (
     "transformers.hub-kernels.fla-cpu-fallback",
     "transformers.deepgemm.fp8-padding-bytes",
     "transformers.flash-attention.fa2-local-mate",
+    "flash-attn.dense-gqa.native-mate.musa",
     "transformers.granite-swa.local-fa3-compatibility",
     "transformers.granitemoe-swa.local-fa3-compatibility",
     "transformers.gpt-oss.local-fa3-compatibility",
@@ -163,22 +167,72 @@ EXTENDED = (
     "mate.attention.learnable-sink-gradient",
 )
 
+# TORCH_MUSA_THROUGH_213_IDS: ids whose defects persist on torch_musa
+# 2.13.0.post1 (device-verified) with the patched repair route verified,
+# so their torch_musa window extends to <2.14, the unverified release
+# boundary — not a proven incompatibility. Per-family native-failure
+# evidence and the silu/distributed/baddbmm/sort probes are recorded in
+# the ledger; every other EXTENDED id keeps its reviewed window.
+TORCH_MUSA_THROUGH_213_IDS = (
+    "torch.random-sampler.musa-cpu-generator",
+    "torch.ops.sdpa.short-value-pad",
+    "torch.ops.pad.long-right-replicate",
+    "torch.ops.multinomial.double-selection",
+    "torch.ops.multinomial.double-tensor-selection",
+    "torch.ops.sdpa.unit-stride-operands",
+    "torch.ops.softmax.double-cpu",
+    "torch.ops.softmax.double-tensor-cpu",
+    "torch.ops.mean.double-cpu",
+    "torch.ops.mean.double-tensor-cpu",
+    "torch.ops.where.double-cpu",
+    "torch.ops.where.double-tensor-cpu",
+    "torch.ops.double.torchscript-builtins",
+    "torch.ops.silu.bf16-fp32-intermediates",
+    "torch.ops.silu.fp16-fp32-intermediates",
+    "torch.distributed.init_process_group.musa-backend",
+    "torch.distributed.new_group.musa-backend",
+    "torch.inductor.baddbmm.musa-singleton-strides",
+    "torch.sort.bool-keys",
+    "torch.sort.bool-keys.megatron-late-boundary",
+    # both ids hard-crash natively on 2.13 (SIGFPE, exit 136) and their
+    # patched routes pass the device smoke/probe; see the ledger's mate
+    # entries.
+    "torch.ops.sdpa.flash-head256-local-fa3",
+    "flash-attn.dense-gqa.native-mate.musa",
+)
+
+# TORCH_MUSA_THROUGH_213_FROM_29_IDS: members whose audited lower bound
+# sits above the 2.7.1 line — the baddbmm interceptor was born on the 2.9
+# Python-extern stack and the dense GQA repair's clause starts at >=2.9.0 —
+# so they refuse the 2.7.1/2.8 rows the 2.7-line members admit.
+TORCH_MUSA_THROUGH_213_FROM_29_IDS = (
+    "torch.inductor.baddbmm.musa-singleton-strides",
+    "flash-attn.dense-gqa.native-mate.musa",
+)
+
 
 @pytest.mark.parametrize(
-    "version,accepted",
+    "version,accepted_narrow,accepted_extended,refused_214",
     [
-        ("2.7.1", True),
-        ("2.9.0", True),
-        ("2.9.0.post1", True),
-        ("2.10.0", False),
+        ("2.7.1", True, True, TORCH_MUSA_THROUGH_213_FROM_29_IDS),
+        ("2.9.0", True, True, ()),
+        ("2.9.0.post1", True, True, ()),
+        ("2.10.0", False, True, ()),
+        ("2.13.0.post1", False, True, ()),
+        ("2.14", False, False, ()),
     ],
 )
 @pytest.mark.parametrize("package", ["torch", "torch-musa"])
-def test_reviewed_stack_boundaries(monkeypatch, version, accepted, package):
+def test_reviewed_stack_boundaries(
+    monkeypatch, version, accepted_narrow, accepted_extended, refused_214, package
+):
     # A narrower Torch gate must not hide an accidentally wider MUSA gate.
-    # Gate minimalism (2026-11-12) retired every bare-torch clause — the
-    # vendor window is carried by torch_musa alone — and left ids with no
-    # vendor-stack contract gating only their framework package.
+    # Gate minimalism retired every bare-torch clause (the vendor window is
+    # carried by torch_musa alone); ids with no vendor-stack contract gate
+    # only their framework package. TORCH_MUSA_THROUGH_213_IDS admit
+    # 2.10-2.13 (2.14 is their unverified boundary) while every other
+    # reviewed id keeps the 2.10 boundary; FROM_29 members refuse the 2.7.1
+    # row per their own lower bounds.
     monkeypatch.setattr(
         compat,
         "distribution_version",
@@ -196,25 +250,40 @@ def test_reviewed_stack_boundaries(monkeypatch, version, accepted, package):
             continue
         if not gates:
             continue  # no vendor-stack contract: framework window only
-        assert all(not compat.check_version_gate(g)[0] for g in gates) is accepted, name
+        expected = (
+            accepted_extended if name in TORCH_MUSA_THROUGH_213_IDS else accepted_narrow
+        )
+        if name in refused_214:
+            expected = False
+        assert all(not compat.check_version_gate(g)[0] for g in gates) is expected, name
 
 
 @pytest.mark.parametrize(
-    "version,accepted",
+    "version,accepted,accepted_extended,refused_214",
     [
-        ("2.8.0", True),
-        ("2.8.0rc1", True),
-        ("2.9.1", True),
-        ("2.10.0", False),
+        ("2.8.0", True, True, TORCH_MUSA_THROUGH_213_FROM_29_IDS),
+        ("2.8.0rc1", True, True, TORCH_MUSA_THROUGH_213_FROM_29_IDS),
+        ("2.9.1", True, True, ()),
+        ("2.10.0", False, True, ()),
+        ("2.13.0.post1", False, True, ()),
+        ("2.13.0.post1+ea6d1ac", False, True, ()),
+        ("2.14", False, False, ()),
+        ("2.14.0rc1", False, False, ()),
     ],
 )
-def test_reviewed_torch_musa_vendor_window(monkeypatch, version, accepted):
+def test_reviewed_torch_musa_vendor_window(
+    monkeypatch, version, accepted, accepted_extended, refused_214
+):
     # torch_musa is maintained in-house and rebuilt without adaptor-visible
     # releases, so these gates track the declared vendor maintenance window
     # (2.8/2.9.1 admitted; the 2.10 line is the unverified boundary) instead
     # of per-release source audits. Ids with no direct vendor contract gate
-    # only their framework package since the 2026-11-12 minimalism round and
-    # are skipped here.
+    # only their framework package and are skipped here.
+    # TORCH_MUSA_THROUGH_213_IDS run through 2.13 on source and device
+    # evidence: vendor local build suffixes stay admitted (range checks
+    # ignore them) while a same-base prerelease of the 2.14 boundary stays
+    # out (2.14.0rc1 is not < 2.14 under PEP 440 prerelease rules); FROM_29
+    # members refuse the 2.8 rows.
     monkeypatch.setattr(
         compat,
         "distribution_version",
@@ -229,7 +298,12 @@ def test_reviewed_torch_musa_vendor_window(monkeypatch, version, accepted):
             if compat.parse_version_gate(g)[0].replace("_", "-") == "torch-musa"
         ]
         for gate in gates:
-            assert (not compat.check_version_gate(gate)[0]) is accepted, (name, gate)
+            expected = (
+                accepted_extended if name in TORCH_MUSA_THROUGH_213_IDS else accepted
+            )
+            if name in refused_214:
+                expected = False
+            assert (not compat.check_version_gate(gate)[0]) is expected, (name, gate)
             checked += 1
     assert checked  # the reviewed set still pins the vendor stack
 
@@ -296,10 +370,10 @@ def test_torchada_loader_gate_precedes_factory(
     ],
 )
 def test_sglang_variants_are_disjoint(monkeypatch, version, expected):
-    versions = {"sglang": version, "triton": "3.2.0", "torch-musa": "2.9.0.post1"}
-    # The original released variant retains its old MUSA stack. Since the
-    # 2026-11-12 gate-minimalism round the vendor variant's gate carries only
-    # the vendor window; the exact build fingerprint is probed by its factory
+    versions = {"sglang": version, "triton-musa": "3.2.0", "torch-musa": "2.9.0.post1"}
+    # The original released variant retains its old MUSA stack. The vendor
+    # variant's gate carries only the vendor window; the exact build
+    # fingerprint is probed by its factory
     # (which declines non-matching builds), so out-of-window sglang builds
     # stay gate-eligible for the vendor variant but never get patched.
     if version == "0.5.6.post2":

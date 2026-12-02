@@ -1,8 +1,8 @@
 """Actual wrapper declarations against audited upstream call contracts.
 
 The expected signatures are snapshots of upstream sources, not of the patch.
-Snapshots come from the 2026-10-09 upstream call-contract audit; per-ID
-conclusions live in docs/PATCH_LEDGER.md.
+Snapshots come from the upstream call-contract audit; per-ID conclusions
+live in docs/PATCH_LEDGER.md.
 Annotations are copied by wraps; parameter binding/defaults must exist in code.
 """
 

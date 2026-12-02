@@ -166,7 +166,16 @@ def test_native_errors_and_other_formats_are_not_retried(decoder, tmp_path):
         with pytest.raises(RuntimeError):
             decoder(value)
     raw = tensor(encoded(Image.new("RGB", (2, 2)), "GIF"))
-    torch.testing.assert_close(decoder(raw), tv_image.decode_image(raw))
+    # The wrapper must not intercept GIF: both sides see whatever the native
+    # build does with it — the decoded result when the extension and codecs
+    # are present, the build's own error when the extension did not load.
+    try:
+        native = tv_image.decode_image(raw)
+    except Exception as native_error:
+        with pytest.raises(type(native_error)):
+            decoder(raw)
+    else:
+        torch.testing.assert_close(decoder(raw), native)
 
 
 def test_supported_build_and_foreign_decoder_are_preserved(monkeypatch):
@@ -231,12 +240,17 @@ def test_build_probe_uses_compiled_flags_and_pillow_features(monkeypatch, tmp_pa
         b"decode_png: torchvision not compiled with libPNG support\0decode_jpeg: torchvision not compiled with libjpeg support"
     )
     monkeypatch.setattr(helpers, "_get_extension_path", lambda name: str(path))
-    monkeypatch.setattr(torch.ops.image, "_jpeg_version", lambda: -1)
+    monkeypatch.setattr(torch.ops.image, "_jpeg_version", None, raising=False)
     monkeypatch.setattr(features, "check", lambda name: True)
     assert patch._missing_codecs() == frozenset(("PNG", "JPEG"))
-    monkeypatch.setattr(torch.ops.image, "_jpeg_version", lambda: 62)
+    monkeypatch.setattr(torch.ops.image, "_jpeg_version", lambda: -1, raising=False)
+    assert patch._missing_codecs() == frozenset(("PNG", "JPEG"))
+    monkeypatch.setattr(torch.ops.image, "_jpeg_version", lambda: 62, raising=False)
     assert patch._missing_codecs() == frozenset(("PNG",))
     monkeypatch.setattr(features, "check", lambda name: False)
+    assert patch._missing_codecs() == frozenset()
+    monkeypatch.setattr(features, "check", lambda name: True)
+    path.write_bytes(b"\x00" * 64)
     assert patch._missing_codecs() == frozenset()
     path.unlink()
     assert patch._missing_codecs() == frozenset()
@@ -248,8 +262,15 @@ def test_build_probe_uses_compiled_flags_and_pillow_features(monkeypatch, tmp_pa
     [
         ("transformers", "5.16.0", False),
         ("transformers", "5.16.1", True),
+        ("transformers", "5.19.9", True),
         ("transformers", "5.20.0", False),
+        ("torchvision", "0.21.9", False),
         ("torchvision", "0.22.1", True),
+        ("torchvision", "0.23.0", True),
+        ("torchvision", "0.26.0", True),
+        ("torchvision", "0.28.0", True),
+        ("torchvision", "0.28.0.post1+5b6beda", True),
+        ("torchvision", "0.29.0", False),
     ],
 )
 def test_codec_gates(
@@ -318,4 +339,30 @@ def test_decode_stays_cpu_under_default_device_context(decoder):
     with torch.device("meta"):
         result = decoder(raw, "RGB")
     assert result.device.type == "cpu"
+    np.testing.assert_array_equal(result[:, 0, 0].numpy(), [10, 20, 30])
+
+
+def test_path_inputs_survive_unloaded_ops(decoder, monkeypatch, tmp_path):
+    # torchvision 0.26+ leaves the image ops namespace empty when the
+    # extension fails to load; path inputs must still reach the fallback
+    # decoder, and unreadable paths keep the native RuntimeError rejection.
+    monkeypatch.setattr(torch.ops.image, "read_file", None, raising=False)
+    path = tmp_path / "image.png"
+    path.write_bytes(encoded(Image.new("RGB", (2, 3), (10, 20, 30))))
+    for source in (str(path), path):
+        result = decoder(source)
+        np.testing.assert_array_equal(result[:, 0, 0].numpy(), [10, 20, 30])
+    with pytest.raises(RuntimeError):
+        decoder(tmp_path / "missing.png")
+
+
+def test_annotation_reader_survives_unloaded_ops(monkeypatch, tmp_path):
+    monkeypatch.setattr(patch, "_missing_codecs", lambda: frozenset(("PNG", "JPEG")))
+    monkeypatch.setattr(torch.ops.image, "read_file", None, raising=False)
+    reader = patch.replace_annotation_read(tv_image.read_image)
+    assert reader is not None
+    path = tmp_path / "image.png"
+    path.write_bytes(encoded(Image.new("RGB", (2, 3), (10, 20, 30))))
+    result = reader(str(path))
+    assert result.dtype == torch.uint8
     np.testing.assert_array_equal(result[:, 0, 0].numpy(), [10, 20, 30])

@@ -78,11 +78,11 @@ PATCHES = (
         replace=replace_load_audio,
         version_gates=(
             "transformers >=5.16.1,<5.20",
-            "av >=17.1,<17.2",
+            "av >=17.1,<19.1",
         ),
         rationale="With TorchCodec absent, HF auto selects librosa and rejects video audio before decoding despite an installed PyAV/FFmpeg stack.",
         strategy="Only for auto and a recognized video-container hint, resolve the source once using upstream timeout/URI handling, select FFmpeg's best audio stream, decode and resample to mono float32 including the resampler tail. Preserve explicit backend requests and installed TorchCodec ownership. Other inputs delegate; decoder errors propagate without retry.",
-        upstream="HF audio_utils load_audio/format/resolve audited at 5.15.1, 5.16.1 and 5.17.0; runtime pinned to 5.16.1 with PyAV 17.1.0 best-stream/AudioResampler contract, source and analytic PCM evidence in 2026-10-10 audio record.",
+        upstream="HF audio_utils load_audio/format/resolve audited at 5.15.1, 5.16.1, 5.17.0, 5.18.0 and 5.19.0 (contract surface unchanged; 5.20.0 audio_utils identical to 5.19.0); PyAV open/best/decode/AudioResampler/resample/to_ndarray audited at 17.1.0, 18.0.0, 18.1.0, 18.1.1, 19.0.0, 19.0.1 and 19.0.2 (installed) from PyPI wheel sources with only additive changes to this contract; av <19.1 is a conservative audited boundary, not a proven break. Original runtime pinned to 5.16.1 with PyAV 17.1.0, source and analytic PCM evidence in the audio evidence record.",
         remove_when="Remove when upstream auto selection can use an installed video-audio decoder on this stack; verify mono/stereo resampling, URI/timeout/error behavior and both original Omni nodes without the patch.",
     ),
 )

@@ -239,19 +239,39 @@ def test_layout_restores_descriptor_on_error(stub_module):
 
 
 @pytest.mark.parametrize(
-    "version,blocked",
+    ("gate", "version", "blocked"),
     [
-        ("0.5.1", True),
-        ("0.6.0", True),
-        ("0.6.2", False),
-        ("0.6.3", True),
+        # >=0.6.2,<0.7 family (model-kwargs, checkpointing, config, model
+        # provider, setup, train): the 0.7.0 training/* rewrite drifts these
+        # targets, so the gate stops before that release line.
+        ("megatron-bridge >=0.6.2,<0.7", "0.5.1", True),
+        ("megatron-bridge >=0.6.2,<0.7", "0.6.0", True),
+        ("megatron-bridge >=0.6.2,<0.7", "0.6.2", False),
+        ("megatron-bridge >=0.6.2,<0.7", "0.6.3", False),
+        ("megatron-bridge >=0.6.2,<0.7", "0.7.0", True),
+        ("megatron-bridge >=0.6.2,<0.7", "0.7.1", True),
+        # >=0.6.2,<0.8 family (typing, optimizer-config, container optimizer,
+        # comm overlap, fp32 state, force-param-sync, save-checkpoint):
+        # targets are digest/source-stable through 0.7.1; 0.8 has no tag
+        # upstream, so <0.8 is a conservative re-check bound.
+        ("megatron-bridge >=0.6.2,<0.8", "0.6.2", False),
+        ("megatron-bridge >=0.6.2,<0.8", "0.6.3", False),
+        ("megatron-bridge >=0.6.2,<0.8", "0.7.0", False),
+        ("megatron-bridge >=0.6.2,<0.8", "0.7.1", False),
+        ("megatron-bridge >=0.6.2,<0.8", "0.8", True),
+        # Prereleases do not enter an audited range by themselves; post
+        # releases and local/vendor build suffixes stay on their release line.
+        ("megatron-bridge >=0.6.2,<0.8", "0.6.2rc1", True),
+        ("megatron-bridge >=0.6.2,<0.8", "0.8.0rc1", True),
+        ("megatron-bridge >=0.6.2,<0.8", "0.6.2.post1", False),
+        ("megatron-bridge >=0.6.2,<0.8", "0.7.1+e5e4889", False),
     ],
 )
-def test_bridge_gate(monkeypatch, version, blocked):
+def test_bridge_gate(monkeypatch, gate, version, blocked):
     from training_musa_adaptor._engine import compat
 
     monkeypatch.setattr(compat, "distribution_version", lambda name: version)
-    assert compat.check_version_gate("megatron-bridge >=0.6.2,<0.6.3")[0] is blocked
+    assert compat.check_version_gate(gate)[0] is blocked
 
 
 def test_fp32_loader_nested_wrappers_and_exception_cleanup(stub_module):

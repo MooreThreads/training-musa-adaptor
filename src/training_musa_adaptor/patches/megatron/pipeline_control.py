@@ -11,10 +11,13 @@ from ..._engine.compat import distribution_version
 _MODULE = "megatron.core.pipeline_parallel.p2p_communication"
 # 0.16 adds pp_group to every shape P2POp and mtp_standalone to the caller.
 # The constructor, shape protocol and _communicate AST are unchanged through
-# core_v0.19.2 (4b4acac9a1d2). <0.19.3 is an unreviewed-version boundary, not
-# a known incompatibility. See QWEN35_DPO_PIPELINE_2026-10-27.md for tag SHAs,
-# caller/config review and device evidence; retain the Torch/MUSA 2.9.0 gate.
-_GATES = ("megatron-core >=0.16,<0.19.3",)
+# core_v0.19.2 (4b4acac9a1d2) and core_v0.20.1 (f7aa73b; P2PCommunicator
+# __init__/_communicate_shapes verified). <0.21 is an
+# unreviewed-version boundary, not a known incompatibility: no core_v0.21
+# tag exists on NVIDIA/Megatron-LM at audit time. See
+# QWEN35_DPO_PIPELINE_2026-10-27.md for tag SHAs, caller/config review and
+# device evidence.
+_GATES = ("megatron-core >=0.16,<0.21",)
 
 
 def _synchronous_pipeline(config: Any) -> bool:
@@ -147,7 +150,7 @@ PATCHES = (
         version_gates=_GATES,
         rationale="Pipeline shape metadata can wait for a peer's cold kernel compilation; issuing that wait as a device P2P operation can trip MUSA's watchdog.",
         strategy="At communicator construction, create/cache a WORLD-wide Gloo group for a synchronous, non-interleaved MCCL pipeline with PP > 1, including PP < WORLD subgroups. Once all peers reach its host barrier, collectively initialize that PP group's MCCL payload communicator before subset P2P. Preserve the configured timeout, reset cache across WORLD lifetimes, and leave group destruction to distributed teardown. Other topologies and CUDA graph mode remain native.",
-        upstream="Megatron core_v0.15 through core_v0.19.2 constructor, shape protocol, config and schedule audited; 0.16 introduces the required explicit PP group and MTP condition, and the three target/caller methods remain unchanged through 0.19.2. See QWEN35_DPO_PIPELINE_2026-10-27.md; original device evidence is in SWIFT_NEXTVIDEO_FIX_2026-10-20.md.",
+        upstream="Megatron core_v0.15 through core_v0.20.1 constructor, shape protocol, config and schedule audited; 0.16 introduces the required explicit PP group and MTP condition, and the three target/caller methods remain unchanged through 0.19.2 and 0.20.1. See QWEN35_DPO_PIPELINE_2026-10-27.md; original device evidence is in SWIFT_NEXTVIDEO_FIX_2026-10-20.md.",
         remove_when="Remove together with host-shape-exchange after delayed-peer shape/payload and real cold-start DPO runs pass natively without watchdog failures.",
     ),
     AttrPatch(
@@ -158,7 +161,7 @@ PATCHES = (
         version_gates=_GATES,
         rationale="Three-element int64 shape messages are control data, but upstream allocates them on the accelerator and synchronizes the device while waiting for the adjacent pipeline stage.",
         strategy="Preserve directional message ordering, global peer ranks, three-field shapes and return lists using CPU Gloo P2P on the WORLD-wide control group, for PP > 1 (subgroup layouts included). Leave original activation/gradient transfers and the pipeline schedule on MCCL. No tensor offload, graph suppression, kernel retries or process-wide torch replacement.",
-        upstream="P2PCommunicator._communicate_shapes through core_v0.19.2 still allocates device shape tensors and synchronizes. The 0.19.2 DPO report reaches this native path because the previous <0.17 gate skips both patches. See QWEN35_DPO_PIPELINE_2026-10-27.md.",
+        upstream="P2PCommunicator._communicate_shapes through core_v0.20.1 still allocates device shape tensors and synchronizes. The 0.19.2 DPO report reaches this native path because the previous <0.17 gate skips both patches. See QWEN35_DPO_PIPELINE_2026-10-27.md.",
         remove_when="Remove with host-shape-init after native delayed-peer control transfers and cold-start full DPO pass; retain original data communication and optimizer-gradient checks in the regression.",
     ),
 )

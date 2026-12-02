@@ -11,6 +11,7 @@ from __future__ import annotations
 import pytest
 import torch
 
+from training_musa_adaptor._engine import compat as _compat
 from training_musa_adaptor.ops import gated_delta_rule as _gdn_ops
 from training_musa_adaptor.patches.mcore_bridge import ssm as _bridge
 from training_musa_adaptor.patches.megatron import ssm as _ssm
@@ -25,6 +26,22 @@ BRIDGE_ID = "mcore_bridge.ssm.gated-delta-rule.tilelang"
 #: guards stay the authority; here they only have to behave like a predicate).
 _MIN_SEQ = 128
 _HEAD_DIMS = (64, 128)
+
+
+@pytest.fixture(autouse=True)
+def _pin_megatron_core(monkeypatch):
+    """AGENTS 5.1: stub rounds must not depend on the host installation.
+
+    Pin megatron-core to the newest source-checked line of the CORE gate so
+    the stub contract, not the machine, decides; other distributions keep
+    their real resolved versions.
+    """
+    real = _compat.distribution_version
+
+    def pinned(name):
+        return "0.20.1" if name == "megatron-core" else real(name)
+
+    monkeypatch.setattr(_compat, "distribution_version", pinned)
 
 
 class Recorder:
@@ -324,6 +341,147 @@ def test_packed_calls_check_per_sequence_lengths(engine, stub_module):
     short = fake_musa(torch.tensor([0, 64, 512], dtype=torch.int32))
     core.chunk_gated_delta_rule(q, k, v, g=g, beta=beta, cu_seqlens=short)
     assert core_original.calls, "a one-chunk sequence must fall back to fla"
+
+
+# --- megatron-core gate boundaries (AGENTS 6.4) ------------------------------
+
+
+@pytest.mark.parametrize(
+    ("installed", "applied"),
+    [
+        ("0.15.9", False),
+        ("0.16.0rc1", False),
+        ("0.16.0", True),
+        ("0.16.1rc1", True),
+        ("0.19.2", True),
+        ("0.20.0", True),
+        ("0.20.1", True),
+        ("0.20.1.post1", True),
+        ("0.20.1+local", True),
+        ("0.21rc0", False),
+        ("0.21", False),
+        ("0.25", False),
+    ],
+)
+def test_core_gate_boundaries(installed, applied, engine, stub_module, monkeypatch):
+    """`megatron-core >=0.16,<0.21`: the floor is the first line carrying the
+    GDN target; the package-isomorphic release lines through core_v0.20.1 are
+    in; a prerelease of the floor or of the bound version stays out (PEP 440
+    ``>=V`` / ``<V``), a prerelease inside the range passes per the engine's
+    documented vendor-rc policy, post/local suffixes stay on the line, and
+    ``<0.21`` is the conservative re-check bound (no core_v0.21 tag)."""
+    monkeypatch.setattr(
+        _compat,
+        "distribution_version",
+        lambda name: installed if name == "megatron-core" else None,
+    )
+    core, _, core_original, _, _ = install(engine, stub_module)
+    engine.register(_ssm.PATCHES)
+    engine.install()
+    record = engine.report()["patches"][0]
+    assert record["id"] == CORE_ID
+    if applied:
+        assert record["status"] == "applied"
+        assert core.chunk_gated_delta_rule is not core_original
+        assert getattr(core.chunk_gated_delta_rule, _gdn_ops.MARKER, False)
+    else:
+        assert record["status"] == "skipped"
+        assert "megatron-core" in record["detail"]
+        assert installed in record["detail"]
+        assert core.chunk_gated_delta_rule is core_original
+        assert core_original.calls == []
+
+
+# --- transformers qwen35 tilelang gate boundaries (AGENTS 6.4) -------------
+
+
+@pytest.mark.parametrize(
+    ("hf_version", "musa_version", "applied", "rejected"),
+    [
+        # The gate follows the audited
+        # module-level binding line (transformers v5.16.1..v5.19.0) and the
+        # shared TileLang dispatcher line (torch-musa 2.13 stack hardware
+        # smoke, megatron.ssm). Interior prereleases and vendor/post
+        # suffixes pass; the floor's and the bound's own rc stay out
+        # (PEP 440 >=V / <V); <5.20 / <2.14 are conservative re-check
+        # bounds (no audited sources/tags beyond 5.19.0 / 2.13).
+        ("5.15.1", "2.9.0", False, "transformers"),
+        ("5.16.0rc1", "2.9.0", False, "transformers"),
+        ("5.16", "2.9.0", True, None),
+        ("5.16.1", "2.8.0", False, "torch-musa"),
+        ("5.16.1", "2.9.0rc1", False, "torch-musa"),
+        ("5.16.1", "2.9.0", True, None),
+        ("5.16.1+vendor", "2.9.0.post1", True, None),
+        ("5.17.0", "2.13.0.post1+ea6d1ac", True, None),
+        ("5.19.0", "2.13", True, None),
+        ("5.19.0+vendor", "2.13", True, None),
+        ("5.20.0rc1", "2.13", False, "transformers"),
+        ("5.20.0", "2.13", False, "transformers"),
+        ("5.16.1", "2.14.0rc1", False, "torch-musa"),
+        ("5.16.1", "2.14", False, "torch-musa"),
+    ],
+)
+def test_qwen35_tilelang_gate_boundaries(
+    hf_version, musa_version, applied, rejected, engine, stub_module, monkeypatch
+):
+    """``transformers >=5.16,<5.20`` + ``torch_musa >=2.9.0,<2.14`` for both
+    transformers.qwen35 gated-delta-rule.tilelang patches: the current stack
+    line and the audited tips apply, and each clause independently declines
+    the gate past its bound with the factory never called and the module
+    bindings untouched."""
+    from dataclasses import replace
+
+    from training_musa_adaptor.patches.transformers import qwen35
+
+    monkeypatch.setattr(
+        _compat,
+        "distribution_version",
+        {"transformers": hf_version, "torch-musa": musa_version}.get,
+    )
+    calls = []
+    sentinel = object()
+
+    def original(*args, **kwargs):
+        return "reference"
+
+    def factory(current):
+        calls.append(current)
+        return sentinel
+
+    modules = {}
+    for model in ("qwen3_5", "qwen3_5_moe"):
+        name = f"transformers.models.{model}.modeling_{model}"
+        modules[name] = stub_module(name, torch_chunk_gated_delta_rule=original)
+
+    specs = tuple(replace(spec, replace=factory) for spec in qwen35.PATCHES[:2])
+    engine.register(specs)
+    engine.install()
+    rows = engine.report()["patches"]
+    assert [row["id"] for row in rows] == [
+        "transformers.qwen3_5.gated-delta-rule.tilelang",
+        "transformers.qwen3_5_moe.gated-delta-rule.tilelang",
+    ]
+    if applied:
+        assert all(row["status"] == "applied" for row in rows)
+        assert calls == [original, original]
+        assert all(
+            module.torch_chunk_gated_delta_rule is sentinel
+            for module in modules.values()
+        )
+    else:
+        # A known out-of-range version never calls the factory.
+        assert calls == []
+        assert all(row["status"] == "skipped" for row in rows)
+        assert all("does not match" in row["detail"] for row in rows)
+        assert all(rejected in row["detail"] for row in rows)
+        assert all(
+            module.torch_chunk_gated_delta_rule is original
+            for module in modules.values()
+        )
+    engine.uninstall()
+    assert all(
+        module.torch_chunk_gated_delta_rule is original for module in modules.values()
+    )
 
 
 # --- patch lifecycle --------------------------------------------------------

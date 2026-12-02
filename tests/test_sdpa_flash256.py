@@ -135,7 +135,11 @@ def test_real_flash256(tmp_path):
     "package,version",
     [
         ("torch-musa", "2.7.0"),
-        ("torch-musa", "2.10.0"),
+        # The torch_musa window extends to <2.14, so
+        # 2.10.0 now admits; the 2.14 boundary and its same-base prerelease
+        # stay out.
+        ("torch-musa", "2.14"),
+        ("torch-musa", "2.14.0rc1"),
         ("flash-attn-3", "0.2.3+musa"),
         ("flash-attn-3", "0.2.7+musa"),
         ("flash-attn-3", "0.2.9+musa"),
@@ -176,6 +180,11 @@ def test_gate_rejection(engine, stub_module, monkeypatch, package, version):
         ("2.7.1", "0.2.4+musa", "0.2.4"),
         ("2.7.1", "0.2.6+musa", "0.2.6"),
         ("2.9.0.post1", "0.2.8+musa", "0.2.8"),
+        # The torch_musa window extends to <2.14;
+        # 2.13.0.post1 and its local vendor build both admit (post and
+        # local suffixes stay inside range checks).
+        ("2.13.0.post1", "0.2.8+musa", "0.2.8"),
+        ("2.13.0.post1+ea6d1ac", "0.2.8+musa", "0.2.8"),
     ],
 )
 def test_gate_accepts_audited_stacks(engine, stub_module, monkeypatch, stack):

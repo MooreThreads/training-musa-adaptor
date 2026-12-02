@@ -840,8 +840,10 @@ PATCHES = (
         target="megatron.core.fusions.fused_layer_norm:FusedLayerNorm",
         # FusedLayerNorm (same config-first constructor contract) and the
         # availability flags exist from core_v0.4.0, unchanged through
-        # core_v0.19.0, the newest release line in the checkout.
-        version_gates=("megatron-core >=0.4,<0.20",),
+        # core_v0.20.1, the newest release line in the checkout. <0.21 is a
+        # conservative check boundary: no core_v0.21 tag exists at audit
+        # time.
+        version_gates=("megatron-core >=0.4,<0.21",),
         replace=_pure_torch_layer_norm,
         rationale=(
             "In the affected stack apex imports but its fused_layer_norm_cuda "
@@ -867,8 +869,8 @@ PATCHES = (
         requires=("megatron.fusions.fused-layer-norm.pure-torch",),
         target="megatron.core.fusions.fused_layer_norm:HAVE_FUSED_LAYER_NORM",
         # Same fused_layer_norm envelope as the pure-torch class replacement
-        # (the flag exists from core_v0.4.0).
-        version_gates=("megatron-core >=0.4,<0.20",),
+        # (the flag exists from core_v0.4.0, verified through core_v0.20.1).
+        version_gates=("megatron-core >=0.4,<0.21",),
         replace=_fallback_available_flag,
         rationale=(
             "Consumers such as bert_lm_head use HAVE_FUSED_LAYER_NORM to decide "
@@ -891,8 +893,8 @@ PATCHES = (
         requires=("megatron.fusions.fused-layer-norm.pure-torch",),
         target="megatron.core.fusions.fused_layer_norm:HAVE_PERSIST_LAYER_NORM",
         # Same fused_layer_norm envelope as the pure-torch class replacement
-        # (the flag exists from core_v0.4.0).
-        version_gates=("megatron-core >=0.4,<0.20",),
+        # (the flag exists from core_v0.4.0, verified through core_v0.20.1).
+        version_gates=("megatron-core >=0.4,<0.21",),
         replace=_persistent_available_flag,
         rationale=(
             "The functional fallback does not execute apex's FastLayerNormFN; "
@@ -991,11 +993,14 @@ PATCHES = (
         id="megatron.te.norm.unfused-musa.core17",
         rebind_prefixes=("megatron",),
         # core_v0.17.0 adds has_residual to TENorm.__new__; the constructor
-        # body is identical in core_v0.17.0, core_v0.18.0 and core_v0.19.0.
-        # Verified through core_v0.19.0, the newest release line in the
-        # checkout.
+        # body is identical in core_v0.17.0, core_v0.18.0 and core_v0.19.0;
+        # core_v0.20.0 and core_v0.20.1 keep the same four-argument __new__
+        # unchanged (verified in /home/Megatron-LM-v0.20.1: extensions
+        # transformer_engine.py:1171-1192; the core_v0.20.0 tag differs from
+        # core_v0.20.1 only outside TENorm). <0.21 is a conservative check
+        # boundary, not a known breaking point.
         version_gates=(
-            "megatron-core >=0.17.0rc0,<0.20",
+            "megatron-core >=0.17.0rc0,<0.21",
             "transformer_engine >=2.0,<2.1",
         ),
         target="megatron.core.extensions.transformer_engine:TENorm",

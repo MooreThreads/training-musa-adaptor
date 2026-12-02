@@ -295,6 +295,11 @@ def test_patchtst_bn_cpu_delegates_and_factory_declines(monkeypatch):
         ("2.8.0", None),
         ("2.9.0.post1", "transformers.patchtst.batchnorm.contiguous-input.torch29"),
         ("2.9.1", "transformers.patchtst.batchnorm.contiguous-input.torch29"),
+        # The torch_musa window is <2.14 (device probes on 2.13.0.post1);
+        # 2.14.0 stays refused.
+        ("2.10.0", "transformers.patchtst.batchnorm.contiguous-input.torch29"),
+        ("2.13.0.post1", "transformers.patchtst.batchnorm.contiguous-input.torch29"),
+        ("2.14.0", None),
     ],
 )
 def test_patchtst_layout_variants_are_disjoint(monkeypatch, version, expected):
@@ -536,6 +541,10 @@ def test_bark_cache_real_layout_and_gradients():
         ("2.8.0", None),
         ("2.9.0.post1", "transformers.deepseek-v3.router.valid-topk-indices.torch29"),
         ("2.9.1", "transformers.deepseek-v3.router.valid-topk-indices.torch29"),
+        # 2.14.0 refused.
+        ("2.10.0", "transformers.deepseek-v3.router.valid-topk-indices.torch29"),
+        ("2.13.0.post1", "transformers.deepseek-v3.router.valid-topk-indices.torch29"),
+        ("2.14.0", None),
     ],
 )
 def test_router_variants_are_disjoint(monkeypatch, version, expected):
@@ -597,6 +606,10 @@ def test_model_shape_torch29_hf_gate(
         ("2.8.0", None),
         ("2.9.0.post1", "transformers.eomt.sdpa.fp32-additive-mask.torch29"),
         ("2.9.1", "transformers.eomt.sdpa.fp32-additive-mask.torch29"),
+        # 2.14.0 refused.
+        ("2.10.0", "transformers.eomt.sdpa.fp32-additive-mask.torch29"),
+        ("2.13.0.post1", "transformers.eomt.sdpa.fp32-additive-mask.torch29"),
+        ("2.14.0", None),
     ],
 )
 def test_eomt_variants_are_disjoint(monkeypatch, version, expected):

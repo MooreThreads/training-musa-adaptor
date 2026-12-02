@@ -388,7 +388,7 @@ def test_cpu_offload_context_gates_split_at_core_0_17():
             "megatron-core <0.17.0rc0",
         ),
         "megatron.te.cpu-offload-context.signature-dispatch.core17": (
-            "megatron-core >=0.17.0rc0,<0.20",
+            "megatron-core >=0.17.0rc0,<0.21",
         ),
     }
     expected = {
@@ -398,6 +398,12 @@ def test_cpu_offload_context_gates_split_at_core_0_17():
         "0.17.0": "megatron.te.cpu-offload-context.signature-dispatch.core17",
         "0.18.0": "megatron.te.cpu-offload-context.signature-dispatch.core17",
         "0.19.1": "megatron.te.cpu-offload-context.signature-dispatch.core17",
+        # core_v0.20.0 and core_v0.20.1 keep the seven-argument wrapper and
+        # the positional seven-argument TransformerBlock call (verified in
+        # /home/Megatron-LM-v0.20.1: extensions transformer_engine.py:3764
+        # and transformer_block.py:307); <0.21 is the check boundary.
+        "0.20.0": "megatron.te.cpu-offload-context.signature-dispatch.core17",
+        "0.20.1": "megatron.te.cpu-offload-context.signature-dispatch.core17",
     }
     for version, owner in expected.items():
         hits = [
@@ -413,7 +419,7 @@ def test_cpu_offload_context_gates_split_at_core_0_17():
         assert hits == [owner], (version, hits)
     assert not any(
         SpecifierSet(spec.split(" ", 1)[1], prereleases=True).contains(
-            Version("0.20.0")
+            Version("0.21.0")
         )
         for spec in gates["megatron.te.cpu-offload-context.signature-dispatch.core17"]
     )

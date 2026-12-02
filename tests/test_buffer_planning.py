@@ -117,11 +117,11 @@ def test_bool_size_and_other_dtype_errors_are_owned_by_native():
     "index,package,version",
     [
         # Gates constrain only the framework packages; the vendor-stack
-        # clauses were retired in the 2026-11-12 minimalism round.
+        # clauses are not declared.
         (0, "transformers", "5.20.0"),
         (0, "transformers", "5.16.0"),
         (1, "accelerate", "1.11.0"),
-        (2, "accelerate", "1.16.0"),
+        (2, "accelerate", "1.17.0"),
     ],
 )
 def test_version_rejection(engine, stub_module, monkeypatch, index, package, version):
@@ -154,10 +154,13 @@ def test_version_rejection(engine, stub_module, monkeypatch, index, package, ver
     "index,package,version",
     [
         (0, "accelerate", "1.15.0"),
+        (0, "accelerate", "1.16.0"),
         (1, "accelerate", "1.13.0"),
         (1, "accelerate", "1.15.0"),
+        (1, "accelerate", "1.16.0"),
         (2, "accelerate", "1.13.0"),
         (2, "accelerate", "1.15.0"),
+        (2, "accelerate", "1.16.0"),
     ],
 )
 def test_accelerate_gate_applies(

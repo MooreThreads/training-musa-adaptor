@@ -229,7 +229,7 @@ PATCHES += (
         version_gates=_GATES,
         rationale="Zaya CCA emits noncontiguous BLHD q/k; MUSA NormBackward1 applies an incompatible broadcast mask for this layout and fails with FillOp RunMask (ref 16, src 2). Contiguous norm operands use the native supported backward.",
         strategy="Only within captured ZayaQKNorm.forward, copy noncontiguous plain 4D MUSA fp32/fp16/bf16 Tensor.norm(p=2, dim=-1, keepdim=True) operands to contiguous device storage. Keep original norm kernel, dtype, epsilon/clamp, q/k multiply layout, learned temperature and gradients. No host copies, new reduction formula or global norm patch; extra q/k-sized temporary storage.",
-        upstream="ZayaQKNorm.__init__/forward and ZayaAttention.forward identical v5.15.1/v5.16.0/v5.16.1/v5.17.0; 2026-10-08 anomaly and noncontiguous norm diagnostics identify NormBackward1 rather than router where/masked_fill.",
+        upstream="ZayaQKNorm.__init__/forward and ZayaAttention.forward identical v5.15.1/v5.16.0/v5.16.1/v5.17.0; anomaly and noncontiguous norm diagnostics identify NormBackward1 rather than router where/masked_fill.",
         remove_when="Remove when MUSA norm backward accepts the original CCA strides; verify zero/small norms, per-head temperature gradients and all six original training/checkpoint nodes without the patch.",
     ),
 )
@@ -297,7 +297,7 @@ PATCHES += (
         version_gates=_GATES,
         rationale="Qwen4 QSA stores selected token indices as int32; after CPU GDN routing is repaired, checkpoint/CPU training reaches Tensor.scatter, whose torch 2.7.1 CPU kernel requires int64 indices too.",
         strategy="Within the captured QSA indexer only, convert plain CPU int32 scatter indices to int64 at the native operator boundary. Preserve values, sentinel-column dropping, masks, original CPU tables and all other operators; existing MUSA scatter adaptation remains independent.",
-        upstream="Qwen4ExpTextQSAIndexer.forward and its caller Qwen4ExpTextAttention.forward audited across locally available HF release tags; current verified 5.16.1/MUSA2.7.1 stack only, see 2026-10-08 baseline audit.",
+        upstream="Qwen4ExpTextQSAIndexer.forward and its caller Qwen4ExpTextAttention.forward audited across locally available HF release tags; current verified 5.16.1/MUSA2.7.1 stack only, see the baseline audit evidence.",
         remove_when="Remove when upstream emits CPU-compatible scatter indices; rerun CPU training/composite and sharded checkpoint nodes without the patch.",
     ),
 )
@@ -381,7 +381,7 @@ PATCHES += (
         version_gates=("transformers >=5.16.1,<5.20",),
         rationale="QSA adds causal and selected-token masks; fully blocked padded query rows can become all -inf. Native eager softmax then returns NaNs even for finite Q/K/V, contaminating later linear-attention states.",
         strategy="Within captured Qwen4 eager attention on MUSA fp32/fp16/bf16, derive blocked rows from an all-negative-infinity additive mask, use zero logits only for those rows before softmax and zero their resulting probabilities. Preserve nonblocked logits, dtype, gradients, scaling, original dropout/RNG and returned weights; CPU/subclass/other masks delegate. No host synchronization or global softmax patch.",
-        upstream="Qwen4ExpTextAttention.forward, Qwen4ExpTextQSAIndexer.forward and eager_attention_forward in the 5.16.1 source; first-failure capture records finite Q/K/V with two fully blocked rows. See 2026-10-08 Qwen mask audit.",
+        upstream="Qwen4ExpTextAttention.forward, Qwen4ExpTextQSAIndexer.forward and eager_attention_forward in the 5.16.1 source; first-failure capture records finite Q/K/V with two fully blocked rows. See the Qwen mask audit evidence.",
         remove_when="Remove when upstream produces safe zero weights for fully blocked QSA queries; verify left-padding models, GQA, gradients, dropout RNG and ordinary/invalid unmasked inputs with this patch disabled.",
     ),
 )
@@ -433,7 +433,7 @@ PATCHES += (
         version_gates=_GATES,
         rationale="PatchTST transposes BLD inputs to noncontiguous BDL before BatchNorm1d; the MUSA 2.7.1 native backward explicitly rejects noncontiguous tensors.",
         strategy="Only inside captured PatchTSTBatchNorm.forward, materialize noncontiguous plain 3D MUSA fp32 functional batch_norm inputs on the same device. Preserve the original BN module, hooks, affine parameters, running statistics, momentum/epsilon, mode and autograd. CPU/subclass paths delegate; adds one input-sized device copy.",
-        upstream="PatchTSTBatchNorm class identical across v5.15.1/v5.16.0/v5.16.1/v5.17.0; actual vendor error says BatchNormRunBwd only support contiguous tensor. See 2026-10-08 PatchTST BN audit.",
+        upstream="PatchTSTBatchNorm class identical across v5.15.1/v5.16.0/v5.16.1/v5.17.0; actual vendor error says BatchNormRunBwd only support contiguous tensor. See the PatchTST BN audit evidence.",
         remove_when="Remove when native MUSA BatchNorm backward accepts the original transposed layout; compare output, input/affine gradients, train/eval statistics and original training nodes without the patch.",
     ),
     AttrPatch(
@@ -442,11 +442,11 @@ PATCHES += (
         replace=replace_patchtst_batchnorm_layout,
         version_gates=(
             "transformers >=5.16.1,<5.20",
-            "torch_musa >=2.9.0,<2.10.0",
+            "torch_musa >=2.9.0,<2.14",
         ),
         rationale="The 2.9.0.post1 muDNN BatchNorm backward still fails on PatchTST's transposed BDL input; the independent CPU statistics/gradient reference passes with a contiguous operand.",
-        strategy="Use the same bounded FP32 BatchNorm operand repair on the audited 2.9 line. Keep the original 2.7 gate and leave 2.8 and later unaudited builds excluded; preserve running statistics, module hooks and affine/input gradients.",
-        upstream="PatchTSTBatchNorm is AST-identical in HF v5.15.1 through v5.19.0; the EncoderLayer caller is identical v5.16.0 through v5.19.0. MUSA 08d66e7 BatchNorm.cpp NativeBatchNormBwd and native/fixed device probes recorded in HF29_PATCH_IMPLEMENTATION_2026-10-19.md.",
+        strategy="Use the same bounded FP32 BatchNorm operand repair on the audited 2.9 line. Keep the original 2.7 gate; preserve running statistics, module hooks and affine/input gradients.",
+        upstream="PatchTSTBatchNorm is AST-identical in HF v5.15.1 through v5.19.0; the EncoderLayer caller is identical v5.16.0 through v5.19.0. MUSA 08d66e7 BatchNorm.cpp NativeBatchNormBwd and native/fixed device probes recorded in HF29_PATCH_IMPLEMENTATION_2026-10-19.md. torch-musa 2.13.0.post1 (ea6d1ac, MTT S5000) reproduces NativeBatchNormBwd 'only support contiguous tensor' on the transposed BDL backward while the contiguous repair passes, so the audited range covers the verified 2.13 line; 2.14 is an unaudited conservative bound, not a known break.",
         remove_when="Remove this variant after native Torch/MUSA 2.9 BatchNorm passes the recorded transposed forward/backward/statistics and original PatchTST retain-grad nodes without materialization.",
     ),
 )
@@ -527,10 +527,10 @@ PATCHES += (
         id="transformers.deepseek-v3.router.valid-topk-indices.torch29",
         target="transformers.models.deepseek_v3.modeling_deepseek_v3:DeepseekV3TopkRouter.forward",
         replace=replace_deepseek_router_topk,
-        version_gates=("transformers>=5.16.1,<5.20", "torch_musa>=2.9.0,<2.10.0"),
+        version_gates=("transformers>=5.16.1,<5.20", "torch_musa>=2.9.0,<2.14"),
         rationale="MUSA 2.9 still returns repeated sentinel index 255 for selected negative-infinity entries in small group-masked router rows, corrupting expert gathers.",
         strategy="Reuse the independently validated bounded router-only descending sort/slice repair. Keep the old 2.7 gate, original scores/group selection/normalization/scaling and autograd, and preserve CPU/subclass/large-expert/other calls.",
-        upstream="DeepseekV3TopkRouter and DeepseekV3MoE match in HF v5.15.1/v5.16.1/v5.19.0 after ignoring argument annotations. Native 2.9.0.post1 probes reproduce invalid/duplicate indices for 8 and 64 experts; fixed 8/64/256 expert FP32/FP16/BF16 weights and gradients pass.",
+        upstream="DeepseekV3TopkRouter and DeepseekV3MoE match in HF v5.15.1/v5.16.1/v5.19.0 after ignoring argument annotations. Native 2.9.0.post1 probes reproduce invalid/duplicate indices for 8 and 64 experts; fixed 8/64/256 expert FP32/FP16/BF16 weights and gradients pass. torch-musa 2.13.0.post1 (ea6d1ac, MTT S5000) probes reproduce the duplicate sentinel-row index across n=8/64/256 x fp32/fp16/bf16 with finite=k-2 while gathers, finite ordering and index range stay valid and torch.return_types.topk exists; the audited range covers the verified 2.13 line, 2.14 is an unaudited conservative bound, not a known break.",
         remove_when="Native masked topk returns valid unique indices and corresponding values, and DeepSeek/Kimi determinism, continuation, save/load and gradients pass without the 2.9 variant.",
     ),
 )
@@ -705,10 +705,10 @@ PATCHES += (
         id="transformers.eomt.sdpa.fp32-additive-mask.torch29",
         target="transformers.models.eomt.modeling_eomt:EomtAttention.forward",
         replace=replace_eomt_sdpa_mask_dtype,
-        version_gates=("transformers>=5.16.1,<5.20", "torch_musa>=2.9.0,<2.10.0"),
+        version_gates=("transformers>=5.16.1,<5.20", "torch_musa>=2.9.0,<2.14"),
         rationale="MUSA 2.9 math SDPA still rejects HALF/BFLOAT16 scores plus EOMT's finite FP32 mask; autocast can instead overflow the mask to half infinity.",
         strategy="Use the existing bounded EomtAttention FP32 opmath repair only when Math is enabled and the exact self-attention/mask contract matches. Disable autocast around the promoted operation, preserve the FP32 mask and restore the output dtype. Keep Flash-only and unsupported requests unchanged.",
-        upstream="EomtAttention.forward and the mask-producing EomtForUniversalSegmentation.forward are AST-identical in HF v5.15.1/v5.16.1/v5.19.0; native 2.9.0.post1 probes reproduce unsupported ADD of HALF/BFLOAT16 and FLOAT.",
+        upstream="EomtAttention.forward and the mask-producing EomtForUniversalSegmentation.forward are AST-identical in HF v5.15.1/v5.16.1/v5.19.0; native 2.9.0.post1 probes reproduce unsupported ADD of HALF/BFLOAT16 and FLOAT. torch-musa 2.13.0.post1 (ea6d1ac, MTT S5000) reproduces RunFlash 'Validate mask type' for the FP32 additive mask with half/bf16 QKV; the FP32-promote repair passes an FP32 CPU reference (maxdiff 4.8e-04) and gradients, and the math_sdp_enabled/unwrap/return_types factory contracts hold; the audited range covers the verified 2.13 line, 2.14 is an unaudited conservative bound, not a known break.",
         remove_when="Native half SDPA preserves the finite FP32 mask under eager/autocast with correct values and gradients, and all original EOMT half inference nodes pass without this variant.",
     ),
 )
@@ -998,7 +998,7 @@ PATCHES += tuple(
         ),
         rationale="MUSA max(dim) reads incorrect values and indices from dustbin-trimmed singleton-batch assignment matrices, breaking single versus batched keypoint matching.",
         strategy="Scope a TorchFunctionMode to the original matching function. Materialize plain MUSA fp32/fp16/bf16 rank-three singleton-batch row-gapped inputs only for Tensor.max on the matching dimensions; delegate all other operations and keep native autograd and return types.",
-        upstream="HF LightGlue get_matches_from_scores and SuperGlue _match_image_pair are source-identical across 5.15.1-5.17.0; vendor MaxDim/ReduceIndicesCall receives the strided slice. See the 2026-10-09 keypoint audit.",
+        upstream="HF LightGlue get_matches_from_scores and SuperGlue _match_image_pair are source-identical across 5.15.1-5.17.0; vendor MaxDim/ReduceIndicesCall receives the strided slice. See the keypoint audit evidence.",
         remove_when="Remove when native max values, first indices and gradients match CPU for singleton-batch sliced matrices, and both original model batching tests pass without the patch.",
     )
     for model, target in (
@@ -1021,11 +1021,11 @@ PATCHES += tuple(
         replace=replace_keypoint_matching_max_layout,
         version_gates=(
             "transformers>=5.16.1,<5.20",
-            "torch_musa>=2.9.0,<2.10.0",
+            "torch_musa>=2.9.0,<2.14",
         ),
         rationale="MUSA 2.9 still returns wrong max values/indices for singleton-batch row-gapped matching score slices, affecting matching and batching parity.",
         strategy="Reuse the bounded matching-local contiguous operand repair for max reductions. Preserve original values/first-index tie semantics, autograd, return types and nonmatching paths; keep the old 2.7 declarations independent.",
-        upstream="LightGlue get_matches_from_scores and SuperGlue _match_image_pair are AST-identical in HF v5.15.1/v5.16.1/v5.19.0. Native 2.9.0.post1 failure and 36 fixed dtype/layout/gradient checks recorded in the HF29 implementation report.",
+        upstream="LightGlue get_matches_from_scores and SuperGlue _match_image_pair are AST-identical in HF v5.15.1/v5.16.1/v5.19.0. Native 2.9.0.post1 failure and 36 fixed dtype/layout/gradient checks recorded in the HF29 implementation report. torch-musa 2.13.0.post1 (ea6d1ac, MTT S5000) probes reproduce wrong max values/indices for sliced views vs contiguous across 6 seeds and dims -1/-2; the audited range covers the verified 2.13 line, 2.14 is an unaudited conservative bound, not a known break.",
         remove_when="Native singleton sliced max matches CPU values, first indices and gradients, and both original model/pipeline nodes pass with this variant disabled.",
     )
     for model, target in (

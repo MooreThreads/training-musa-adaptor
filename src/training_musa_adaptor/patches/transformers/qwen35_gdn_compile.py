@@ -359,7 +359,6 @@ PATCHES = tuple(
             replace=replace_norm,
             version_gates=(
                 "transformers >=5.16,<5.18",
-                "torch >=2.9,<2.10",
                 "torch_musa >=2.9.0,<2.10.0",
             ),
             rationale="GDN's gated RMSNorm launches separate normalization/gate operations; compiling its tensor region can reduce launches.",
@@ -374,7 +373,6 @@ PATCHES = tuple(
             requires=(f"transformers.{name}.gdn.compile-norm",),
             version_gates=(
                 "transformers >=5.16,<5.18",
-                "torch >=2.9,<2.10",
                 "torch_musa >=2.9.0,<2.10.0",
             ),
             rationale="Compile independent QKV reshaping/GQA, g/beta and gated-norm tensor regions without compiling the FLA/TileLang recurrent attention kernel.",

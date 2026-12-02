@@ -369,7 +369,9 @@ def test_moe_core17_unpermute_pairs_with_its_permute_companion(stub_module):
 
 def test_moe_permutation_gates_tile_core_0_11_through_0_19():
     """The 0.11-0.16 patch and the core17 variant must tile the release
-    lines: exactly one of them applies for any core in 0.11..0.19."""
+    lines: exactly one of them applies for any core in 0.11..0.19, and
+    none applies on 0.20.x, where the core17 permute contract is
+    source-confirmed broken (see the version_gates comment)."""
     from packaging.specifiers import SpecifierSet
     from packaging.version import Version
 
@@ -403,6 +405,23 @@ def test_moe_permutation_gates_tile_core_0_11_through_0_19():
             )
         ]
         assert len(hits) == 1, (version, hits)
+    # core_v0.20.0 breaks the core17 permute contract: permute gains
+    # return_batch_invariant_inverse_map, which core_v0.20.1's a2a
+    # dispatcher passes explicitly and the fixed-signature wrapper cannot
+    # accept. <0.20 is a confirmed boundary; 0.20.x has no owner until a
+    # core20 variant exists (known gap, tracked in the ledger).
+    for version in ("0.20.0", "0.20.1"):
+        hits = [
+            pid
+            for pid, specs in gates.items()
+            if any(
+                SpecifierSet(spec.split(" ", 1)[1], prereleases=True).contains(
+                    Version(version)
+                )
+                for spec in specs
+            )
+        ]
+        assert hits == [], (version, hits)
 
 
 def test_topk_factory_does_not_probe_device_or_consume_rng(monkeypatch):
@@ -431,6 +450,9 @@ def test_topk_factory_does_not_probe_device_or_consume_rng(monkeypatch):
         ("2.9.0rc1", []),
         ("2.9.0.post1", ["megatron.moe.topk.fp64-reference.torch29"]),
         ("2.9.1", ["megatron.moe.topk.fp64-reference.torch29"]),
+        ("2.10.0", ["megatron.moe.topk.fp64-reference.torch29"]),
+        ("2.13.0.post1", ["megatron.moe.topk.fp64-reference.torch29"]),
+        ("2.14.0", []),
     ],
 )
 def test_topk_vendor_ranges_are_disjoint(

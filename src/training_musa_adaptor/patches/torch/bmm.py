@@ -352,16 +352,29 @@ PATCHES: tuple[HookPatch, ...] = (
 )
 
 
+# baddbmm extends to <2.14 while bmm stays
+# narrow (its defect reproduces as fixed on 2.13.0.post1; retirement
+# candidate, report only). On 2.13.0.post1 (muDNN v3500) the native baddbmm
+# defect still reproduces -- batch1/out views like (8,1,8)/(8,0,1) hit muDNN
+# lda-0 -- and the fix path passed at the real engine boundary: install()
+# fired at the kernel.bmm exec boundary (2.13 select_algorithm transitively
+# imports kernel.bmm, so only the engine flow routes the module-level
+# ExternKernelChoice constructions), extern_kernels.baddbmm was the routed
+# wrapper including through the new to_callable() lookup, and the wrapper
+# matched native dense calls bitwise for fp32/bf16/fp16 across all
+# singleton-stride cases with out= identity preserved. No torch_musa
+# 2.10/2.12 line exists; <2.14 is an unaudited-release boundary, not a
+# proven incompatibility. Evidence: docs/PATCH_LEDGER.md.
 PATCHES += (
     HookPatch(
         id="torch.inductor.baddbmm.musa-singleton-strides",
         trigger="torch._inductor.kernel.bmm",
         run=install_baddbmm_extern,
         undo=uninstall_baddbmm_extern,
-        version_gates=("torch_musa >=2.9.0,<2.10.0",),
+        version_gates=("torch_musa >=2.9.0,<2.14",),
         rationale="GPTNeoXJapanese compiled attention emits a legal singleton zero stride for batch1, but native BaddbmmOutImpl forwards an invalid leading dimension to muDNN.",
         strategy="Normalize only unused singleton strides at the native baddbmm Python extern boundary. Preserve alpha, beta, input broadcasting, out identity, gradients and errors; do not split or replace the arithmetic. Share one owned constructor interceptor with the independent BMM route, removing only the selected route on undo.",
-        upstream="Torch v2.7.1 and installed v2.9.0 kernel/bmm.py baddbmm registration and ExternKernelChoice call contract audited; native MUSA Matmul.cpp descriptor constraints match the observed (8,1,8)/(8,0,1) input. Gates remain on the audited 2.9.0 Python extern stack.",
+        upstream="Torch v2.7.1 and installed v2.9.0/2.13.0.post1 kernel/bmm.py baddbmm registration and ExternKernelChoice call contract audited (2.13 resolves callables through extern_kernels/to_callable); native MUSA Matmul.cpp descriptor constraints match the observed (8,1,8)/(8,0,1) input. Gates cover the audited 2.9.0/2.13.0.post1 Python extern stacks.",
         remove_when="Remove when native MUSA accepts singleton zero strides for baddbmm and value/gradient, beta=0, out, graph replay and the original GPTNeoXJapanese node pass without adaptation.",
     ),
 )

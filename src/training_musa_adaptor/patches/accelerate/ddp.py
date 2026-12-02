@@ -148,11 +148,15 @@ PATCHES = (
         # Accelerate >=1.1 matches HF's minimum dependency, not introduction of
         # the gradient view option. DistributedDataParallelKwargs (with
         # to_kwargs and gradient_as_bucket_view) is class-identical in wheels
-        # 1.12.0-1.14.0 and the installed 1.15.0 distribution (RECORD hashes
-        # matched); <1.16 is a conservative review boundary.
+        # 1.12.0-1.14.0 and the installed distributions (RECORD hashes matched
+        # at 1.15.0; the v1.15.0 -> v1.16.0 delta is a
+        # docstring-only Tip-block removal, and the installed 1.16.0
+        # distribution matches the v1.16.0 tag symbol). <1.17 is a conservative
+        # review boundary (v1.16.0 is the latest upstream tag; no 1.17 release
+        # line has been audited).
         version_gates=(
             "transformers >=5.3,<5.18",
-            "accelerate >=1.1,<1.16",
+            "accelerate >=1.1,<1.17",
         ),
         rationale="HF Trainer constructs Accelerate's DDP kwargs without gradient_as_bucket_view; bucket-backed gradients can avoid duplicate storage for full-parameter MUSA DDP.",
         strategy="Rewrite only the default DDP-handler constructor call, adding gradient_as_bucket_view=True when omitted and all trainable plain parameters reside on one MUSA device in ordinary multi-rank DDP. Preserve explicit False, custom handler inputs and all original control flow; CPU/CUDA, sharded, frozen, FSDP/DeepSpeed/TP and direct Accelerate calls remain upstream. Errors propagate without retry.",

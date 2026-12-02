@@ -23,14 +23,28 @@ native_kv.__module__ = "transformers.cache_utils"
 native_kv.__qualname__ = "StaticLayer.lazy_initialization"
 
 
+def _native_marker() -> str:
+    # The no-argument marker follows the torch line: <=2.9 defaults
+    # guard=True ("guarded"), 2.10+ defaults guard=False ("unguarded").
+    # The wrapper's contract is to preserve the native marker, so derive
+    # the expectation from a control tensor marked the same way instead
+    # of pinning a version-dependent literal.
+    control = torch.zeros(2)
+    torch._dynamo.mark_static_address(control)
+    marker = control._dynamo_static_input_type
+    assert marker in ("guarded", "unguarded")
+    return marker
+
+
 def test_cpu_initialization_and_call_contract():
+    native_marker = _native_marker()
     wrapped = patch.replace_static_initialization(native_kv)
     owner = SimpleNamespace()
     key, value = torch.zeros(2), torch.ones(2)
     assert wrapped(owner, key_states=key, value_states=value) is owner
     assert owner.keys is key and owner.values is value
-    assert key._dynamo_static_input_type == "guarded"
-    assert value._dynamo_static_input_type == "guarded"
+    assert key._dynamo_static_input_type == native_marker
+    assert value._dynamo_static_input_type == native_marker
     with pytest.raises(TypeError):
         wrapped(owner, key, value, unexpected=True)
     with pytest.raises(TypeError):
@@ -78,6 +92,8 @@ def test_native_exception_is_preserved():
         ("torch-musa", "2.8.0", False),
         ("torch-musa", "2.9.0.post1", True),
         ("torch-musa", "2.9.1", True),
+        ("torch-musa", "2.10.0", False),
+        ("torch-musa", "2.13.0", False),
     ],
 )
 def test_gate(engine, stub_module, monkeypatch, index, package, version, allowed):
@@ -127,13 +143,14 @@ def test_minimax_cpu_update_keeps_native_markers():
 
     native_index.__module__ = "transformers.models.minimax_m3_vl.modeling_minimax_m3_vl"
     native_index.__qualname__ = "MiniMaxM3VLSparseStaticCacheLayer.update_index"
+    native_marker = _native_marker()
     wrapped = patch.replace_minimax_index_update(native_index)
     owner = SimpleNamespace(idx_keys=None)
     value = torch.ones(2)
     result = wrapped(owner, idx_k=value)
     assert result is owner.idx_keys
-    assert result._dynamo_static_input_type == "guarded"
-    assert owner.idx_cumulative_length._dynamo_static_input_type == "guarded"
+    assert result._dynamo_static_input_type == native_marker
+    assert owner.idx_cumulative_length._dynamo_static_input_type == native_marker
     assert wrapped(owner, value) is result
     torch.testing.assert_close(result, torch.full_like(value, 2))
     with pytest.raises(TypeError):

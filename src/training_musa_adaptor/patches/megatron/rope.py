@@ -531,8 +531,16 @@ PATCHES = (
         # torch 的融合 RoPE 算子（aten::rope，torch_musa 提供 MUSA 内核）优先于
         # apex 绑定；两种 interleaved 模式已在 MUSA 上与 unfused 参考对数一致
         # （rotary_interleaved 与非 MUSA 输入由 dispatcher 降级到 unfused）。
-        # thd 路径维持 apex 绑定：算子没有 cu_seqlens 形态。
-        version_gates=("megatron-core >=0.13,<0.20",),
+        # thd 路径维持 apex 绑定：算子没有 cu_seqlens 形态。The only call
+        # site (apply_rotary_pos_emb's sbhd fused branch) keeps the
+        # three-argument shape fused_apply_rotary_pos_emb(t, freqs,
+        # interleaved=...) unchanged through core_v0.20.1, and 0.20.x's new
+        # inverse warning demotes to the unfused kernel instead of reaching
+        # this one (verified in /home/Megatron-LM-v0.20.1 rope_utils.py:371;
+        # the 0.20.0 tag only adds the inverse/MLA demotion warnings around
+        # it). <0.21 is a conservative check boundary, not a known breaking
+        # point.
+        version_gates=("megatron-core >=0.13,<0.21",),
         replace=_aten_fused_bshd,
         rationale=(
             "The torch stack ships a fused RoPE op (aten::rope; torch_musa "
@@ -576,8 +584,12 @@ PATCHES = (
         # exists from core_v0.13.0 (rope_utils.py itself from core_v0.10.0,
         # where TE is imported directly and provides kernels). The upstream
         # call shape (t, freqs, interleaved=...) is unchanged through
-        # core_v0.19.0, the newest release line in the checkout.
-        version_gates=("megatron-core >=0.13,<0.20",),
+        # core_v0.20.1: the sbhd fused call is identical in core_v0.19.2,
+        # core_v0.20.0 and core_v0.20.1 (verified in /home/Megatron-LM-v0.20.1
+        # rope_utils.py:371; 0.20.x adds an inverse warning that demotes to
+        # the unfused kernel instead of reaching this one). <0.21 is a
+        # conservative check boundary, not a known breaking point.
+        version_gates=("megatron-core >=0.13,<0.21",),
         replace=_apex_fused_bshd,
         rationale=(
             "Megatron imports its fused RoPE from Transformer Engine, gated on a "
@@ -643,9 +655,15 @@ PATCHES = (
         target=f"{_ROPE_UTILS}:fused_apply_rotary_pos_emb_thd",
         # core_v0.17.0's dispatcher passes interleaved= to the thd kernel;
         # this variant carries that call contract so the 0.13-0.16 binding
-        # stays simple. Verified through core_v0.19.0, the newest release
-        # line in the checkout.
-        version_gates=("megatron-core >=0.17.0rc0,<0.20",),
+        # stays simple. Unchanged through core_v0.20.1: the try-import
+        # binding block and the six-argument fused call (t, cu_seqlens,
+        # freqs, cp_size=, cp_rank=, interleaved=) are identical in
+        # core_v0.19.2, core_v0.20.0 and core_v0.20.1 (verified in
+        # /home/Megatron-LM-v0.20.1 rope_utils.py:396-403; 0.20.x's
+        # inverse/mla changes stay on the unfused branch and never reach
+        # the fused kernel). <0.21 is a conservative check boundary, not a
+        # known breaking point.
+        version_gates=("megatron-core >=0.17.0rc0,<0.21",),
         replace=_apex_fused_thd_core17,
         rationale=(
             "core_v0.17.0 extends the dispatcher's thd call with interleaved= "
@@ -714,7 +732,15 @@ PATCHES = (
         target=f"{_ROPE_UTILS}:apply_rotary_pos_emb",
         # core_v0.19.0 adds mla_rotary_interleaved to the dispatcher and the
         # MLA/DSA attention and dynamic inference callers pass it by keyword.
-        # core_v0.19.0 is the newest release line in the checkout.
+        # Contract unchanged through core_v0.19.2 (the last 0.19 line).
+        # BROKEN from core_v0.20.0: apply_rotary_pos_emb gains inverse,
+        # mla_output_remove_interleaving and max_seqlen, and the 0.20.1
+        # attention and MLA callers pass max_seqlen= explicitly
+        # (attention.py:1586/1605 and multi_latent_attention.py:1221/1232
+        # in /home/Megatron-LM-v0.20.1), which this fixed-signature wrapper
+        # does not accept. <0.20 is therefore a confirmed contract boundary;
+        # the 0.20.x contract needs a separate core20 variant (tracked as a
+        # known gap on this stack).
         version_gates=("megatron-core >=0.19,<0.20",),
         replace=_unfused_where_apex_cannot_fuse_core19,
         rationale=(

@@ -205,8 +205,23 @@ def test_runtime_probe_declaration_is_single(engine, fake_package, monkeypatch, 
         ("transformer-engine", "2.13.0", True),
         ("transformer-engine", "2.13.0+aaaabbbb", True),
         ("transformer-engine", "2.12.1", False),
-        ("transformer-engine", "2.14.0", False),
+        # transformer-engine extends to <2.21 and
+        # torch_musa to <2.14 (installed 2.20.2+14b44a12 over torch_musa
+        # 2.13.0.post1); the flip row and new boundaries below are the
+        # mechanically recomputed expectations (a same-base prerelease of
+        # the old 2.14 boundary flips in; the new boundaries keep their own
+        # prereleases out).
+        ("transformer-engine", "2.14.0", True),
+        ("transformer-engine", "2.14.0rc0", True),
+        ("transformer-engine", "2.20.2+14b44a12", True),
+        ("transformer-engine", "2.21.0", False),
+        ("transformer-engine", "2.21.0rc0", False),
         ("torch-musa", "2.8.0", False),
+        ("torch-musa", "2.10.0", True),
+        ("torch-musa", "2.13.0.post1", True),
+        ("torch-musa", "2.13.0.post1+ea6d1ac", True),
+        ("torch-musa", "2.14.0", False),
+        ("torch-musa", "2.14.0rc0", False),
     ],
 )
 def test_autocast_dtype_version_gate(

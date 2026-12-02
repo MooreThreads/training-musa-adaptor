@@ -239,9 +239,13 @@ def test_pipeline_subgroup_keeps_global_peers_on_world_control_group(environment
         ("0.19.1+5be962670", True),
         ("0.19.2", True),
         ("0.19.2.post1", True),
-        ("0.19.3rc0", False),
-        ("0.19.3", False),
-        ("0.20.0", False),
+        ("0.19.3rc0", True),
+        ("0.19.3", True),
+        ("0.20.0", True),
+        ("0.20.1", True),
+        ("0.20.1+f7aa73b", True),
+        ("0.21.0rc0", False),
+        ("0.21.0", False),
     ],
 )
 def test_exact_core_boundary(environment, engine, stub_module, version, allowed):

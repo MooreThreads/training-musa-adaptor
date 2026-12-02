@@ -84,7 +84,17 @@ def replace_mesh_init(original: Any) -> Any:
 # DeviceMesh._init_process_groups adds backend_override and _dim_group_names,
 # so the old mesh replacement must NOT inherit this extension.
 # Evidence: IMAGE_VERSION_GATE_AUDIT_2026-10-19.md.
-_GROUP_GATES = ("torch_musa >=2.7.1,<2.10.0",)
+# Vendor Register.cpp registers "mccl"
+# (extended_api, "musa") identically on 2.9.1 and 2.13.0.post1 with no "nccl"
+# alias, and the native composite defect still reproduces on 2.13.0.post1
+# (init_process_group/new_group with "cpu:gloo,cuda:nccl" or "nccl" fail:
+# no NCCL in the build), while the patched path passes (composite init ->
+# cpu:gloo,musa:mccl, nccl-alias new_group -> mccl, musa:mccl control
+# unchanged). The group gates therefore extend to <2.14; no torch_musa
+# 2.8/2.10/2.12 line exists and <2.14 is an unaudited-release boundary, not
+# a proven incompatibility. The 2.7.1-only device-mesh shim below stays
+# narrow. Evidence: docs/PATCH_LEDGER.md.
+_GROUP_GATES = ("torch_musa >=2.7.1,<2.14",)
 PATCHES = tuple(
     AttrPatch(
         id=f"torch.distributed.{name}.musa-backend",

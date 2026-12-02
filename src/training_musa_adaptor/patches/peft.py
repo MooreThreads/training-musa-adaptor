@@ -39,9 +39,15 @@ adaptor activates keeps the raising alias (documented late-apply caveat).
 Version gates: the raising probe exists from peft 0.14.0, but its minimum
 is 0.4.0 through 0.18.x -- torchao 0.9.0 passes there and no crash is
 possible, so the patch is scoped to the range that can fail.  Source
-check (sdists): 0.19.0/0.19.1/0.20.0/0.21.0 all raise with the same
-message and minimum 0.16.0.  0.22 does not exist yet; the upper bound is
-a conservative verification boundary, not an observed incompatibility.
+check (sdists): 0.19.0/0.19.1/0.20.0/0.21.0, plus 0.21.1/0.21.2/0.21.3
+(identical ``import_utils.py``, diff-verified), all raise with the same
+message and minimum 0.16.0.  peft 0.22.0 replaces
+the raise with ``warnings.warn`` + ``return False`` -- upstream adopted
+this patch's degradation, so the defect no longer exists there and
+``<0.22`` is a verified exclusion boundary, not a conservative one.  On
+the 2.13 image torchao is absent, so the un-wrapped probe already answers
+False and the wrap is inert there; it still guards stacks that ship the
+community torchao 0.9.0 build.
 """
 
 from __future__ import annotations

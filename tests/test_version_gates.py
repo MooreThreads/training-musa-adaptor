@@ -291,13 +291,41 @@ _CHECKED_CORE_VERSIONS = (
     "0.17.1",
     "0.18.0",
     "0.19.1",
+    # core_v0.20.1, the newest source-checked release line; <0.21 is the
+    # check boundary.
+    "0.20.1",
 )
+
+#: Families whose (family-base, version) tiles deliberately have no owner:
+#: the newest variant's contract was source-confirmed BROKEN there and no
+#: successor variant exists yet. Evidence per family:
+#: - moe permutation/unpermutation (core17 wrappers): core_v0.20.0's
+#:   moe_utils permute gained return_batch_invariant_inverse_map and
+#:   unpermute gained batch_invariant_inverse_map, and core_v0.20.1's a2a
+#:   dispatcher passes both explicitly (/home/Megatron-LM-v0.20.1
+#:   token_dispatcher.py:684 and :904).
+#: - rope-fusion unfused fallback (core19 wrapper): core_v0.20.0's
+#:   apply_rotary_pos_emb gains inverse, mla_output_remove_interleaving
+#:   and max_seqlen, and core_v0.20.1's attention and MLA callers pass
+#:   max_seqlen= explicitly (attention.py:1586/1605,
+#:   multi_latent_attention.py:1221/1232).
+#: Each core20 variant is a tracked known gap (see the patch comments and
+#: ledger); until it exists these tiles must stay empty rather than pick up
+#: stale gates.
+_CONFIRMED_BREAK_NO_OWNER = {
+    "megatron.moe.permutation.unfused-musa": ("0.20.1",),
+    "megatron.moe.unpermutation.unfused-musa": ("0.20.1",),
+    "megatron.embeddings.rope-fusion.unfused-fallback": ("0.20.1",),
+}
 
 
 def test_registered_variant_families_tile_the_checked_core_versions():
     """A patch id and its ``.coreNN`` variants form one family; exactly one
-    member applies per checked megatron-core version (no gap, no overlap).
-    A ``<0.17``/``>=0.17`` pair would leave 0.17.0rc0 with no member."""
+    member applies per checked megatron-core version (no gap, no overlap),
+    except tiles listed in ``_CONFIRMED_BREAK_NO_OWNER`` where the newest
+    member's contract was source-confirmed broken and no successor variant
+    exists yet (expected zero owners). A ``<0.17``/``>=0.17`` pair would
+    leave 0.17.0rc0 with no member."""
     import re
     from collections import defaultdict
 
@@ -321,7 +349,8 @@ def test_registered_variant_families_tile_the_checked_core_versions():
                     version
                 )
             ]
-            assert len(owners) == 1, (base, version, owners)
+            expected = 0 if version in _CONFIRMED_BREAK_NO_OWNER.get(base, ()) else 1
+            assert len(owners) == expected, (base, version, owners, expected)
 
 
 @pytest.mark.parametrize(

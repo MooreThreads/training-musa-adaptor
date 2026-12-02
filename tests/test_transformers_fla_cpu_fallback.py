@@ -59,7 +59,11 @@ def test_cpu_reference_gradients_and_kernel_ownership(monkeypatch, module):
     assert wrapped(query, scale=0.25) is marker
     assert wrapped(query, cu_seqlens=torch.tensor([0, 2])) is marker
     if module:
-        from kernels.layer.layer import _replace_forward
+        try:
+            from kernels.layer.layer import _replace_forward
+        except ImportError:
+            # kernels 0.19 relocated layer internals under _internals.
+            from kernels._internals.layer.layer import _replace_forward
 
         assert wrapped is created[0]
         assert wrapped.kernel_layer_name == "chunk_gated_delta_rule"
@@ -100,18 +104,21 @@ def test_other_packages_decline_and_exceptions(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "package,value",
+    "package,value,applied",
     [
-        ("transformers", "5.16.0"),
-        ("transformers", "5.20.0"),
-        # The kernels window is ">=0.16,<0.17" after the 2026-11-12 gate
-        # minimalism round; boundaries are probed just outside that interval.
-        ("kernels", "0.15.9"),
-        ("kernels", "0.17.0"),
+        ("transformers", "5.16.0", False),
+        ("transformers", "5.20.0", False),
+        # The kernels window is ">=0.16,<0.20"; boundaries are probed just
+        # outside that interval and
+        # in-window lines are probed for acceptance.
+        ("kernels", "0.15.9", False),
+        ("kernels", "0.20.0", False),
+        ("kernels", "0.17.0", True),
+        ("kernels", "0.19.1", True),
     ],
 )
-def test_fallback_gate_rejects_before_factory(
-    engine, stub_module, monkeypatch, package, value
+def test_fallback_gate_boundaries(
+    engine, stub_module, monkeypatch, package, value, applied
 ):
     from dataclasses import replace
     from unittest.mock import Mock
@@ -123,7 +130,8 @@ def test_fallback_gate_rejects_before_factory(
     monkeypatch.setattr(_compat, "distribution_version", lambda name: versions[name])
     original = object()
     target = stub_module("cpu_fallback_gate_target", decorator=original)
-    factory = Mock()
+    replacement = object()
+    factory = Mock(return_value=replacement)
     spec = next(
         p for p in patch.PATCHES if p.id == "transformers.hub-kernels.fla-cpu-fallback"
     )
@@ -132,9 +140,14 @@ def test_fallback_gate_rejects_before_factory(
     )
     engine.install()
     record = engine.report()["patches"][0]
-    assert record["status"] == "skipped" and "does not match" in record["detail"]
-    assert target.decorator is original
-    factory.assert_not_called()
+    if applied:
+        assert record["status"] == "applied"
+        assert target.decorator is replacement
+        factory.assert_called_once_with(original)
+    else:
+        assert record["status"] == "skipped" and "does not match" in record["detail"]
+        assert target.decorator is original
+        factory.assert_not_called()
 
 
 @pytest.mark.parametrize("name", ["chunk_kda", "fused_recurrent_kda"])

@@ -77,11 +77,11 @@ PATCHES = (
         replace=replace_compiled_call,
         version_gates=(
             "transformers >=5.16.1,<5.20",
-            "torch_musa >=2.9.0,<2.10.0",
+            "torch_musa >=2.9.0,<2.14",
         ),
         rationale="HF generation copies logits but retains compiled attention/hidden tensors directly; MUSA graph replay can overwrite their storage before generation returns.",
         strategy="Wrap only the actual cached compiled callable; outside graph execution and under no-grad, clone plain MUSA optional attention/hidden outputs while preserving tuple structure and repeated tensor aliases. Leave logits, cache, CPU/subclasses, grad-enabled calls and native eager exceptions unchanged.",
-        upstream="PreTrainedModel.get_compiled_call is AST-identical in HF v5.15.1 through v5.19.0. Current generation _sample appends attention/hidden outputs without copying, unlike logits. Current MUSA 08d66e7 graph output lifetime enforcement reproduced on local HF 5.16.1/Torch 2.9 vendor build.",
+        upstream="PreTrainedModel.get_compiled_call is AST-identical in HF v5.15.1 through v5.19.0. Current generation _sample appends attention/hidden outputs without copying, unlike logits. Current MUSA 08d66e7 graph output lifetime enforcement reproduced on local HF 5.16.1/Torch 2.9 vendor build. torch-musa 2.13.0.post1 (ea6d1ac, MTT S5000) probe: MUSAGraph replay still overwrites captured output storage (the captured output tensor flips to each new replay result while a pre-replay clone stays stable), and the get_compiled_call structure contract (module/qualname/_compiled_call in co_names) holds in installed v5.17.0, so the audited range covers the verified 2.13 line; 2.14 is an unaudited conservative bound, not a known break.",
         remove_when="Remove when upstream generation retains independently readable optional outputs through subsequent graph replay, verified by value comparisons and retained-cache continuation rather than shape-only checks.",
     ),
 )

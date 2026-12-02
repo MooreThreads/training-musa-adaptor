@@ -314,9 +314,11 @@ PATCHES = (
         rebind_prefixes=("megatron",),
         target="megatron.core.transformer.moe.moe_utils:router_gating_linear",
         # RouterGatingLinearFunction exists from core_v0.13.0 with the same
-        # (inp, weight, bias, router_dtype) signature through core_v0.19.0,
-        # the newest release line in the checkout.
-        version_gates=("megatron-core >=0.13,<0.20",),
+        # (inp, weight, bias, router_dtype) signature through core_v0.20.1
+        # (moe_utils.py:1495; router.py:147 calls all four positionally),
+        # the newest release line in the checkout. <0.21 is a conservative
+        # check boundary: no core_v0.21 tag exists at audit time.
+        version_gates=("megatron-core >=0.13,<0.21",),
         replace=_router_fp64_linear,
         rationale="FP64 router addmm fails in MuDNN RunWithBiasAdd once delayed-wgrad construction succeeds.",
         strategy=(
@@ -379,12 +381,12 @@ PATCHES = (
         rebind_prefixes=("megatron",),
         replace=_moe_torch_namespace,
         version_gates=(
-            "megatron-core >=0.13,<0.20",
-            "torch_musa >=2.9.0,<2.10.0",
+            "megatron-core >=0.13,<0.21",
+            "torch_musa >=2.9.0,<2.14",
         ),
-        rationale="The 2.9.0.post1 vendor FP64 topk still rejects DOUBLE; probing it while importing Megatron launches device work before rank initialization.",
+        rationale="The 2.9.0.post1 and 2.13.0.post1 vendor FP64 topk still rejects DOUBLE; probing it while importing Megatron launches device work before rank initialization.",
         strategy="Install the module-local FP64 reference proxy from version metadata alone. Keep FP64 CPU index selection and gather gradients, forwarding all other operations; no runtime capability trial or swallowed kernel error.",
-        upstream="The core_v0.13.0 through core_v0.19.0 moe_utils torch namespace and FP64 router callers retain the audited contract. The ms-swift 4.5.3/MUSA 2.9 report records TopkOut MUDNN failure in the old import probe; 2.9.1 is a conservative unvalidated hardware boundary.",
+        upstream="The core_v0.13.0 through core_v0.20.1 moe_utils torch namespace and FP64 router callers retain the audited contract. The ms-swift 4.5.3/MUSA 2.9 report records TopkOut MUDNN failure in the old import probe, and the 2.13.0.post1 device probe still rejects float64 topk natively in all three shapes; <2.14 is a conservative check boundary (no 2.14 tag exists at audit time).",
         remove_when="Disable the patch and verify native FP64 topk values, indices and router gradients in a separate diagnostic process on a fixed vendor build before extending support or retiring the reference.",
     ),
     AttrPatch(
@@ -462,8 +464,14 @@ PATCHES = (
         target="megatron.core.transformer.moe.moe_utils:permute",
         # core_v0.17.0 adds tokens_per_expert/align_size to permute and its
         # a2a dispatcher passes them; a separate variant keeps the 0.11-0.16
-        # patch simple. Verified through core_v0.19.0, the newest release
-        # line in the checkout.
+        # patch simple. Contract unchanged through core_v0.19.2 (the last
+        # 0.19 line; core_v0.20.0's diff adds nothing to it). BROKEN from
+        # core_v0.20.0: permute gains return_batch_invariant_inverse_map and
+        # the a2a dispatcher passes it explicitly (token_dispatcher.py:684 in
+        # core_v0.20.1), which this fixed-signature wrapper does not accept.
+        # <0.20 is therefore a confirmed contract boundary, not a
+        # conservative check line; the 0.20.x contract needs a separate
+        # core20 variant (tracked as a known gap on this stack).
         version_gates=("megatron-core >=0.17.0rc0,<0.20",),
         replace=_moe_permute_unfused_core17,
         rationale=(
@@ -494,7 +502,13 @@ PATCHES = (
         rebind_prefixes=("megatron",),
         target="megatron.core.transformer.moe.moe_utils:unpermute",
         # Same core17 contract as the permute variant (unpermute gains
-        # pad_offsets in core_v0.17.0). Verified through core_v0.19.0.
+        # pad_offsets in core_v0.17.0). Contract unchanged through
+        # core_v0.19.2. BROKEN from core_v0.20.0: unpermute gains
+        # batch_invariant_inverse_map and the a2a dispatcher passes it
+        # explicitly (token_dispatcher.py:904 in core_v0.20.1), which this
+        # fixed-signature wrapper does not accept. <0.20 is therefore a
+        # confirmed contract boundary; the 0.20.x contract needs a separate
+        # core20 variant (tracked as a known gap on this stack).
         version_gates=("megatron-core >=0.17.0rc0,<0.20",),
         replace=_moe_unpermute_unfused_core17,
         requires=("megatron.moe.permutation.unfused-musa.core17",),

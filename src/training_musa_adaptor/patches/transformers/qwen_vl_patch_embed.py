@@ -146,8 +146,11 @@ _TARGETS = (
 )
 
 
-# Initial integration window; adjacent 5.15.1/5.17.0 sources match this target,
-# but release-boundary and Torch/MUSA audits remain open.
+# Audited line: the four PatchEmbed.forward targets are text-equal across
+# v5.16.1, v5.17.0 (installed site-packages), v5.18.0 and v5.19.0 published
+# sources (block-level diff; see the ledger). The factory re-checks
+# the exact two-parameter signature at apply time. <5.20 is a conservative
+# re-check bound: 5.20+ sources are unaudited (PyPI tip 5.24.x unverified).
 PATCHES = tuple(
     AttrPatch(
         id=f"transformers.{patch_name}.vision.patch-embed.linear",
@@ -156,7 +159,7 @@ PATCHES = tuple(
             f"{class_name}.forward"
         ),
         replace=replace_patch_embed_forward,
-        version_gates=("transformers >=5.16.0,<5.17",),
+        version_gates=("transformers >=5.16.0,<5.20",),
         rationale=(
             "Qwen vision patch embedding reshapes each complete temporal/spatial "
             "window into a Conv3d with kernel==stride and no padding. On MUSA "
@@ -173,7 +176,8 @@ PATCHES = tuple(
         upstream=(
             f"Transformers models/{module_name}/modeling_{module_name}.py:"
             f"{class_name}.forward; source contract audited against the four "
-            "Qwen vision patch embed classes."
+            "Qwen vision patch embed classes, text-equal v5.16.1..v5.19.0 "
+            "(block-level diff; 5.17.0 from installed site-packages)."
         ),
         remove_when=(
             "Remove when the audited MUSA Conv3d forward/backward matches the "

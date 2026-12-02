@@ -195,11 +195,11 @@ PATCHES += (
         replace=replace_fla_cpu_fallback,
         version_gates=(
             "transformers >=5.16.1,<5.20",
-            "kernels >=0.16,<0.17",
+            "kernels >=0.16,<0.20",
         ),
         rationale="In the MUSA/FLA stack the HF decorator chooses FLA once at import time, so CPU checkpoint loading and CPU training invoke Triton with CPU pointers instead of the existing Torch GDN/KDA fallback.",
         strategy="For the two GDN and two KDA FLA decorator names, route plain CPU queries with dense default-layout/scale arguments to the captured Torch function before dispatch. Preserve arguments, gradients, dtype, the generated Hub module class/instance/signature and explicit Hub kernel replacements. KDA permits only five core positional inputs, shared semantic keywords and the two audited GLM5 metadata keys; advanced or unknown options delegate. MUSA/CUDA/subclass and explicit packed/custom-scale requests keep the captured dispatch; no retry after kernel failure.",
-        upstream="HF use_kernel_func_from_hub_with_fallback audited v5.15.1-v5.19.0: export guard appears in 5.16.0, and 5.17.0 adds the nested full_module_path import plus a fallback warning (both inherited through the captured decorator); CPU dispatch is absent on every line. Current kernel wrapper contract is pinned to kernels 0.16.2.",
+        upstream="HF use_kernel_func_from_hub_with_fallback audited v5.15.1-v5.19.0: export guard appears in 5.16.0, and 5.17.0 adds the nested full_module_path import plus a fallback warning (both inherited through the captured decorator); CPU dispatch is absent on every line. Kernel wrapper contract audited kernels v0.16.2-v0.19.1: kernel_layer_name and the generated Func module class are present on every audited line, use_kernel_forward_from_hub only gains the optional condition argument after 0.17.0, and the 0.19 line relocates layer internals under kernels._internals without changing the decorator contract.",
         remove_when="Remove when upstream dispatches CPU GDN/KDA to its Torch reference while retaining Hub kernelize ownership; verify CPU gradients/checkpoint nodes and MUSA delegation without this patch.",
     ),
 )

@@ -192,14 +192,17 @@ def test_hooks_use_real_megatron_boundaries_and_checked_gates():
         core, musa = patch.version_gates
         core_spec = SpecifierSet(core.split(" ", 1)[1], prereleases=True)
         # core_v0.16.1 argsorts an int8 copy; the boolean argsort starts in 0.17.
-        checked = ("0.16.1", "0.17.0rc0", "0.17.0", "0.19.1")
+        # <0.21 keeps out the excluded bound's own prereleases (0.21.0rc0).
+        checked = ("0.16.1", "0.17.0rc0", "0.17.0", "0.19.1", "0.20.1", "0.21.0rc0")
         assert [v for v in checked if core_spec.contains(v)] == [
             "0.17.0rc0",
             "0.17.0",
             "0.19.1",
+            "0.20.1",
         ]
         musa_spec = SpecifierSet(musa.split(" ", 1)[1], prereleases=True)
-        # Sort.cpp passes torch.bool to muDNN unchanged on 2.7.1, 2.9.0 and 2.9.1.
+        # Sort.cpp passes torch.bool to muDNN unchanged on 2.7.1, 2.9.0, 2.9.1
+        # and 2.13.0.post1; <2.14 excludes 2.14.0 and its same-base rc.
         checked = (
             "2.6.0",
             "2.7.0",
@@ -207,12 +210,16 @@ def test_hooks_use_real_megatron_boundaries_and_checked_gates():
             "2.9.0.post1",
             "2.9.1.post1",
             "2.10.0",
+            "2.13.0.post1",
+            "2.14.0",
         )
         assert [v for v in checked if musa_spec.contains(v)] == [
             "2.7.0",
             "2.7.1.post1",
             "2.9.0.post1",
             "2.9.1.post1",
+            "2.10.0",
+            "2.13.0.post1",
         ]
 
 

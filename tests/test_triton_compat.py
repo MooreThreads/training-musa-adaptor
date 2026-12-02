@@ -47,7 +47,7 @@ def test_constexpr_unwrap_and_host_edge_cases(constexpr):
 def test_alias_repaired_and_owned_undo(
     engine, stub_module, monkeypatch, constexpr, index, sglang, musa
 ):
-    versions = {"sglang": sglang, "triton": "3.2.0", "torch-musa": musa}
+    versions = {"sglang": sglang, "triton-musa": "3.2.0", "torch-musa": musa}
     monkeypatch.setattr(_compat, "distribution_version", lambda name: versions[name])
 
     def old(n):
@@ -77,7 +77,7 @@ def test_outside_gate_does_not_import_factory(engine, stub_module, monkeypatch):
 
     # Since the sglang window widened to >=0.5.5,<0.6, 0.5.7 no longer
     # rejects; the triton clause is now the out-of-window anchor.
-    versions = {"sglang": "0.5.6.post2", "triton": "3.3.0", "torch-musa": "2.7.1"}
+    versions = {"sglang": "0.5.6.post2", "triton-musa": "3.3.0", "torch-musa": "2.7.1"}
     monkeypatch.setattr(_compat, "distribution_version", lambda name: versions[name])
     old = object()
     target = stub_module("sglang_rejected_target", helper=old)

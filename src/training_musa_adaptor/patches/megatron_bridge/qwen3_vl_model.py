@@ -1458,10 +1458,11 @@ def module(name: str):
 # Registration
 # ---------------------------------------------------------------------------
 
-_BRIDGE_GATE = ("megatron-bridge >=0.4.2,<0.4.3",)
-#: Targets source-verified identical (or contract-compatible) on Megatron-Bridge
-#: 0.4.2 and 0.6.2, the two supported releases; releases in between are not reviewed.
-_BRIDGE_042_062 = ("megatron-bridge >=0.4.2,<0.6.3",)
+_BRIDGE_042_VARIANT_GATES = ("megatron-bridge >=0.4.2,<0.4.3",)
+#: deepstack index-add wrapper: the upstream _deepstack_process body is
+#: digest-verified identical across Megatron-Bridge 0.4.2-0.7.1; <0.8 is a
+#: conservative re-check bound (no 0.8 tag exists upstream at audit time).
+_BRIDGE_STABLE_GATES = ("megatron-bridge >=0.4.2,<0.8",)
 _BLOCK = BLOCK
 _ATTENTION = ATTENTION
 _MODEL = MODEL
@@ -1494,7 +1495,8 @@ def _model_forward(current):
 
 
 _MODEL_FORWARD_062_ID = _MODEL_FORWARD_ID + ".bridge062"
-_BRIDGE_062_GATE = ("megatron-bridge >=0.6.2,<0.6.3",)
+#: 062 model.forward digest matches upstream 0.6.0/0.6.2 and drifts at 0.7.0.
+_BRIDGE_062_VARIANT_GATES = ("megatron-bridge >=0.6.2,<0.7",)
 
 
 def _model_forward_062(current):
@@ -1508,7 +1510,7 @@ PATCHES = (
         id="megatron.bridge.qwen3-vl.vision-recompute.bounded-chunks",
         target=f"{_BLOCK}:Qwen3VLVisionTransformerBlock._checkpointed_forward",
         replace=_vision_checkpointed_forward,
-        version_gates=_BRIDGE_GATE,
+        version_gates=_BRIDGE_042_VARIANT_GATES,
         rationale=(
             "With recompute_method=uniform the vision block checkpoints chunks "
             "custom(i, i + recompute_num_layers) without clipping the end, so a "
@@ -1536,7 +1538,7 @@ PATCHES = (
         id="megatron.bridge.qwen3-vl.deepstack.index-add",
         target=f"{_BLOCK}:Qwen3VLTransformerBlock._deepstack_process",
         replace=_deepstack_process,
-        version_gates=_BRIDGE_042_062,
+        version_gates=_BRIDGE_STABLE_GATES,
         rationale=(
             "Upstream adds deepstack vision features by transposing the whole "
             "[S, B, H] hidden state, gathering rows with a bool mask (a "
@@ -1562,7 +1564,9 @@ PATCHES = (
         id="megatron.bridge.qwen3-vl.attention.padding-mask",
         target=f"{_ATTENTION}:Qwen3VLSelfAttention.forward",
         replace=_attention_forward,
-        version_gates=_BRIDGE_042_062,
+        # Upstream 0.7.0 fixes this via _qwen_attention_mask_for_core_attention,
+        # so the gate stops before the fixed release line (removal candidate).
+        version_gates=("megatron-bridge >=0.4.2,<0.7",),
         rationale=(
             "The language layer spec builds self-attention with AttnMaskType.causal "
             "and Transformer Engine ignores attention_mask for a causal-only mask, "
@@ -1592,7 +1596,7 @@ PATCHES = (
         id=_MODEL_FORWARD_ID,
         target=f"{_MODEL}:Qwen3VLModel.forward",
         replace=_model_forward,
-        version_gates=_BRIDGE_GATE,
+        version_gates=_BRIDGE_042_VARIANT_GATES,
         rationale=(
             "Qwen3VLModel.forward injects vision embeddings by transposing the "
             "combined embeddings and bool-mask assigning, gathers deepstack features "
@@ -1622,7 +1626,7 @@ PATCHES = (
         id=_MODEL_FORWARD_062_ID,
         target=f"{_MODEL}:Qwen3VLModel.forward",
         replace=_model_forward_062,
-        version_gates=_BRIDGE_062_GATE,
+        version_gates=_BRIDGE_062_VARIANT_GATES,
         rationale=(
             "Megatron-Bridge 0.6.2 Qwen3VLModel.forward still injects vision embeddings "
             "by transposing the combined embeddings and bool-mask assigning (a "

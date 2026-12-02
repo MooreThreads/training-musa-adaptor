@@ -34,7 +34,7 @@ from ...backends import musa_available
 
 # 2.7.1 and 2.9.0.post1 targets/callers audited; no torch_musa 2.8 line.
 # The gate's upper bound is explained at the megatron.core hook below.
-# Evidence: 2026-10-19 image version-gate audit (callers) and the
+# Evidence: IMAGE_VERSION_GATE_AUDIT_2026-10-19.md (callers) and the
 # torch.sort.bool-keys row of docs/PATCH_LEDGER.md (2.9.0 dtype matrix).
 
 
@@ -204,14 +204,17 @@ PATCHES = (
         id="torch.sort.bool-keys",
         trigger="megatron.core",
         # The Megatron consumer (boolean argsort in moe_utils.permute) exists
-        # from core_v0.17.0 through core_v0.19.0 (core_v0.16.1 sorts int8).
-        # torch_musa Sort.cpp hands every dtype to muDNN Sort::Run unchanged on
-        # release/2.7.1 and release/2.9.0 (identical file) and release/2.9.1
-        # (setup refactor only); the bool gap is muDNN's.  The dtype matrix was
-        # measured on 2.7.1 and 2.9.0; <2.10 is a conservative check boundary.
+        # from core_v0.17.0 through core_v0.20.1 (moe_utils routing_map.argsort
+        # at :468; core_v0.16.1 sorts int8). torch_musa Sort.cpp hands every
+        # dtype to the muDNN-backed SortCall unchanged on release/2.7.1 and
+        # release/2.9.0 (identical file), release/2.9.1 (setup refactor only)
+        # and 2.13.0.post1 (no dtype guard in ops/Sort.cpp); the bool gap is
+        # muDNN's. The dtype matrix was measured on 2.7.1, 2.9.0 and
+        # 2.13.0.post1 (all four bool cases still fail natively);
+        # <2.14 is a conservative check boundary (no 2.14 tag at audit time).
         version_gates=(
-            "megatron-core >=0.17.0rc0,<0.20",
-            "torch-musa >=2.7,<2.10",
+            "megatron-core >=0.17.0rc0,<0.21",
+            "torch-musa >=2.7,<2.14",
         ),
         run=_install_bool_sort,
         undo=_uninstall_bool_sort,
@@ -226,8 +229,8 @@ PATCHES = (
         id="torch.sort.bool-keys.megatron-late-boundary",
         trigger="megatron.core.parallel_state",
         version_gates=(
-            "megatron-core >=0.17.0rc0,<0.20",
-            "torch-musa >=2.7,<2.10",
+            "megatron-core >=0.17.0rc0,<0.21",
+            "torch-musa >=2.7,<2.14",
         ),
         run=_install_bool_sort,
         undo=_uninstall_bool_sort,

@@ -47,6 +47,7 @@ _IMPORT_NAMES: dict[str, str] = {
     "ms-swift": "swift",
     "mcore-bridge": "mcore_bridge",
     "torch-musa-op-extension": "torch_musa_op_extension",
+    "triton-musa": "triton",
 }
 
 
@@ -273,6 +274,15 @@ def check_version_gate(gate: str) -> tuple[bool, str]:
         spec = _specifier_set(name, specifier)
     except ValueError as exc:
         return True, str(exc)
+    # packaging>=26 changed SpecifierSet.contains() to return False for an
+    # unparsable version instead of raising InvalidVersion (its
+    # versionchanged:: 26.0 note). Parse here so corrupt installed metadata
+    # still fails loudly instead of silently blocking every gate; matching
+    # below keeps receiving the raw string, so decisions and detail strings
+    # are unchanged on packaging versions that still raise.
+    from packaging.version import Version
+
+    Version(version)
     if spec.contains(version, prereleases=True):
         return False, f"{name} {version}{source}"
     return True, f"{name} {version}{source} does not match {specifier!r}"

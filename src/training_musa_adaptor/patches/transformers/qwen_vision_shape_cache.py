@@ -361,17 +361,25 @@ def replace_vision_forward(original: Any) -> Any:
     return forward
 
 
-# Initial 5.16.x integration window. The adjacent 5.15.1/5.17.0 Qwen callers
-# also expose this seam; final release-boundary audit is tracked separately.
+# Version audit: the seam anchors are unchanged from v5.16.0
+# through v5.19.0 -- the three get_vision_* precomputed-kwarg helper calls
+# (one each per forward), the vision_utils helper bodies (text-equal), and
+# the (self, *args, **kwargs) signature declared by the stable
+# merge_with_config_defaults/capture_outputs decorators. v5.17.0+ only
+# reworks the rotary call inside the wrapped original forward
+# (self.rotary_pos_emb(position_ids) ->
+# self.rotary_pos_emb(hidden_states, position_ids)), which does not touch
+# the injection seam. Real-machine 5.17.0: applied. <5.20 is a conservative
+# check boundary (5.20+ unaudited), not a proven break.
 MODEL_PATCHES = tuple(
     AttrPatch(
         id=f"transformers.{patch_name}.vision.shape-cache",
         target=f"transformers.models.{module_name}.modeling_{module_name}:{class_name}.forward",
         replace=replace_vision_forward,
-        version_gates=("transformers >=5.16,<5.18",),
+        version_gates=("transformers >=5.16,<5.20",),
         rationale="Repeated Qwen image/video grids rebuild constant interpolation, rotary-position and attention-length metadata every forward.",
         strategy="Wrap only the Qwen VisionModel forward after vision RoPE; inject upstream precomputed kwargs from a weak-model, bounded shape/device/dtype/config/stream cache. Preserve explicit kwargs, non-MUSA, compile/tracing and invalid grids. Eager reads grid once; capture requires same-grid warmup. Cache holds no training tensors; helper errors propagate.",
-        upstream=f"Transformers {module_name}.{class_name}.forward and vision_utils precomputed kwargs in v5.16.0/5.16.1; adjacent v5.15.1/v5.17.0 callers also inspected.",
+        upstream=f"Transformers {module_name}.{class_name}.forward and vision_utils precomputed kwargs audited in v5.16.0/5.16.1/5.17.0/5.18.0/5.19.0 (seam anchors and decorators unchanged); applied on installed v5.17.0.",
         remove_when="Remove when upstream reuses equivalent constant metadata or measured host-work savings no longer justify the cache.",
     )
     for module_name, class_name, patch_name in _TARGETS
@@ -540,6 +548,12 @@ def replace_attention_forward(original: Any) -> Any:
     return forward
 
 
+# Version audit: VisionAttention.forward is text-equal across
+# v5.16.0/5.16.1/5.17.0/5.18.0/5.19.0 (6-param signature, exactly one
+# lengths.tolist() anchor, no decorators), and the factory's rewritten-source
+# probe re-derives that anchor from the installed source at runtime.
+# Real-machine 5.17.0: applied. <5.20 is a conservative check boundary
+# (5.20+ unaudited), not a proven break.
 ATTENTION_PATCHES = tuple(
     AttrPatch(
         id=f"transformers.{patch_name}.vision.shape-cache.attention",
@@ -548,16 +562,25 @@ ATTENTION_PATCHES = tuple(
             f"{class_name}.forward"
         ),
         replace=replace_attention_forward,
-        version_gates=("transformers >=5.16,<5.18",),
+        version_gates=("transformers >=5.16,<5.20",),
         rationale="Qwen eager vision attention calls lengths.tolist(), which is a host read forbidden during MUSA graph capture even when cu_seqlens metadata was warmed.",
         strategy="For the four audited VisionAttention sources only, replace that single split-length anchor with the tuple derived from the active shape-cache grid. Unknown source, absent internal metadata and standalone calls remain upstream; no global list or attention rewrite is installed.",
-        upstream="Qwen VisionAttention.forward in the four audited Transformers 5.16.0/5.16.1 model modules.",
+        upstream="Qwen VisionAttention.forward text-equal in v5.16.0/5.16.1/5.17.0/5.18.0/5.19.0; applied on installed v5.17.0.",
         remove_when="Remove when upstream attention accepts precomputed Python segment lengths or no longer performs a host read during capture.",
     )
     for module_name, class_name, patch_name in _ATTENTION_TARGETS
 )
 
 
+# Version audit: the factory contract
+# forward(self, position_ids) holds in v5.15.1/5.16.0/5.16.1. v5.17.0
+# reworked all four VisionRotaryEmbedding.forward signatures to
+# forward(self, x, position_ids) (frequency recomposition moved into the
+# rotary class via compute_axial_rope_parameters/recomposition_frequencies),
+# and v5.18.0/v5.19.0 keep the two-argument form, so the factory declines
+# by design on 5.17+. The gate is narrowed to the audited window so the
+# declaration matches the factory's actual acceptance; a 5.17+ variant is
+# a known gap (same rework root as the vision-rope-angles family).
 ROTARY_PATCHES = tuple(
     AttrPatch(
         id=f"transformers.{patch_name}.vision.shape-cache.rotary",
@@ -566,10 +589,10 @@ ROTARY_PATCHES = tuple(
             f"{rotary_name}.forward"
         ),
         replace=replace_rotary_forward,
-        version_gates=("transformers >=5.16,<5.18",),
+        version_gates=("transformers >=5.16,<5.17",),
         rationale="A warmed Qwen vision position-id entry also owns its fixed rotary frequency table, avoiding a device multiply on every repeated grid.",
         strategy="Only return a table for the position tensor published by the active model shape-cache wrapper; standalone and explicit-call rotary paths delegate. Compute once under no_grad, update the bounded entry, and let graph ownership retain the constant after eviction or uninstall.",
-        upstream="Qwen VisionRotaryEmbedding.forward in the four audited Transformers 5.16.0/5.16.1 model modules.",
+        upstream="Qwen VisionRotaryEmbedding.forward with the (self, position_ids) contract in v5.15.1/5.16.0/5.16.1; v5.17.0/5.18.0/5.19.0 changed to (self, x, position_ids) and are declined (5.17+ variant tracked as a known gap).",
         remove_when="Remove when upstream reuses the rotary frequency table for repeated position IDs or measured device work no longer justifies this companion wrapper.",
     )
     for module_name, _, patch_name in _TARGETS
@@ -643,7 +666,7 @@ GRAPH_PATCHES = tuple(
         id=f"transformers.qwen-vision.shape-cache.graph-{phase}",
         target=f"torch_musa.musa_graph.graphs:graph.{attribute}",
         replace=factory,
-        version_gates=("torch_musa >=2.9.0,<2.10.0",),
+        version_gates=("torch_musa >=2.9.0,<2.14",),
         requires=(
             ("transformers.qwen-vision.shape-cache.graph-enter",)
             if phase == "exit"
@@ -651,7 +674,7 @@ GRAPH_PATCHES = tuple(
         ),
         rationale="Captured vision metadata must survive cache eviction and patch uninstall while its MUSAGraph remains alive.",
         strategy="Track the active torch.musa.graph context locally; attach only captured constant metadata to its MUSAGraph owner, clear context on exit including errors. Direct capture_begin callers must supply precomputed kwargs.",
-        upstream="torch_musa.musa_graph.graphs.graph.__enter__/__exit__ in the 2.9.0.post1 runtime; release boundary audit pending.",
+        upstream="torch_musa.musa_graph.graphs.graph.__enter__/__exit__ in the 2.9.0.post1 runtime; torch-musa 2.13.0.post1 (ea6d1ac) graphs.py keeps the audited contract (module path torch_musa.musa_graph.graphs, class graph with the self.musa_graph owner, __enter__/__exit__ lifecycle, capture_begin/capture_end call sites), so the audited range covers the verified 2.13 line; 2.14 is an unaudited conservative bound, not a known break.",
         remove_when="Remove with the Qwen metadata cache or when upstream graph capture retains these external constant tensors itself.",
     )
     for phase, attribute, factory in (

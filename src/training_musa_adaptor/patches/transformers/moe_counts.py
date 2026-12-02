@@ -8,7 +8,7 @@ from typing import Any
 from ..._engine import AttrPatch
 
 # MUSA 2.9.0.post1 still rejects deterministic histc; integer-count contract
-# verified against the unchanged HF5.16.1 consumer (2026-10-19 image audit).
+# verified against the unchanged HF5.16.1 consumer (image version-gate audit).
 
 
 def grouped_with_integer_counts(

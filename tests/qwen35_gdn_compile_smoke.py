@@ -62,8 +62,8 @@ def run(model_name, prefix):
         # and under the tilelang recurrent route (active once
         # torch-musa-op-extension is installed) it crossed the threshold even
         # though the per-cycle agreement stays under it on both audited
-        # routes. Decomposition and route evidence from the 2026-11-12 route
-        # record; conclusions live in docs/PATCH_LEDGER.md.
+        # routes. Decomposition and route evidence live in
+        # docs/PATCH_LEDGER.md.
         torch.manual_seed(20261030)
         reference = cls(config, 0).to(device="musa", dtype=torch.bfloat16)
         candidate = copy.deepcopy(reference)

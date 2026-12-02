@@ -19,7 +19,8 @@ PATCH_ID = "accelerate.seedable-random-sampler.cpu-generator-musa"
         ("accelerate", "1.11.0", False),
         ("accelerate", "1.12.0", True),
         ("accelerate", "1.15.0", True),
-        ("accelerate", "1.16.0", False),
+        ("accelerate", "1.16.0", True),
+        ("accelerate", "1.17.0", False),
     ],
 )
 def test_gate(engine, stub_module, monkeypatch, package, version, allowed):

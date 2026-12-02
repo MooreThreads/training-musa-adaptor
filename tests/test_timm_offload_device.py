@@ -77,7 +77,8 @@ def test_device_only_changes_hooked_meta(hook_type, physical, execution, expecte
         ("accelerate", "1.13.0", True),
         ("accelerate", "1.14.0", True),
         ("accelerate", "1.15.0", True),
-        ("accelerate", "1.16.0", False),
+        ("accelerate", "1.16.0", True),
+        ("accelerate", "1.17.0", False),
     ],
 )
 def test_gate_and_inherited_property_restore(

@@ -8,8 +8,14 @@ from typing import Any
 from ..._engine import AttrPatch
 
 # 2.7.1 and 2.9.0.post1 targets/callers audited; no torch_musa 2.8 line.
-# <2.9.1 is an unaudited-release boundary, not a known incompatibility.
-# Evidence: 2026-10-19 image version-gate audit (docs/PATCH_LEDGER.md).
+# On torch_musa 2.13.0.post1, muDNN v3500 still rejects
+# every FP64 route this family bridges — softmax workspace, INT64->DOUBLE
+# reduce output, DOUBLE TernarySelect (device probe: 12/14 native cases
+# fail), and mudnn/{Softmax,Ternary,Reduce}.cpp saw zero commits in
+# v2.9.1..2.13.0.post1 (a707fb86 only added FP64-*input* reduce support,
+# 070cc128 removed dead ops-layer code). <2.14 is the unverified next
+# release boundary, not a known incompatibility.
+# Evidence: docs/PATCH_LEDGER.md 2026-11-30 entries.
 
 
 # C++ reductions/where expose overloaded function and Tensor-method APIs,
@@ -197,10 +203,12 @@ def replace_tensor_where(original: Any) -> Any:
     return _make_where(original, method=True)
 
 
-# Both audited Torch2.7.1 and2.9 export VariableFunctions after _tensor,
-# then execute _meta_registrations before backend autoload. Its torch alias
-# is ready in both explicit-before-torch and backend-autoload activation.
-_GATES = ("torch_musa >=2.7.1,<2.10.0",)
+# Both audited torch 2.7.1 and 2.9 export VariableFunctions after _tensor,
+# then execute _meta_registrations before backend autoload; torch 2.13 keeps
+# that order (device-verified through the explicit-install and
+# documentation-boundary tests). Its torch alias is ready in both
+# explicit-before-torch and backend-autoload activation.
+_GATES = ("torch_musa >=2.7.1,<2.14",)
 
 
 def _patch(patch_id, target, factory, rationale):

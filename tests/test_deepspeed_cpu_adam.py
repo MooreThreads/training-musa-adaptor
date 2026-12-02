@@ -15,7 +15,9 @@ def test_cpu_adam_jit_contract(monkeypatch):
     from deepspeed.ops.op_builder.builder import OpBuilder
     from torch.utils import cpp_extension
 
-    monkeypatch.setattr(torch, "musa", SimpleNamespace(is_available=lambda: True))
+    monkeypatch.setattr(
+        torch, "musa", SimpleNamespace(is_available=lambda: True), raising=False
+    )
     cache = {}
     monkeypatch.setattr(OpBuilder, "_loaded_ops", cache)
     builder = SimpleNamespace(
@@ -75,6 +77,9 @@ def test_cpu_adam_jit_contract(monkeypatch):
         # harness still resolves torch-musa alongside it.
         ("0.19.7", "2.7.1", True),
         ("0.19.7+vendor", "2.7.1", True),
+        ("0.19.7.post1", "2.7.1", True),  # post release stays inside the 0.19.7 line
+        ("0.19.8", "2.7.1", False),  # flat cpu_adam.py removed; target gone upstream
+        ("0.19.9", "2.7.1", False),  # installed editable tree, module absent
         ("0.19.3", "2.7.1", True),
         ("0.19.3+3791c4da", "2.7.1", True),
         ("0.19.2", "2.7.1", False),

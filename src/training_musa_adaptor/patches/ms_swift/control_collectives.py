@@ -99,7 +99,7 @@ def replace_safe_context(original: Any) -> Any:
     return safe_ddp_context
 
 
-_GATES = ("ms-swift >=4.0.0,<4.6.1",)
+_GATES = ("ms-swift >=4.0.0,<4.7.0",)
 _UPSTREAM = (
     "swift/utils/torch_utils.py: safe_ddp_context, init_process_group, the disable "
     "context, the _DISABLE_USE_BARRIER assign and the .env is_dist import are "
@@ -114,11 +114,19 @@ _UPSTREAM = (
     "there lives in swift.llm.* or swift.megatron.*, outside the prefixes, so "
     "stale from-imports keep the unwrapped context; v3.0.0 (6a34e967) lacks the "
     "contract. "
-    "<4.6.1 is an unaudited conservative boundary, not a proven incompatibility. "
-    "torch/torch_musa gates removed 2026-11-11: the initialized + MCCL-backend "
+    "v4.6.1 (58808cc) is audited and included: "
+    "The whole swift/utils/torch_utils.py is byte-identical to v4.6.0 (ad818a2c) "
+    "across every patch target (440 lines, 0-diff), and every safe_ddp_context "
+    "caller still lives under swift.utils, swift.dataset or swift.model (dataset "
+    "media/preprocessor core/dataset_meta/loader, utils hub_utils and __init__, "
+    "model patcher; swift.megatron imports only the disable context). v4.6.1 is "
+    "the tail tag of the 4.6 line (upstream ls-remote), so the upper bound moves "
+    "to the next unaudited release line: <4.7.0 is an unaudited conservative "
+    "boundary, not a proven incompatibility. "
+    "torch/torch_musa gates are not declared: the initialized + MCCL-backend "
     "runtime probes gate behavior, and both ProcessGroup timeout API shapes are "
     "handled; hardware validation stays tied to the torch/torch_musa 2.9.0.post1 "
-    "stack. Full comparison table in the ledger's 2026-11-11 ms-swift "
+    "stack. Full comparison table in the ledger's ms-swift "
     "gate-extension record."
 )
 

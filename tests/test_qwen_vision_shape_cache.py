@@ -14,8 +14,23 @@ def test_cache_targets_only_the_four_qwen_vision_models():
     }
     assert all("VisionModel.forward" in item.target for item in patch.MODEL_PATCHES)
     assert all(not item.rebind_prefixes for item in patch.PATCHES)
+
+    # Version expectations, mechanically derived from the patch gates:
+    # model/attention seams (the three get_vision_* anchors, the 6-param
+    # attention signature with one lengths.tolist() anchor, the stable
+    # capture_outputs decorators) are unchanged v5.16.0-v5.19.0, so they are
+    # extended to <5.20 (conservative check boundary, 5.20+ unaudited); the
+    # rotary factory contract forward(self, position_ids) broke in v5.17.0
+    # (four models moved to forward(self, x, position_ids), kept through
+    # v5.19.0), so rotary is narrowed to the audited <5.17 window.
+
+    def expected_gate(patch_id):
+        if patch_id.endswith(".rotary"):
+            return "transformers >=5.16,<5.17"
+        return "transformers >=5.16,<5.20"
+
     assert all(
-        item.version_gates[0] == "transformers >=5.16,<5.18"
+        item.version_gates[0] == expected_gate(item.id)
         for item in patch.PATCHES
         if item.id.startswith(("transformers.qwen3-vl", "transformers.qwen3_5"))
     )

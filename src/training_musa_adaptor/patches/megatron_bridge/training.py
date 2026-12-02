@@ -102,9 +102,10 @@ def wrap_pytorch_profiler_converter(original):
 # Registration
 # ---------------------------------------------------------------------------
 
-#: Targets source-verified identical (or contract-compatible) on Megatron-Bridge
-#: 0.4.2 and 0.6.2, the two supported releases; releases in between are not reviewed.
-_BRIDGE_042_062 = ("megatron-bridge >=0.4.2,<0.6.3",)
+#: run_plugins converter wrapper is a pure passthrough and its target is
+#: source-stable across Megatron-Bridge 0.4.2-0.7.1; <0.8 is a conservative
+#: re-check bound (no 0.8 tag exists upstream at audit time).
+_BRIDGE_STABLE_GATES = ("megatron-bridge >=0.4.2,<0.8",)
 _PLUGINS = "megatron.bridge.recipes.run_plugins"
 
 
@@ -117,7 +118,7 @@ PATCHES = (
         id="megatron.bridge.run-plugins.profiler.collect-shapes",
         target=f"{_PLUGINS}:_default_pytorch_profiler_converter",
         replace=_profiler_converter,
-        version_gates=_BRIDGE_042_062,
+        version_gates=_BRIDGE_STABLE_GATES,
         rationale=(
             "The nemo-run PyTorch profiler plugin emits profiling.record_shapes, but "
             "Bridge builds torch.profiler.profile from "

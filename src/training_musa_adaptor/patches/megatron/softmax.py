@@ -44,9 +44,11 @@ PATCHES = (
             "is_kernel_available"
         ),
         # FusedScaleMaskSoftmax.is_kernel_available and the get_batch_per_block
-        # probe exist unchanged from core_v0.4.0 through core_v0.19.0, the
-        # newest release line in the checkout.
-        version_gates=("megatron-core >=0.4,<0.20",),
+        # probe exist unchanged from core_v0.4.0 through core_v0.20.1, the
+        # newest release line in the checkout. <0.21 is a conservative check
+        # boundary: no core_v0.21 tag exists on NVIDIA/Megatron-LM at audit
+        # time, so 0.20.1 is the last audited release.
+        version_gates=("megatron-core >=0.4,<0.21",),
         replace=_softmax_kernel_available,
         rationale=(
             "Upcycling with the local spec constructs FusedScaleMaskSoftmax; its "

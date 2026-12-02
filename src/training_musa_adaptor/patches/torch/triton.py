@@ -42,7 +42,7 @@ PATCHES: tuple[AttrPatch, ...] = (
         rebind_prefixes=("triton",),
         version_gates=(
             "sglang >=0.5.5,<0.6",
-            "triton >=3.2,<3.3",
+            "triton_musa >=3.2,<3.3",
             "torch_musa >=2.7.1,<2.7.2",
         ),
         rationale="SGLang overwrites triton.next_power_of_2 with an int.bit_length helper that rejects tl.constexpr, breaking eager FLA KDA JIT compilation.",
@@ -56,12 +56,12 @@ PATCHES: tuple[AttrPatch, ...] = (
         replace=replace_vendor_sglang_next_power,
         rebind_prefixes=("triton",),
         version_gates=(
-            "triton >=3.2,<3.3",
+            "triton_musa >=3.2,<3.3",
             "torch_musa >=2.9.0,<2.10.0",
         ),
         rationale="The audited SGLang vendor snapshot still replaces Triton's helper with int.bit_length, which rejects constexpr arguments during eager JIT.",
         strategy="Reuse the constexpr-only argument adapter and identity-based Triton alias repair; require the exact known SGLang snapshot even when distribution metadata is absent. Keep the released 2.7 variant independent.",
-        upstream="SGLang dff165e17615dcb60440e1dd063af859cb234ae8 and fba6600cdcfef10488e9cc77baec81936ecb7a81 have identical helper and setattr caller ASTs. IMAGE_VERSION_GATE_AUDIT_2026-10-19.md records the original released-source audit and vendor import/alias validation; restored after review found the documented variant missing.",
+        upstream="SGLang dff165e17615dcb60440e1dd063af859cb234ae8 and fba6600cdcfef10488e9cc77baec81936ecb7a81 have identical helper and setattr caller ASTs. IMAGE_VERSION_GATE_AUDIT_2026-10-19.md records the released-source audit and vendor import/alias validation.",
         remove_when="Remove after this vendor helper natively accepts constexpr or no longer overwrites Triton; verify host boundaries, eager JIT and owned alias restoration without the patch.",
     ),
 )
@@ -135,7 +135,7 @@ def replace_fla_fp32_dot_launch(
 
     if any(
         distribution_version(name) is None
-        for name in ("triton", "fla-core", "torch-musa")
+        for name in ("triton-musa", "fla-core", "torch-musa")
     ):
         return None
     musa = getattr(torch, "musa", None)
@@ -208,13 +208,13 @@ PATCHES += (
         target="triton.runtime.jit:JITFunction.run",
         replace=replace_fla_fp32_dot_launch,
         version_gates=(
-            "triton >=3.2,<3.3",
+            "triton_musa >=3.2,<3.3",
             "fla-core >=0.5,<0.6",
             "torch_musa >=2.7.1,<2.7.2",
         ),
         rationale="With MUSA TF32 disabled, the Triton 3.2 frontend still selects TF32 for default tl.dot in FLA's fp32 chunk W/state/output kernels. Qwen4 and GLM5 Next cached/full differ from independent recurrent reference despite identical GDN inputs.",
         strategy="For an explicit list of fourteen FLA forward/backward kernels only, with BT=64, when the q/k operand is plain MUSA float32 and mudnn.allow_tf32 is false, add IEEE-only allowed precision and IEEE default launch options. Preserve explicit launch/global Triton precision choices, other kernels/devices/dtypes and all tensor arguments; options distinguish the JIT cache, without global environment or compiler mutation.",
-        upstream="Installed fla-core 0.5.2 kernel/caller sources match official release; compared to 0.5.1. Triton 3.2.0 MUSA dot frontend and JIT option/cache contract audited in 2026-10-08 GDN stage evidence; KDA W/U, output and backward call chains audited against official 0.5.1/0.5.2 archives in the 2026-10-10 KDA precision record.",
+        upstream="Installed fla-core 0.5.2 kernel/caller sources match official release; compared to 0.5.1. Triton 3.2.0 MUSA dot frontend and JIT option/cache contract audited per the GDN stage evidence; KDA W/U, output and backward call chains audited against official 0.5.1/0.5.2 archives per the KDA precision record.",
         remove_when="Remove when native FLA/MUSA fp32 dots honor IEEE precision with TF32 disabled; verify chunk/recurrent outputs and states, gradients, precision toggling/cache and original cached-forward nodes without this patch.",
     ),
     AttrPatch(
@@ -222,7 +222,7 @@ PATCHES += (
         target="triton.runtime.jit:JITFunction.run",
         replace=replace_fla29_fp32_dot_launch,
         version_gates=(
-            "triton >=3.2,<3.3",
+            "triton_musa >=3.2,<3.3",
             "fla-core >=0.5,<0.6",
             "torch_musa >=2.9.0,<2.10.0",
         ),

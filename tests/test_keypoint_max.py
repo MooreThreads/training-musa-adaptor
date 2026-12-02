@@ -119,8 +119,10 @@ def test_cpu_and_subclass_inputs_delegate_unchanged():
 
 # The .torch29 variants of both models share one audited declaration, so the
 # version matrix runs once on a representative model; each model still pins
-# its own declaration and apply path.
-_TORCH29_GATES = ("transformers>=5.16.1,<5.20", "torch_musa>=2.9.0,<2.10.0")
+# its own declaration and apply path. The torch_musa window is <2.14
+# (device probes on 2.13.0.post1); 2.14 is the
+# unaudited conservative boundary, so 2.14.0 stays a refusal row.
+_TORCH29_GATES = ("transformers>=5.16.1,<5.20", "torch_musa>=2.9.0,<2.14")
 
 
 @pytest.mark.parametrize("model", ["lightglue", "superglue"])
@@ -157,7 +159,9 @@ def test_torch29_declaration_and_apply(engine, stub_module, monkeypatch, model):
         ("torch-musa", "2.8.0", False),
         ("torch-musa", "2.9.0.post1", True),
         ("torch-musa", "2.9.1", True),
-        ("torch-musa", "2.10.0", False),
+        ("torch-musa", "2.10.0", True),
+        ("torch-musa", "2.13.0.post1", True),
+        ("torch-musa", "2.14.0", False),
     ],
 )
 def test_torch29_gate_boundaries(

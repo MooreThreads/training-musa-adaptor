@@ -94,7 +94,9 @@ def test_forward_arguments_errors_and_mode_cleanup(factory):
         ("transformers", "5.20.0", False),
         ("accelerate", "1.11.0", False),
         ("accelerate", "1.12.0", True),
-        ("accelerate", "1.13.0", False),
+        ("accelerate", "1.13.0", True),
+        ("accelerate", "1.16.0", True),
+        ("accelerate", "1.17.0", False),
     ],
 )
 def test_version_gate(

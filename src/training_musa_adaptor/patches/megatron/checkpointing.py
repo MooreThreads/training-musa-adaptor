@@ -195,9 +195,10 @@ PATCHES = (
         undo=_uninstall_dcp_device,
         # Megatron's dist-checkpointing machinery (the DCP consumer whose CPU
         # staging this hook corrects) exists from core_v0.6.0 and is unchanged
-        # through core_v0.19.0, the newest release line in the reference
-        # checkout.
-        version_gates=("megatron-core >=0.6,<0.20",),
+        # through core_v0.20.1, the newest release line in the reference
+        # checkout. <0.21 is a conservative check boundary: no core_v0.21
+        # tag exists at audit time.
+        version_gates=("megatron-core >=0.6,<0.21",),
         rationale=(
             "With CUDA API emulation, torch 2.7 DCP selects cuda while tensor devices "
             "remain musa. _OverlappingCpuLoader skips the CPU copy and the writer "

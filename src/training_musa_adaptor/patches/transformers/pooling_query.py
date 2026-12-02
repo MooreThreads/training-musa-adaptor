@@ -69,10 +69,10 @@ PATCHES = (
         id="timm.attention-pool.query.contiguous",
         target="timm.layers.attention_pool:AttentionPoolLatent.forward",
         replace=replace_timm_pool_query,
-        version_gates=("timm >=1.0.16,<1.0.17",),
+        version_gates=("timm >=1.0.16,<1.0.32",),
         rationale="PE video encoders use timm latent singleton pooling queries whose zero batch stride causes MUSA MmCall failures.",
         strategy="Materialize only the exact expanded latent query inside the original pooling forward; keep q module invocation, hooks, dropout, masks and gradients unchanged. No global Linear replacement.",
-        upstream="AttentionPoolLatent.forward compared across timm v1.0.15/v1.0.16/v1.0.17; deployment stays pinned to the device-tested 1.0.16.",
+        upstream="AttentionPoolLatent audited across timm v1.0.15-v1.0.31 tag sources: forward(self, x, attn_mask=None), the self.latent singleton and the expand-then-q projection are unchanged throughout (later releases only change constructors: 1.0.21 device/dtype, 1.0.26 pre_logits mode, 1.0.28 q_proj/latent_dim); v1.0.15 forward lacks attn_mask (lower bound). <1.0.32 is a conservative audited boundary: v1.0.31 is the newest release tag and later releases are unaudited, not a proven incompatibility. Device-tested 1.0.16 on MUSA 2.9.",
         remove_when="Native singleton expanded query projection passes numeric and gradient checks plus original PE video/audio-video failures.",
     ),
 )

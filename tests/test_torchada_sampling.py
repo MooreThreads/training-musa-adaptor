@@ -132,7 +132,11 @@ def test_double_api_delegation_and_declared_pins():
             "torch.ops.multinomial.double-selection",
             "torch.ops.multinomial.double-tensor-selection",
         }:
-            assert item.version_gates == ("torch_musa >=2.7.1,<2.10.0",)
+            # muDNN 2.13 (v3500) still rejects
+            # DOUBLE for the multinomial TopK/InclusiveScan selection path,
+            # and the patched CPU repair route is device-verified on
+            # 2.13.0.post1, so the gates admit 2.10-2.13 (2.14 unverified).
+            assert item.version_gates == ("torch_musa >=2.7.1,<2.14",)
 
 
 @pytest.mark.musa

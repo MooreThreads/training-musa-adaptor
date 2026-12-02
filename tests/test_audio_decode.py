@@ -119,15 +119,22 @@ def test_actual_signature_and_invalid_rate_delegate(factory):
 
 
 @pytest.mark.parametrize(
-    "package,version",
+    "package,version,applied",
     [
-        ("transformers", "5.15.1"),
-        ("transformers", "5.20.0"),
-        ("av", "17.0.0"),
+        ("transformers", "5.15.1", False),
+        ("transformers", "5.17.0", True),
+        ("transformers", "5.20.0", False),
+        ("av", "17.0.0", False),
+        # The av window is ">=17.1,<19.1" (installed av 19.0.2); boundaries
+        # are probed just outside that
+        # interval and in-window lines are probed for acceptance.
+        ("av", "18.1.1", True),
+        ("av", "19.0.2", True),
+        ("av", "19.1.0", False),
     ],
 )
-def test_versions_outside_validated_stack_decline(
-    engine, stub_module, monkeypatch, package, version
+def test_version_gate_boundaries(
+    engine, stub_module, monkeypatch, package, version, applied
 ):
     from dataclasses import replace
 
@@ -137,16 +144,22 @@ def test_versions_outside_validated_stack_decline(
     versions[package] = version
     monkeypatch.setattr(_compat, "distribution_version", lambda name: versions[name])
     original = object()
+    replacement = object()
     target = stub_module("audio_gate_target", load=original)
-    factory = Mock()
+    factory = Mock(return_value=replacement)
     engine.register(
         [replace(patch.PATCHES[0], target="audio_gate_target:load", replace=factory)]
     )
     engine.install()
     record = engine.report()["patches"][0]
-    assert record["status"] == "skipped" and "does not match" in record["detail"]
-    assert target.load is original
-    factory.assert_not_called()
+    if applied:
+        assert record["status"] == "applied"
+        assert target.load is replacement
+        factory.assert_called_once_with(original)
+    else:
+        assert record["status"] == "skipped" and "does not match" in record["detail"]
+        assert target.load is original
+        factory.assert_not_called()
 
 
 @pytest.mark.integration

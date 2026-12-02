@@ -88,10 +88,10 @@ PATCHES = (
         run=_install_torch_capability,
         undo=_uninstall_torch_capability,
         # torch-level policy; the megatron consumer (the NVIDIA capability
-        # gate in megatron/training/arguments.py, current package layout)
-        # exists from core_v0.6.0 and is unchanged through core_v0.19.0, the
+        # gate, arguments.py:1291 in the core_v0.20.1 package layout)
+        # exists from core_v0.6.0 and is unchanged through core_v0.20.1, the
         # newest release line in the checkout.
-        version_gates=("megatron-core >=0.6,<0.20",),
+        version_gates=("megatron-core >=0.6,<0.21",),
         rationale=(
             "Megatron arguments.py compares torch.cuda.get_device_capability "
             "against NVIDIA's >=8 grouped-GEMM threshold; MUSA's native numbering "
@@ -118,9 +118,11 @@ PATCHES = (
         target="megatron.training.utils:get_device_arch_version",
         # The helper exists from core_v0.12.0. core_v0.18.0 turns
         # megatron/training/utils into a package whose __init__ re-exports it
-        # with the same contract, so the target still resolves there
-        # (verified through core_v0.19.0, the newest release line).
-        version_gates=("megatron-core >=0.12,<0.20",),
+        # with the same zero-argument contract (common_utils.py:621), so the
+        # target still resolves there (verified through core_v0.20.1, the
+        # newest release line). <0.21 is a conservative check boundary: no
+        # core_v0.21 tag exists at audit time.
+        version_gates=("megatron-core >=0.12,<0.21",),
         replace=_replace_arch_version,
         rationale=(
             "The upstream helper reads CUDA device properties.major and documents "

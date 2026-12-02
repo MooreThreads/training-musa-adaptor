@@ -22,9 +22,13 @@ from typing import Any
 
 from ..._engine import AttrPatch, compat
 
-# 2.7.1 and 2.9.0.post1 targets/callers audited; no torch_musa 2.8 line.
-# <2.9.1 is an unaudited-release boundary, not a known incompatibility.
-# Evidence: 2026-10-19 image version-gate audit (docs/PATCH_LEDGER.md).
+# 2.7.1, 2.9.0.post1 and 2.13.0.post1 targets/callers audited; no torch_musa
+# 2.8/2.10/2.12 line exists. Gates that extend to <2.14 are exactly the
+# ones whose defect still reproduces on
+# 2.13.0.post1 (muDNN v3500); <2.14 is an unaudited-release boundary, not a
+# proven incompatibility. Defects verified fixed on 2.13.0.post1 keep their
+# narrow 2.7-line gates as retirement candidates. Evidence per patch:
+# docs/PATCH_LEDGER.md.
 
 
 __all__ = ["PATCHES"]
@@ -295,8 +299,12 @@ def replace_random_sampler_iter(original: Any) -> Any:
     import torch
 
     # Torch-MUSA 2.7 retains the historical unconditional CPU normalization;
-    # 2.9 has valid MUSA factories, so it uses the exact zero-length probe.
-    modern_musa = not compat.check_version_gate("torch_musa >=2.9.0,<2.10.0")[0]
+    # 2.9 and later have valid MUSA factories, so those lines use the exact
+    # zero-length probe. On 2.13.0.post1 the probe route is required: a MUSA
+    # generator pairs natively with MUSA-index factories, while the legacy
+    # unconditional CPU normalization would break exactly that combination.
+    # Unknown vendor metadata keeps the audited legacy behavior.
+    modern_musa = compat.check_version_gate("torch_musa <2.9.0")[0]
 
     @functools.wraps(original)
     def __iter__(self):
@@ -407,7 +415,7 @@ PATCHES: tuple[AttrPatch, ...] = (
         id="torch.random-sampler.musa-cpu-generator",
         target="torch.utils.data.sampler:RandomSampler.__iter__",
         replace=replace_random_sampler_iter,
-        version_gates=("torch_musa >=2.7,<2.10.0",),
+        version_gates=("torch_musa >=2.7,<2.14",),
         rationale=(
             "accelerate builds sampler generators from "
             "torch.get_default_device(), which the MT-TE musa module forces "
@@ -446,8 +454,12 @@ PATCHES: tuple[AttrPatch, ...] = (
     ),
 )
 
-# These defects were reproduced on the concrete 2.7.1 vendor build; unlike
-# older records, no untested vendor minor release is enabled by these gates.
+# These defects were reproduced on the concrete 2.7.1 vendor build. The
+# short-value-pad (fp32 48/32 RunMath rejection) and long-right-replicate
+# (PadImpl Long rejection) reproduce on 2.13.0.post1 (muDNN v3500), so
+# their gates extend to <2.14; the
+# sibling 2.7.1-line gates (half-bool-mask, flash-small-head-pad) reproduce
+# as fixed on 2.13.0.post1 and stay narrow as retirement candidates.
 PATCHES += (
     AttrPatch(
         id="torch.ops.sdpa.half-bool-mask",
@@ -463,7 +475,7 @@ PATCHES += (
         id="torch.ops.sdpa.short-value-pad",
         target="torch.nn.functional:scaled_dot_product_attention",
         replace=replace_sdpa_value_padding,
-        version_gates=("torch_musa >=2.7.1,<2.10.0",),
+        version_gates=("torch_musa >=2.7.1,<2.14",),
         rationale="MuDNN Math SDPA rejects mixed Q/K and V widths, including fp32 48/32 and half 8/4, although the SDPA contract permits them.",
         strategy="For plain Tensor/Parameter 4D floating MUSA inputs with equal Q/K width greater than V width, zero-pad V to Q width and slice the output back. Scale, mask, backend selection and dropout stay unchanged; never retry a failed kernel.",
         upstream="torch.nn.functional.scaled_dot_product_attention independent value embedding dimension; DeepseekV3 recorded input [13,4,7,48]/[13,4,7,32]",
@@ -473,7 +485,7 @@ PATCHES += (
         id="torch.ops.pad.long-right-replicate",
         target="torch.nn.functional:pad",
         replace=replace_long_pad,
-        version_gates=("torch_musa >=2.7.1,<2.10.0",),
+        version_gates=("torch_musa >=2.7.1,<2.14",),
         rationale="GLM-Image pads Long position IDs with right replication but the vendor PadImpl rejects Long tensors.",
         strategy="For plain nonempty 2D MUSA int64 tensors with nonnegative right-only replicate padding, concatenate expanded last columns without casting values; all other shapes, modes and values delegate.",
         upstream="torch.nn.functional.pad; transformers.models.glm_image.modeling_glm_image:get_rope_index",
@@ -630,7 +642,7 @@ PATCHES += (
         ),
         rationale="torchada's C++ multinomial (0.1.86-0.1.103 and the installed 0.1.105) mixes clock64/counter into the seed and bypasses MUSA generator state, breaking seeded cached/uncached generation despite identical probabilities.",
         strategy="During the original first extension load only, use torchada's supported per-op disable flag to preserve native torch_musa multinomial. Restore the environment afterward, honor explicit settings, serialize wrapper calls, propagate load errors, and decline if the extension is already loaded. Other C++ overrides remain enabled.",
-        upstream="PyPI SHA-verified torchada 0.1.84/0.1.85/0.1.86 loader, root caller, ops.h and musa_ops.mu: clock64 sampler appears in 0.1.85; only 0.1.86 with torch_musa 2.7.1 device-validated. See TRANSFORMERS_MUSA_SAMPLING_RNG_2026-10-08.md. PyPI 0.1.97-0.1.103 keep the same load_cpp_ops, import-time load, ops.h override flag (only VERSION differs) and multinomial kernel/impl; the loader disables the override itself only from torch_musa 2.11.0.post2. 0.1.103 is device-validated with torch_musa 2.9.0.post1. The installed 0.1.105 wheel was audited live: same module-global _cpp_ops_module, same import-time load_cpp_ops() call in __init__, same >=2.11.0.post2-only loader self-disable (torch_musa 2.9.0.post1 does not self-disable), same ops.h per-op override flag, and the same clock64/counter multinomial kernel and impl (csrc/musa_ops.mu:121-148 kernel, :217-270 impl, :354 registration). 0.1.104's source could not be obtained (network unreachable in both rounds), so the whole unverified 0.1.104 line stays excluded via the !=0.1.104.* wildcard (plain !=0.1.104 equality never matches rc/dev/post suffixes; packaging's < operator only rejects a prerelease against a same-base bound, which is why the first widened bound <0.1.106 needed the wildcard at all). Later the same day the review bound was raised from <0.1.106 to <0.2.0 by maintainer decision: torchada is refreshed frequently by its own team and a narrow review bound forces recurring gate edits. Versions 0.1.106-0.1.x are not source-audited (unreachable; most not yet published), so the widened window is a declared maintenance boundary, not contract evidence for those versions, and <0.2.0 is not a proven incompatibility. The <0.2.0 bound itself rejects the whole 0.2.0 pre-line (rc/dev) via packaging's same-base prerelease rule, probe-verified on the real checker. See TORCHADA_MULTINOMIAL_GATE_EXTENSION_2026-11-12.md.",
+        upstream="PyPI SHA-verified torchada 0.1.84/0.1.85/0.1.86 loader, root caller, ops.h and musa_ops.mu: clock64 sampler appears in 0.1.85; only 0.1.86 with torch_musa 2.7.1 device-validated. See TRANSFORMERS_MUSA_SAMPLING_RNG_2026-10-08.md. PyPI 0.1.97-0.1.103 keep the same load_cpp_ops, import-time load, ops.h override flag (only VERSION differs) and multinomial kernel/impl; the loader disables the override itself only from torch_musa 2.11.0.post2. 0.1.103 is device-validated with torch_musa 2.9.0.post1. The installed 0.1.105 wheel was audited live: same module-global _cpp_ops_module, same import-time load_cpp_ops() call in __init__, same >=2.11.0.post2-only loader self-disable (torch_musa 2.9.0.post1 does not self-disable), same ops.h per-op override flag, and the same clock64/counter multinomial kernel and impl (csrc/musa_ops.mu:121-148 kernel, :217-270 impl, :354 registration). 0.1.104's source could not be obtained, so the whole unverified 0.1.104 line stays excluded via the !=0.1.104.* wildcard (plain !=0.1.104 equality never matches rc/dev/post suffixes; packaging's < operator only rejects a prerelease against a same-base bound). <0.2.0 is a declared maintenance boundary: torchada is refreshed frequently by its own team, versions 0.1.106-0.1.x are not source-audited, and the bound is neither contract evidence for those versions nor a proven incompatibility. It rejects the whole 0.2.0 pre-line (rc/dev) via packaging's same-base prerelease rule, probe-verified on the real checker. See TORCHADA_MULTINOMIAL_GATE_EXTENSION_2026-11-12.md.",
         remove_when="Remove when torchada sampling advances and restores the supplied/default MUSA generator without wall-clock entropy. Verify seeded output, generator state, save/resume and the original T5/MT5/UDOP cache nodes in fresh processes; unloading this Python wrapper does not replay external C++ registration.",
     ),
 )
@@ -743,11 +755,12 @@ PATCHES += (
     AttrPatch(
         id="torch.ops.multinomial.double-selection",
         # VariableFunctions are exported after _tensor. The completed meta
-        # module owns a ready torch alias before backend autoload on2.7/2.9,
-        # also when explicit install preceded the very first torch import.
+        # module owns a ready torch alias before backend autoload on
+        # 2.7/2.9/2.13, also when explicit install preceded the very first
+        # torch import.
         target="torch._meta_registrations:torch.multinomial",
         replace=replace_double_multinomial,
-        version_gates=("torch_musa >=2.7.1,<2.10.0",),
+        version_gates=("torch_musa >=2.7.1,<2.14",),
         rationale="Native MUSA float64 multinomial lacks double topk (without replacement) and cumulative sum (with replacement).",
         strategy="Use MUSA generator-driven exponential races without replacement and inverse CDF with replacement, computing double selection/CDF on CPU and returning MUSA int64 indices. Preserve exact input precision and out identity, reject invalid distributions before RNG, and delegate other inputs. Host copies/synchronization are limited to the missing double path.",
         upstream="torch_musa Multinomial.cpp native exponential race; vendor kuae-release-v2.1.4/v2.1.5/v2.1.6-rc1 and tested torch_musa 2.7.1; see sampling RNG report.",
@@ -757,7 +770,7 @@ PATCHES += (
         id="torch.ops.multinomial.double-tensor-selection",
         target="torch._tensor:Tensor.multinomial",
         replace=replace_double_tensor_multinomial,
-        version_gates=("torch_musa >=2.7.1,<2.10.0",),
+        version_gates=("torch_musa >=2.7.1,<2.14",),
         rationale="Tensor.multinomial shares the native missing double topk path.",
         strategy="Apply the same exact-double exponential-race repair to the method API, preserving its lack of an out argument and all other delegation behavior.",
         upstream="PyTorch Tensor.multinomial and torch_musa Multinomial.cpp; see sampling RNG report.",
@@ -897,7 +910,7 @@ PATCHES += (
         id="torch.ops.sdpa.unit-stride-operands",
         target="torch.nn.functional:scaled_dot_product_attention",
         replace=replace_sdpa_last_dim_layout,
-        version_gates=("torch_musa >=2.7.1,<2.10.0",),
+        version_gates=("torch_musa >=2.7.1,<2.14",),
         rationale="Inkling supplies transposed K/V with nonunit feature stride; MuDNN Flash fails Validate k stride.",
         strategy="When Math is allowed, normalize nonunit feature strides of plain four-dimensional MUSA operands. Zero-dropout half inputs and additive masks use FP32 math to avoid native BF16 all-blocked-row NaNs; restore output dtype and locally disable autocast. Preserve exact mask values and explicit Flash-only requests.",
         upstream="PyTorch v2.7.1 SDPA operand layout contract; torch_musa kuae-release-v2.1.4/v2.1.5/v2.1.6-rc1 SDP.cpp; captured Inkling K/V stride [1600,800,1,50].",

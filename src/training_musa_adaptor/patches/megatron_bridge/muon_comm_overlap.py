@@ -68,7 +68,7 @@ PATCHES = (
             "450a30f0a0cb449f539f311f61416e81c41b305b9441de8bd43a3ef7dff1d913",
             "megatron.bridge.muon.comm_overlap.config.setup",
         ),
-        version_gates=("megatron-bridge >=0.6.2,<0.6.3",),
+        version_gates=("megatron-bridge >=0.6.2,<0.8",),
         rationale="Apply distributed overlap settings to layer-wise optimizers while preserving their bucket and reduction defaults.",
         strategy="Replace only the reviewed function; resolve upstream dependencies at call time. Reject source drift.",
         upstream="NVIDIA-NeMo/Megatron-Bridge c0e164ed2 -> e89277e13",
