@@ -194,7 +194,7 @@ def replace_zaya_qk_norm(original: Any) -> Any:
     class ContiguousNormInput(TorchFunctionMode):
         def __torch_function__(self, func, types, args=(), kwargs=None):
             kwargs = kwargs or {}
-            value = args[0] if args else None
+            value: Any = args[0] if args else None
             if (
                 func is tensor_norm
                 and type(value) is torch.Tensor
@@ -754,7 +754,7 @@ def replace_bark_flash_cache_layout(original: Any) -> Any:
             output_attentions,
             **kwargs,
         )
-        hidden = bound.arguments.get("hidden_states")
+        hidden: Any = bound.arguments.get("hidden_states")
         cache = bound.arguments.get("past_key_values")
         if (
             type(hidden) is not torch.Tensor
@@ -832,8 +832,8 @@ def replace_moshi_eager_missing_mask(original: Any) -> Any:
         )
         values = bound.arguments
         model = values["self"]
-        embeds = values.get("inputs_embeds")
-        source = embeds if embeds is not None else values.get("input_ids")
+        embeds: Any = values.get("inputs_embeds")
+        source: Any = embeds if embeds is not None else values.get("input_ids")
         if (
             values.get("attention_mask") is not None
             or model.config._attn_implementation != "eager"
@@ -953,7 +953,7 @@ def replace_keypoint_matching_max_layout(original: Any) -> Any:
     class MatchingMaxLayout(TorchFunctionMode):
         def __torch_function__(self, func, types, args=(), kwargs=None):
             kwargs = {} if kwargs is None else kwargs
-            tensor = args[0] if args else None
+            tensor: Any = args[0] if args else None
             dim = args[1] if len(args) > 1 else kwargs.get("dim")
             if (
                 func is tensor_max
@@ -976,7 +976,7 @@ def replace_keypoint_matching_max_layout(original: Any) -> Any:
 
     @functools.wraps(original)
     def matching(*args, **kwargs):
-        tensor = signature.bind(*args, **kwargs).arguments.get(input_name)
+        tensor: Any = signature.bind(*args, **kwargs).arguments.get(input_name)
         if type(tensor) is not torch.Tensor or tensor.device.type != "musa":
             return original(*args, **kwargs)
         with MatchingMaxLayout():

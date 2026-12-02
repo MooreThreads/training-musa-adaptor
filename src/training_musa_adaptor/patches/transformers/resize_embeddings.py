@@ -178,7 +178,7 @@ def replace_diffusion_tied_embeddings(original: Any) -> Any:
         mean_resizing=True,
     ):
         core = self.model if isinstance(self, DiffusionGemmaForBlockDiffusion) else self
-        old_weight = getattr(old_embeddings, "weight", None)
+        old_weight: Any = getattr(old_embeddings, "weight", None)
         if (
             not isinstance(core, DiffusionGemmaModel)
             or type(old_weight) is not torch.nn.Parameter

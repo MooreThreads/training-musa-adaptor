@@ -21,7 +21,7 @@ def _eligible_projection(module: Any) -> bool:
     import torch
     from torch import nn
 
-    proj = getattr(module, "proj", None)
+    proj: Any = getattr(module, "proj", None)
     return (
         type(proj) is nn.Conv3d
         # Swift 4.5 already replaces Conv3d.forward with a GEMM on Torch 2.9.

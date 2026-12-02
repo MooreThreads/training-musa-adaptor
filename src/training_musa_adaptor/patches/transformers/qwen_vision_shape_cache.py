@@ -220,8 +220,8 @@ def replace_vision_forward(original: Any) -> Any:
             or any(key in kwargs for key in _KEYS)
         ):
             return original(self, *args, **kwargs)
-        hidden = args[0] if args else kwargs.get("hidden_states")
-        grid = args[1] if len(args) > 1 else kwargs.get("grid_thw")
+        hidden: Any = args[0] if args else kwargs.get("hidden_states")
+        grid: Any = args[1] if len(args) > 1 else kwargs.get("grid_thw")
         if (
             type(hidden) is not torch.Tensor
             or type(grid) is not torch.Tensor

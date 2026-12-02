@@ -103,7 +103,7 @@ def replace_small_head_reference(original: Any) -> Any:
                 ):
                     return False
                 for name in ("query", "key", "value", "g", "beta"):
-                    tensor = call.get(name)
+                    tensor: Any = call.get(name)
                     expected_shape = (
                         query.shape
                         if name in ("query", "key", "value")

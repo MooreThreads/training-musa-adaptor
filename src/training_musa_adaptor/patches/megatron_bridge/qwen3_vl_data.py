@@ -20,7 +20,7 @@ import dataclasses
 import functools
 import logging
 from collections.abc import Mapping
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ..._engine import AttrPatch
 
@@ -335,8 +335,8 @@ def wrap_encode_batch(original):
             return raw
         cls = visual_inputs_class(type(visual))
         fields = {f.name: getattr(visual, f.name) for f in dataclasses.fields(visual)}
-        image_mask = getattr(batch, "image_input_mask", None)
-        video_mask = getattr(batch, "video_input_mask", None)
+        image_mask: Any = getattr(batch, "image_input_mask", None)
+        video_mask: Any = getattr(batch, "video_input_mask", None)
         positions = None
         if (
             torch.is_tensor(image_mask)
