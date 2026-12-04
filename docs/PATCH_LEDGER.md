@@ -671,3 +671,42 @@ SeedableRandomSampler 的逐 epoch 重播种已测；非 seedable 多 rank 同�
    无专属断言，由 core_v0.20.1(f7aa73b) 源码核查加已安装 0.20.1 环境下的
    引擎安装类单元测试（真实版本门控评估）支撑。softmax、router-gating 此前
    即无版本边界测试的既有缺口一并记录在此。
+
+## NeMo AutoModel 原生训练入口
+
+八个补丁模块各自声明补丁 ID，共用[版本、源码和函数签名检查](../src/training_musa_adaptor/backends/automodel_support.py)。支撑模块不参与补丁注册。下游启动器负责固定训练源码版本。
+
+
+2026-11-30 在 Torch 2.13.0.post1、torch_musa 2.13.0.post1+be2118c、AutoModel 85ba620e 上做双节点启动预检。DeepSeek-V4.1-Flash 与 Kimi-K3.1-Pro 分别在两节点的独立进程导入原生 VLM recipe，以下 14 个 TMA 补丁均记录为 applied。本轮验证补丁绑定，双机训练与跨机 MCCL 实测另行排期。
+
+已审查的上游基线为 `85ba620e`。可见 MUSA 设备上的根 hook 在包执行前绑定设备，子补丁检查目标函数和模块来源。[入口与来源测试](../tests/test_automodel_source.py)覆盖显式安装、错误调用与卸载。[归约测试](../tests/test_automodel_recipe_collectives.py)覆盖 MCCL/Gloo、传入的 group 和 CPU 结果。
+
+| 补丁 ID | 源码 | 本次检查的绑定 |
+| --- | --- | --- |
+| `automodel.import-boundary.device-compat` | [platform](../src/training_musa_adaptor/patches/automodel/platform.py) | AutoModel 首先激活时由 TorchAda 管理 CUDA 可用性，后续 Transformers hook 复用。若 Transformers 已按 TMA 策略激活，AutoModel 拒绝切换所有者。[双向导入回归](../tests/test_automodel_hook_order.py) |
+| `automodel.distributed.initialize.musa` | [distributed](../src/training_musa_adaptor/patches/automodel/distributed.py) | 单个 MUSA worker 使用 `cpu:gloo,musa:mccl`，多 rank MCCL 沿用原路。调用方预建的组必须能处理 MUSA 张量 |
+| `automodel.distributed.destroy.musa` | [distributed](../src/training_musa_adaptor/patches/automodel/distributed.py) | 原生分布式状态释放 |
+| `automodel.mesh.device-type.musa` | [distributed](../src/training_musa_adaptor/patches/automodel/distributed.py) | 按组中注册的 `musa:mccl` 选择 MUSA DeviceMesh。[原生 mesh 与归约验证](../tests/automodel_mesh_smoke.py) |
+| `automodel.rng.seed.musa` | [rng](../src/training_musa_adaptor/patches/automodel/rng.py) | 设备随机种子 |
+| `automodel.rng.get-state.musa` | [rng](../src/training_musa_adaptor/patches/automodel/rng.py) | 获取设备 RNG 状态 |
+| `automodel.rng.restore-state.musa` | [rng](../src/training_musa_adaptor/patches/automodel/rng.py) | 恢复设备 RNG 状态 |
+| `automodel.signal.all-gather-group` | [signal](../src/training_musa_adaptor/patches/automodel/signal.py) | 信号处理使用指定进程组 |
+| `automodel.checkpoint.participant-device` | [checkpoint](../src/training_musa_adaptor/patches/automodel/checkpoint.py) | checkpoint 参与者标志的设备位置 |
+| `automodel.model.instantiate-device` | [device_consumers](../src/training_musa_adaptor/patches/automodel/device_consumers.py) | 模型并行基础设施实例化时的设备选择 |
+| `automodel.model.apply-device` | [device_consumers](../src/training_musa_adaptor/patches/automodel/device_consumers.py) | 应用模型并行基础设施时的设备选择 |
+| `automodel.training.combine-norms.musa-fp64` | [norm](../src/training_musa_adaptor/patches/automodel/norm.py) | 分片梯度范数合并 |
+| `automodel.training.clip-scalar.musa-fp64` | [norm](../src/training_musa_adaptor/patches/automodel/norm.py) | 全局梯度裁剪标量 |
+| `automodel.recipe.dp-allreduce` | [recipe_collectives](../src/training_musa_adaptor/patches/automodel/recipe_collectives.py) | 原生 recipe 的 DP 计数归约。CPU 单测同时覆盖 MCCL 路由和其他后端的原生分支 |
+
+### 2026-12-03 · basic KDA 文档首 gate 梯度修复
+
+`ops/kda_basic.py` 在 fresh-state、CP1 路线中以相对前缀计算块内衰减，以绝对前缀衰减输入历史状态。文档首块使用内部 None，后续块传递完整状态及其梯度。新增 FP32 原失败、文档首 gate 严格零、跨块非零 gate 和前块梯度、部分输入梯度及 packed 边界回归。
+
+原 S5000 2.11.0.post2 环境复现 seed 11、packed [0,8,19] 的一个 gate 梯度超差。修复后原 14 组在 2.11.0.post2 和 2.13.0.post1 均通过原判据，扩展的 30 组检查覆盖块边界、文档隔离、K≠V、多 batch、checkpoint、BF16 精度及 FP16/BF16 autocast。CPU 本仓 38 项通过，包含原 FP64 和 gradcheck。两套设备栈的 FP64 cumsum 均保留后端失败记录。实际模型训练和恢复资格随对应发布方回执记录。
+
+
+### 2026-12-05 · AutoModel 来源检查与 KDA 小范数
+
+符号链接工作区可导入同一 checkout 的包、子模块及已知模型别名。目标来源同时核对物理路径、模块对象和函数签名。单 worker 在请求 NCCL/MCCL 且上游内部选择 Gloo 时使用 CPU Gloo 与 MUSA MCCL。显式 Gloo 请求在 MUSA 模型初始化时报告设备组不兼容，调用方已有的 Gloo 组保留。
+
+Kimi `torch_basic` 的内核内 Q/K 归一化按 FLA 0.4.2 在平方和中加 `1e-6`，并按输入精度存储归一化结果。在 S5000、Torch/torch_musa 2.13.0.post1、AutoModel `85ba620e` 上，四维 Q/K 各分量为 `1e-4`、单 token、scale=0.5 时，FP32 输出为 0.01923077，各分量梯度为 46.2278。FP32、FP16、BF16 的零值和小范数组均通过独立 CPU 参考前反向对照。原生 `KimiDeltaAttention` 使用两个 packed 文档（2、33 tokens）完成前反向，15 个参数梯度有限，仅第二个文档参与损失时第一个文档的输入梯度为零。

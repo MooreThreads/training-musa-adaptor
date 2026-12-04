@@ -34,6 +34,55 @@ Megatron 补丁 provider（`[activation] megatron_patches`，仅文件层生效�
 完整配置在首次相关执行边界解析并冻结。所有 rank 应在
 启动前得到相同配置；后续实验使用新进程。
 
+### AutoModel 外部补丁
+
+下游项目可以自行维护随模型版本演进的绑定。例如，musa-frontier 的 Kimi
+`torch_basic` 路线使用 TMA 提供的纯 Torch KDA 计算，并在 Frontier 中声明
+`frontier.kimi-k31.basic.*` 系列补丁，把这些实现绑定到 AutoModel 的 Kimi 模型。
+TOML 的 `only` 通过 ID 或 suite 选择补丁，具体替换函数由这些声明提供。
+每个训练 worker 在配置冻结前登记项目声明，选择本次需要的内置和外部 ID，再安装并导入目标。
+Frontier 在同一 worker 中逐 ID 核对状态，将结果写入逐 rank 回执。
+原生后端能直接提供全部所需实现时，可直接安装内置补丁。[Kimi 绑定](https://sh-code.mthreads.com/ai/musa-frontier/-/blob/master/src/musa_frontier/models/kimi_k31/patches.py)
+
+外部声明遵循引擎的版本门控和依赖检查。`AttrPatch.requires` 只支持同一模块中作用于不同属性的前置
+`AttrPatch`。按白名单选择时须同时列入所需前置。`report()` 和 `is_applied()` 可核对绑定状态，
+训练结果仍需单独验证。卸载遵循引擎的所有权与撤销规则，缺少撤销函数的 hook 会记录为需要重启。
+
+`training_musa_adaptor.patches.automodel.install(config_path=None, *, external_patches=(), patch_suites=None)`
+在每个 worker 内检查配置、登记项目补丁并安装监听器，再由调用方导入目标模块。
+仅使用内置补丁时省略 `external_patches`。配置预检通过后，如果激活失败，启动新 worker 再试。此时全局引擎可能保留已登记的外部 ID 与冻结配置，安装异常的 `__cause__` 保留底层错误（撤销成功时）。
+
+- `external_patches` 接受由 `tma.AttrPatch` 或 `tma.HookPatch` 组成的可迭代对象。登记只校验并记录声明，目标模块在后续导入时才触发补丁。
+- 可选的 `patch_suites` 是 **补丁 ID → suite 名称** 的映射。设置后可在 TOML 中按 suite 或 ID 选择；省略映射时按 ID 选择。
+- ID 须在内置和已登记的补丁中唯一。重复 ID 抛出 `ValueError`，不支持的声明类型抛出 `TypeError`。在引擎已安装或配置已冻结后登记会抛出 `RuntimeError`。显式控制顺序时，在启动进程前关闭自动加载。
+
+下例在空目录中创建一个项目模块和配置文件。该项目选择用自己的补丁覆盖模块的默认日志间隔。
+
+```bash
+export TRAINING_MUSA_ADAPTOR_AUTOLOAD=0
+printf 'LOG_INTERVAL = 10\n' > example_job.py
+printf '[patches]\nonly = ["automodel.import-boundary.device-compat", "example_job"]\n' > selection.toml
+
+python3 - <<'PYTHON'
+import sys
+import training_musa_adaptor as tma
+from training_musa_adaptor.patches import automodel
+
+patch = tma.AttrPatch(
+    id="example_job.log-interval",
+    target="example_job:LOG_INTERVAL",
+    replace=lambda original: 5,
+)
+automodel.install("selection.toml", external_patches=[patch], patch_suites={patch.id: "example_job"})
+assert "example_job" not in sys.modules
+import example_job
+
+assert tma.is_applied(patch.id) and example_job.LOG_INTERVAL == 5
+tma.uninstall()
+assert example_job.LOG_INTERVAL == 10
+PYTHON
+```
+
 ## 环境变量
 
 | 变量 | 默认值 | 取值与含义 |
@@ -63,6 +112,7 @@ export TRAINING_MUSA_ADAPTOR_DISABLE=megatron
 
 | Suite | 所有权范围 |
 |---|---|
+| `automodel` | 通过包版本与调用接口检查的 NeMo AutoModel 原生 recipe、设备与分布式补丁 |
 | `platform` | torchada（若安装）或原生 Python fallback 的设备兼容入口、早期 bool 排序 Hook |
 | `torch_ops` | `patches/torch/` 中的算子、checkpoint、FX、分布式后端与 Triton 接入；排序 Hook 除外 |
 | `transformers` | Transformers 探针、模型、加载、初始化与量化调用点 |

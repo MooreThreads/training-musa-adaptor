@@ -11,6 +11,7 @@
 | 领域 | 主要能力 | 使用前需核实 |
 |---|---|---|
 | 设备与 Torch | torchada（若安装）或本库原生 Python fallback 的设备接口补偿；SDPA、FP64、UE8M0、SiLU、排序、checkpoint、FX 与分布式后端适配 | torchada 缺失时仅承诺已覆盖的 Python CUDA-style API；每项 dtype / 布局 / 设备条件仍需核实 |
+| NeMo AutoModel | 原生 recipe 的设备初始化、DeviceMesh 与通信、RNG、checkpoint 控制、梯度范数和 DP 计数归约 | MUSA 适配按[补丁版本范围](../src/training_musa_adaptor/backends/automodel_support.py)和实际目标绑定 TorchAda。Torch 2.13 的单卡和多 rank 设备验证见[台账](PATCH_LEDGER.md#nemo-automodel-原生训练入口)。训练恢复须按模型、配置和拓扑验证 |
 | Transformers | attention 探针及本地 FA3 接入，模型数值修复、设备映射、offload、ZeRO 初始化、量化和音频加载 | 模型类、框架版本、加载方式和所选 kernel |
 | Megatron-Core / TE | attention、norm、RoPE、MoE、GEMM、SSM，以及通信、checkpoint、图接口和训练系统适配 | Core / TE 版本组合、并行配置、dropout、重算和恢复语义 |
 | DeepSpeed / PEFT | 指定调度器、优化器、ZeRO 及 PEFT 调用点 | provider 的真实实现、参数分片、优化器状态和多 rank 验证 |

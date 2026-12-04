@@ -695,6 +695,10 @@ def test_validation_defaults_and_errors_precede_mutation(monkeypatch, factory_na
 # Every remaining variadic definition has an audited upstream/generic role.
 AUDITED_VARIADIC = {
     (
+        "automodel/device_consumers.py",
+        "replace_apply.apply_model_infrastructure",
+    ): "matches the upstream keyword catch-all and forwards every extra keyword",
+    (
         "mcore_bridge/qwen35_gdn_compile.py",
         "replace_gdn.forward",
     ): "Audited bridge GatedDeltaNet.forward explicitly declares trailing **kwargs; fixed positional and keyword-only defaults are preserved and compared to the actual original declaration",

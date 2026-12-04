@@ -48,11 +48,20 @@ from typing import Any, cast
 
 from .._engine import compat as _compat
 
-__all__ = ["apply", "unapply", "is_applied", "ensure_cuda_compat", "torchada_version"]
+__all__ = [
+    "apply",
+    "unapply",
+    "is_applied",
+    "ensure_cuda_compat",
+    "torchada_version",
+    "availability_owner",
+    "ensure_cuda_compat_torchada",
+]
 
 logger = logging.getLogger("training_musa_adaptor")
 
 _APPLIED = False
+_AVAILABILITY_OWNER = None
 _LOCK = RLock()
 _MISSING = object()
 # owner, attribute, previous direct binding, our replacement. Direct bindings
@@ -1063,8 +1072,12 @@ def _fix_tensor_musa_for_subclasses(torch: Any) -> None:
     _set_attr(torch.Tensor, "musa", _musa)
 
 
-def apply() -> None:
+def apply(*, availability: str = "tma") -> None:
     """Install the adapter and our overrides, once per apply/unapply cycle.
+
+    ``availability="torchada"`` retains the adapter's CUDA availability policy;
+    the default ``"tma"`` retains the existing TMA behavior. Conflicting owners
+    cannot reuse an already active layer.
 
     A visible MUSA device is required. Check it before importing torchada to
     avoid installing that adapter in an unusable environment. Dependencies may
@@ -1075,9 +1088,13 @@ def apply() -> None:
     Framework hooks normally use :func:`ensure_cuda_compat`, which quietly
     declines on non-MUSA processes instead.
     """
-    global _APPLIED
+    global _APPLIED, _AVAILABILITY_OWNER
+    if availability not in {"tma", "torchada"}:
+        raise ValueError("availability must be tma or torchada")
     with _LOCK:
         if _APPLIED:
+            if _AVAILABILITY_OWNER != availability:
+                raise RuntimeError("CUDA availability owner conflict")
             return
         # A prior failed activation may itself have encountered a failing undo.
         # Finish that cleanup before taking a new post-adapter baseline.
@@ -1109,6 +1126,8 @@ def apply() -> None:
             try:
                 torchada = _import_torchada_without_sglang()
             except ImportError:
+                if availability == "torchada":
+                    raise
                 # torch_musa is sufficient for the local Python compatibility
                 # layer.  torchada remains preferred because it also owns C++
                 # dispatch and extension translation, but it is optional.
@@ -1130,7 +1149,8 @@ def apply() -> None:
                     )
                 adapter_name = f"torchada {getattr(torchada, '__version__', 'unknown')}"
 
-            _alias_availability(torch, musa)
+            if availability == "tma":
+                _alias_availability(torch, musa)
             _restore_truthful_cuda_build_flag(torch)
             _alias_tensor_type_names(torch)
             _alias_graph_apis(torch, musa)
@@ -1148,13 +1168,14 @@ def apply() -> None:
             raise
 
         _APPLIED = True
+        _AVAILABILITY_OWNER = availability
         logger.debug(
             "torch.cuda compatibility installed (%s + project overrides)",
             adapter_name,
         )
 
 
-def ensure_cuda_compat() -> bool:
+def ensure_cuda_compat(*, availability: str = cast(str, _MISSING)) -> bool:
     """Idempotent device preparation for framework hooks.
 
     Every framework hook calls this one helper at its own verified import
@@ -1168,12 +1189,20 @@ def ensure_cuda_compat() -> bool:
     - no MUSA device is visible: CPU/CUDA processes keep their original
       behavior and ``torchada`` is never imported.
 
+    An omitted availability reuses the active policy, or selects TMA on first
+    activation. An explicit policy must agree with the active owner.
+
     A MUSA machine whose ``torch_musa`` stack is broken still raises the
     actionable :class:`MusaUnavailable` from :func:`apply`; silently training
     on the wrong device is worse. Missing torchada selects the native fallback.
     """
+    explicit = availability is not _MISSING
+    if explicit and availability not in {"tma", "torchada"}:
+        raise ValueError("availability must be tma or torchada")
     with _LOCK:
         if _APPLIED:
+            if explicit:
+                apply(availability=availability)
             return False
         # Cheap probe first: imports torch (already imported at every hook
         # boundary) but never torch_musa-adjacent adapters just to look.
@@ -1181,8 +1210,18 @@ def ensure_cuda_compat() -> bool:
 
         if not musa_available():
             return False
-        apply()
+        apply(availability=availability if explicit else "tma")
         return True
+
+
+def availability_owner() -> str | None:
+    """Return the active explicit CUDA availability policy owner."""
+    return _AVAILABILITY_OWNER
+
+
+def ensure_cuda_compat_torchada() -> bool:
+    """Activate compatibility without overriding torchada availability policy."""
+    return ensure_cuda_compat(availability="torchada")
 
 
 def unapply() -> None:
@@ -1191,8 +1230,9 @@ def unapply() -> None:
     Idempotent, and safe before apply() or after a failed apply(). Subsequent
     apply() wraps the restored baseline once, without stacking old wrappers.
     """
-    global _APPLIED
+    global _APPLIED, _AVAILABILITY_OWNER
     with _LOCK:
         _restore_overrides()
         _refresh_transformers_device_constants()
         _APPLIED = False
+        _AVAILABILITY_OWNER = None

@@ -620,11 +620,40 @@ def test_malformed_target_is_rejected():
         AttrPatch(id="bad", target="no_colon_or_attr", replace=lambda old: old)
 
 
-def test_unknown_env_switch_is_config_error(engine, monkeypatch):
+@pytest.mark.parametrize(
+    "name",
+    [
+        "TRAINING_MUSA_ADAPTOR_ENABLED",
+        "TRAINING_MUSA_ADAPTOR_ONLY",
+    ],
+)
+def test_unknown_env_switch_is_config_error(engine, monkeypatch, name):
     """Retired switch names must not linger as silent no-ops."""
-    monkeypatch.setenv("TRAINING_MUSA_ADAPTOR_ONLY", "does-not-exist")
+    monkeypatch.setenv(name, "0")
     with pytest.raises(ConfigError, match="unknown environment variable"):
         engine.install()
+
+
+def test_external_registration_ignores_retired_enabled_switch(monkeypatch):
+    """ENABLED no longer gates explicit registration; install still rejects it."""
+    import training_musa_adaptor as tma
+    from training_musa_adaptor import activation
+
+    monkeypatch.setenv("TRAINING_MUSA_ADAPTOR_ENABLED", "0")
+    patch = AttrPatch(
+        id="external.retired", target="json:loads", replace=lambda old: old
+    )
+    try:
+        from training_musa_adaptor.patches import automodel
+
+        with pytest.raises(ConfigError, match="unknown environment variable"):
+            automodel.install(external_patches=[patch])
+        ids = [item["id"] for item in activation.ENGINE.report()["patches"]]
+        assert "external.retired" not in ids
+        with pytest.raises(ConfigError, match="unknown environment variable"):
+            tma.install()
+    finally:
+        activation.ENGINE.uninstall()
 
 
 def test_unknown_toml_ids_are_config_error(engine, stub_module, tmp_path):

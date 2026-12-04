@@ -7,7 +7,7 @@
 你继续使用原有模型、训练入口和配置，无需维护一份修改过的上游源码。
 
 适配范围包括 PyTorch 设备接口与算子、Transformers、Megatron-Core、Transformer Engine、
-DeepSpeed、PEFT，以及 Megatron-Bridge / mcore-bridge 的指定调用点。
+DeepSpeed、PEFT，以及 NeMo AutoModel、Megatron-Bridge / mcore-bridge 的指定调用点。
 **支持以具体补丁、软件栈和负载为单位**：参见[能力与兼容性](docs/compatibility.md)和
 [逐 ID 验证台账](docs/PATCH_LEDGER.md)。安装本库并不代表所有模型或训练模式都已验证。
 
@@ -99,6 +99,8 @@ PY
 [Qwen3.5 系列](examples/megatron_bridge/qwen35_vl/README.md)示例；ms-swift 侧见
 [快速开始](examples/ms_swift/README.md)（视频 SFT、文本 CPT / DPO）。各示例的环境
 预检、启动步骤与验证边界见对应 README。
+
+NeMo AutoModel 原生 VLM recipe 的运行环境、设备验证和训练命令见 [AutoModel 接入示例](examples/automodel/README.md)。
 
 ## 配置
 

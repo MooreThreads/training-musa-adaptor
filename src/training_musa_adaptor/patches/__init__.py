@@ -23,6 +23,14 @@ __all__ = ["PATCHES", "MODULES", "SUITES", "PATCH_SUITES"]
 from . import deepspeed, flash_attn, mate, peft, platform, transformer_engine
 from .accelerate import data_loader as accelerate_data_loader
 from .accelerate import ddp as accelerate_ddp
+from .automodel import checkpoint as automodel_checkpoint
+from .automodel import device_consumers as automodel_device_consumers
+from .automodel import distributed as automodel_distributed
+from .automodel import norm as automodel_norm
+from .automodel import platform as automodel_platform
+from .automodel import recipe_collectives as automodel_recipe_collectives
+from .automodel import rng as automodel_rng
+from .automodel import signal as automodel_signal
 from .mcore_bridge import qwen35_gdn_compile as mcore_bridge_qwen35_gdn_compile
 from .mcore_bridge import qwen_mlp_spec as mcore_bridge_qwen_mlp_spec
 from .mcore_bridge import ssm as mcore_bridge_ssm
@@ -140,6 +148,14 @@ from .transformers import (
 #: Megatron MUSA adaptation).
 _REGISTRATION = (
     ("platform", platform),
+    ("automodel", automodel_platform),
+    ("automodel", automodel_distributed),
+    ("automodel", automodel_rng),
+    ("automodel", automodel_signal),
+    ("automodel", automodel_checkpoint),
+    ("automodel", automodel_device_consumers),
+    ("automodel", automodel_norm),
+    ("automodel", automodel_recipe_collectives),
     ("flash_attn", flash_attn),
     ("ms_swift", swift_control_collectives),
     ("ms_swift", swift_cli_cleanup),

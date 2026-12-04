@@ -143,12 +143,15 @@ def fake_backend(monkeypatch):
         "torch": torch,
         "torch.cuda": cuda,
         "torch.cuda.graphs": graphs,
+        # Keep a previously imported real Inductor from resolving this fake torch.
+        "torch._inductor.codegen": None,
         "torch_musa": musa,
         "torchada": adapter,
     }.items():
         monkeypatch.setitem(sys.modules, name, module)
     # Preserve any unrelated real-runtime backend state a caller already owns.
     monkeypatch.setattr(torch_cuda, "_APPLIED", False)
+    monkeypatch.setattr(torch_cuda, "_AVAILABILITY_OWNER", None)
     monkeypatch.setattr(torch_cuda, "_OVERRIDES", [])
     monkeypatch.setattr(torch_cuda, "_FLAGS", [])
     yield types.SimpleNamespace(
@@ -1872,3 +1875,39 @@ def test_tensor_musa_subclass_accepts_cuda_spelling(torch):
     moved = tensor.musa("cuda:0")
     assert moved.device == torch.device("musa", 0)
     assert isinstance(moved, Subclass)
+
+
+def test_torchada_availability_owner_does_not_overwrite_cuda_probe(fake_backend):
+    """AutoModel mode leaves torchada's explicit availability policy intact."""
+    original = fake_backend.torch.cuda.is_available
+    assert torch_cuda.ensure_cuda_compat_torchada() is True
+    assert torch_cuda.ensure_cuda_compat() is False
+    assert torch_cuda.availability_owner() == "torchada"
+    assert fake_backend.torch.cuda.is_available is original
+    with pytest.raises(RuntimeError, match="availability owner"):
+        torch_cuda.apply(availability="tma")
+    torch_cuda.unapply()
+    assert torch_cuda.availability_owner() is None
+
+
+@pytest.mark.parametrize("owner,other", [("tma", "torchada"), ("torchada", "tma")])
+def test_ensure_rejects_owner_conflict_on_already_active_path(
+    fake_backend, owner, other
+):
+    assert torch_cuda.ensure_cuda_compat(availability=owner)
+    probe = fake_backend.torch.cuda.is_available
+    assert torch_cuda.ensure_cuda_compat(availability=owner) is False
+    with pytest.raises(RuntimeError, match="availability owner"):
+        torch_cuda.ensure_cuda_compat(availability=other)
+    assert torch_cuda.availability_owner() == owner
+    assert fake_backend.torch.cuda.is_available is probe
+    assert fake_backend.state["adapter_calls"] == 1
+
+
+@pytest.mark.parametrize("available", [False, True])
+def test_invalid_availability_rejected_before_noop_paths(fake_backend, available):
+    fake_backend.state["available"] = available
+    if available:
+        torch_cuda.apply()
+    with pytest.raises(ValueError, match="availability must"):
+        torch_cuda.ensure_cuda_compat(availability="unknown")

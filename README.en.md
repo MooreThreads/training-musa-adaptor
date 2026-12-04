@@ -9,7 +9,7 @@ implementations at integrated call sites. Keep your existing model, training ent
 and configuration — no forked upstream source tree to maintain.
 
 Adaptations cover selected PyTorch device interfaces and operators, Transformers,
-Megatron-Core, Transformer Engine, DeepSpeed, PEFT, Megatron-Bridge and mcore-bridge
+Megatron-Core, Transformer Engine, DeepSpeed, PEFT, NeMo AutoModel, Megatron-Bridge and mcore-bridge
 call sites. **Support is per patch, per software stack and per workload**: see
 [capabilities and limits](docs/compatibility.md) and the [per-patch validation
 ledger](docs/PATCH_LEDGER.md). Installing this package does not validate every model or
@@ -113,6 +113,8 @@ command in the same environment; each worker activates independently.
 `examples/megatron_bridge/`, and the ms-swift [quick start](examples/ms_swift/README.md)
 (video SFT, text CPT / DPO). Each example documents its environment checks, launch steps
 and validation boundaries in its README.
+
+See the [AutoModel example](examples/automodel/README.en.md) for the runtime requirements, device check and native VLM training command.
 
 ## Configuration
 
