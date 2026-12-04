@@ -467,6 +467,26 @@ CONTRACTS = [
         "replace_sdpa_empty_additive_rows.sdpa",
         "query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, *, scale=None, enable_gqa=False",
     ),
+    (
+        "torch.ops",
+        "replace_solve_triangular.solve_triangular",
+        "A, B, *, upper, left=True, unitriangular=False, out=None",
+    ),
+    (
+        "torch.ops",
+        "replace_linalg_qr.qr",
+        "A, mode='reduced'",
+    ),
+    (
+        "torch.ops",
+        "replace_linalg_svd.svd",
+        "A, full_matrices=True, *, driver=None",
+    ),
+    (
+        "torch.ops",
+        "replace_linalg_det.det",
+        "A, *, out=None",
+    ),
     ("torch.double", "replace_jit_builtin_lookup.lookup", "fn"),
     ("megatron.training", "_noop_fused_kernels_load.load", "args"),
     (
@@ -891,6 +911,10 @@ AUDITED_VARIADIC = {
         "torch/ops.py",
         "_make_double_multinomial.multinomial",
     ): "shared native function/method adapter with different out/input contracts",
+    (
+        "torch/ops.py",
+        "replace_index_put_capture._CaptureSafeIndexPutPacket.__call__",
+    ): "upstream OpOverloadPacket.__call__ is the audited generic packet pass-through (self, /, *args, **kwargs); the proxy redeclares it verbatim so the aten packet protocol survives while only deterministic-capture calls divert",
     (
         "transformer_engine.py",
         "_install_safe_te_utils_module.musa_assert_dim_for_fp8_exec",

@@ -3,6 +3,43 @@
 import torch
 
 import training_musa_adaptor as adaptor
+from training_musa_adaptor._engine import compat
+
+_2_13_APPLIED = (
+    "torch.dynamo.double-wrapper-allow-binding",
+    "torch.dynamo.sdp-probe.guards-213",
+    "torch.dynamo.sdp-probe.constant-fold-213",
+    "torch.dynamo.native-type-binding-213",
+    "torch.dynamo.musa-device-ctx",
+    "torch.compiler.musagraph-mark-step",
+    "torch.ops.mean.double-tensor-cpu",
+    "torch.ops.softmax.double-cpu",
+    "torch.ops.where.double-cpu",
+)
+_2_9_APPLIED = (
+    "torch.dynamo.native-reduction-bindings",
+    "torch.ops.mean.double-tensor-cpu",
+    "torch.ops.softmax.double-cpu",
+    "torch.ops.where.double-cpu",
+    "torch.ops.ue8m0.to-fp32-conversion",
+    "torch.dynamo.sdp-probe.guards",
+    "torch.dynamo.sdp-probe.constant-fold",
+)
+
+
+def expected_applied_ids():
+    """按 torch_musa 发行线返回本 smoke 期望 applied 的补丁集。
+
+    2.13 线 trace_rules 判定链由 allow-binding 变体接管，SDP 探针表由
+    sdp-probe 的 -213 变体接管；2.9 线的 native-reduction/ue8m0 判定
+    gate（>=2.9,<2.10 等）在 2.13 不命中。
+    """
+    musa = compat.distribution_version("torch-musa") or ""
+    if musa.startswith("2.13."):
+        return _2_13_APPLIED
+    if musa.startswith("2.9."):
+        return _2_9_APPLIED
+    raise SystemExit(f"smoke 未覆盖 torch_musa 版本线: {musa!r}")
 
 
 def main():
@@ -44,15 +81,7 @@ def main():
     finally:
         torch.backends.cuda.enable_math_sdp(old)
     statuses = {p["id"]: p["status"] for p in adaptor.report()["patches"]}
-    for patch_id in (
-        "torch.dynamo.native-reduction-bindings",
-        "torch.ops.mean.double-tensor-cpu",
-        "torch.ops.softmax.double-cpu",
-        "torch.ops.where.double-cpu",
-        "torch.ops.ue8m0.to-fp32-conversion",
-        "torch.dynamo.sdp-probe.guards",
-        "torch.dynamo.sdp-probe.constant-fold",
-    ):
+    for patch_id in expected_applied_ids():
         assert statuses[patch_id] == "applied", (patch_id, statuses[patch_id])
     print("INDUCTOR: dtype forward/backward, second call, SDP state guards passed")
 

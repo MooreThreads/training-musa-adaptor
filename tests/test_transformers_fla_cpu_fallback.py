@@ -107,6 +107,7 @@ def test_other_packages_decline_and_exceptions(monkeypatch):
     "package,value,applied",
     [
         ("transformers", "5.16.0", False),
+        ("transformers", "5.16.1", True),
         ("transformers", "5.20.0", False),
         # The kernels window is ">=0.16,<0.20"; boundaries are probed just
         # outside that interval and
@@ -115,6 +116,13 @@ def test_other_packages_decline_and_exceptions(monkeypatch):
         ("kernels", "0.20.0", False),
         ("kernels", "0.17.0", True),
         ("kernels", "0.19.1", True),
+        # The fla-core clause bounds the audited 0.5 line: the positional
+        # displacement (gk/gv between g and beta) and the unimplemented
+        # recurrent backward are only evidenced there.
+        ("fla-core", "0.4.9", False),
+        ("fla-core", "0.5.0", True),
+        ("fla-core", "0.5.2", True),
+        ("fla-core", "0.6.0", False),
     ],
 )
 def test_fallback_gate_boundaries(
@@ -125,7 +133,7 @@ def test_fallback_gate_boundaries(
 
     from training_musa_adaptor._engine import compat as _compat
 
-    versions = {"transformers": "5.16.1", "kernels": "0.16.2", "torch-musa": "2.7.1"}
+    versions = {"transformers": "5.16.1", "kernels": "0.16.2", "fla-core": "0.5.2"}
     versions[package] = value
     monkeypatch.setattr(_compat, "distribution_version", lambda name: versions[name])
     original = object()
@@ -198,6 +206,89 @@ def test_kda_cpu_shared_contract_only(monkeypatch, name):
     assert wrapped(*args, 0.5) is marker
     meta_args = (torch.empty(1, device="meta"), *args[1:])
     assert wrapped(*meta_args) is marker
+
+
+@pytest.fixture()
+def musa_runtime():
+    pytest.importorskip("torch_musa")
+    if not torch.musa.is_available():
+        pytest.skip("no visible MUSA device")
+    return torch
+
+
+@pytest.mark.musa
+def test_musa_dense_recurrent_routes_to_torch_reference(musa_runtime):
+    """fla 0.5.x 位移与未实现 recurrent backward 的真实设备验收。
+
+    稠密 MUSA recurrent 位置/关键字调用（≤5 位置参数、共享关键字契约）走
+    捕获 Torch 体并保持梯度回流；第 6 位置参数、scale、head_first、未知
+    关键字、cu_seqlens、chunk/KDA 名与 meta 设备保持 FLA 派发。
+    """
+    calls = []
+    marker = object()
+
+    def factory(func_name, package, internal_path=None):
+        assert package == "fla"
+
+        def decorate(torch_function):
+            def hub_implementation(*args, **kwargs):
+                calls.append((args, kwargs))
+                return marker
+
+            return hub_implementation
+
+        return decorate
+
+    def reference(query, key, value, g, beta, **kwargs):
+        return query.square()
+
+    build = patch.replace_fla_cpu_fallback(factory)
+    assert build is not None
+    recurrent = build("fused_recurrent_gated_delta_rule", "fla")(reference)
+    chunk = build("chunk_gated_delta_rule", "fla")(reference)
+    kda = build("fused_recurrent_kda", "fla")(reference)
+
+    q = torch.randn(4, device="musa", requires_grad=True)
+    k = torch.randn(4, device="musa")
+    v = torch.randn(4, device="musa")
+
+    # 位置形式 (q, k, v, g, beta)：位移面所在，路由 Torch 体。
+    out = recurrent(q, k, v, None, None)
+    torch.testing.assert_close(out, q.detach().square(), rtol=0, atol=0)
+    out.sum().backward()
+    assert torch.isfinite(q.grad).all()
+    assert not calls
+
+    # 模型前向关键字形式（g=/beta= + 共享关键字契约）同样路由并回流梯度。
+    q2 = torch.randn(4, device="musa", requires_grad=True)
+    out2 = recurrent(
+        q2,
+        k,
+        v,
+        g=None,
+        beta=torch.ones(4, device="musa"),
+        initial_state=None,
+        output_final_state=False,
+        use_qk_l2norm_in_kernel=True,
+        cu_seqlens=None,
+    )
+    torch.testing.assert_close(out2, q2.detach().square(), rtol=0, atol=0)
+    out2.sum().backward()
+    assert torch.isfinite(q2.grad).all()
+    assert not calls
+
+    # 契约外保持 FLA 派发：第 6 位置参数、scale、head_first、未知关键字、
+    # cu_seqlens、chunk 名、KDA 名、meta 设备。
+    dense = (q.detach(), k, v, None, None)
+    assert recurrent(*dense, None) is marker
+    assert recurrent(*dense, scale=0.25) is marker
+    assert recurrent(*dense, head_first=True) is marker
+    assert recurrent(*dense, unknown_option=True) is marker
+    assert recurrent(*dense, cu_seqlens=torch.tensor([0, 4])) is marker
+    assert chunk(q.detach(), k, v, None, None) is marker
+    assert kda(q.detach(), k, v, None, None) is marker
+    assert recurrent(torch.empty(4, device="meta"), k, v, None, None) is marker
+    assert len(calls) == 8
 
 
 def test_v517_resolution_and_warning_are_inherited(monkeypatch):

@@ -306,3 +306,224 @@ PATCHES += (
         remove_when="Remove when native Dynamo dispatches wrapped Tensor.type through the same callable identity as eager under modes and subclasses, including cache rebuild and import-order changes.",
     ),
 )
+
+
+# Torch 2.13 wraps torch-namespace callables through trace_rules.lookup_callable,
+# which resolves is_callable_allowed (the allow_in_graph registry predicate)
+# before the builtin/dispatch rules; a callable instance that is neither an
+# allowed entry nor an inline-traceable function then falls through to the
+# skip rules. The 2.9 line resolves public-name rule maps instead and is
+# served by torch.dynamo.native-reduction-bindings (gate 2.9,<2.10). Dynamo
+# 2.10-2.12 sources were not obtained, so this variant starts at the audited
+# 2.13 build; <2.14 is the unverified next release boundary, not a known
+# incompatibility.
+def replace_double_builtin_allow(original: Any) -> Any:
+    if (
+        getattr(original, "__module__", None) != "torch._dynamo.trace_rules"
+        or getattr(original, "__name__", None) != "is_callable_allowed"
+        or "_allowed_callable_ids"
+        not in getattr(getattr(original, "__code__", None), "co_names", ())
+    ):
+        return None
+    import torch
+
+    if not hasattr(torch, "musa") or torch.version.cuda is not None:
+        return None
+
+    @functools.wraps(original)
+    def is_callable_allowed(obj: Any) -> bool:
+        if original(obj):
+            return True
+        # Same self-marker protocol as torch.ops.double.torchscript-builtins;
+        # structural only, so this module never imports the double bridge.
+        marker = getattr(obj, "__dict__", {}).get("_tma_cpu_double_builtin")
+        if (
+            isinstance(marker, tuple)
+            and len(marker) == 2
+            and marker[0] is obj
+            and marker[1] in ("aten::softmax", "aten::mean", "aten::where")
+        ):
+            return True
+        return False
+
+    return is_callable_allowed
+
+
+PATCHES += (
+    AttrPatch(
+        id="torch.dynamo.double-wrapper-allow-binding",
+        target="torch._dynamo.trace_rules:is_callable_allowed",
+        replace=replace_double_builtin_allow,
+        version_gates=("torch_musa >=2.13,<2.14",),
+        rationale="The FP64 functional bridges replace torch.where/softmax/mean with callable instances whose update_wrapper metadata mirrors the native builtins' torch-namespace identity; Dynamo 2.13 then marks the public functions skipped and fullgraph tracing fails with Unsupported.",
+        strategy="Recognize only the double-bridge functional wrapper identities through their (instance, aten symbol) self-marker before returning False; otherwise defer to the captured native predicate. Keep the disallowed-first lookup order, every native verdict, lazy-module initialization, exceptions and ownership; do not mutate the allow registry or call allow_in_graph, and absent markers leave behavior identical.",
+        upstream="Torch 2.13.0.post1 trace_rules.py lookup_callable resolves is_callable_disallowed then is_callable_allowed into the _allowed_callable_ids FunctionIdSet, and variables/builder.py wraps torch-namespace callables through trace_rules.lookup_callable; /home/pytorch release/2.13 cf30153 matches. The 2.9 line resolves public-name rule maps instead (torch.dynamo.native-reduction-bindings, gate 2.9,<2.10); 2.10-2.12 sources were not obtained, so this variant starts at the audited 2.13 build.",
+        remove_when="Remove when Dynamo natively traces callable-instance wrappers with builtin metadata through fullgraph without this predicate; verify registered fullgraph forward/backward plus eager and compiled numeric equality for the three public functions.",
+    ),
+)
+
+
+# Torch 2.13 resolves tensor-method callables through trace_rules
+# _lookup_inner Step 1: is_aten_op_or_tensor_method consults the
+# functools.cache'd get_tensor_method scan of public torch.Tensor
+# attributes. The TMA _type wrapper and the torchada wrapped_to
+# replacement swap public Tensor.type/Tensor.to with Python functions
+# before that cache first builds, so the native TensorBase descriptors
+# drop out of the method set and the wrappers' delegated
+# original_*(self, ...) calls are then marked skipped ("Attempted to call
+# function marked as skipped"). The 2.9 line repairs the same gap for type
+# only (torch.dynamo.native-type-binding, gate 2.9,<2.10); this variant
+# additionally restores the torchada-hidden to descriptor and is gated to
+# the audited 2.13 build like the other -213 patches.
+def replace_native_type_methods_213(original: Any) -> Any:
+    import torch
+
+    if (
+        not hasattr(torch, "musa")
+        or torch.version.cuda is not None
+        or not hasattr(original, "cache_clear")
+    ):
+        return None
+    from torch._dynamo import trace_rules
+
+    if not callable(getattr(trace_rules, "is_aten_op_or_tensor_method", None)):
+        return None
+    tensor_base = getattr(getattr(torch, "_C", None), "TensorBase", None)
+    native_type = getattr(tensor_base, "type", None)
+    native_to = getattr(tensor_base, "to", None)
+    if native_type is None or native_to is None:
+        return None
+
+    return _cached_lookup(
+        original,
+        lambda methods: methods | frozenset((native_type, native_to)),
+    )
+
+
+PATCHES += (
+    AttrPatch(
+        id="torch.dynamo.native-type-binding-213",
+        target="torch._dynamo.trace_rules:get_tensor_method",
+        replace=replace_native_type_methods_213,
+        version_gates=("torch_musa >=2.13,<2.14",),
+        rationale="The TMA _type wrapper and the torchada wrapped_to replacement swap public Tensor.type/Tensor.to before Dynamo 2.13 first builds its method set, hiding the native TensorBase descriptors; the wrappers' delegated original_*(self, ...) calls then fail fullgraph tracing with Unsupported.",
+        strategy="Keep the native TensorBase.type and TensorBase.to descriptors in a cached copy of the method set, propagating cache_clear through both layers exactly like the 2.9 type binding. Leave the public wrappers, string/dtype/class overloads and Dynamo's in-graph method lowering unchanged.",
+        upstream="Torch 2.13.0.post1 trace_rules.py get_tensor_method (functools.cache over dir(torch.Tensor) public attributes) feeds is_aten_op_or_tensor_method, which _lookup_inner resolves at Step 1 before the rule tables, and clear_lru_cache propagates get_tensor_method.cache_clear. The 2.9 line scans the same shape (torch.dynamo.native-type-binding, gate 2.9,<2.10); 2.10-2.12 sources were not obtained, so this variant starts at the audited 2.13 build.",
+        remove_when="Remove when rebuilding Dynamo's method cache after wrapper installation keeps the native type/to descriptors reachable and fullgraph dtype/query/conversion calls pass without this binding.",
+    ),
+)
+
+
+# Torch 2.13 models device context managers through ctx_manager's
+# _device_context_manager_map: torch.cuda.device, torch.xpu.device and
+# torch.accelerator.device_index map to GenericDeviceVariable subclasses
+# whose enter()/exit() exchange the host device and emit call_function
+# nodes for the same exchange builtins, so `with torch.cuda.device(i)`
+# traces under fullgraph. torch_musa's DeviceContext (torch.musa.device)
+# is absent from the map, so FLA's input_guard `with custom_device_ctx(idx)`
+# falls back to inlining Device.__enter__, whose
+# torch_musa._MUSAC._musa_exchangeDevice builtin is then marked skipped
+# and fullgraph tracing fails with Unsupported.
+def replace_musa_device_context_map(original: Any) -> Any:
+    import torch
+
+    if (
+        not isinstance(original, dict)
+        or not hasattr(torch, "musa")
+        or torch.version.cuda is not None
+    ):
+        return None
+    musa = torch.musa
+    # getattr probes defaulting to None read as Any | None; the guards
+    # below narrow them at runtime, the annotations mirror 53753b2.
+    device_cls: Any = getattr(musa, "device", None)
+    exchange: Any = getattr(musa, "_exchange_device", None)
+    maybe_exchange: Any = getattr(musa, "_maybe_exchange_device", None)
+    # torch_musa keeps its index parser on the core device module; the
+    # public torch.musa namespace does not export _get_device_index.
+    core_device = getattr(getattr(musa, "core", None), "device", None)
+    get_index: Any = getattr(core_device, "_get_musa_device_index", None)
+    if (
+        not isinstance(device_cls, type)
+        or not callable(exchange)
+        or not callable(maybe_exchange)
+        or not callable(get_index)
+    ):
+        return None
+    if "optional" not in inspect.signature(get_index).parameters:
+        return None
+    from torch._dynamo.variables.ctx_manager import GenericDeviceVariable
+
+    if not isinstance(GenericDeviceVariable, type) or not callable(
+        getattr(GenericDeviceVariable, "enter", None)
+    ):
+        return None
+    if device_cls in original:
+        # The stack already registered the MUSA device context natively.
+        return None
+
+    class MUSADeviceVariable(GenericDeviceVariable):
+        """represents torch.musa.device"""
+
+        _exchange_fn = staticmethod(exchange)
+        _maybe_exchange_fn = staticmethod(maybe_exchange)
+        _get_device_index_fn = staticmethod(get_index)
+
+        def module_name(self) -> str:
+            return "torch.musa"
+
+        def python_type(self) -> type:
+            return device_cls
+
+    result = dict(original)
+    result[device_cls] = MUSADeviceVariable
+    return result
+
+
+PATCHES += (
+    AttrPatch(
+        id="torch.dynamo.musa-device-ctx",
+        target="torch._dynamo.variables.ctx_manager:_device_context_manager_map",
+        replace=replace_musa_device_context_map,
+        version_gates=("torch_musa >=2.13,<2.14",),
+        rationale="torch.musa.device (torch_musa's DeviceContext) is missing from Dynamo 2.13's device-context map, so a graph-entered `with torch.musa.device(i)` from FLA input_guard inlines Device.__enter__ and the _musa_exchangeDevice builtin is marked skipped; fullgraph tracing fails with Unsupported.",
+        strategy="Copy the map and register one GenericDeviceVariable subclass bound to torch_musa's native exchange, maybe-exchange and index-parser handles, reusing Dynamo's enter/exit protocol: host-side device exchange plus a call_function node and a cleanup hook that restores the previous device. Preserve every existing mapping and reject when the type is already registered.",
+        upstream="Torch 2.13.0.post1 variables/ctx_manager.py defines _device_context_manager_map with torch.cuda.device/xpu.device/accelerator.device_index keys, GenericDeviceVariable.enter/exit calling _exchange_fn and emitting call_function nodes, and register_device_context_manager/get_device_context_manager accessors; torch_musa core/device.py Device.__enter__ calls torch_musa._exchange_device (MUSAC._musa_exchangeDevice). 2.10-2.12 sources were not obtained, so this variant starts at the audited 2.13 build.",
+        remove_when="Remove when Dynamo or a later torch_musa build natively registers the torch_musa device context and graph-entered device contexts trace through fullgraph without this mapping.",
+    ),
+)
+
+
+# Torch 2.13 keeps the guarded constant-fold table protocol of the 2.9 line:
+# variables/torch.py defines both tables as lists and converts them with
+# dict.fromkeys, and TorchInGraphFunctionVariable.call_function still installs
+# CallFunctionNoArgsSource + GuardBuilder.EQUALS_MATCH guards before folding.
+# The public torch.backends.cuda SDP probe wrappers stay outside both tables,
+# so fullgraph tracing still graph-breaks on the bool-valued probe call (the
+# smoke stateful section reproduces gb0208). Dynamo 2.10-2.12 sources were
+# not obtained, so these variants start at the audited 2.13 build like
+# torch.dynamo.double-wrapper-allow-binding; <2.14 is the unverified next
+# release boundary, not a known incompatibility.
+PATCHES += (
+    AttrPatch(
+        id="torch.dynamo.sdp-probe.guards-213",
+        target="torch._dynamo.variables.torch:constant_fold_functions_need_guards",
+        replace=replace_sdp_probe_table,
+        version_gates=("torch_musa >=2.13,<2.14",),
+        rationale="MUSA SDPA layout repairs query mutable backend flags; Dynamo 2.13 otherwise graph-breaks on the bool-valued public probe call under fullgraph.",
+        strategy="Copy the guarded-function table and add only the four native no-argument SDP probes, preserving existing entries and non-MUSA behavior. Dynamo must guard the current return value rather than freezing import-time state.",
+        upstream="Torch 2.13.0.post1 variables/torch.py builds constant_fold_functions_need_guards with dict.fromkeys after the list definitions and call_function keeps CallFunctionNoArgsSource + GuardBuilder.EQUALS_MATCH; the four torch.backends.cuda probe wrappers keep __module__ 'torch.backends.cuda' in the MUSA 2.13 build, and both tables exclude them. 2.10-2.12 sources were not obtained, so this variant starts at the audited 2.13 build.",
+        remove_when="Remove when native Dynamo traces all four probes and recompiles correctly across SDP backend changes; verify explicit Flash-only and Math selection without these entries.",
+    ),
+    AttrPatch(
+        id="torch.dynamo.sdp-probe.constant-fold-213",
+        target="torch._dynamo.variables.torch:constant_fold_functions",
+        replace=replace_sdp_probe_table,
+        requires=("torch.dynamo.sdp-probe.guards-213",),
+        version_gates=("torch_musa >=2.13,<2.14",),
+        rationale="Native SDP probes return Python booleans, not tensors, and need guarded constant evaluation during Dynamo tracing.",
+        strategy="Add the same exact native probes to a copied fold table only after the guard-table patch applies. Preserve existing owners, unsupported calls, actual backend state and fullgraph execution; never disable compilation or force Math.",
+        upstream="Torch 2.13.0.post1 variables/torch.py can_constant_fold_through and call_function use the same membership-table protocol as the 2.9 line; runtime validation covers fullgraph stateful guard switching. 2.10-2.12 sources were not obtained, so this variant starts at the audited 2.13 build.",
+        remove_when="Remove alongside the guard entries after fullgraph probe and state-switch acceptance passes natively. Unknown later Torch releases are outside the reviewed range.",
+    ),
+)

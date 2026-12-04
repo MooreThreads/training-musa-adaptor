@@ -234,6 +234,93 @@ def test_torch29_routes_only_gdn_and_shared_kernels(launch_runtime):
     original.assert_called_once_with(owner, **kwargs)
 
 
+_TORCH213_KERNELS = (
+    # The eight GDN/common kernels inherited from the 2.9 GDN window...
+    ("fla.ops.gated_delta_rule.wy_fast", "recompute_w_u_fwd_kernel"),
+    ("fla.ops.gated_delta_rule.wy_fast", "prepare_wy_repr_bwd_kernel"),
+    ("fla.ops.common.chunk_o", "chunk_fwd_kernel_o"),
+    ("fla.ops.common.chunk_o", "chunk_bwd_kernel_dqkwg"),
+    ("fla.ops.common.chunk_o", "chunk_bwd_kernel_dv"),
+    ("fla.ops.common.chunk_o", "chunk_bwd_kernel_dv_local"),
+    (
+        "fla.ops.common.chunk_delta_h",
+        "chunk_gated_delta_rule_fwd_kernel_h_blockdim64",
+    ),
+    (
+        "fla.ops.common.chunk_delta_h",
+        "chunk_gated_delta_rule_bwd_kernel_dhu_blockdim64",
+    ),
+    # ...plus fla 0.5.2's chunk KKT solve kernel, the 2.13 addition.
+    (
+        "fla.ops.gated_delta_rule.chunk_fwd",
+        "chunk_gated_delta_rule_fwd_kkt_solve_kernel",
+    ),
+)
+
+
+@pytest.mark.parametrize("module,name", _TORCH213_KERNELS)
+def test_torch213_routes_gdn_and_kkt_solve_kernels(launch_runtime, module, name):
+    runtime, owner = launch_runtime
+    owner.fn = SimpleNamespace(__module__=module, __name__=name)
+    tensor = runtime.Tensor()
+    original = Mock(return_value=object())
+    wrapped = patch.replace_fla213_fp32_dot_launch(original)
+    kwargs = dict(grid=(1,), warmup=False, q=tensor, BT=64)
+    assert wrapped(owner, **kwargs) is original.return_value
+    assert original.call_args.kwargs["allowed_dot_input_precisions"] == ("ieee",)
+    assert original.call_args.kwargs["default_dot_input_precision"] == "ieee"
+
+
+@pytest.mark.parametrize(
+    "module,name",
+    [
+        ("fla.ops.kda.wy_fast", "recompute_w_u_fwd_kda_kernel"),
+        ("fla.ops.kda.chunk_bwd", "chunk_kda_bwd_kernel_dAv"),
+        ("fla.ops.kda.chunk_bwd", "chunk_kda_bwd_kernel_wy_dqkg_fused"),
+        ("fla.ops.gla.chunk", "chunk_gla_fwd_kernel_o"),
+        ("fla.ops.kda.chunk_intra", "chunk_kda_fwd_kernel_inter_solve_fused"),
+        ("fla.ops.kda.chunk_intra", "chunk_kda_bwd_kernel_intra"),
+    ],
+)
+def test_torch213_keeps_kda_and_gla_on_native_launch(launch_runtime, module, name):
+    # The 2.13 evidence covers the GDN/common set plus the KKT solve kernel
+    # only; KDA-specific and GLA variants keep the native launch untouched.
+    runtime, owner = launch_runtime
+    owner.fn = SimpleNamespace(__module__=module, __name__=name)
+    tensor = runtime.Tensor()
+    original = Mock(return_value=object())
+    wrapped = patch.replace_fla213_fp32_dot_launch(original)
+    kwargs = dict(grid=(1,), warmup=False, q=tensor, BT=64)
+    assert wrapped(owner, **kwargs) is original.return_value
+    original.assert_called_once_with(owner, **kwargs)
+
+
+def test_torch213_probe_tolerates_musa_registration_window(launch_runtime):
+    # swift 4.6.1 imports torchada, whose torch_musa (2.13) import reaches
+    # triton mid-initialization: torch_musa._full registers the "musa"
+    # device module before torch_musa.__init__ defines is_available, so the
+    # factory sees a registered-but-partial torch.musa. The probe must treat
+    # that module as available instead of raising, which previously killed
+    # the triton import, evicted torch_musa and surfaced as a double device
+    # registration when torchada re-imported it inside `import swift`.
+    runtime, owner = launch_runtime
+    runtime.musa = SimpleNamespace()
+    original = Mock(return_value=object())
+    wrapped = patch.replace_fla213_fp32_dot_launch(original)
+    assert callable(wrapped)
+    kwargs = dict(grid=(1,), warmup=False, q=runtime.Tensor(), BT=64)
+    assert wrapped(owner, **kwargs) is original.return_value
+    assert original.call_args.kwargs["default_dot_input_precision"] == "ieee"
+
+
+def test_torch213_probe_declines_when_musa_missing_or_unavailable(launch_runtime):
+    runtime, _ = launch_runtime
+    runtime.musa = SimpleNamespace(is_available=lambda: False)
+    assert patch.replace_fla213_fp32_dot_launch(Mock()) is None
+    runtime.musa = None
+    assert patch.replace_fla213_fp32_dot_launch(Mock()) is None
+
+
 @pytest.mark.parametrize(
     "torch_version,musa_version,active",
     [
@@ -244,6 +331,12 @@ def test_torch29_routes_only_gdn_and_shared_kernels(launch_runtime):
         # torch metadata no longer participates: the musa 2.9 window picks torch29.
         ("2.9.1", "2.9.0", "triton.fla.fp32-chunk-ieee.torch29"),
         ("2.9.0", "2.9.1", "triton.fla.fp32-chunk-ieee.torch29"),
+        ("2.13.0.post1", "2.13.0.post1", "triton.fla.fp32-chunk-ieee.torch213"),
+        # torch metadata no longer participates: the musa 2.13 window picks torch213.
+        ("2.9.0", "2.13.0", "triton.fla.fp32-chunk-ieee.torch213"),
+        ("2.13.0.post1", "2.12.9", None),
+        # prereleases stay outside the windows (packaging contains default).
+        ("2.13.0.post1", "2.14.0rc1", None),
     ],
 )
 def test_precision_variants_do_not_overlap(

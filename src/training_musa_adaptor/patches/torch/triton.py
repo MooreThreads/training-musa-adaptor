@@ -122,6 +122,20 @@ _FLA_GDN_FP32_DOT_KERNELS = frozenset(
     )
 )
 
+_FLA_GDN_213_FP32_DOT_KERNELS = _FLA_GDN_FP32_DOT_KERNELS | frozenset(
+    (
+        (
+            # fla 0.5.2 moves the GDN chunk KKT solve into its own
+            # chunk_fwd module; the 2.13 launch record shows it beside the
+            # three common modules at BT=64, its A-matrix construction dots
+            # take the TF32 default, and its explicit solve dots pass
+            # SOLVE_TRIL_DOT_PRECISION, which is 'ieee' on MUSA.
+            "fla.ops.gated_delta_rule.chunk_fwd",
+            "chunk_gated_delta_rule_fwd_kkt_solve_kernel",
+        ),
+    )
+)
+
 
 def replace_fla_fp32_dot_launch(
     original: Any, *, kernel_names=_FLA_FP32_DOT_KERNELS
@@ -139,7 +153,16 @@ def replace_fla_fp32_dot_launch(
     ):
         return None
     musa = getattr(torch, "musa", None)
-    if musa is None or not musa.is_available():
+    if musa is None:
+        return None
+    # torch_musa registers itself via torch._register_device_module mid-import,
+    # and swift 4.6.1's torchada chain imports triton inside that window: the
+    # 2.13 _full chain reaches torch.distributed.tensor -> torch._dynamo ->
+    # triton before torch_musa.__init__ defines is_available, so the probe may
+    # see a registered-but-partial torch.musa here. The registered module is
+    # itself the backend-present evidence in that window.
+    is_available = getattr(musa, "is_available", None)
+    if is_available is not None and not is_available():
         return None
     # An explicit Triton precision choice owns the policy. Freeze the decision
     # at installation rather than polling configuration on every kernel call.
@@ -202,6 +225,14 @@ def replace_fla29_fp32_dot_launch(original: Any) -> Any:
     return replace_fla_fp32_dot_launch(original, kernel_names=_FLA_GDN_FP32_DOT_KERNELS)
 
 
+def replace_fla213_fp32_dot_launch(original: Any) -> Any:
+    # The 2.13 evidence covers the GDN/common kernels plus the 0.5.2 KKT
+    # solve module; KDA-specific variants stay out.
+    return replace_fla_fp32_dot_launch(
+        original, kernel_names=_FLA_GDN_213_FP32_DOT_KERNELS
+    )
+
+
 PATCHES += (
     AttrPatch(
         id="triton.fla.fp32-chunk-ieee",
@@ -230,5 +261,61 @@ PATCHES += (
         strategy="Reuse the audited precision launch contract for eight GDN/common kernels only, BT=64 and plain MUSA FP32 q/k with TF32 disabled. Set both IEEE compile options, preserve explicit launch/environment choices, original tensors and cache specialization. The older 2.7 variant and KDA-specific scope stay unchanged.",
         upstream="FLA GDN/common files exactly match official fla-core 0.5.2 and differ from 0.5.1. Current Triton JIT/core match the earlier audited 3.2 vendor sources; current MTGPU compiler options/parser/hash were rechecked. torch_musa mudnn policy API is identical in v2.7.1/v2.9.0/v2.9.1. Hardware evidence is the 2.9.0.post1 stack; <2.10 is an unverified conservative boundary, not a proven incompatibility.",
         remove_when="Remove after native FP32 GDN chunk/recurrent outputs, final states and gradients honor disabled TF32 and pass precision/cache toggling plus Qwen3-Next continuation without this wrapper.",
+    ),
+)
+
+PATCHES += (
+    AttrPatch(
+        id="triton.fla.fp32-chunk-ieee.torch213",
+        target="triton.runtime.jit:JITFunction.run",
+        replace=replace_fla213_fp32_dot_launch,
+        version_gates=(
+            "triton_musa >=3.2,<3.3",
+            "fla-core >=0.5,<0.6",
+            "torch_musa >=2.13,<2.14",
+        ),
+        rationale=(
+            "On the 2.13 mirror stack, Qwen3-Next GDN chunked outputs and "
+            "states still miss the test's rtol=1e-4 tolerance against the "
+            "recurrent reference (up to ~8e-4) when default tl.dot keeps "
+            "selecting TF32 while TMA's mirrored install leaves "
+            "mudnn.allow_tf32=False."
+        ),
+        strategy=(
+            "Reuse the audited precision launch contract for the eight "
+            "GDN/common kernels plus fla 0.5.2's chunk KKT solve kernel "
+            "(nine kernels), BT=64 and plain MUSA FP32 q/k with TF32 "
+            "disabled. Set both IEEE compile options, preserve explicit "
+            "launch/environment choices, original tensors and cache "
+            "specialization. The 2.7/2.9 variants and the KDA-specific "
+            "scope stay unchanged."
+        ),
+        upstream=(
+            "The nine (module, kernel) pairs were verified present on the "
+            "installed fla-core 0.5.2 via importlib, and the 2.13 launch "
+            "record (/tmp/tma-upstream-1202/logs/gdn_probe6_*.log) shows "
+            "every one launched with BT=64; the test's chunk_size=4 is "
+            "filtered away by the Hub decorator's kwarg filter, so fla's "
+            "default BT applies. The KKT solve kernel's A-matrix "
+            "construction dots pass no explicit input_precision while its "
+            "triangular-solve dots pass SOLVE_TRIL_DOT_PRECISION, which is "
+            "'ieee' on MUSA because fla's IS_TF32_SUPPORTED is false there, "
+            "so the injected ('ieee',) allowed set stays compatible with "
+            "the explicit dots. Triton 3.2.0 MUSA semantic.py asserts "
+            "explicit input_precision against allowed_dot_input_precisions "
+            "and otherwise uses default_dot_input_precision; the MTGPU "
+            "compiler defaults are default='tf32', "
+            "allowed=('tf32', 'tf32x3', 'ieee'). Hardware evidence is the "
+            "2.13.0.post1 mirror stack: the gdn_probe6 IEEE regime passes "
+            "all twelve chunk-vs-recurrent assert_close verdicts at ~1e-7 "
+            "where the base regime fails them; <2.14 is an unverified "
+            "conservative boundary, not a proven incompatibility."
+        ),
+        remove_when=(
+            "Remove after native FP32 GDN chunk/recurrent outputs, final "
+            "states and gradients honor disabled TF32 on the 2.13 mirror "
+            "stack and pass precision/cache toggling plus the Qwen3-Next "
+            "chunk-vs-recurrent comparison without this wrapper."
+        ),
     ),
 )

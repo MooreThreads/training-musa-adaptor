@@ -30,6 +30,139 @@ def test_cpu_delegation_arguments_errors_and_no_retry():
         wrapped(q, k, v, unknown=True)
 
 
+def _fake_dense_routing_call(stub_module, q_len, k_len, width):
+    """Build a wrapped ``replace_dense`` over fake MUSA tensors and Mock kernels.
+
+    The vendor constraint under test (the muDNN dense workspace validation
+    rejects equal-length square heads that are not multiples of 8, verified
+    4 and 12 on flash-attn 2.8.3.post4 / muDNN v3500) is a device property;
+    the stub reproduces only the tensor metadata the guard reads so routing
+    decisions can be asserted on CPU.
+    """
+    device = SimpleNamespace(type="musa")
+
+    class FakeTensor:
+        layout = "strided"
+        is_nested = False
+        ndim = 4
+        dtype = "bf16"
+
+        def __init__(self, shape):
+            self.shape = shape
+            self.device = device
+
+        def numel(self):
+            product = 1
+            for size in self.shape:
+                product *= size
+            return product
+
+        def __getitem__(self, _):
+            return self
+
+        def __mul__(self, _):
+            return self
+
+        def contiguous(self):
+            return self
+
+        def reshape(self, *_):
+            return self
+
+    functional = SimpleNamespace(pad=lambda tensor, pads: tensor)
+    stub_module(
+        "torch",
+        Tensor=FakeTensor,
+        Parameter=FakeTensor,
+        strided="strided",
+        float16="fp16",
+        bfloat16="bf16",
+        int32="i32",
+        arange=lambda *args, **kwargs: FakeTensor(()),
+        nn=SimpleNamespace(Parameter=FakeTensor, functional=functional),
+    )
+    stub_module("torch.nn", Parameter=FakeTensor, functional=functional)
+    stub_module("torch.nn.functional", pad=functional.pad)
+    dense, varlen = Mock(), Mock()
+    # The kernels' return values flow through indexing and slicing before the
+    # final slice, so they must behave like tensors, not plain Mocks.
+    output = FakeTensor((2, max(q_len, k_len), 4, width))
+    dense.return_value = output
+    varlen.return_value = output
+    wrapped = patch.replace_dense(dense, varlen)
+    tensors = (
+        FakeTensor((2, q_len, 4, width)),
+        FakeTensor((2, k_len, 2, width)),
+        FakeTensor((2, k_len, 2, width)),
+    )
+    return wrapped, dense, varlen, tensors
+
+
+@pytest.mark.parametrize(
+    "q_len,k_len,width,causal,scale,expected",
+    [
+        # Equal-length narrow (non-multiple-of-8) square prefill routes
+        # through the pad-to-64 normalization: muDNN rejects 4 and 12.
+        (13, 13, 4, True, None, "route-dense"),
+        (13, 13, 12, True, None, "route-dense"),
+        (13, 13, 12, False, None, "route-varlen"),
+        # The original scale survives padding; it is not recomputed for 64.
+        (13, 13, 4, True, 0.7, "route-dense"),
+        # Unequal narrow calls keep their existing routing.
+        (1, 13, 4, True, None, "route-varlen"),
+        (13, 17, 8, True, None, "route-dense"),
+        # Equal lengths with muDNN-supported widths (multiples of 8) and
+        # wide heads keep the native kernel.
+        (13, 13, 8, True, None, "delegate"),
+        (13, 13, 16, False, None, "delegate"),
+        (13, 13, 64, True, None, "delegate"),
+    ],
+)
+def test_dense_routing_by_length_and_width(
+    stub_module, q_len, k_len, width, causal, scale, expected
+):
+    wrapped, dense, varlen, (q, k, v) = _fake_dense_routing_call(
+        stub_module, q_len, k_len, width
+    )
+    result = wrapped(q, k, v, causal=causal, softmax_scale=scale)
+    passthrough = dict(
+        dropout_p=0.0,
+        softmax_scale=scale,
+        causal=causal,
+        window_size=(-1, -1),
+        softcap=0.0,
+        alibi_slopes=None,
+        deterministic=False,
+        return_attn_probs=False,
+    )
+    if expected == "delegate":
+        dense.assert_called_once_with(q, k, v, **passthrough)
+        varlen.assert_not_called()
+        assert result is dense.return_value
+        return
+    target, other = (dense, varlen) if expected == "route-dense" else (varlen, dense)
+    assert result is target.return_value
+    target.assert_called_once()
+    other.assert_not_called()
+    assert target.call_args.args[:3] == (q, k, v)
+    kwargs = target.call_args.kwargs
+    assert kwargs["causal"] is (True if expected == "route-dense" else False)
+    assert kwargs["softmax_scale"] == (scale if scale is not None else width**-0.5)
+    assert kwargs["dropout_p"] == 0.0
+    assert kwargs["return_attn_probs"] is False
+
+
+def test_routed_kernel_error_is_not_retried(stub_module):
+    wrapped, dense, varlen, (q, k, v) = _fake_dense_routing_call(stub_module, 13, 13, 4)
+    error = RuntimeError("RunFlash MUDNN failed")
+    dense.side_effect = error
+    with pytest.raises(RuntimeError) as caught:
+        wrapped(q, k, v, causal=True)
+    assert caught.value is error
+    dense.assert_called_once()
+    varlen.assert_not_called()
+
+
 def test_loader_preserves_other_slots_and_custom_providers(monkeypatch):
     monkeypatch.setattr(torch, "musa", object(), raising=False)
     monkeypatch.setattr(torch.version, "cuda", None)

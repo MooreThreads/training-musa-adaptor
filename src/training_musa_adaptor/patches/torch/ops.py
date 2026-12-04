@@ -1112,3 +1112,1178 @@ PATCHES += (
         remove_when="Remove when native single-query FP32 additive-mask SDPA matches CPU double forward/gradients and Pix2Struct cache/no-cache generation without this repair.",
     ),
 )
+
+
+def replace_sdpa_degenerate_mask_stride(original: Any) -> Any:
+    """Re-lay degenerate additive masks MuDNN rejects, without copying data."""
+    import torch
+
+    @functools.wraps(original)
+    def sdpa(
+        query,
+        key,
+        value,
+        attn_mask=None,
+        dropout_p=0.0,
+        is_causal=False,
+        *,
+        scale=None,
+        enable_gqa=False,
+    ):
+        if (
+            type(attn_mask) is torch.Tensor
+            and attn_mask.device.type == "musa"
+            and attn_mask.dtype in (torch.float32, torch.float16, torch.bfloat16)
+            and attn_mask.ndim == 4
+            and attn_mask.shape[-1] == 1
+            and attn_mask.shape[-2] == 1
+            and (attn_mask.stride()[-1] > 1 or attn_mask.stride()[-2] > 1)
+            and attn_mask.is_contiguous()
+        ):
+            # A permute chain can leave size-1 trailing dims with over-long
+            # strides. is_contiguous() ignores size-1 dim strides, so
+            # contiguous() is a no-op and the layout reaches muDNN verbatim.
+            # view() re-lays the same storage zero-copy: values, shape and
+            # dtype are identical (probed torch.equal, outputs bitwise equal).
+            attn_mask = attn_mask.view(-1).view(attn_mask.shape)
+        return original(
+            query,
+            key,
+            value,
+            attn_mask,
+            dropout_p,
+            is_causal,
+            scale=scale,
+            enable_gqa=enable_gqa,
+        )
+
+    return sdpa
+
+
+PATCHES += (
+    AttrPatch(
+        id="torch.ops.sdpa.degenerate-mask-stride",
+        target="torch.nn.functional:scaled_dot_product_attention",
+        replace=replace_sdpa_degenerate_mask_stride,
+        version_gates=("torch_musa >=2.13,<2.14",),
+        rationale=(
+            "MuDNN v3500 math and Flash SDPA reject a 4-D additive float mask of "
+            "shape (1,H,1,1) whose trailing size-1 dims carry over-long strides "
+            "(4,1,4,4): RunMath MUDNN failed in "
+            "mudnnScaledDotProductAttentionMathForwardGetWorkspaceSize, reason "
+            "'Internal error 4d mask shape', and GetFlashFwdWorkspaceSizeV2 fails "
+            "the same layout in half precision. T5 position_bias's "
+            "permute([2,0,1]).unsqueeze(0) produces exactly that when the beam "
+            "decode step has T=S=1. PyTorch SDPA is stride-agnostic, so ATen "
+            "passes the layout to muDNN unchanged and .contiguous() cannot "
+            "repair it."
+        ),
+        strategy=(
+            "For plain MUSA 4-D fp32/fp16/bf16 additive masks whose trailing two "
+            "dims are size 1 with over-long strides and view-compatible storage, "
+            "re-express the mask with view(-1).view(shape): zero copy, values, "
+            "shape and dtype identical, only the layout is normalized. Bool "
+            "masks, other shapes, normal layouts and every other argument pass "
+            "through unchanged. Installed outermost so inner SDPA wrappers "
+            "observe the normalized layout."
+        ),
+        upstream=(
+            "PyTorch v2.7.1/v2.9.0.post1/v2.13.0.post1 ATen SDPA signature and "
+            "stride-agnostic additive-mask contract audited; transformers "
+            "v5.17.0 modeling_t5.py compute_bias permute chain; torch_musa "
+            "2.13.0.post1 muDNN v3500 reproduction with captured operands (mask "
+            "(1,4,1,1) stride (4,1,4,4); 33 BLIP-2/T5 beam-suite failures)."
+        ),
+        remove_when=(
+            "Remove when a later vendor build executes the degenerate "
+            "over-long-stride mask layout natively; verify by replaying the T5 "
+            "permute chain with this patch disabled."
+        ),
+    ),
+)
+
+
+def _ceil_crop_pool2d_pair(value: Any) -> tuple[int, int] | None:
+    """Normalize a pooling size argument to an (h, w) pair of ints, else None."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        return (value, value)
+    if isinstance(value, (tuple, list)):
+        if len(value) == 1 and isinstance(value[0], int):
+            return (value[0], value[0])
+        if len(value) == 2 and all(
+            isinstance(v, int) and not isinstance(v, bool) for v in value
+        ):
+            return (value[0], value[1])
+    return None
+
+
+def _ceil_crop_pool2d_kernel(
+    torch: Any,
+    input: Any,
+    kernel_size: Any,
+    stride: Any,
+    padding: Any,
+    dilation: Any,
+) -> tuple[int, int] | None:
+    """Crop a ceil-mode pooling kernel MuDNN falsely rejects, or None.
+
+    muDNN v3500 validates pooling output dims with the floor formula even
+    when ceil_mode=True. A window that overruns the input by less than one
+    stride (k - s < H < k) is legal under PyTorch ceil semantics -- output
+    dim 1, window start 0 covering exactly [0, H) -- but its floor output is
+    0, so Pooling::Run rejects it with INVALID_PARAMETER even though the
+    kernel computes the correct result for that window. Cropping that dim's
+    kernel to H keeps the effective window identical (ceil-mode pooling
+    never counts the out-of-bounds overrun) while both formulas then yield
+    1. Dims whose window fits (H >= k) or overruns by a full stride or more
+    (H <= k - s, invalid in PyTorch too) are left alone.
+    """
+    if type(input) is not torch.Tensor or input.ndim != 4:
+        return None
+    if input.device.type != "musa":
+        return None
+    if input.dtype not in (torch.float32, torch.float16, torch.bfloat16):
+        return None
+    k = _ceil_crop_pool2d_pair(kernel_size)
+    s = _ceil_crop_pool2d_pair(kernel_size if stride is None else stride)
+    p = _ceil_crop_pool2d_pair(padding)
+    d = _ceil_crop_pool2d_pair(dilation)
+    if k is None or s is None or p is None or d is None:
+        return None
+    if p != (0, 0) or d != (1, 1):
+        return None
+    cropped = []
+    for size, dim_k, dim_s in zip(input.shape[-2:], k, s, strict=True):
+        cropped.append(int(size) if dim_k - dim_s < size < dim_k else dim_k)
+    if tuple(cropped) == k:
+        return None
+    return (cropped[0], cropped[1])
+
+
+def replace_avg_pool2d_ceil_window_crop(original: Any) -> Any:
+    """Crop MuDNN's falsely rejected ceil windows to the input extent."""
+    import torch
+
+    @functools.wraps(original)
+    def avg_pool2d(
+        input,
+        kernel_size,
+        stride=None,
+        padding=0,
+        ceil_mode=False,
+        count_include_pad=True,
+        divisor_override=None,
+    ):
+        if ceil_mode:
+            new_kernel = _ceil_crop_pool2d_kernel(
+                torch, input, kernel_size, stride, padding, 1
+            )
+            if new_kernel is not None:
+                kernel_size = new_kernel
+        return original(
+            input,
+            kernel_size,
+            stride,
+            padding,
+            ceil_mode,
+            count_include_pad,
+            divisor_override,
+        )
+
+    return avg_pool2d
+
+
+def replace_max_pool2d_ceil_window_crop(original: Any) -> Any:
+    """Crop MuDNN's falsely rejected ceil windows to the input extent."""
+    import torch
+
+    @functools.wraps(original)
+    def max_pool2d(
+        input,
+        kernel_size,
+        stride=None,
+        padding=0,
+        dilation=1,
+        ceil_mode=False,
+        return_indices=False,
+    ):
+        if ceil_mode and not return_indices:
+            new_kernel = _ceil_crop_pool2d_kernel(
+                torch, input, kernel_size, stride, padding, dilation
+            )
+            if new_kernel is not None:
+                kernel_size = new_kernel
+        return original(
+            input,
+            kernel_size,
+            stride,
+            padding,
+            dilation,
+            ceil_mode,
+            return_indices,
+        )
+
+    return max_pool2d
+
+
+PATCHES += (
+    AttrPatch(
+        id="torch.ops.avg-pool2d-ceil-window-crop",
+        target="torch.nn.functional:avg_pool2d",
+        replace=replace_avg_pool2d_ceil_window_crop,
+        version_gates=("torch_musa >=2.13,<2.14",),
+        rationale=(
+            "MuDNN v3500 Pooling::Run validates output dims with the floor "
+            "formula even for ceil_mode=True, so a window overrunning the "
+            "input by less than one stride (k - s < H < k) -- legal under "
+            "PyTorch ceil semantics, output dim 1 with window start 0 "
+            "covering [0, H) -- computes a floor output of 0 and is rejected "
+            "with INVALID_PARAMETER 'Pooling output shape must be positive' "
+            "although the kernel result is correct. transformers v5.17.0 "
+            "align/efficientnet poolers (nn.AvgPool2d(hidden_dim=64, "
+            "ceil_mode=True) over (B, 64, 8, 8) from image_size=32 configs) "
+            "hit exactly that: 43 model-test failures (EfficientNetModelTest "
+            "15, AlignVisionModelTest 14, AlignModelTest 14), including "
+            "gradient-bearing save/load and training cases."
+        ),
+        strategy=(
+            "For plain MUSA 4-D float32/float16/bfloat16 tensors with "
+            "ceil_mode, padding 0 and a per-dim false-rejection window "
+            "(k - s < H < k), crop that dim's kernel to H: the effective "
+            "window [0, H) is unchanged (ceil-mode pooling never counts the "
+            "out-of-bounds overrun; probed bitwise-equal on CPU across "
+            "avg/max, dtypes and rectangle kernels) and both output formulas "
+            "then yield 1. stride, count_include_pad and divisor_override "
+            "pass through unchanged (padding 0 makes count_include_pad "
+            "inert; divisor_override fixes the same denominator on both "
+            "sides). Windows that fit (H >= k), overruns of a full stride "
+            "or more (H <= k - s, invalid in PyTorch too), padded calls, "
+            "other dtypes, non-4-D inputs and every non-MUSA device pass "
+            "through untouched."
+        ),
+        upstream=(
+            "PyTorch v2.13.0.post1 F.avg_pool2d (direct torch._C._nn."
+            "avg_pool2d binding) signature audited against v2.7.1 and "
+            "v2.9.0.post1 sources; transformers v5.17.0 modeling_align.py "
+            "and modeling_efficientnet.py poolers; torch_musa 2.13.0.post1 "
+            "muDNN v3500 reproduction: H=8 k=64 s=64 false rejection, "
+            "H=65/100/128/129 k=7 ceil-correct control, CPU bitwise-equal "
+            "crop equivalence, and musa end-to-end equal outputs (fp16/bf16 "
+            "bitwise; fp32 within device summation order, 6e-11..4e-09 for "
+            "large kernels)."
+        ),
+        remove_when=(
+            "Remove when a later vendor build validates ceil-mode pooling "
+            "with the ceil formula; verify by replaying AvgPool2d(64, "
+            "ceil_mode=True) over an 8x8 MUSA input with the patch disabled."
+        ),
+    ),
+    AttrPatch(
+        id="torch.ops.max-pool2d-ceil-window-crop",
+        target="torch.nn.functional:max_pool2d",
+        replace=replace_max_pool2d_ceil_window_crop,
+        version_gates=("torch_musa >=2.13,<2.14",),
+        rationale=(
+            "Same muDNN v3500 floor-formula validation as the avg-pool2d "
+            "variant: ceil-mode max windows overrunning the input by less "
+            "than one stride are falsely rejected with INVALID_PARAMETER "
+            "'Pooling output shape must be positive'. transformers v5.17.0 "
+            "align poolers select nn.MaxPool2d(hidden_dim=64, "
+            "ceil_mode=True) for pooler_activation='max', producing the same "
+            "(B, 64, 8, 8) false rejection in the align model tests."
+        ),
+        strategy=(
+            "Same per-dim kernel crop as the avg-pool2d variant, restricted "
+            "further: dilation must be 1 (dilated overruns have different "
+            "window arithmetic) and return_indices calls pass through "
+            "uncropped -- the no-indices path is the only probed one. All "
+            "other arguments and every non-triggering call pass through "
+            "unchanged."
+        ),
+        upstream=(
+            "PyTorch v2.13.0.post1 F.max_pool2d (boolean_dispatch wrapper, "
+            "arg_index 6, positional return_indices) signature audited "
+            "against v2.7.1 and v2.9.0.post1 sources; torch_musa 2.13.0.post1 "
+            "muDNN v3500 reproduction with max pooling over the same "
+            "false-rejection window family; CPU bitwise-equal crop "
+            "equivalence and musa end-to-end bitwise-equal max outputs."
+        ),
+        remove_when=(
+            "Remove when a later vendor build validates ceil-mode max "
+            "pooling with the ceil formula; verify by replaying MaxPool2d(64, "
+            "ceil_mode=True) over an 8x8 MUSA input with the patch disabled."
+        ),
+    ),
+)
+
+
+def replace_index_put_capture(original: Any) -> Any:
+    """Serve MUSA stream capture with the capture-compatible index kernel.
+
+    torch_musa's IndexPut (2.13.0.post1-line build ea6d1ac) selects
+    ``at::native::index_put_with_sort_stub`` whenever deterministic
+    algorithms are enabled; that muDNN Fill/Concat/Unary route fails
+    inside MUSA stream capture with muDNN error 901, and the failure
+    state sticks for the whole process so every later capture dies with
+    "previous error during capture". The plain ``index_put_stub`` route
+    is capture-compatible and replays to the eager deterministic
+    reference values. Kernel-route selection happens on the host at
+    capture time, so disabling the flag only around the original call
+    inside the capture context records the capture-compatible route into
+    the graph while eager deterministic calls (and the global flag
+    afterwards) stay untouched. Python packet-level calls of
+    ``torch.ops.aten.index_put_`` (the inductor Runner form) are
+    intercepted; C++ sugared assignment ``tensor[indices] = values``,
+    pre-bound packet references and ``.default``/named OpOverload forms
+    keep native dispatch.
+
+    The replacement is an OpOverloadPacket subclass instance, not a
+    plain function: importing torch_musa runs torch.distributed.tensor
+    auto_register_op_variants, which consumes the in-place packet
+    protocol (overloads(), overload attribute lookups), and downstream
+    code isinstance-checks packets (torch_musa._inductor fallback
+    registration, dtensor pointwise discovery). A function replacement
+    breaks those lookups, the first torch_musa import fails and is
+    cleaned out of sys.modules while the registered torch.musa attribute
+    stays behind, so the retry raises "runtime module of 'musa' has
+    already been registered" inside frameworks that import torchada
+    (ms-swift).
+    """
+    import torch
+    from torch._ops import _P, _T, OpOverloadPacket
+
+    class _CaptureSafeIndexPutPacket(OpOverloadPacket):
+        """Packet-protocol-preserving proxy; only ``__call__`` is overridden.
+
+        ``__init__`` forwards the original packet's qualified name, op
+        handle and overload names to ``super().__init__``, so
+        ``overloads()``, OpOverload resolution, ``hash``, ``__deepcopy__``
+        identity and ``isinstance`` behaviour all run native upstream
+        code paths.
+        """
+
+        def __init__(self) -> None:
+            super().__init__(
+                original._qualified_op_name,
+                original.__name__,
+                original.op,
+                list(original._overload_names),
+            )
+
+        # Positional-only self plus *args/**kwargs mirrors the upstream
+        # packet __call__ (torch/_ops.py) verbatim, including the PEP 612
+        # ParamSpec/TypeVar annotations defined in torch._ops: the class
+        # inherits OpOverloadPacket's Generic[_P, _T] parameterization,
+        # and positional-only self avoids colliding with aten arguments
+        # actually named "self". Delegation goes to the captured original
+        # packet instance, so the torchbind dispatch branch inside
+        # upstream __call__ stays upstream code.
+        def __call__(self, /, *args: _P.args, **kwargs: _P.kwargs) -> _T:
+            if not torch.are_deterministic_algorithms_enabled():
+                return original(*args, **kwargs)
+            musa = getattr(torch, "musa", None)
+            capturing = (
+                getattr(musa, "is_current_stream_capturing", None)
+                if musa is not None
+                else None
+            )
+            if capturing is None or not capturing():
+                return original(*args, **kwargs)
+            prev = torch.are_deterministic_algorithms_enabled()
+            try:
+                torch.use_deterministic_algorithms(False)
+                return original(*args, **kwargs)
+            finally:
+                torch.use_deterministic_algorithms(prev)
+
+        # ops.py 的 PEP 563 future import 把上面的注解字符串化，而
+        # torch/_ops.py 没有该 import：父类 __call__ 的注解是求值后的
+        # 对象。物化成真实对象，使 inspect.signature 与父类逐字一致，
+        # 也让 typing.get_type_hints 不必 eval 工厂闭包里的 _P/_T 名字。
+        __call__.__annotations__ = {
+            "args": _P.args,
+            "kwargs": _P.kwargs,
+            "return": _T,
+        }
+
+    return _CaptureSafeIndexPutPacket()
+
+
+PATCHES += (
+    AttrPatch(
+        id="torch.ops.index-put.capture-deterministic",
+        target="torch:ops.aten.index_put_",
+        replace=replace_index_put_capture,
+        version_gates=("torch_musa >=2.13,<2.14",),
+        rationale=(
+            "torch_musa 2.13.0.post1-line build ea6d1ac dispatches IndexPut "
+            "to at::native::index_put_with_sort_stub whenever "
+            "torch.use_deterministic_algorithms(True) is active "
+            "(torch_musa/csrc/aten/ops/TensorShape.cpp:277); that muDNN "
+            "Fill/Concat/Unary route raises muDNN error 901 inside MUSA "
+            "stream capture and the error state sticks for the process, "
+            "poisoning every later capture. transformers 5.17.0 "
+            "NemotronHModelTest.setUp enables deterministic algorithms and "
+            "its generate-compilation test drives an inductor Runner that "
+            "calls aten.index_put_ inside musagraphify capture: that test "
+            "fails first and 3315 later tests in the same shard then die "
+            "with 'previous error during capture'. The non-deterministic "
+            "index_put_stub route is capture-compatible, and replay values "
+            "match the eager deterministic reference."
+        ),
+        strategy=(
+            "AttrPatch the ops.aten.index_put_ leaf through the torch "
+            "root module: require_attr walks the dotted attr path, "
+            "triggering _OpNamespace lazy resolution that caches the "
+            "packet in the aten namespace instance __dict__, and the "
+            "engine setattr()s the wrapper on that instance. The owner is "
+            "the torch root module rather than torch._ops because "
+            "resolving an ops packet runs torch/_ops.py _get_packet, "
+            "which reaches torch.jit; the torch._ops after-exec boundary "
+            "fires while the torch root module is still _initializing "
+            "and torch.jit is absent, so require_attr raises there "
+            "(fast-tests activation caught this timing failure before "
+            "device acceptance). The torch root module boundary (import "
+            "trigger) and late application (already-imported trigger) "
+            "both run with torch fully initialized. The replacement is an "
+            "OpOverloadPacket subclass instance, not a plain function: "
+            "plain functions break the packet protocol that the "
+            "torch_musa import chain consumes — torch.distributed.tensor "
+            "auto_register_op_variants calls overloads() on the in-place "
+            "packet and resolves overload attributes, and torch_musa "
+            "._inductor fallback registration plus dtensor pointwise "
+            "discovery isinstance-check packets — which failed the first "
+            "torch_musa import mid-exec; Python import cleanup removed "
+            "sys.modules['torch_musa'] while the already-set torch.musa "
+            'attribute stayed, so the torchada retry raised "runtime '
+            "module of 'musa' has already been registered\" (probed in "
+            "/tmp/tma-upstream-1202: ip_act_first_fail.py, logs "
+            "act_first_B.log / act_first_C.log). The subclass forwards "
+            "the original packet's qualified name, op handle and "
+            "overload names to super().__init__, so overloads(), "
+            "OpOverload resolution, hash, __deepcopy__ identity and "
+            "isinstance behaviour run native upstream code; only "
+            "__call__ is overridden, keeping the upstream packet "
+            "__call__ pass-through signature (positional-only self, "
+            "*args, **kwargs) and delegating to the captured original "
+            "packet so the torchbind dispatch branch stays upstream "
+            "behaviour. Deterministic algorithms off, torch.musa absent or "
+            "without the capture probe, or no active capture: delegate to "
+            "the captured packet untouched. Only inside an active MUSA "
+            "stream capture with determinism on, save the flag, disable it "
+            "around the original call and restore it in a finally block: "
+            "host-side route selection happens at capture time, so the "
+            "graph records the capture-compatible kernel while eager "
+            "deterministic calls keep the deterministic route and the "
+            "global flag is restored even on original-call exceptions, "
+            "which propagate unchanged. Duplicate-index write order inside "
+            "captures follows the non-deterministic kernel (measured "
+            "identical for the recorded Runner shapes)."
+        ),
+        upstream=(
+            "torch torch/_ops.py _OpNamespace lazy resolution cached in the "
+            "namespace instance __dict__ (resolve path _get_packet calls "
+            "torch.jit._builtins._register_builtin, unavailable while the "
+            "torch root module is still _initializing: the torch._ops "
+            "module exec boundary fires there, the torch root module "
+            "boundary does not — probed live and via tests/test_activation.py); torch_musa "
+            "2.13.0.post1+ea6d1ac csrc/aten/ops/TensorShape.cpp:277,285 "
+            "deterministic dispatch (local vendor build; upstream tags "
+            "2.9.1.post1, 2.11.0.post1, 2.11.0.post2 and 2.13.0.post1 were "
+            "fetched and audited without the deterministic branch, so the "
+            "defect is specific to post-tag 2.13-line builds; 2.7.1 and "
+            "2.9.0 tag sources were unreachable); torch_musa "
+            "musa_graph/graphs.py:12 is_current_stream_capturing present in "
+            "every audited tag; transformers v5.17.0 "
+            "tests/models/nemotron_h/test_modeling_nemotron_h.py setUp; "
+            "experiment chain /tmp/tma-upstream-1202 (v1-v10 plus warp7-19b "
+            "poison-window bisection, ip_harness_probe.py mount probe); "
+            "packet-protocol chain — torch torch/_ops.py:1166-1290 "
+            "OpOverloadPacket (four-argument __init__, pass-through "
+            "__call__, __getattr__ resolving overloads through the "
+            "torch._C schema layer independently of _overload_names, "
+            "overloads() enumerating _overload_names), torch "
+            "torch/distributed/tensor/_ops/autogen.py:120,243 consume "
+            "packet.overloads() during auto_register_op_variants, torch "
+            "torch/distributed/tensor/_ops/_pointwise_ops.py:564 and "
+            "torch_musa _inductor/_aten_fallback.py:47 isinstance-check "
+            "packets, torchada cuda/__init__.py:160 bare except hides the "
+            "first mid-import failure while _platform.py:80-85 only "
+            "catches ImportError so the double-registration retry "
+            "surfaces (ip_act_first_fail.py, logs act_first_B.log / "
+            "act_first_C.log)."
+        ),
+        remove_when=(
+            "Remove once a vendor build executes the deterministic "
+            "index_put_with_sort route inside MUSA stream capture; verify "
+            "by capturing aten.index_put_ with determinism enabled and "
+            "this patch disabled."
+        ),
+    ),
+)
+
+
+def _triangular_substitution(
+    torch: Any, A: Any, B: Any, *, upper: bool, unitriangular: bool
+) -> Any:
+    """Row-wise forward/back substitution for left triangular solves.
+
+    Sequential in the solved dimension, batched over leading dims, and
+    built from plain differentiable torch ops so backward flows. ``acc``
+    keeps the solved rows in natural order (prepend for upper, append for
+    lower) so each row's off-diagonal dot lines up with the matching
+    columns of A.
+    """
+    n = A.shape[-1]
+    acc = None
+    for i in (range(n - 1, -1, -1) if upper else range(n)):
+        row = B[..., i : i + 1, :]
+        if acc is not None:
+            columns = A[..., i, i + 1 :] if upper else A[..., i, :i]
+            row = row - columns.unsqueeze(-2) @ acc
+        if not unitriangular:
+            row = row / A[..., i : i + 1, i : i + 1]
+        acc = (
+            row
+            if acc is None
+            else (
+                torch.cat((row, acc), dim=-2)
+                if upper
+                else torch.cat((acc, row), dim=-2)
+            )
+        )
+    return B.clone() if acc is None else acc
+
+
+def replace_solve_triangular(original: Any) -> Any:
+    """Serve left CPU triangular solves on LAPACK-less torch builds.
+
+    The audited 2.13 mirror torch build compiles without LAPACK: CPU GEMM
+    works, but every torch.linalg.solve_triangular raises "requires
+    compiling PyTorch with BLAS", so transformers' GDN chunk torch bodies,
+    which solve a per-chunk triangular system on CPU, crash mid-forward.
+    The factory probes the captured original with a 2x2 lower solve: a
+    working native build actively declines (None), and an unrelated
+    RuntimeError propagates. The wrapper keeps torch's signature and
+    serves only out-less left solves on plain dense CPU float A/B pairs
+    with a square A, matching batch dimensions and a matrix-shaped B (no
+    broadcast), via row-wise substitution over the already-solved rows
+    (batched matmul, diagonal division, out-of-place accumulation), so
+    backward flows; unitriangular skips the diagonal division and a
+    singular diagonal yields inf/nan. 1-D B (native rejects it before the
+    BLAS check), out=, right-side, subclass, non-float, broadcast or
+    non-CPU calls pass through to the captured original and reproduce its
+    behavior.
+    """
+    import torch
+
+    try:
+        original(torch.tril(torch.ones(2, 2)), torch.eye(2), upper=False)
+        # Native CPU triangular solve works: nothing to repair.
+        return None
+    except RuntimeError as error:
+        if "BLAS" not in str(error):
+            raise
+
+    @functools.wraps(original)
+    def solve_triangular(A, B, *, upper, left=True, unitriangular=False, out=None):
+        if (
+            out is None
+            and left
+            and type(A) is torch.Tensor
+            and type(B) is torch.Tensor
+            and A.device.type == "cpu"
+            and B.device.type == "cpu"
+            and A.dtype in (torch.float32, torch.float64, torch.float16, torch.bfloat16)
+            and A.dtype == B.dtype
+            and A.ndim >= 2
+            and A.shape[-1] == A.shape[-2]
+            and B.ndim == A.ndim
+            and B.shape[-2] == A.shape[-1]
+            and B.shape[:-2] == A.shape[:-2]
+        ):
+            return _triangular_substitution(
+                torch, A, B, upper=upper, unitriangular=unitriangular
+            )
+        return original(
+            A, B, upper=upper, left=left, unitriangular=unitriangular, out=out
+        )
+
+    return solve_triangular
+
+
+PATCHES += (
+    AttrPatch(
+        id="torch.linalg.solve-triangular.cpu-fallback",
+        target="torch.linalg:solve_triangular",
+        replace=replace_solve_triangular,
+        version_gates=("torch_musa >=2.13,<2.14",),
+        rationale=(
+            "The audited 2.13 mirror torch build (2.13.0.post1, "
+            "USE_EIGEN_FOR_BLAS=ON without USE_LAPACK/USE_MKL) serves CPU "
+            "GEMM but every torch.linalg.solve_triangular raises "
+            "'requires compiling PyTorch with BLAS'. transformers 5.17.0's "
+            "GDN chunk torch bodies call it once per chunk on CPU, so "
+            "CPU-device model tests (qwen3_next training-overfit and the "
+            "GDN family) crash mid-forward before any assertion runs."
+        ),
+        strategy=(
+            "The factory probes the captured original with a 2x2 lower "
+            "solve: a working native build returns None (active decline) "
+            "and unrelated errors propagate. Otherwise wrap with torch's "
+            "exact signature and serve only out-less left solves on plain "
+            "dense CPU float32/64/16/bfloat16 A/B pairs with a square A, "
+            "matrix-shaped B and exactly matching (non-broadcast) batch "
+            "dimensions: row-by-row substitution built from sliced rows, "
+            "one batched matmul against the already-solved rows, diagonal "
+            "division (skipped when unitriangular) and out-of-place "
+            "torch.cat accumulation, so autograd flows and in-place "
+            "version counters are untouched. 1-D B, out=, right-side "
+            "solves, subclasses, other dtypes, broadcasts, non-CPU "
+            "devices and every other shape pass through to the captured "
+            "original and reproduce native behavior, including native's "
+            "rejection of 1-D B before the BLAS check."
+        ),
+        upstream=(
+            "pytorch 2.13.0.post1 editable mirror "
+            "(/opt/build/py312/pytorch, build fingerprint "
+            "USE_EIGEN_FOR_BLAS=ON, no USE_LAPACK, USE_MKL=OFF), "
+            "reproduced in a bare python process without the adaptor: CPU "
+            "matmul works while the 2x2 probe raises the BLAS "
+            "RuntimeError; torch/linalg/__init__.py binds the C builtin "
+            "_linalg.linalg_solve_triangular with signature (A, B, *, "
+            "upper, left=True, unitriangular=False, out=None) and rejects "
+            "1-D B before the BLAS check ('The input tensor B must have "
+            "at least 2 dimensions.', probed live). transformers 5.17.0 "
+            "GDN family chunk torch bodies "
+            "(modeling_qwen3_next.py:472 solve_triangular(ut_system, "
+            "v_beta, upper=False, unitriangular=True) plus the qwen3_5, "
+            "qwen3_5_moe, qwen4_exp, olmo_hybrid and modular twins) are "
+            "left solves with matching batch dims. The earlier "
+            "2.7.1/2.9.0.post1 rounds' CPU GDN chunk acceptance exercised "
+            "native solve_triangular successfully, so the gate starts at "
+            "the 2.13 mirror line; <2.14 is an unaudited conservative "
+            "boundary, not a proven incompatibility."
+        ),
+        remove_when=(
+            "Remove once the mirror torch build regains LAPACK-backed CPU "
+            "triangular solves; verify by probing torch.linalg."
+            "solve_triangular natively and rerunning the CPU GDN chunk "
+            "and training-overfit nodes with this patch disabled."
+        ),
+    ),
+)
+
+
+def replace_linalg_qr(original: Any) -> Any:
+    """Serve CPU linalg.qr on LAPACK-less torch builds via host numpy.
+
+    The audited 2.13 mirror torch build compiles without LAPACK
+    (torch._C.has_lapack is False), so every CPU torch.linalg.qr raises
+    "Calling torch.geqrf on a CPU tensor requires compiling PyTorch
+    with LAPACK" (BatchLinearAlgebraKernel.cpp:406 TORCH_CHECK) and
+    torch.nn.init.orthogonal_ — whose only LAPACK step is linalg.qr on
+    the flattened matrix — dies before the factors are consumed,
+    killing CPU model init for every orthogonal initializer (rwkv in
+    transformers 5.17.0). The factory declines on builds that report
+    LAPACK (build-level metadata, no kernel executed) and when numpy
+    is missing. The wrapper keeps the C builtin's schema signature
+    qr(A, mode='reduced') and serves only plain dense CPU float32/64
+    tensors with non-empty ndim >= 2 shapes and mode 'reduced' or
+    'complete': numpy.linalg.qr fulfils the same factorisation
+    contract (batched and complete shapes probed to match torch's
+    documented semantics) and the result is returned as the native
+    torch.return_types.linalg_qr struct, so tuple unpacking and .Q/.R
+    access both work. mode='r' (numpy returns a bare R where torch
+    returns a tuple; no in-tree victim), half/bfloat16 and complex
+    dtypes (native dispatch semantics unaudited on LAPACK builds),
+    zero-element inputs, grad-recording calls, MUSA tensors (the
+    torch_musa geqrf kernel is probed working) and every other
+    out-of-scope call pass through to the captured original and
+    reproduce native behaviour.
+    """
+
+    import torch
+
+    # Build-level metadata, constant for the process; no kernel is
+    # executed. A missing attribute is not evidence of a missing
+    # LAPACK: keep upstream.
+    if getattr(torch._C, "has_lapack", True):
+        return None
+    try:
+        import numpy
+    except ImportError:
+        # No host fallback either: keep the honest LAPACK failure.
+        return None
+
+    @functools.wraps(original)
+    def qr(A, mode="reduced"):
+        if (
+            type(A) is torch.Tensor
+            and A.device.type == "cpu"
+            and mode in ("reduced", "complete")
+            and A.dtype in (torch.float32, torch.float64)
+            and A.ndim >= 2
+            and A.numel() > 0
+            and not (torch.is_grad_enabled() and A.requires_grad)
+        ):
+            # Detached read-only host view: numpy copies into its own
+            # LAPACK workspace; the geqrf input is never mutated.
+            q, r = numpy.linalg.qr(A.detach().numpy(), mode=mode)
+            # Native return type (structseq), constructed with the
+            # (sequence, dict) protocol probed live: tuple unpacking
+            # and .Q/.R attribute access both keep working.
+            return torch.return_types.linalg_qr(
+                (torch.from_numpy(q), torch.from_numpy(r)), {}
+            )
+        return original(A, mode=mode)
+
+    return qr
+
+
+def replace_linalg_svd(original: Any) -> Any:
+    """Serve CPU linalg.svd on LAPACK-less torch builds via host numpy.
+
+    The audited 2.13 mirror torch build compiles without LAPACK
+    (torch._C.has_lapack is False), so every CPU torch.linalg.svd
+    raises "svd: LAPACK library not found in compilation"
+    (BatchLinearAlgebraKernel.cpp:1116 TORCH_CHECK); the MUSA svd
+    registration routes to the same LAPACK-less ATen CPU stub (the
+    identical error fires on a MUSA tensor, probed live), so MUSA svd
+    fails too and stays a separate vendor gap — the ms-swift GaLore
+    patch covers its own MUSA victims. transformers 5.17.0's esmfold2
+    Kabsch alignment calls torch.linalg.svd on the 3x3 weighted
+    covariance with driver None (covariance.is_cuda is False on
+    MUSA), dying mid-forward in CPU tests. The factory declines on
+    LAPACK builds and when numpy is missing. The wrapper keeps the C
+    builtin's schema signature svd(A, full_matrices=True, *,
+    driver=None) and serves only plain dense CPU float32/64 tensors
+    with non-empty ndim >= 2 shapes and driver None: numpy.linalg.svd
+    returns (U, S, Vh) with the same full/thin shapes torch documents
+    (probed) and the result is returned as the native
+    torch.return_types.linalg_svd struct. driver!=None (numpy has no
+    driver parameter), half/bfloat16 and complex dtypes, zero-element
+    inputs, grad-recording calls, MUSA tensors and every other
+    out-of-scope call pass through to the captured original and
+    reproduce native behaviour.
+    """
+
+    import torch
+
+    # Build-level metadata, constant for the process; no kernel is
+    # executed. A missing attribute is not evidence of a missing
+    # LAPACK: keep upstream.
+    if getattr(torch._C, "has_lapack", True):
+        return None
+    try:
+        import numpy
+    except ImportError:
+        # No host fallback either: keep the honest LAPACK failure.
+        return None
+
+    @functools.wraps(original)
+    def svd(A, full_matrices=True, *, driver=None):
+        if (
+            type(A) is torch.Tensor
+            and A.device.type == "cpu"
+            and driver is None
+            and A.dtype in (torch.float32, torch.float64)
+            and A.ndim >= 2
+            and A.numel() > 0
+            and not (torch.is_grad_enabled() and A.requires_grad)
+        ):
+            # Detached read-only host view: numpy copies into its own
+            # LAPACK workspace; the svd input is never mutated.
+            u, s, vh = numpy.linalg.svd(A.detach().numpy(), full_matrices=full_matrices)
+            # Native return type (structseq), constructed with the
+            # (sequence, dict) protocol probed: tuple unpacking and
+            # .U/.S/.Vh attribute access both keep working.
+            return torch.return_types.linalg_svd(
+                (
+                    torch.from_numpy(u),
+                    torch.from_numpy(s),
+                    torch.from_numpy(vh),
+                ),
+                {},
+            )
+        return original(A, full_matrices=full_matrices, driver=driver)
+
+    return svd
+
+
+def replace_linalg_det(original: Any) -> Any:
+    """Serve CPU linalg.det on LAPACK-less torch builds via host numpy.
+
+    The audited 2.13 mirror torch build compiles without LAPACK
+    (torch._C.has_lapack is False), so every CPU torch.linalg.det
+    raises "Calling torch.linalg.lu_factor on a CPU tensor requires
+    compiling PyTorch with LAPACK. Please use PyTorch built with
+    LAPACK support." — det factorises through _linalg_det -> lu_factor
+    and dies at the apply_lu_factor TORCH_CHECK
+    (BatchLinearAlgebraKernel.cpp:983-986). transformers 5.17.0's
+    esmfold2 Kabsch alignment computes the determinant of U @ Vh
+    right after its svd (generation_esmfold2.py:94, inside
+    torch.no_grad()), so once svd is served the same esmfold2 CPU
+    failures move one line down and die at det instead (tfls_001
+    rerun: all 7 failure entries advanced from the :93 svd error to
+    the :94 lu_factor error). The factory declines on builds that
+    report LAPACK (build-level metadata, no kernel executed) and
+    when numpy is missing. The wrapper keeps the C builtin's schema
+    signature det(A, *, out=None) — the public linalg_det.out variant
+    makes out a real keyword, unlike qr/svd whose public schemas
+    carry no out — and serves only plain dense CPU square float32/64
+    tensors with non-empty ndim >= 2 shapes, out None and no grad
+    recording under an enabled grad mode: numpy.linalg.det fulfils
+    the same determinant contract (result shape A.shape[:-2], 0-dim
+    for a single square matrix, input dtype preserved, probed) and
+    the result is returned as a plain dense tensor, the native
+    return kind. out!=None (the .out in-place variant has no numpy
+    counterpart and no in-tree victim), non-square inputs (native's
+    square-matrix error stays visible), half/bfloat16 and complex
+    dtypes (native dispatch semantics unaudited on LAPACK builds),
+    zero-element inputs, grad-recording calls, MUSA tensors and
+    every other out-of-scope call pass through to the captured
+    original and reproduce native behaviour.
+    """
+
+    import torch
+
+    # Build-level metadata, constant for the process; no kernel is
+    # executed. A missing attribute is not evidence of a missing
+    # LAPACK: keep upstream.
+    if getattr(torch._C, "has_lapack", True):
+        return None
+    try:
+        import numpy
+    except ImportError:
+        # No host fallback either: keep the honest LAPACK failure.
+        return None
+
+    @functools.wraps(original)
+    def det(A, *, out=None):
+        if (
+            type(A) is torch.Tensor
+            and A.device.type == "cpu"
+            and out is None
+            and A.dtype in (torch.float32, torch.float64)
+            and A.ndim >= 2
+            and A.shape[-2] == A.shape[-1]
+            and A.numel() > 0
+            and not (torch.is_grad_enabled() and A.requires_grad)
+        ):
+            # Detached read-only host view: numpy copies into its own
+            # LAPACK workspace; the LU input is never mutated.
+            d = numpy.linalg.det(A.detach().numpy())
+            # Native return: a plain dense tensor with shape
+            # A.shape[:-2] (0-dim for a single square matrix), on the
+            # input dtype (numpy det preserves fp32/fp64, probed).
+            return torch.tensor(d, dtype=A.dtype)
+        return original(A, out=out)
+
+    return det
+
+
+PATCHES += (
+    AttrPatch(
+        id="torch.linalg.qr.cpu-fallback",
+        target="torch.linalg:qr",
+        replace=replace_linalg_qr,
+        version_gates=("torch_musa >=2.13,<2.14",),
+        rationale=(
+            "The audited 2.13 mirror torch build (2.13.0.post1, "
+            "USE_EIGEN_FOR_BLAS=ON without USE_LAPACK) reports "
+            "torch._C.has_lapack False, so every CPU torch.linalg.qr "
+            "raises 'Calling torch.geqrf on a CPU tensor requires "
+            "compiling PyTorch with LAPACK' (BatchLinearAlgebraKernel."
+            "cpp:406). torch.nn.init.orthogonal_ factors its flattened "
+            "matrix with linalg.qr — its only LAPACK step — so every "
+            "CPU model init using an orthogonal initializer dies "
+            "mid-init; transformers 5.17.0's rwkv Attention is the "
+            "in-tree victim (modeling_rwkv.py:436/440 init.orthogonal_, "
+            "73 failed cases in each of the tf4rb_022 and tfm26_025 "
+            "rounds, all dying at geqrf)."
+        ),
+        strategy=(
+            "The factory checks build-level metadata only (torch._C."
+            "has_lapack, no kernel executed) and declines — returns "
+            "None, binding untouched — on LAPACK builds and when numpy "
+            "is missing, so the honest LAPACK failure stays visible in "
+            "numpy-less environments. Otherwise wrap with the C "
+            "builtin's schema signature qr(A, mode='reduced') (both "
+            "arguments positional-or-keyword, the native_functions.yaml "
+            "spelling identical across v2.7.1/v2.9.0/v2.13.0) and serve "
+            "only plain dense CPU float32/64 tensors with non-empty "
+            "ndim >= 2 shapes, mode 'reduced' or 'complete' and no "
+            "grad recording under an enabled grad mode: numpy.linalg.qr "
+            "fulfils the same factorisation contract with matching "
+            "batched/complete/reduced shapes (probed), reading the "
+            "input through a detached read-only host view (numpy copies "
+            "into its LAPACK workspace), and the result is returned as "
+            "the native torch.return_types.linalg_qr structseq "
+            "(constructed with the (sequence, dict) protocol — the same "
+            "type object the MUSA-native qr path returns, probed live), "
+            "so tuple unpacking and .Q/.R attribute access both work. "
+            "mode='r' (numpy returns a bare R while torch returns a "
+            "tuple; no in-tree victim), half/bfloat16 and complex "
+            "dtypes (native dispatch semantics unaudited on LAPACK "
+            "builds), zero-element inputs, grad-recording calls, MUSA "
+            "tensors (the torch_musa geqrf kernel is probed working) "
+            "and anything else pass through to the captured original "
+            "and reproduce native behaviour."
+        ),
+        upstream=(
+            "pytorch v2.7.1 (tag commit e2d141dbde55c2a4370fac5165b"
+            "0561b6af4798b), v2.9.0 (0fabc3ba44823f257e70ce397d989c8de5"
+            "e362c1, raw.githubusercontent via the local socks5 proxy) "
+            "and the local 2.13.0.post1 editable mirror (/opt/build/"
+            "py312/pytorch) carry the byte-identical native_functions."
+            "yaml schema \"linalg_qr(Tensor A, str mode='reduced') -> "
+            '(Tensor Q, Tensor R)" (v2.7.1 :14347, v2.9.0 :14461, '
+            "2.13 :14289) and an identical torch.nn.init.orthogonal_ "
+            "body ('q, r = torch.linalg.qr(flattened)' with the same "
+            "flattening/transpose/sign fix-up; v2.9.0 init.py:629, "
+            "v2.7.1 :574, 2.13 local mirror), so the victim call site "
+            "exists unchanged on every audited line and the difference "
+            "is only the build's LAPACK presence: the 2.7.1/2.9.0.post1 "
+            "rounds ran the CPU linalg family natively (solve_"
+            "triangular acceptance in those rounds' GDN chunk tests, "
+            "same BatchLinearAlgebraKernel.cpp TORCH_CHECK family), "
+            "while the 2.13 mirror build fails a bare-process CPU qr "
+            "probe with the geqrf LAPACK error (geqrf_kernel dispatch "
+            "is AT_DISPATCH_FLOATING_AND_COMPLEX_TYPES, "
+            "BatchLinearAlgebraKernel.cpp:449 — the 73-case rounds all "
+            "reaching the :406 check proves fp32/fp64 victims). torch/"
+            "linalg/__init__.py:2823 binds the C builtin via "
+            "_add_docstr with no Python signature layer (inspect finds "
+            "no signature; the schema is the contract), and the native "
+            "return type is torch.return_types.linalg_qr (probed live "
+            "on a MUSA-native qr call: same type object, unpacking and "
+            ".Q/.R both working; structseq constructible with "
+            "(sequence, dict)). numpy 1.26.4 in the target venv ships "
+            "its own LAPACK-backed qr (numpy linalg rejects float16 and "
+            "lacks bfloat16 — half dtypes stay on the passthrough "
+            "under the unaudited-native-semantics rule; batched "
+            "(2,2,5)/complete (5,2)/reduced shapes and empty-input "
+            "behaviour probed to match torch's documented semantics). "
+            "transformers 5.17.0 victim: models/rwkv/modeling_rwkv.py:"
+            "436 and :440 call init.orthogonal_(module.weight, "
+            "gain=gain) in Attention init; the torch_device is cpu in "
+            "this environment (transformers' device probe does not "
+            "recognise MUSA). The gate starts at the 2.13 mirror line — "
+            "the first LAPACK-less vendor line audited; <2.14 is an "
+            "unaudited conservative boundary, not a proven "
+            "incompatibility; the exact build predicate is the "
+            "factory's has_lapack probe, narrower than any version "
+            "range (a LAPACK build anywhere in the range keeps the "
+            "original path untouched)."
+        ),
+        remove_when=(
+            "Remove once the vendor MUSA torch build enables "
+            "LAPACK-backed CPU qr (torch._C.has_lapack true — the "
+            "factory then declines on its own); verify by rerunning "
+            "torch.nn.init.orthogonal_ on a CPU tensor and the rwkv "
+            "model test file with this patch disabled in a fresh "
+            "process. Retire on a disabled-patch rerun, not on "
+            "upstream release notes."
+        ),
+    ),
+    AttrPatch(
+        id="torch.linalg.svd.cpu-fallback",
+        target="torch.linalg:svd",
+        replace=replace_linalg_svd,
+        version_gates=("torch_musa >=2.13,<2.14",),
+        rationale=(
+            "The audited 2.13 mirror torch build compiles without "
+            "LAPACK (torch._C.has_lapack False), so every CPU "
+            "torch.linalg.svd raises 'svd: LAPACK library not found in "
+            "compilation' (BatchLinearAlgebraKernel.cpp:1116 "
+            "TORCH_CHECK); the MUSA svd registration routes to the "
+            "same LAPACK-less ATen CPU stub (the identical error fires "
+            "on a MUSA tensor, probed live), so MUSA svd fails too and "
+            "stays a separate vendor gap — the ms-swift GaLore patch "
+            "covers its own MUSA victims. transformers 5.17.0's "
+            "esmfold2 Kabsch alignment calls torch.linalg.svd on the "
+            "3x3 weighted covariance with driver None (covariance."
+            "is_cuda is False on MUSA), dying mid-forward in 6 CPU "
+            "test cases (generation_esmfold2.py:93, tf_shard_2 round)."
+        ),
+        strategy=(
+            "The factory checks build-level metadata only (torch._C."
+            "has_lapack, no kernel executed) and declines — returns "
+            "None, binding untouched — on LAPACK builds and when numpy "
+            "is missing. Otherwise wrap with the C builtin's schema "
+            "signature svd(A, full_matrices=True, *, driver=None) (A "
+            "and full_matrices positional-or-keyword, driver keyword-"
+            "only, no out — the native_functions.yaml public spelling "
+            "identical across v2.7.1/v2.9.0/v2.13.0) and serve only "
+            "plain dense CPU float32/64 tensors with non-empty ndim >= "
+            "2 shapes, driver None and no grad recording under an "
+            "enabled grad mode: numpy.linalg.svd returns (U, S, Vh) "
+            "with the same full/thin shapes torch documents (probed: "
+            "(4,3) full -> (4,4),(3,),(3,3); thin -> (4,3),(3,),(3,3); "
+            "batched (2,3,3) -> (2,3,3),(2,3),(2,3,3)), reading the "
+            "input through a detached read-only host view (numpy "
+            "copies into its LAPACK workspace), and the result is "
+            "returned as the native torch.return_types.linalg_svd "
+            "structseq (constructed with the (sequence, dict) "
+            "protocol, U/S/Vh attribute access and tuple unpacking "
+            "both working, probed). driver!=None (numpy has no driver "
+            "parameter), half/bfloat16 and complex dtypes, zero-"
+            "element inputs, grad-recording calls, MUSA tensors (the "
+            "separate no-MUSA-svd-kernel vendor gap) and anything "
+            "else pass through to the captured original and reproduce "
+            "native behaviour."
+        ),
+        upstream=(
+            "pytorch v2.7.1 (tag commit e2d141dbde55c2a4370fac5165b"
+            "0561b6af4798b), v2.9.0 (0fabc3ba44823f257e70ce397d989c8de5"
+            "e362c1, raw.githubusercontent via the local socks5 proxy) "
+            "and the local 2.13.0.post1 editable mirror (/opt/build/"
+            "py312/pytorch) carry the byte-identical native_functions."
+            'yaml schema "linalg_svd(Tensor A, bool full_matrices='
+            "True, *, str? driver=None) -> (Tensor U, Tensor S, Tensor "
+            'Vh)" (v2.7.1 :14233, v2.9.0 :14347, 2.13 :14175; the '
+            "public schema has no out parameter — only the internal .U "
+            "out variant does). torch/linalg/__init__.py:1739 binds "
+            "the C builtin via _add_docstr with no Python signature "
+            "layer (inspect finds no signature; the schema is the "
+            "contract). Bare-process probes on this stack: CPU svd "
+            "raises 'svd: LAPACK library not found in compilation' "
+            "(BatchLinearAlgebraKernel.cpp:1116) and the same error "
+            "fires on a MUSA tensor (torch_musa registers no working "
+            "MUSA svd kernel — the 2.9-line RegisterMUSA.cpp:3761 "
+            "registration routes to the LAPACK-less ATen CPU stub per "
+            "the GaLore ledger entry, and the 2.13 line fails the live "
+            "probe the same way); the return-type structseq "
+            "torch.return_types.linalg_svd is constructible with the "
+            "(sequence, dict) protocol (U/S/Vh attrs probed). numpy "
+            "1.26.4 in the target venv ships its own LAPACK-backed "
+            "svd with matching full/thin/batched shape semantics "
+            "(probed; float16 rejected by numpy linalg and bfloat16 "
+            "absent — half dtypes stay on the passthrough under the "
+            "unaudited-native-semantics rule). transformers 5.17.0 "
+            "victim: models/esmfold2/generation_esmfold2.py:93 "
+            'torch.linalg.svd(covariance, driver="gesvd" if '
+            "covariance.is_cuda else None) in _weighted_rigid_align "
+            "(Kabsch); covariance.is_cuda is False on MUSA so driver "
+            "is None; 6 failed cases (tf_shard_2 round, svdLAP bucket, "
+            "all reaching the :1116 check, i.e. fp32/fp64 victims). "
+            "The 2.7.1/2.9.0.post1 lines compiled with LAPACK (CPU "
+            "linalg family accepted natively in those rounds), so the "
+            "gate starts at the 2.13 mirror line; <2.14 is an "
+            "unaudited conservative boundary, not a proven "
+            "incompatibility; the exact build predicate is the "
+            "factory's has_lapack probe, narrower than any version "
+            "range."
+        ),
+        remove_when=(
+            "Remove once the vendor MUSA torch build enables "
+            "LAPACK-backed CPU svd (torch._C.has_lapack true — the "
+            "factory then declines on its own); verify by rerunning "
+            "the esmfold2 generation test file with this patch "
+            "disabled in a fresh process. Retire on a disabled-patch "
+            "rerun, not on upstream release notes."
+        ),
+    ),
+    AttrPatch(
+        id="torch.linalg.det.cpu-fallback",
+        target="torch.linalg:det",
+        replace=replace_linalg_det,
+        version_gates=("torch_musa >=2.13,<2.14",),
+        rationale=(
+            "The audited 2.13 mirror torch build compiles without "
+            "LAPACK (torch._C.has_lapack False), so every CPU "
+            "torch.linalg.det raises 'Calling torch.linalg.lu_factor "
+            "on a CPU tensor requires compiling PyTorch with LAPACK. "
+            "Please use PyTorch built with LAPACK support.' — det "
+            "factorises through _linalg_det -> lu_factor and dies at "
+            "the apply_lu_factor TORCH_CHECK "
+            "(BatchLinearAlgebraKernel.cpp:983-986). The svd patch "
+            "unblocked the esmfold2 Kabsch svd at "
+            "generation_esmfold2.py:93 and exposed this second "
+            "LAPACK step at :94 ('determinant = torch.linalg.det(U @ "
+            "Vh)', inside torch.no_grad()): the tfls_001 rerun shows "
+            "all 7 esmfold2 failure entries (6 cases plus the "
+            "test_forward_runs_on_both_backends subtests) advancing "
+            "from the svd error to the lu_factor error."
+        ),
+        strategy=(
+            "The factory checks build-level metadata only (torch._C."
+            "has_lapack, no kernel executed) and declines — returns "
+            "None, binding untouched — on LAPACK builds and when "
+            "numpy is missing. Otherwise wrap with the C builtin's "
+            "schema signature det(A, *, out=None) (A positional-or-"
+            "keyword, out keyword-only — the public linalg_det.out "
+            "variant gives det a real out keyword, unlike qr/svd "
+            "whose public schemas carry no out; the "
+            "native_functions.yaml spelling is identical across "
+            "v2.7.1/v2.9.0/v2.13.0) and serve only plain dense CPU "
+            "square float32/64 tensors with non-empty ndim >= 2 "
+            "shapes, out None and no grad recording under an enabled "
+            "grad mode: numpy.linalg.det computes the determinant of "
+            "the LU factorisation with the same A.shape[:-2] result "
+            "shape (probed: 2-D -> 0-dim, batched (2,3,3) -> (2,)), "
+            "reading the input through a detached read-only host "
+            "view (numpy copies into its LAPACK workspace), and the "
+            "result is returned as a plain dense tensor on the input "
+            "dtype (numpy det preserves fp32/fp64, probed) — the "
+            "native return kind. out!=None (the .out in-place variant "
+            "has no numpy counterpart and no in-tree victim), non-"
+            "square inputs (the native square-matrix error stays "
+            "visible), half/bfloat16 and complex dtypes (native "
+            "dispatch semantics unaudited on LAPACK builds), zero-"
+            "element inputs, grad-recording calls, MUSA tensors and "
+            "anything else pass through to the captured original and "
+            "reproduce native behaviour."
+        ),
+        upstream=(
+            "pytorch v2.7.1 (tag commit e2d141dbde55c2a4370fac5165b"
+            "0561b6af4798b), v2.9.0 (0fabc3ba44823f257e70ce397d989c8de5"
+            "e362c1, raw.githubusercontent via the local socks5 proxy) "
+            "and the local 2.13.0.post1 editable mirror (/opt/build/"
+            "py312/pytorch) carry the byte-identical native_functions."
+            'yaml schema "linalg_det(Tensor A) -> Tensor" plus the '
+            '"linalg_det.out(Tensor A, *, Tensor(a!) out) -> '
+            'Tensor(a!)" public variant (v2.7.1 :13985/:13989, v2.9.0 '
+            ":14099/:14103, 2.13 :13915/:13919). torch/linalg/"
+            "__init__.py:390 binds the C builtin via _add_docstr "
+            "(_linalg.linalg_det, documented signature 'linalg.det(A, "
+            "*, out=None) -> Tensor' at :393) with no Python "
+            "signature layer (inspect finds no signature; the schema "
+            "is the contract), and the native return is a plain dense "
+            "tensor with shape A.shape[:-2]. The failure point is the "
+            "lu_factor TORCH_CHECK at BatchLinearAlgebraKernel.cpp:"
+            "983-986 (apply_lu_factor, the #if !AT_BUILD_WITH_LAPACK() "
+            "branch at :982) — det reaches it through _linalg_det's "
+            "LU factorisation; a bare-process probe on this stack "
+            "raises the verbatim lu_factor message both for det(A) "
+            "and det(A, out=None) (the out keyword parses, the "
+            "failure is pure LAPACK absence), and the tfls_001.xml "
+            "rerun carries the same message from "
+            "generation_esmfold2.py:94 on every esmfold2 failure "
+            "entry. numpy 1.26.4 in the target venv ships its own "
+            "LAPACK-backed det (fp32 in -> fp32 out, 0-dim/batched "
+            "shapes probed to match; float16 rejected by numpy "
+            "linalg and bfloat16 absent — half dtypes stay on the "
+            "passthrough under the unaudited-native-semantics rule). "
+            "transformers 5.17.0 victim: models/esmfold2/generation_"
+            "esmfold2.py:94 'determinant = torch.linalg.det(U @ Vh)' "
+            "in _weighted_rigid_align (Kabsch), @torch.no_grad() "
+            "context, no out argument. The 2.7.1/2.9.0.post1 lines "
+            "compiled with LAPACK (CPU linalg family accepted "
+            "natively in those rounds), so the gate starts at the "
+            "2.13 mirror line; <2.14 is an unaudited conservative "
+            "boundary, not a proven incompatibility; the exact build "
+            "predicate is the factory's has_lapack probe, narrower "
+            "than any version range."
+        ),
+        remove_when=(
+            "Remove once the vendor MUSA torch build enables "
+            "LAPACK-backed CPU det (torch._C.has_lapack true — the "
+            "factory then declines on its own); verify by rerunning "
+            "the esmfold2 generation test file with this patch "
+            "disabled in a fresh process. Retire on a disabled-patch "
+            "rerun, not on upstream release notes."
+        ),
+    ),
+)

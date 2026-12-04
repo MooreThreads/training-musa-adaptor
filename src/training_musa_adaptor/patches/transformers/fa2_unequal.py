@@ -169,7 +169,13 @@ def replace_dense(dense: Any, varlen: Any) -> Any:
             or q.shape[-1] != k.shape[-1]
             or q.shape[-2] % k.shape[-2]
             or q.shape[-1] not in (4, 8, 12, 16, 32, 48, 64, 128)
-            or q.shape[1] == k.shape[1]
+            # Equal-length square calls keep the native kernel only for
+            # muDNN-supported widths: the vendor dense workspace validation
+            # accepts head dims that are multiples of 8 (verified 8..128 on
+            # flash-attn 2.8.3.post4 / muDNN v3500) and rejects 4 and 12 in
+            # both MHA and GQA shapes. Narrower equal-length heads route
+            # through the same pad-to-64 normalization as unequal calls.
+            or (q.shape[1] == k.shape[1] and q.shape[-1] % 8 == 0)
             or q.shape[0] * max(q.shape[1], k.shape[1]) >= 2**31
             or dropout_p != 0.0
             or softcap != 0.0
@@ -514,10 +520,10 @@ PATCHES = (
             "transformers >=5.16.1,<5.20",
             "flash-attn >=2.8.3,<2.9",
         ),
-        rationale="The audited FA2 providers reject unequal dense Q/K, including one-token generation. 2.8.3.post2 adds a native bottom-right mask for head dims that are multiples of 8: on 2.8.3.post4 unequal h=64 dense succeeds through that route while narrower widths still fail from the muDNN layer (RuntimeError 'RunFlash MUDNN failed' after 'Validate bhsd dense dim' in GetFlashFwdWorkspaceSizeV2). This route pads narrow heads to 64.",
-        strategy="Keep native flash kernels: noncausal and single-query causal use true packed noncausal FA2; other causal calls align only Q to equal K length and restore bottom-right zero rows. Preserve original scale when padding narrow heads; multi-query causal Q<K adds dummy queries and can approach K-squared work. Use the same route during warmed-up native graph capture. Equal lengths, unsupported features, other devices/providers and all remaining loader slots delegate unchanged; no kernel-error retry.",
-        upstream="HF v5.16.1-v5.19.0 loader calling/return contract audited with the existing FA2 bridge. Vendor flash-attn 2.8.3.post4: unequal h=64 dense succeeds through the native bottom-right mask while narrow-width, softcap and window calls still raise, matching the audited post2/post1 defect surface. native_provider accepts the vendor backend only when its four dense/varlen functions match the file's compiled code.",
-        remove_when="Remove when native FA2 serves unequal dense Q/K for every width this route accepts (post4 still rejects narrow widths from the muDNN layer; multiples of 8 already pass natively) with bottom-right causal values/gradients, GQA, narrow-head scale and generation parity; separately validate softcap/window/auxiliary and capture capabilities.",
+        rationale="The audited FA2 providers reject unequal dense Q/K, including one-token generation. 2.8.3.post2 adds a native bottom-right mask for head dims that are multiples of 8: on 2.8.3.post4 unequal h=64 dense succeeds through that route while narrower widths still fail from the muDNN layer (RuntimeError 'RunFlash MUDNN failed' after 'Validate bhsd dense dim' in GetFlashFwdWorkspaceSizeV2). Equal-length square-causal calls are rejected at the same checkpoint for heads that are not multiples of 8 (4 and 12; MHA and GQA alike), so HF 5.17 tiny-config prefill (aria d=4, longcat d=12) hits the same boundary without attention_mask varlen packing. This route pads narrow heads to 64.",
+        strategy="Keep native flash kernels: noncausal and single-query causal use true packed noncausal FA2; other causal calls align only Q to equal K length and restore bottom-right zero rows. Preserve original scale when padding narrow heads; multi-query causal Q<K adds dummy queries and can approach K-squared work. Use the same route during warmed-up native graph capture. Equal lengths delegate when the vendor kernel supports the width (multiples of 8) and route through the same padding for narrower heads; unsupported features, other devices/providers and all remaining loader slots delegate unchanged; no kernel-error retry.",
+        upstream="HF v5.16.1-v5.19.0 loader calling/return contract audited with the existing FA2 bridge. Vendor flash-attn 2.8.3.post4: unequal h=64 dense succeeds through the native bottom-right mask while narrow-width, softcap and window calls still raise, matching the audited post2/post1 defect surface. Equal-length square-causal width sweep on 2026-12-03 (S5000, muDNN v3500): 8/16/32/64/128 pass, 4 and 12 raise the muDNN validation error in MHA and GQA shapes; padding those widths to 64 reproduces native output bit-exactly at a supported width (d=16) and fp32-eager tolerances with correct gradients at 4/12. native_provider accepts the vendor backend only when its four dense/varlen functions match the file's compiled code.",
+        remove_when="Remove when native FA2 serves unequal dense Q/K for every width this route accepts (post4 still rejects narrow widths from the muDNN layer; multiples of 8 already pass natively, including equal-length square calls) with bottom-right causal values/gradients, GQA, narrow-head scale and generation parity; separately validate softcap/window/auxiliary and capture capabilities.",
     ),
     AttrPatch(
         id="transformers.flash-attention.fa2-features.musa",

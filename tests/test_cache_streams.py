@@ -7,10 +7,26 @@ from unittest.mock import Mock
 
 import pytest
 import torch
-from torch._dynamo.variables.ctx_manager import StreamVariable
 
 from training_musa_adaptor.patches.torch import streams
 from training_musa_adaptor.patches.transformers import cache_offload
+
+
+class StreamVariable:
+    """torch 2.9 布局下 torch._dynamo.variables.ctx_manager.StreamVariable 的桩。
+
+    torch 2.10+ 将该类移至 torch._dynamo.variables.streams 且构造签名改为
+    (proxy, value, user_object_index)；被测补丁的契约与 gate 均锚定 2.9 栈
+    （torch_musa >=2.9,<2.10），故按 2.9 契约模拟该依赖：工厂对
+    ctx_manager 的延迟导入由测试在真实模块上临时挂载的同契约桩类承接
+    （2026-12-04，torch 2.13.0.post1 editable 下收集失败的同范围适配）。
+    """
+
+    def __init__(self, proxy, example_value, device, **options):
+        self.proxy = proxy
+        self.value = example_value
+        self.device = device
+        self.options = options
 
 
 def output_original(example_value, tx, proxy, options, subclass_type, target_cls):
@@ -49,6 +65,9 @@ def test_native_stream_result_and_unrelated_outputs(monkeypatch):
         raising=False,
     )
     monkeypatch.setattr(torch.version, "cuda", None)
+    from torch._dynamo.variables import ctx_manager
+
+    monkeypatch.setattr(ctx_manager, "StreamVariable", StreamVariable, raising=False)
     monkeypatch.setattr(
         torch._dynamo.utils,
         "set_example_value",

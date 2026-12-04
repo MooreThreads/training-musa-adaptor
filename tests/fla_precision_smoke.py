@@ -92,12 +92,15 @@ def main():
         for a, b in zip(restored, actual, strict=True):
             torch.testing.assert_close(a, b, rtol=0, atol=0)
     records = {row["id"]: row["status"] for row in adaptor.report()["patches"]}
+    # Exactly one precision variant applies on any audited stack: the applied
+    # id tracks the torch_musa release line (base 2.7.1 / torch29 / torch213).
     assert (
         sum(
             records[patch_id] == "applied"
             for patch_id in (
                 "triton.fla.fp32-chunk-ieee",
                 "triton.fla.fp32-chunk-ieee.torch29",
+                "triton.fla.fp32-chunk-ieee.torch213",
             )
         )
         == 1

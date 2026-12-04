@@ -16,4 +16,6 @@ exec python3 -m pytest \
     tests/test_ledger.py \
     tests/test_inflight_imports.py \
     tests/test_patch_signatures.py \
+    tests/test_inductor_benchmark_device.py \
+    tests/test_torch_compiler_markstep.py \
     -q "$@"
