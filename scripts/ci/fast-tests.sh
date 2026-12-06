@@ -18,4 +18,7 @@ exec python3 -m pytest \
     tests/test_patch_signatures.py \
     tests/test_inductor_benchmark_device.py \
     tests/test_torch_compiler_markstep.py \
+    tests/test_ms_swift_gradient_fusion.py \
+    tests/test_ms_swift_attention_backend.py \
+    tests/test_ms_swift_galore_svd.py \
     -q "$@"

@@ -72,8 +72,11 @@ from .megatron_bridge import qwen3_vl_rope as megatron_bridge_qwen3_vl_rope
 from .megatron_bridge import qwen3_vl_step as megatron_bridge_qwen3_vl_step
 from .megatron_bridge import qwen3_vl_vision as megatron_bridge_qwen3_vl_vision
 from .megatron_bridge import training as megatron_bridge_training
+from .ms_swift import attention_backend as swift_attention_backend
 from .ms_swift import cli_cleanup as swift_cli_cleanup
 from .ms_swift import control_collectives as swift_control_collectives
+from .ms_swift import galore_svd as swift_galore_svd
+from .ms_swift import gradient_fusion as swift_gradient_fusion
 from .torch import bmm as torch_bmm
 from .torch import checkpoint as torch_checkpoint
 from .torch import checkpoint_validation as torch_checkpoint_validation
@@ -159,6 +162,9 @@ _REGISTRATION = (
     ("flash_attn", flash_attn),
     ("ms_swift", swift_control_collectives),
     ("ms_swift", swift_cli_cleanup),
+    ("ms_swift", swift_gradient_fusion),
+    ("ms_swift", swift_attention_backend),
+    ("ms_swift", swift_galore_svd),
     ("platform", torch_sort),
     ("megatron", delayed_wgrad),
     ("megatron", device_arch),

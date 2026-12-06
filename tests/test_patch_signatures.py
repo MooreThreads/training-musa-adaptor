@@ -62,6 +62,11 @@ CONTRACTS = [
     ("accelerate.data_loader", "replace_seedable_random_sampler_iter.__iter__", "self"),
     ("megatron.frozen_linear", "replace_backward.backward", "ctx, grad_output"),
     ("ms_swift.cli_cleanup", "replace_cli_main.main", "args=None"),
+    (
+        "ms_swift.galore_svd",
+        "replace_get_orthogonal_matrix.get_orthogonal_matrix",
+        "self, weights, rank, type",
+    ),
     ("megatron.pipeline_control", "replace_initializer.init", "self, pp_group, config"),
     (
         "megatron.pipeline_control",
@@ -82,6 +87,11 @@ CONTRACTS = [
         "ms_swift.control_collectives",
         "replace_safe_context.safe_ddp_context",
         "hash_id, use_barrier=True",
+    ),
+    (
+        "ms_swift.gradient_fusion",
+        "replace_post_init.post_init",
+        "self",
     ),
     (
         "transformers.fa2_unequal",
