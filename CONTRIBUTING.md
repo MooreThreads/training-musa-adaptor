@@ -259,11 +259,28 @@ python3 -m pip wheel --no-deps --no-build-isolation --no-cache-dir \
 `src/` 复制到构建产物根，源文件缺失时构建直接报错。`.pth` 引导行为本身由
 [`tests/test_site_bootstrap.py`](tests/test_site_bootstrap.py) 的 `-S` 子进程矩阵
 覆盖（临时 site 根执行真实 `.pth` 行），发布验收只需确认该行随 wheel 进入安装根。
+
+editable（PEP 660）安装与 wheel 的对齐由仓库根的 [`build_backend.py`](build_backend.py)
+承担：pyproject 以 `build-backend = "build_backend"` + `backend-path = ["."]` 启用
+in-tree 后端，模块级 `__getattr__` 把未覆盖的 hook 原样透传给
+`setuptools.build_meta`（`build_wheel` 仍走上面 build_py 的老路）；唯一覆盖的
+`build_editable` 在 setuptools 产出 editable wheel 后，把 `src/` 下的同名 `.pth`
+追加到 wheel 根并补一行 RECORD（sha256/size），pip 卸载时一并移除。根因是
+setuptools 的 editable_wheel 对 src 布局用 `_StaticPth` 策略、不收集任何 build_py
+产物；wrapper 只依赖 PEP 517 hook 签名、wheel zip 布局与 RECORD 行格式这些公开
+契约，不触碰 setuptools 私有内部（setuptools >= 64 即可）。`MANIFEST.in` 必须继续
+包含 `build_backend.py`，否则 sdist 安装导入不到自己的后端；后端契约由
+[`tests/test_build_backend.py`](tests/test_build_backend.py) 覆盖。维护注意：
+editable 安装后每次解释器启动都会 import 实时源码树（`__editable__` 指向
+checkout），源码处于编辑中间态时 site 会打印导入错误但不中断解释器（site 捕获
+`.pth` 行的异常）；`pip install -e .` 也会在 `src/` 下重建 egg-info。
 `torch.backends` 与诊断 CLI entry point 存在；
 在临时环境安装 wheel 后，于仓库外新进程确认 `training_musa_adaptor.__file__` 不是
-editable checkout，仅 import 本包无副作用、显式 install / uninstall 可用，并在
-具备 torch 的环境验证真实 `import torch` 自动入口、白名单自动侦测与 AUTOLOAD 的
-0/1 覆盖。graph TLS 修复还要求 wheel 包含 `_native/tls_owned.cpp` 且不含临时编译
+editable checkout，仅 import 本包无副作用、显式 install / uninstall 可用；editable
+安装同样在临时环境验收：site-packages 根同时出现 `__editable__` 路径行与
+`training_musa_adaptor.pth`，新进程的启动环境引导与 wheel 安装一致，`pip uninstall`
+后两者一并移除；并在具备 torch 的环境验证真实 `import torch` 自动入口、白名单
+自动侦测与 AUTOLOAD 的 0/1 覆盖。graph TLS 修复还要求 wheel 包含 `_native/tls_owned.cpp` 且不含临时编译
 的 `.so`、对象文件或 Ninja 缓存。系统环境已有安装的通过结果不算 wheel 验证；
 entry point 是否存在由发行元数据决定，仅在源码上设置 `PYTHONPATH` 不能覆盖这一项。
 

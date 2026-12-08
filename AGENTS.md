@@ -198,7 +198,7 @@ bash scripts/ci/pre-push.sh
 | 引擎/导入 | engine、lifecycle、activation、导入顺序、find_spec/namespace/LazyLoader、descriptor/继承、requires、别名/reload、失败回滚、第三方改写与不可逆项 |
 | 配置/版本/选择 | precedence、冻结、错误输入、only/disable、门控边界、force/upstream、支持拒绝不执行、执行失败不重试 |
 | 通信/恢复 | 多 rank 正常/异常/超时，以及新进程 checkpoint 恢复等价性；单元桩不足以关闭验收项 |
-| 发布元数据/入口 | wheel 内容与新进程安装/自动激活/AUTOLOAD 开关；检查实际 import 来源与遗留 entry point |
+| 发布元数据/入口 | wheel/editable 内容与新进程安装/自动激活/AUTOLOAD 开关；检查实际 import 来源与遗留 entry point |
 
 硬件轮次的入口示例：
 

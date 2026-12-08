@@ -1,3 +1,7 @@
 # The site-bootstrap .pth line (logic: src/training_musa_adaptor/_site_bootstrap.py).
 # setup.py's build_py copies it into build_lib root; sdists need the source itself.
 include src/training_musa_adaptor.pth
+
+# The in-tree PEP 517 backend imported via pyproject build-backend/backend-path;
+# sdist installs extract it next to pyproject.toml, where the frontend imports it.
+include build_backend.py

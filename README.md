@@ -79,10 +79,11 @@ python3 -m training_musa_adaptor list --suites
 python3 -m training_musa_adaptor config
 ```
 
-开发安装用 `--no-deps -e .`。单独设置 `PYTHONPATH` 不会安装自动加载 entry point；
-editable 安装也不含上面的 `.pth` 环境引导（editable wheel 只装 finder），需要时手动
-复制 `src/training_musa_adaptor.pth` 到 site-packages。各 worker 应使用一致的软件
-栈和配置。
+开发安装用 `--no-deps -e .`：仓库内置的 PEP 517 后端会把同一份 `.pth` 环境引导
+追加进 editable wheel，editable 与 wheel 安装的启动行为一致。单独设置 `PYTHONPATH`
+仍不会安装自动加载 entry point 和 `.pth` 引导（没有安装动作，`site` 无从处理），
+需要时手动复制 `src/training_musa_adaptor.pth` 到 site-packages。各 worker 应使用
+一致的软件栈和配置。
 
 ### 2. 在新进程中检查一个真实调用点
 

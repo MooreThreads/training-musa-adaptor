@@ -1,6 +1,11 @@
 [build-system]
 requires = ["setuptools>=64"]
-build-backend = "setuptools.build_meta"
+# In-tree PEP 517 backend: setuptools.build_meta with a single wrapper hook.
+# build_backend.build_editable appends the site-bootstrap .pth to editable
+# (PEP 660) wheels, which setuptools' _StaticPth strategy never collects;
+# every other hook, build_wheel included, passes through unchanged.
+build-backend = "build_backend"
+backend-path = ["."]
 
 [project]
 # The distribution version is this package's own release version, not a

@@ -98,11 +98,13 @@ python3 -m training_musa_adaptor list --suites
 python3 -m training_musa_adaptor config
 ```
 
-Development installation uses `--no-deps -e .`. Setting `PYTHONPATH` alone does not
-install the autoload entry point, and an editable install does not ship the `.pth`
-environment bootstrap above (editable wheels only install a finder); copy
-`src/training_musa_adaptor.pth` into site-packages by hand when needed. Use
-identical software and configuration across workers.
+Development installation uses `--no-deps -e .`: the in-tree PEP 517 build backend
+appends the same `.pth` environment bootstrap to the editable wheel, so editable
+and wheel installs behave identically at interpreter startup. Setting `PYTHONPATH`
+alone still installs neither the autoload entry point nor the `.pth` line (there
+is no install for `site` to process); copy `src/training_musa_adaptor.pth` into
+site-packages by hand when needed. Use identical software and configuration
+across workers.
 
 ### 2. Check a real call site in a fresh process
 
