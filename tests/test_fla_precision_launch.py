@@ -126,6 +126,19 @@ def test_explicit_environment_and_unknown_vendor_decline(launch_runtime, monkeyp
     assert patch.replace_fla_fp32_dot_launch(Mock()) is None
 
 
+def test_partial_torch_musa_during_autoload_still_installs(launch_runtime):
+    """On torch_musa 2.13, triton imports during torch_musa._full before is_available binds."""
+    runtime, owner = launch_runtime
+    runtime.musa = SimpleNamespace()  # no is_available yet
+    original = Mock(return_value="ok")
+    wrapped = patch.replace_fla_fp32_dot_launch(original)
+    assert wrapped is not None
+    assert wrapped(owner, q=runtime.Tensor(), grid=(1,), warmup=False, BT=64) == "ok"
+    assert original.call_args.kwargs["default_dot_input_precision"] == "ieee"
+    runtime.musa = SimpleNamespace(is_available=lambda: False)
+    assert patch.replace_fla_fp32_dot_launch(Mock()) is None
+
+
 @pytest.mark.parametrize(
     "package,version",
     [

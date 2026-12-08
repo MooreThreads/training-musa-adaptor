@@ -16,8 +16,8 @@ into other files.  Four workers each own a pair of cards.
              none = no patches, the stock image
   --out      sweep directory; results/<slug>.json + .log, manifest.json
 
-Megatron-Core reaches the tests through a shim directory (a ``megatron`` link plus a
-dist-info with the version) generated under ``<out>/mcore_shim``; the whole Megatron
+Megatron-Core reaches the tests through a shim directory (a ``megatron`` link and
+dist-info for both selected checkouts) generated under ``<out>/mcore_shim``; the whole Megatron
 checkout is not put on the path because its ``examples/`` and ``tools/`` would shadow
 Bridge's own.  Each worker runs from its own scratch directory because Bridge's
 conftest creates and removes ``./nemo_experiments`` in the working directory.
@@ -39,7 +39,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from mcore_shim import make_shim, mcore_version  # noqa: E402
+from mcore_shim import bridge_version, make_shim, mcore_version  # noqa: E402
 from sweep_megatron import (  # noqa: E402
     REPO_SRC,
     gpus_busy,
@@ -63,6 +63,7 @@ def build_env(args, devices: str, index: int) -> dict:
     parts = [str(args.bridge / "src"), str(args.shim), str(args.bridge)]
     if args.engine == "new":
         parts += [str(REPO_SRC), str(HERE)]  # the adaptor, and the tma_pytest module
+    parts.extend(str(path) for path in args.extra_pythonpath)
     env["PYTHONPATH"] = ":".join(parts)
     # keep the Bridge release tree byte-for-byte untouched (no __pycache__ dirs)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -159,11 +160,14 @@ def main() -> int:
     ap.add_argument("--groups", default=DEFAULT_GROUPS, help="device pairs, e.g. '0,1;2,3'")
     ap.add_argument("--workers", type=int, default=0, help="default: one per device group")
     ap.add_argument("--scratch", type=Path, help="per-worker working dirs (default <out>/scratch)")
+    ap.add_argument("--extra-pythonpath", type=Path, action="append", default=[],
+                    help="append a directory of test dependencies after the selected sources (repeatable)")
     ap.add_argument("--force", action="store_true", help="re-run files that already have a result")
     ap.add_argument("--allow-busy", action="store_true")
     args = ap.parse_args()
 
     args.bridge, args.ml, args.out = args.bridge.resolve(), args.ml.resolve(), args.out.resolve()
+    args.extra_pythonpath = [p.resolve(strict=True) for p in args.extra_pythonpath]
     args.scratch = (args.scratch or args.out / "scratch").resolve()
     groups = [g.strip() for g in args.groups.split(";") if g.strip()]
     workers = args.workers or len(groups)
@@ -175,7 +179,7 @@ def main() -> int:
         return 2
 
     (args.out / "results").mkdir(parents=True, exist_ok=True)
-    args.shim = make_shim(args.ml, args.out / "mcore_shim")
+    args.shim = make_shim(args.ml, args.out / "mcore_shim", args.bridge)
 
     if args.list:
         rels = [l.strip() for l in Path(args.list).read_text().splitlines() if l.strip()]
@@ -196,6 +200,9 @@ def main() -> int:
         "bridge": str(args.bridge),
         "ml": str(args.ml),
         "megatron_core_version": mcore_version(args.ml),
+        "megatron_bridge_version": bridge_version(args.bridge),
+        "shim": str(args.shim),
+        "extra_pythonpath": [str(p) for p in args.extra_pythonpath],
         "python": str(args.python),
         "engine": args.engine,
         "timeout": args.timeout,

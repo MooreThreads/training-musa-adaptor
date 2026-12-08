@@ -134,3 +134,176 @@ def test_gmm_zero_experts_preserves_gradient_edges():
     output.sum().backward()
     assert a.grad is not None
     assert b.grad is not None
+
+
+@pytest.mark.parametrize("layout", ["TN", "NN", "NT"])
+def test_deterministic_expert_destinations_preserve_output_storage(layout):
+    rows, inner, cols = [3, 0, 5], 7, 11
+    if layout == "NT":
+        a = [torch.empty(count, inner) for count in rows]
+        b = [torch.empty(count, cols) for count in rows]
+        outputs = [torch.empty(cols, inner) for _ in rows]
+        assert (
+            _grouped_gemm._expert_destinations(a, b, outputs, layout, False, rows)
+            is outputs
+        )
+    else:
+        a = [
+            torch.empty((cols, inner) if layout == "TN" else (inner, cols))
+            for _ in rows
+        ]
+        b = [torch.empty(count, inner) for count in rows]
+        full = torch.empty(sum(rows), cols)
+        blocks = _grouped_gemm._expert_destinations(a, b, [full], layout, True, rows)
+        assert [block.size(0) for block in blocks] == rows
+        for idx, block in enumerate(blocks):
+            block.fill_(idx + 1)
+        assert torch.equal(
+            full[:, 0], torch.tensor([1] * 3 + [3] * 5, dtype=full.dtype)
+        )
+
+
+def test_invalid_partition_and_late_shape_error_leave_outputs_untouched():
+    a = [torch.empty(4, 3), torch.empty(4, 3)]
+    b = [torch.empty(2, 3), torch.empty(2, 7)]
+    buffer = torch.full((4, 4), 18.0)
+    for sizes in ([2, -1], [2], [1, 2], [2, 2]):
+        assert (
+            _grouped_gemm._expert_destinations(a, b, [buffer], "TN", True, sizes)
+            is None
+        )
+    assert torch.equal(buffer, torch.full_like(buffer, 18.0))
+
+
+@pytest.mark.parametrize("decorated", [False, True])
+def test_deterministic_te_grouped_binding_and_cpu_delegation(monkeypatch, decorated):
+    import functools
+
+    calls = []
+
+    def original(*args, **kwargs):
+        calls.append((args, kwargs))
+        return "native"
+
+    monkeypatch.setattr(_grouped_gemm, "musa_available", lambda: True)
+    monkeypatch.setitem(
+        original.__globals__,
+        "general_gemm",
+        lambda *args, **kwargs: pytest.fail("single GEMM on CPU"),
+    )
+    monkeypatch.setitem(original.__globals__, "_empty_tensor", lambda: torch.empty(0))
+    target = (
+        functools.update_wrapper(functools.partial(original), original)
+        if decorated
+        else original
+    )
+    wrapped = _grouped_gemm._deterministic_te_grouped(target)
+    t = torch.zeros(4, 4, dtype=torch.bfloat16)
+    for request in ("0", "1"):
+        monkeypatch.setenv("NVTE_ALLOW_NONDETERMINISTIC_ALGO", request)
+        assert (
+            wrapped(
+                [t],
+                [t],
+                [t],
+                [None],
+                t.dtype,
+                m_splits=[4],
+                grad=True,
+                use_split_accumulator=True,
+            )
+            == "native"
+        )
+    assert len(calls) == 2
+    assert calls[0][1]["grad"] and calls[0][1]["use_split_accumulator"]
+
+
+def test_expert_precision_override_uses_effective_fuser_and_native_layout(
+    monkeypatch, stub_module
+):
+    import sys
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    class Parent:
+        def __init__(self):
+            self.parent_called = True
+
+    class Experts(Parent):
+        def __init__(
+            self, num_local_experts, config, submodules, pg_collection=None, name=None
+        ):
+            super().__init__()
+            self.config = config
+            self.linear_fc1, self.linear_fc2 = submodules
+            if self.config.use_transformer_engine_op_fuser:
+                assert self._is_fused_impl_supported(), "missing fused op"
+            self._with_fused_impl: bool = (
+                self.config.use_transformer_engine_op_fuser
+                and self.linear_fc1.will_execute_quantized(is_context_quantized=True)
+                and self.linear_fc2.will_execute_quantized(is_context_quantized=True)
+            )
+            self._use_grouped_tensor = self.config.moe_use_grouped_tensor
+            self.identity = (num_local_experts, pg_collection, name)
+
+    extension = SimpleNamespace(_TE_GROUPED_LINEAR_SUPPORTS_GROUPED_TENSOR=False)
+    monkeypatch.setitem(
+        sys.modules, "megatron.core.extensions.transformer_engine", extension
+    )
+    monkeypatch.setattr(_grouped_gemm, "musa_available", lambda: True)
+    device = SimpleNamespace(
+        is_available=lambda: True, get_device_capability=Mock(return_value=(3, 1))
+    )
+    stub_module("torch", musa=device)
+    original = Experts.__init__
+    wrapped = _grouped_gemm._expert_precision_override(original)
+    config = SimpleNamespace(
+        use_transformer_engine_op_fuser=True,
+        moe_use_grouped_tensor=True,
+        quant_recipe=object(),
+    )
+    for left, right in [(False, False), (True, False), (False, True), (True, True)]:
+        model = Experts.__new__(Experts)
+        model._is_fused_impl_supported = Mock(return_value=True)
+        linears = [
+            SimpleNamespace(will_execute_quantized=Mock(return_value=v))
+            for v in (left, right)
+        ]
+        wrapped(model, 2, config, linears, name="experts")
+        assert model.parent_called and model.identity == (2, None, "experts")
+        assert model._use_grouped_tensor == model._with_fused_impl == (left and right)
+        assert model._is_fused_impl_supported.call_count == int(left and right)
+        assert config.moe_use_grouped_tensor
+
+    model._is_fused_impl_supported.return_value = False
+    with pytest.raises(AssertionError, match="missing fused op"):
+        wrapped(model, 2, config, linears)
+    linears[0].will_execute_quantized.return_value = False
+    device.get_device_capability.return_value = (2, 2)
+    with pytest.raises(AssertionError, match="missing fused op"):
+        wrapped(model, 2, config, linears)
+    device.get_device_capability.return_value = (3, 1)
+    config.quant_recipe = None
+    with pytest.raises(AssertionError, match="missing fused op"):
+        wrapped(model, 2, config, linears)
+    extension._TE_GROUPED_LINEAR_SUPPORTS_GROUPED_TENSOR = True
+    assert _grouped_gemm._expert_precision_override(original) is None
+
+
+def test_expert_precision_override_declines_on_unreadable_source(monkeypatch):
+    import inspect
+    import sys
+    from types import SimpleNamespace
+
+    def dummy_init(self):
+        return None
+
+    extension = SimpleNamespace(_TE_GROUPED_LINEAR_SUPPORTS_GROUPED_TENSOR=False)
+    monkeypatch.setitem(
+        sys.modules, "megatron.core.extensions.transformer_engine", extension
+    )
+    monkeypatch.setattr(_grouped_gemm, "musa_available", lambda: True)
+    monkeypatch.setattr(
+        inspect, "getsourcelines", lambda fn: (_ for _ in ()).throw(OSError("no src"))
+    )
+    assert _grouped_gemm._expert_precision_override(dummy_init) is None

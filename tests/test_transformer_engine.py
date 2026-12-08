@@ -952,3 +952,543 @@ def test_mem_monitor_shim_respects_unimported_package(monkeypatch, fake_package)
         assert not _transformer_engine._mem_monitor_owned
     finally:
         _transformer_engine._uninstall_mem_monitor_shim()
+
+
+def test_flash_attention_prepare_preserves_interleaved_gradients_and_native_dispatch(
+    monkeypatch,
+):
+    from types import SimpleNamespace
+
+    import torch
+
+    class Native:
+        @staticmethod
+        def forward():
+            pass
+
+        @classmethod
+        def apply(cls, *inputs):
+            return inputs
+
+    ext = SimpleNamespace()
+    monkeypatch.setitem(Native.forward.__globals__, "tex", ext)
+    monkeypatch.setattr(
+        _transformer_engine._compat, "source_digest_matches", lambda *args: True
+    )
+    prepared = _transformer_engine._prepare_qkv_for_flash_attention(Native)
+    packed = torch.randn(6, 2, 3, 3, 4, requires_grad=True)
+    views = packed.unbind(3)
+    assert prepared.apply(*views) == views
+    musa_views = [
+        SimpleNamespace(device=SimpleNamespace(type="musa"), transpose=x.transpose)
+        for x in views
+    ]
+    result = prepared.apply(*musa_views)
+    assert all(x.is_contiguous() and x.shape == (2, 6, 3, 4) for x in result)
+    dy = [torch.randn_like(x) for x in result]
+    torch.autograd.backward(result, dy)
+    torch.testing.assert_close(
+        packed.grad, torch.stack([g.transpose(0, 1) for g in dy], dim=3)
+    )
+    ext.fa_prepare_fwd = ext.fa_prepare_bwd = lambda x: x
+    assert _transformer_engine._prepare_qkv_for_flash_attention(Native) is None
+
+
+def test_prepare_qkv_for_flash_attention_probes_te220_custom_op(monkeypatch):
+    from types import FunctionType, SimpleNamespace
+
+    ext = SimpleNamespace()
+    init_fn = FunctionType((lambda qkvi: qkvi).__code__, {"tex": ext})
+    custom_op = SimpleNamespace(_init_fn=init_fn)
+
+    def forward():
+        pass
+
+    te220_forward = FunctionType(forward.__code__, {"fa_prepare_fwd": custom_op})
+
+    class Native220:
+        forward = staticmethod(te220_forward)
+
+        @classmethod
+        def apply(cls, *inputs):
+            return inputs
+
+    prepared = _transformer_engine._prepare_qkv_for_flash_attention(Native220)
+    assert prepared is not None
+    ext.fa_prepare_fwd = ext.fa_prepare_bwd = lambda x: x
+    assert _transformer_engine._prepare_qkv_for_flash_attention(Native220) is None
+
+
+def test_s5000_mask_permutation_keeps_one_row_map_layout(monkeypatch):
+    from types import FunctionType, SimpleNamespace
+
+    def vendor_forward(inp, fp8, num_experts):
+        global use_musa_kernel
+        if not inp.numel():
+            return None
+        if use_musa_kernel is None:
+            use_musa_kernel = not fp8 and num_experts % 4 == 0
+        return use_musa_kernel
+
+    caps = Mock(return_value=(3, 1))
+    namespace = {
+        "torch": SimpleNamespace(musa=SimpleNamespace(get_device_capability=caps)),
+        "use_musa_kernel": None,
+    }
+    raw = FunctionType(vendor_forward.__code__, namespace)
+    forward = _transformer_engine._s5000_mask_permutation(raw)
+    target = SimpleNamespace(device=SimpleNamespace(type="musa"), numel=lambda: 4)
+    assert forward(SimpleNamespace(numel=lambda: 0), False, 16) is None
+    assert namespace["use_musa_kernel"] is None
+    assert forward(target, False, 16) is False
+    caps.return_value = (3, 5)
+    assert forward(target, False, 16) is False
+    caps.assert_called_once_with(target.device)
+    namespace["use_musa_kernel"] = None
+    assert forward(target, False, 16) is True
+    caps.return_value = (3, 1)
+    assert forward(target, False, 16) is True
+    namespace["use_musa_kernel"] = None
+    assert forward(target, True, 16) is False
+    namespace["use_musa_kernel"] = None
+    assert forward(target, False, 3) is False
+    namespace["use_musa_kernel"] = None
+    target.device.type = "cuda"
+    assert forward(target, False, 16) is True
+
+
+def test_musa_mask_permutation_fills_the_optional_buffer(monkeypatch):
+    from types import FunctionType, SimpleNamespace
+
+    def original(
+        inp, routing_map, num_out_tokens=-1, max_token_num=-1, map_type="mask"
+    ):
+        return inp, routing_map, num_out_tokens, max_token_num, map_type
+
+    mask = SimpleNamespace(
+        forward=lambda ctx, inp, route, count, probs, offsets: None,
+        apply=Mock(return_value=("out", "map", None)),
+    )
+    raw = FunctionType(
+        original.__code__,
+        {"_moe_permute_mask_map": mask},
+        argdefs=original.__defaults__,
+    )
+    assert _transformer_engine._mask_permute_without_probabilities(raw) is None
+    mask.forward = lambda ctx, inp, route, count, probs, offsets, buf=None: None
+    call = _transformer_engine._mask_permute_without_probabilities(raw)
+    x = SimpleNamespace(device=SimpleNamespace(type="musa"))
+    route = object()
+    assert call(x, route, 9) == ("out", "map")
+    mask.apply.assert_called_once_with(x, route, 9, None, None, None)
+    assert call(x, route, 9, 16, "index") == (x, route, 9, 16, "index")
+    x.device.type = "cpu"
+    assert call(x, route) == (x, route, -1, -1, "mask")
+
+
+def test_s5000_inverse_delegates_activation_and_restores_only_routed_probs(monkeypatch):
+    from contextlib import nullcontext
+    from types import FunctionType, SimpleNamespace
+
+    def unpermute(inp, rows, merge, probs, padding, n, e, h, buffer=None):
+        return native(inp, rows, merge, probs, padding, n, e, h, buffer)
+
+    native = Mock(return_value=("native-activations", None))
+    musa = SimpleNamespace(
+        get_device_capability=Mock(return_value=(3, 1)),
+        device=lambda device: nullcontext(),
+    )
+    raw = FunctionType(
+        unpermute.__code__,
+        {"torch": SimpleNamespace(musa=musa)},
+        argdefs=unpermute.__defaults__,
+        closure=unpermute.__closure__,
+    )
+    restore = Mock(return_value="dense-probabilities")
+    monkeypatch.setattr(_transformer_engine, "_restore_probabilities", restore)
+    call = _transformer_engine._s5000_inverse_probabilities(raw)
+    dev = SimpleNamespace(type="musa")
+    x = SimpleNamespace(device=dev)
+    rows = SimpleNamespace(device=dev, shape=(9, 17))
+    probs = SimpleNamespace(device=dev, ndim=1)
+    merge, padding, buffer = object(), object(), object()
+    assert call(x, rows, merge, probs, padding, 9, 8, 64, buffer) == (
+        "native-activations",
+        "dense-probabilities",
+    )
+    native.assert_called_once_with(x, rows, merge, None, padding, 9, 8, 64, buffer)
+    restore.assert_called_once_with(rows, probs, padding, 9, 8)
+    assert call(x, rows, merge, None, padding, 9, 8, 64, buffer) == (
+        "native-activations",
+        None,
+    )
+    musa.get_device_capability.return_value = (3, 5)
+    assert call(x, rows, merge, probs, padding, 9, 8, 64, buffer) == (
+        "native-activations",
+        None,
+    )
+    native.assert_called_with(x, rows, merge, probs, padding, 9, 8, 64, buffer)
+    assert restore.call_count == 1
+
+
+def test_graph_pool_uses_native_allocator_for_the_cuda_placeholder(
+    monkeypatch, stub_module
+):
+    from types import FunctionType, SimpleNamespace
+    from unittest.mock import Mock
+
+    from training_musa_adaptor.patches import transformer_engine as patch
+
+    class Dummy:
+        def __new__(cls):
+            raise RuntimeError("CUDA pool unavailable")
+
+    Dummy.__module__ = "torch._utils"
+    Dummy.__name__ = "_graph_pool_handle"
+
+    def te_pool():
+        return globals()["_graph_pool_handle"]()
+
+    original = FunctionType(te_pool.__code__, {"_graph_pool_handle": Dummy})
+    cap = Mock(return_value=(3, 1))
+    handle = Mock(return_value=(0, 17))
+    native = SimpleNamespace(
+        is_available=lambda: True, get_device_capability=cap, graph_pool_handle=handle
+    )
+    runtime = stub_module(
+        "torch", _C=SimpleNamespace(_graph_pool_handle=Dummy), musa=native
+    )
+    monkeypatch.setattr(patch._compat, "distribution_version", lambda _: "0.20.1")
+    wrapped = patch._graph_pool_handle(original)
+    assert wrapped() == (0, 17)
+    handle.assert_called_once_with()
+    cap.return_value = (2, 2)
+    with pytest.raises(RuntimeError, match="CUDA pool unavailable"):
+        wrapped()
+    runtime._C._graph_pool_handle = lambda: (0, 42)
+    assert patch._graph_pool_handle(original) is None
+    monkeypatch.setattr(patch._compat, "distribution_version", lambda _: "0.19.1")
+    assert patch._graph_pool_handle(original) is None
+
+
+@pytest.mark.parametrize("layout", ["contiguous", "offset", "empty", "scalar"])
+def test_graph_borrowed_storage_preserves_metadata_and_lifetime(layout):
+    import gc
+    import weakref
+
+    import torch
+
+    from training_musa_adaptor.patches import transformer_engine as suite
+
+    owner = torch.arange(77, dtype=torch.float32).requires_grad_()
+    matrix = owner.view(7, 11)
+    src = {
+        "contiguous": matrix,
+        "offset": matrix[1:, 1::2].t(),
+        "empty": matrix[:0],
+        "scalar": matrix[1, 3],
+    }[layout]
+    alias = suite._borrow_graph_storage(torch, src)
+    assert alias.data_ptr() == src.data_ptr()
+    assert alias.untyped_storage()._cdata != src.untyped_storage()._cdata
+    assert alias.shape == src.shape and alias.stride() == src.stride()
+    assert alias.storage_offset() == src.storage_offset()
+    assert not alias.requires_grad
+    with torch.no_grad():
+        src.add_(2)
+    torch.testing.assert_close(alias, src)
+    ref = weakref.ref(owner)
+    del src, matrix, owner
+    gc.collect()
+    assert ref() is None
+    # A non-owning alias has no live buffer once the owner is released.
+    del alias
+
+
+def test_graph_weak_ref_declines_unverified_source_and_version(monkeypatch):
+    from training_musa_adaptor.patches import transformer_engine as suite
+
+    monkeypatch.setattr(suite._compat, "distribution_version", lambda _: "0.19.1")
+    assert suite._graph_weak_ref(object()) is None
+    monkeypatch.setattr(suite._compat, "distribution_version", lambda _: "0.20.1")
+    monkeypatch.setattr(suite._compat, "source_digest_matches", lambda *_: False)
+    assert suite._graph_weak_ref(object()) is None
+
+
+def test_padded_mask_keeps_metadata_and_completes_autograd_call(monkeypatch):
+    from types import FunctionType, SimpleNamespace
+
+    def original(inp, probs, routing_map, tokens_per_expert, align_size):
+        a, indices, p = globals()["_moe_permute_mask_map"].apply(
+            inp, routing_map, align_size, probs, tokens_per_expert
+        )
+        return a, p, indices, tokens_per_expert, align_size
+
+    mask = SimpleNamespace(
+        forward=lambda ctx, inp, route, count, probs, offsets: None,
+        apply=Mock(return_value=("out", "map", "probs")),
+    )
+    raw = FunctionType(original.__code__, {"_moe_permute_mask_map": mask})
+    assert _transformer_engine._padded_mask_permute_buffer(raw) is None
+    mask.forward = lambda ctx, inp, route, count, probs, offsets, buf=None: None
+    wrapped = _transformer_engine._padded_mask_permute_buffer(raw)
+    counts, route, probs = object(), object(), object()
+    for device in ("cpu", "musa"):
+        x = SimpleNamespace(device=SimpleNamespace(type=device))
+        assert wrapped(x, probs, route, counts, 16) == (
+            "out",
+            "probs",
+            "map",
+            counts,
+            16,
+        )
+        expected = (x, route, 16, probs, counts) + ((None,) if device == "musa" else ())
+        mask.apply.assert_called_with(*expected)
+
+
+def test_bf16_gelu_boundary_preserves_native_quantizer_and_host_calls(
+    stub_module, monkeypatch
+):
+    from types import SimpleNamespace
+
+    import torch
+
+    from training_musa_adaptor import backends
+
+    scope = SimpleNamespace(
+        _activation_forward_impl=lambda: None,
+        _activation_backward_impl=lambda: None,
+        op_forward=lambda: None,
+        op_backward=lambda: None,
+    )
+    stub_module("transformer_engine.pytorch.ops.basic.activation", GELU=scope)
+    stub_module("transformer_engine.pytorch.quantization", FP8GlobalStateManager=Mock())
+    monkeypatch.setattr(backends, "musa_available", lambda: True)
+    monkeypatch.setattr(_compat, "source_digest_matches", lambda *args: True)
+    native = Mock()
+    wrapped = _transformer_engine._bf16_gelu_extension(native)
+    x = torch.ones(2, 3, 4, dtype=torch.bfloat16)
+    assert wrapped.gelu(x, None) is native.gelu.return_value
+    native.gelu.assert_called_once_with(x, None)
+    quantizer = object()
+    assert wrapped.dgelu(x, x, quantizer) is native.dgelu.return_value
+    native.dgelu.assert_called_once_with(x, x, quantizer)
+    wrapped.gelu(input=x, quantizer=None)
+    assert native.gelu.call_args.kwargs == {"input": x, "quantizer": None}
+    assert wrapped.relu is native.relu
+
+
+@pytest.mark.parametrize(
+    "te_version,applied",
+    [("2.13.0", False), ("2.20.2+14b44a12", True), ("2.21.0", False)],
+)
+def test_te220_fa2_capability_and_softmax_gates(
+    engine, stub_module, monkeypatch, te_version, applied
+):
+    from types import SimpleNamespace
+
+    from training_musa_adaptor import backends
+
+    monkeypatch.setattr(_compat, "distribution_version", lambda _name: te_version)
+    monkeypatch.setattr(backends, "musa_available", lambda: True)
+
+    def get_cap():
+        return (3, 1)
+
+    class Softmax:
+        def is_kernel_available(self, mask, b, np, sq, sk):
+            return True
+
+    utils_mod = stub_module(
+        "transformer_engine.pytorch.attention.dot_product_attention.utils",
+        get_device_compute_capability=get_cap,
+    )
+    softmax_mod = stub_module(
+        "transformer_engine.pytorch.attention.dot_product_attention.softmax",
+        FusedScaleMaskSoftmax=Softmax,
+    )
+    wanted = {
+        "transformer_engine.attention.fa2-capability.s5000",
+        "transformer_engine.softmax.kernel-availability.musa",
+    }
+    engine.register([p for p in _transformer_engine.PATCHES if p.id in wanted])
+    engine.install()
+    statuses = {r["id"]: r["status"] for r in engine.report()["patches"]}
+    assert statuses == {pid: ("applied" if applied else "skipped") for pid in wanted}
+    if applied:
+        import torch
+
+        monkeypatch.setattr(
+            torch,
+            "musa",
+            SimpleNamespace(get_device_capability=lambda: (3, 1)),
+            raising=False,
+        )
+        assert utils_mod.get_device_compute_capability() == (8, 0)
+        assert (
+            softmax_mod.FusedScaleMaskSoftmax().is_kernel_available(None, 2, 4, 16, 16)
+            is False
+        )
+        cpu_mask = SimpleNamespace(device=SimpleNamespace(type="cpu"))
+        assert (
+            softmax_mod.FusedScaleMaskSoftmax().is_kernel_available(
+                cpu_mask, 2, 4, 16, 16
+            )
+            is True
+        )
+    engine.uninstall()
+    assert utils_mod.get_device_compute_capability is get_cap
+
+
+@pytest.mark.parametrize("zero_centered", [False, True])
+@pytest.mark.parametrize("with_bias", [True, False])
+def test_te220_layernorm_fwd_bwd_matches_fp64_autograd(
+    monkeypatch, stub_module, zero_centered, with_bias
+):
+    import torch
+    import torch.nn.functional as F
+
+    from training_musa_adaptor import backends
+
+    monkeypatch.setattr(backends, "musa_available", lambda: True)
+    te_dtypes = {torch.float32: 1, torch.float16: 2, torch.bfloat16: 3}
+    stub_module("transformer_engine.pytorch.constants", TE_DType=te_dtypes)
+    # Exercise exact FP32 forward/backward math on CPU tensors by mocking the
+    # device-type predicate (keeps test fast and hardware-independent).
+    orig_tensors = _transformer_engine._layernorm_tensors
+
+    def cpu_as_musa(x, weight, bias):
+        return (
+            isinstance(x, torch.Tensor)
+            and isinstance(weight, torch.Tensor)
+            and x.ndim >= 1
+            and weight.ndim == 1
+            and x.shape[-1] == weight.numel()
+            and (
+                bias is None
+                or (isinstance(bias, torch.Tensor) and bias.shape == weight.shape)
+            )
+        )
+
+    monkeypatch.setattr(_transformer_engine, "_layernorm_tensors", cpu_as_musa)
+    native_fwd = Mock(return_value="native-fwd")
+    native_bwd = Mock(return_value="native-bwd")
+    fwd = _transformer_engine._layernorm_fwd_musa(native_fwd)
+    bwd = _transformer_engine._layernorm_bwd_musa(native_bwd)
+
+    torch.manual_seed(0)
+    x = torch.randn(2, 5, 16, dtype=torch.float32)
+    w = torch.randn(16, dtype=torch.float32)
+    b = torch.randn(16, dtype=torch.float32) if with_bias else None
+    dz = torch.randn_like(x)
+    eps = 1e-5
+    ln_out = torch.empty_like(x)
+
+    y, mu, rsigma = fwd(
+        x, w, b, eps, ln_out, None, te_dtypes[torch.float32], 0, zero_centered
+    )
+    assert y is ln_out
+    assert mu.shape == (10,) and rsigma.shape == (10,)
+    dx, dw, db = bwd(dz, x, mu, rsigma, w, 0, zero_centered)
+
+    x_ref = x.double().requires_grad_(True)
+    w_ref = w.double().requires_grad_(True)
+    b_ref = b.double().requires_grad_(True) if with_bias else None
+    scale_ref = w_ref + 1.0 if zero_centered else w_ref
+    y_ref = F.layer_norm(x_ref, (16,), scale_ref, b_ref, eps)
+    y_ref.backward(dz.double())
+
+    torch.testing.assert_close(y.double(), y_ref, atol=1e-5, rtol=1e-5)
+    torch.testing.assert_close(dx.double(), x_ref.grad, atol=1e-5, rtol=1e-5)
+    torch.testing.assert_close(dw.double(), w_ref.grad, atol=1e-5, rtol=1e-5)
+    if with_bias:
+        torch.testing.assert_close(db.double(), b_ref.grad, atol=1e-5, rtol=1e-5)
+
+    # Empty 0-row input produces empty output and zero parameter gradients.
+    x0 = torch.empty(0, 16, dtype=torch.float32)
+    y0, mu0, rs0 = fwd(
+        x0, w, b, eps, None, None, te_dtypes[torch.float32], 0, zero_centered
+    )
+    assert y0.shape == (0, 16) and mu0.shape == (0,) and rs0.shape == (0,)
+    dx0, dw0, db0 = bwd(torch.empty_like(x0), x0, mu0, rs0, w, 0, zero_centered)
+    assert (
+        dx0.shape == (0, 16)
+        and torch.equal(dw0, torch.zeros_like(w))
+        and torch.equal(db0, torch.zeros_like(w))
+    )
+
+    # Quantizer != None delegates unchanged to native_fwd.
+    assert (
+        fwd(x, w, b, eps, None, object(), te_dtypes[torch.float32], 0, zero_centered)
+        == "native-fwd"
+    )
+    native_fwd.assert_called_once()
+    # Non-MUSA tensors delegate unchanged with the real predicate.
+    monkeypatch.setattr(_transformer_engine, "_layernorm_tensors", orig_tensors)
+    assert (
+        fwd(x, w, b, eps, None, None, te_dtypes[torch.float32], 0, zero_centered)
+        == "native-fwd"
+    )
+    assert bwd(dz, x, mu, rsigma, w, 0, zero_centered) == "native-bwd"
+    native_bwd.assert_called_once()
+
+
+def test_layernorm_musa_uninstall_preserves_third_party_wrapper(
+    monkeypatch, stub_module
+):
+    import functools
+
+    from training_musa_adaptor import backends
+
+    monkeypatch.setattr(backends, "musa_available", lambda: True)
+    monkeypatch.setattr(_transformer_engine, "_layernorm_owned", {})
+
+    def orig_fwd(*args, **kwargs):
+        return "orig-fwd"
+
+    def orig_bwd(*args, **kwargs):
+        return "orig-bwd"
+
+    tex = stub_module(
+        "transformer_engine_torch",
+        layernorm_fwd=orig_fwd,
+        layernorm_bwd=orig_bwd,
+    )
+    cpp_ext = stub_module(
+        "transformer_engine.pytorch.cpp_extensions",
+        layernorm_fwd=orig_fwd,
+        layernorm_bwd=orig_bwd,
+    )
+
+    try:
+        assert _transformer_engine._install_layernorm_musa() is True
+        installed_fwd = tex.layernorm_fwd
+        assert installed_fwd is not orig_fwd
+        assert cpp_ext.layernorm_fwd is installed_fwd
+
+        # Third-party wrapper wrapping the same original (shares __wrapped__ is orig_fwd).
+        @functools.wraps(orig_fwd)
+        def third_party_fwd(*args, **kwargs):
+            return "third-party-fwd"
+
+        tex.layernorm_fwd = third_party_fwd
+        _transformer_engine._uninstall_layernorm_musa()
+
+        assert tex.layernorm_fwd is third_party_fwd
+        assert tex.layernorm_bwd is orig_bwd
+        assert cpp_ext.layernorm_fwd is orig_fwd
+        assert cpp_ext.layernorm_bwd is orig_bwd
+    finally:
+        _transformer_engine._uninstall_layernorm_musa()
+
+
+def test_s5000_mask_permutation_declines_on_unreadable_source(monkeypatch):
+    import inspect
+
+    def dummy_forward():
+        return None
+
+    monkeypatch.setattr(
+        inspect, "getsourcelines", lambda fn: (_ for _ in ()).throw(OSError("no src"))
+    )
+    assert _transformer_engine._s5000_mask_permutation(dummy_forward) is None

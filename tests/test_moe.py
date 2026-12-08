@@ -13,6 +13,37 @@ def _proxy():
     return _moe._MoeTorchProxy(torch)
 
 
+@pytest.mark.parametrize("with_bias", [True, False])
+def test_fp64_router_retains_parameter_dtypes_and_compacts_blas_operands(with_bias):
+    x = torch.randn(2, 3, 14, dtype=torch.bfloat16)[..., ::2].requires_grad_()
+    weight = torch.randn(5, 14)[:, ::2].requires_grad_()
+    bias = torch.randn(10)[::2].requires_grad_() if with_bias else None
+    cotangent = torch.tensor(0.25, dtype=torch.double).expand(2, 3, 5)
+    received = []
+
+    def no_bias(inp, w, b, dtype):
+        assert inp.is_contiguous() and w.is_contiguous() and b is None
+        out = torch.nn.functional.linear(inp.to(dtype), w.to(dtype))
+        # Observe the gradient on a preceding node, after the wrapper's hook.
+        base = out + 0
+        out.register_hook(lambda grad: received.append(grad.is_contiguous()))
+        return base
+
+    actual = _moe._device_fp64_router(no_bias, torch, x, weight, bias)
+    expected = torch.nn.functional.linear(
+        x.double(), weight.double(), bias.double() if with_bias else None
+    )
+    args = (x, weight, bias) if with_bias else (x, weight)
+    torch.testing.assert_close(actual, expected)
+    for got, ref in zip(
+        torch.autograd.grad(actual, args, cotangent),
+        torch.autograd.grad(expected, args, cotangent),
+        strict=True,
+    ):
+        torch.testing.assert_close(got, ref)
+    assert received == [True]
+
+
 @pytest.mark.parametrize("dim", [1, -1, None])
 @pytest.mark.parametrize("largest", [True, False])
 @pytest.mark.parametrize("sorted_", [True, False])
@@ -367,11 +398,8 @@ def test_moe_core17_unpermute_pairs_with_its_permute_companion(stub_module):
     }
 
 
-def test_moe_permutation_gates_tile_core_0_11_through_0_19():
-    """The 0.11-0.16 patch and the core17 variant must tile the release
-    lines: exactly one of them applies for any core in 0.11..0.19, and
-    none applies on 0.20.x, where the core17 permute contract is
-    source-confirmed broken (see the version_gates comment)."""
+def test_moe_permutation_gates_tile_checked_releases():
+    """Exactly one variant owns each audited release."""
     from packaging.specifiers import SpecifierSet
     from packaging.version import Version
 
@@ -383,6 +411,7 @@ def test_moe_permutation_gates_tile_core_0_11_through_0_19():
     assert set(gates) == {
         "megatron.moe.permutation.unfused-musa",
         "megatron.moe.permutation.unfused-musa.core17",
+        "megatron.moe.permutation.unfused-musa.core20",
     }
     for version in (
         "0.11.0",
@@ -393,6 +422,8 @@ def test_moe_permutation_gates_tile_core_0_11_through_0_19():
         "0.17.0",
         "0.18.0",
         "0.19.0",
+        "0.20.0",
+        "0.20.1+vendor",
     ):
         hits = [
             pid
@@ -422,6 +453,81 @@ def test_moe_permutation_gates_tile_core_0_11_through_0_19():
             )
         ]
         assert hits == [], (version, hits)
+
+
+def test_core20_permute_preserves_validation_and_the_five_results(monkeypatch):
+    from unittest.mock import Mock
+
+    original = Mock(return_value=tuple(object() for _ in range(5)))
+    wrapped = _moe._moe_permute_unfused_core20(original)
+    monkeypatch.setattr(
+        _moe, "_fused_permute_unsupported", lambda t: t.dtype == torch.float32
+    )
+    tokens = torch.ones(4, 2)
+    for inverse, align, dtype, expected_fused in (
+        (False, 0, torch.float32, False),
+        (True, 0, torch.float32, True),  # upstream rejects fused + inverse
+        (False, 16, torch.float32, True),  # upstream owns padded layouts
+        (False, 0, torch.float16, True),
+    ):
+        result = wrapped(
+            tokens.to(dtype), "map", "probs", 4, True, False, "counts", align, inverse
+        )
+        assert result is original.return_value
+        assert original.call_args.args[1:] == (
+            "map",
+            "probs",
+            4,
+            expected_fused,
+            False,
+            "counts",
+            align,
+            inverse,
+        )
+
+
+def test_core20_unpermute_follows_row_map_and_preserves_mode_checks(stub_module):
+    from unittest.mock import Mock
+
+    class Tensor:
+        device = SimpleNamespace(type="musa")
+
+    mode = Mock(return_value=False)
+    stub_module("torch", Tensor=Tensor, int64="int64")
+    stub_module(
+        "megatron.core.transformer.custom_layers.batch_invariant_kernels",
+        is_batch_invariant_mode_enabled=mode,
+    )
+    patches = {p.id: p for p in _moe.PATCHES}
+    patch = patches["megatron.moe.unpermutation.unfused-musa.core20"]
+    assert patch.requires == ("megatron.moe.permutation.unfused-musa.core20",)
+    original = Mock()
+    wrapped = patch.replace(original)
+    for ndim, dtype, offsets, invariant, expected_fused in (
+        (1, "int64", None, False, False),
+        (2, "int64", None, False, True),
+        (1, "float32", None, False, True),  # TE empty map
+        (1, "int64", "offsets", False, True),
+        (1, "int64", None, True, True),  # let upstream reject fused in this mode
+    ):
+        mode.return_value = invariant
+        indices = SimpleNamespace(ndim=ndim, dtype=dtype)
+        tokens = Tensor()
+        result = wrapped(
+            tokens, indices, (4, 2), "probs", "mask", True, False, offsets, "inverse"
+        )
+        assert result is original.return_value
+        assert original.call_args.args == (
+            tokens,
+            indices,
+            (4, 2),
+            "probs",
+            "mask",
+            expected_fused,
+            False,
+            offsets,
+            "inverse",
+        )
 
 
 def test_topk_factory_does_not_probe_device_or_consume_rng(monkeypatch):
@@ -686,3 +792,175 @@ def test_core17_unpermute_positional_fused(monkeypatch):
         wrapped(value, "indices", (4, 2), None, None, True, False, "offsets") is value
     )
     assert calls == [(False, "offsets")]
+
+
+def test_router_softmax_prehook_preserves_probability_gradient_and_native_rows():
+    source = torch.randn(13, 8, generator=torch.Generator().manual_seed(58))
+    value = source.requires_grad_()
+    probs = value.softmax(-1)
+    weights = torch.randn(13, 8, generator=torch.Generator().manual_seed(81))
+    weights[::2] = 0.125
+    reference = torch.autograd.grad(probs, value, weights, retain_graph=True)[0]
+    probs.grad_fn.register_prehook(_moe._center_constant_softmax_gradients)
+    probs.retain_grad()
+    probs.backward(weights)
+    assert torch.equal(probs.grad, weights)
+    assert torch.count_nonzero(value.grad[::2]) == 0
+    assert torch.equal(value.grad[1::2], reference[1::2])
+
+
+def test_router_softmax_uniform_rows_keep_the_correct_second_derivative():
+    def normalized(value):
+        probs = value.softmax(-1)
+        probs.grad_fn.register_prehook(_moe._center_constant_softmax_gradients)
+        return probs
+
+    g = torch.Generator().manual_seed(705)
+    source = torch.randn(2, 8, dtype=torch.float64, generator=g, requires_grad=True)
+    grad = torch.ones_like(source, requires_grad=True)
+    assert torch.autograd.gradgradcheck(normalized, (source,), grad_outputs=(grad,))
+
+
+def test_router_softmax_prehook_accepts_broadcast_and_nonfinite_cotangents():
+    value = torch.randn(3, 8, requires_grad=True)
+    probs = value.softmax(-1)
+    weights = torch.tensor([1.0, float("inf"), float("nan")])[:, None].expand_as(value)
+    reference = torch.autograd.grad(probs, value, weights, retain_graph=True)[0]
+    probs.grad_fn.register_prehook(_moe._center_constant_softmax_gradients)
+    result = torch.autograd.grad(probs, value, weights)[0]
+    assert torch.count_nonzero(result[0]) == 0
+    torch.testing.assert_close(result[1:], reference[1:], equal_nan=True)
+
+
+def test_router_softmax_namespace_preserves_cpu_native_out_and_fp64_proxy():
+    proxy = _moe._RouterSoftmaxTorch(_proxy())
+    scores = torch.rand(2, 8)
+    result = torch.empty_like(scores)
+    assert proxy.softmax(scores, -1, out=result) is result
+    assert torch.equal(result, scores.softmax(-1))
+    assert proxy.topk(scores.double(), 3).values.dtype == torch.float64
+    assert _moe._center_constant_softmax_gradients((None,)) is None
+
+
+def test_mxfp8_moe_admission_preserves_live_dispatch(
+    monkeypatch, stub_module, tmp_path
+):
+    import importlib.util
+    from unittest.mock import Mock
+
+    from training_musa_adaptor.patches.megatron import inference
+
+    path = tmp_path / "example_fused_moe.py"
+    path.write_text(
+        "HAVE_SCALED_GMM = False\n_mxfp8_grouped_mm = None\n"
+        "def mcore_fused_moe(hidden_states, fc1_weight, fc2_weight, num_local_experts):\n"
+        "    use_mxfp8 = fc1_weight is not None\n"
+        "    if use_mxfp8:\n        assert HAVE_SCALED_GMM, 'public primitive unavailable'\n"
+        "        return _mxfp8_grouped_mm(hidden_states, fc1_weight)\n"
+        "    return hidden_states\n"
+    )
+    spec = importlib.util.spec_from_file_location("example_fused_moe", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    mcore_fused_moe = module.mcore_fused_moe
+    monkeypatch.setattr(inference.compat, "source_digest_matches", lambda *args: True)
+    predicate = Mock(return_value=True)
+    stub_module("training_musa_adaptor.backends.mxfp8", supports_weights=predicate)
+    namespace = mcore_fused_moe.__globals__
+    monkeypatch.setitem(namespace, "HAVE_SCALED_GMM", False)
+    op = Mock(return_value=object())
+    monkeypatch.setitem(namespace, "_mxfp8_grouped_mm", op)
+    wrapped = inference._mxfp8_admission(mcore_fused_moe)
+    assert wrapped(1, 2, 3, 4) is op.return_value
+    predicate.assert_called_once_with(1, 2, 3, 4)
+    op.assert_called_once_with(1, 2)
+    assert namespace["HAVE_SCALED_GMM"] is False
+    predicate.return_value = False
+    with pytest.raises(AssertionError, match="public primitive unavailable"):
+        wrapped(1, 2, 3, 4)
+    assert wrapped(1, None, None, 0) == 1
+    monkeypatch.setitem(namespace, "HAVE_SCALED_GMM", True)
+    other_op = Mock(return_value=object())
+    monkeypatch.setitem(namespace, "_mxfp8_grouped_mm", other_op)
+    assert wrapped(1, 2, 3, 4) is other_op.return_value
+    other_op.assert_called_once_with(1, 2)
+
+
+@pytest.mark.parametrize("indices,rows", [([3, 1, 3, 3, 0, 1], 5), ([], 4)])
+def test_stable_unweighted_row_sum_and_gradient(indices, rows):
+    from training_musa_adaptor.ops.row_lookup import make_stable_row_sum
+
+    ids = torch.tensor(indices, dtype=torch.long)
+    values = torch.arange(7 * len(ids), dtype=torch.bfloat16).reshape(-1, 7)
+    values = values.div(11).requires_grad_()
+    result = make_stable_row_sum(torch)(values, ids, rows)
+    expected = torch.zeros(rows, 7, dtype=torch.double).index_add_(
+        0, ids, values.detach().double()
+    )
+    assert torch.equal(result, expected.to(values.dtype))
+    dy = torch.arange(rows * 7, dtype=values.dtype).reshape(rows, 7).requires_grad_()
+    (dx,) = torch.autograd.grad(result, values, dy, create_graph=True)
+    assert torch.equal(dx, dy[ids])
+    (d_dy,) = torch.autograd.grad(dx, dy, torch.ones_like(dx))
+    counts = torch.bincount(ids, minlength=rows).to(dy.dtype)
+    assert torch.equal(d_dy, counts[:, None].expand_as(dy))
+
+
+def test_stable_row_sum_requires_nonnegative_destinations():
+    from training_musa_adaptor.ops.row_lookup import make_stable_row_sum
+
+    reduce_rows = make_stable_row_sum(torch)
+    values = torch.ones(2, 3)
+    for ids in ([-1, 0], [0, 4]):
+        with pytest.raises((IndexError, RuntimeError)):
+            reduce_rows(values, torch.tensor(ids), 4)
+
+
+def test_lookup_preserves_negative_repeated_indices_and_double_backward():
+    from training_musa_adaptor.ops.row_lookup import make_stable_row_lookup
+
+    weight = torch.arange(20.0).reshape(5, 4).requires_grad_()
+    ids = torch.tensor([[-1, 1], [4, -4]])
+    actual = make_stable_row_lookup(torch)(weight, ids, "index")
+    expected = weight[ids]
+    dy = torch.arange(16.0).reshape_as(actual).requires_grad_()
+    (a,) = torch.autograd.grad(actual, weight, dy, create_graph=True)
+    (b,) = torch.autograd.grad(expected, weight, dy, create_graph=True)
+    grad_rows = weight.detach()
+    assert torch.equal(actual, expected) and torch.equal(a, b)
+    assert torch.equal(torch.autograd.grad(a, dy, grad_rows)[0], grad_rows[ids])
+
+
+def test_stable_expert_gather_keeps_values_metadata_and_probability_gradients():
+    from training_musa_adaptor.ops.row_lookup import (
+        bind_row_lookup,
+        make_stable_row_lookup,
+    )
+
+    def native(tokens, sorted_indices, probs):
+        values = tokens.index_select(0, sorted_indices)
+        return values, probs.index_select(0, sorted_indices), sorted_indices, None, None
+
+    registered = bind_row_lookup(
+        native,
+        "tokens",
+        "sorted_indices",
+        make_stable_row_lookup(torch),
+        "index_select",
+    )
+    tokens = torch.arange(20, dtype=torch.bfloat16).reshape(5, 4).requires_grad_()
+    probs = torch.arange(5.0, requires_grad=True)
+    ids = torch.tensor([2, 0, 2, 2, 4])
+    result = registered(tokens, ids, probs)
+    expected = native(tokens, ids, probs)
+    assert result[2] is ids and result[3:] == (None, None)
+    assert torch.equal(result[0], expected[0]) and torch.equal(result[1], expected[1])
+    dy = torch.arange(20, dtype=torch.bfloat16).reshape_as(result[0]).div(11)
+    grads = torch.autograd.grad(
+        result[:2], (tokens, probs), (dy, torch.ones_like(result[1]))
+    )
+    ref = torch.zeros_like(tokens, dtype=torch.float64).index_add_(0, ids, dy.double())
+    assert torch.equal(grads[0], ref.to(tokens.dtype))
+    assert torch.equal(grads[1], torch.bincount(ids, minlength=len(tokens)).float())
+    with pytest.raises((IndexError, RuntimeError)):
+        registered(tokens, torch.tensor([-1]), probs)

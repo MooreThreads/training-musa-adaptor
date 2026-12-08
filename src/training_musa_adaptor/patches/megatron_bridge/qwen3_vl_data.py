@@ -496,7 +496,7 @@ def _strip_null_media_fields(examples):
 
 
 def wrap_qwen2_5_collate_062(original):
-    """Strip HF JSON null media fields before the 0.6.2 Qwen collator."""
+    """Normalize HF JSON content before the Bridge Qwen-VL collator."""
 
     @functools.wraps(original)
     def collate(examples, *args, **kwargs):
@@ -540,6 +540,7 @@ PATCHES = (
         id="megatron.bridge.qwen3-vl.data.null-media-fields.bridge062",
         target=f"{_COLLATE_062}:qwen2_5_collate_fn",
         replace=_data_wrapper("wrap_qwen2_5_collate_062"),
+        rebind_prefixes=("megatron.bridge",),
         version_gates=_BRIDGE_062_VARIANT_GATES,
         rationale=(
             "HuggingFace's JSON loader unions nested content fields and adds "
@@ -548,13 +549,13 @@ PATCHES = (
             "media item and calls fetch_image(None)."
         ),
         strategy=(
-            "Wrapper: copy each conversation and remove only None-valued image, "
-            "image_url, video and path keys before qwen2_5_collate_fn; real media "
-            "paths and all non-media fields remain unchanged."
+            "Remove None-valued fields from copies of conversation content, then "
+            "forward all arguments to the original collator. Rebind loaded Bridge "
+            "consumers such as the Energon task encoder."
         ),
         upstream=(
-            "Megatron-Bridge 0.6.2 models/qwen_vl/data/collate_fn.py:"
-            "qwen2_5_collate_fn; qwen-vl-utils extract_vision_info/fetch_image"
+            "Megatron-Bridge 0.6.2 and 0.7.1 models/qwen_vl/data/collate_fn.py "
+            "qwen2_5_collate_fn and its import in models/qwen_vl/data/energon.py."
         ),
         remove_when=(
             "Remove when the upstream JSON/HF VLM loader no longer materializes "

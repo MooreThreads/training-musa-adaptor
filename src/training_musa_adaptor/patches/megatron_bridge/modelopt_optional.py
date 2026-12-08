@@ -1,4 +1,4 @@
-"""Defer ModelOpt imports in the audited Bridge 0.4.2/0.6.2 modules.
+"""Defer ModelOpt imports in the audited Bridge 0.4.2, 0.6.2 and 0.7.1 modules.
 
 Only each target module's builtins mapping is changed. No global import hook,
 fake modelopt package, or on-disk upstream source modification is involved.
@@ -9,14 +9,15 @@ from __future__ import annotations
 import builtins
 import functools
 import importlib
-import importlib.metadata
 import importlib.util
 import sys
 import types
+from collections import ChainMap
 
 from ..._engine import HookPatch
 
 _BRIDGE = "megatron.bridge."
+_QWEN_STEP = "models.qwen_vl.qwen3_vl_step"
 _TARGETS = (
     "models.conversion.auto_bridge",
     "models.distillation_provider",
@@ -123,6 +124,8 @@ class _LazyModule:
         self._name = name
 
     def __getattr__(self, name):
+        if self._name == "modelopt" and name == "__version__":
+            return _resolve(self._name, name)
         if name.startswith("__"):
             raise AttributeError(name)
         full = self._name + "." + name
@@ -130,6 +133,8 @@ class _LazyModule:
             return _LazyModule(full)
         if full == "modelopt.torch.distill.DistillationModel":
             return _DistillationModel
+        if full == "modelopt.torch.opt.ModeloptStateManager":
+            return _resolve(self._name, name)
         if name in (
             "get_tensor_shapes_adjust_fn_for_distillation",
             "is_quantized",
@@ -153,25 +158,43 @@ class _LazyModule:
 def _scoped_import(name, globals=None, locals=None, fromlist=(), level=0):
     if level == 0 and (name == "modelopt" or name.startswith("modelopt.")):
         return _LazyModule(name if fromlist else name.split(".")[0])
-    if name == _BRIDGE + "training.post_training.distillation" and fromlist == (
-        "loss_func_kd",
+    if (
+        level == 0
+        and name == _BRIDGE + "training.post_training.distillation"
+        and fromlist in (("loss_func_kd",), ("create_kd_loss_function",))
     ):
+        (symbol,) = fromlist
 
-        def loss_func_kd(*args, **kwargs):
-            return _resolve(name, "loss_func_kd")(*args, **kwargs)
+        def distillation_loss(*args, **kwargs):
+            return _resolve(name, symbol)(*args, **kwargs)
 
-        return types.SimpleNamespace(loss_func_kd=loss_func_kd)
+        distillation_loss.__name__ = symbol
+        return types.SimpleNamespace(**{symbol: distillation_loss})
     return builtins.__import__(name, globals, locals, fromlist, level)
 
 
+class _ScopedBuiltins(ChainMap):
+    # CPython uses attribute lookup for the importer on non-dict builtins,
+    # including while resolving typing.TypeVar inside an imported module.
+    __import__ = staticmethod(_scoped_import)
+
+    @property
+    def __dict__(self):  # type: ignore[override]
+        # TorchDynamo reads non-dict builtins as a module namespace. Give it
+        # the currently visible bindings, including the scoped importer.
+        return dict(self)
+
+
 def _install(target):
-    if importlib.metadata.version("megatron-bridge") not in ("0.4.2", "0.6.2"):
-        return False
     module = sys.modules[_BRIDGE + target]
     original = module.__dict__.get("__builtins__", builtins.__dict__)
-    mapping = dict(original if isinstance(original, dict) else vars(original))
-    mapping["__import__"] = _scoped_import
-    module.__dict__["__builtins__"] = mapping
+    namespace = vars(original) if isinstance(original, types.ModuleType) else original
+    if namespace.get("__import__") is not _scoped_import:
+        # Functions retain this mapping after import. Only override the
+        # importer, so later changes to builtins such as open stay visible.
+        module.__dict__["__builtins__"] = _ScopedBuiltins(
+            {"__import__": _scoped_import}, namespace
+        )
 
 
 PATCHES = tuple(
@@ -179,13 +202,24 @@ PATCHES = tuple(
         id="megatron.bridge.modelopt-optional." + target,
         trigger=_BRIDGE + target,
         run=functools.partial(_install, target),
-        version_gates=("megatron-bridge >=0.4.2,<0.6.3",),
+        version_gates=("megatron-bridge >=0.4.2,<0.8",),
         rationale="Ordinary Bridge training eagerly imports optional NVIDIA ModelOpt modules.",
         strategy="Scope lazy import bindings to audited Bridge modules; absent ordinary probes are neutral, ModelOpt state/features fail explicitly.",
-        upstream="Megatron-Bridge 0.4.2 and 0.6.2: " + target,
+        upstream="Megatron-Bridge 0.4.2, 0.6.2 and 0.7.x: " + target,
         remove_when="Bridge lazily imports ModelOpt and guards ordinary-training probes upstream.",
     )
     for target in _TARGETS
+) + (
+    HookPatch(
+        id="megatron.bridge.modelopt-optional." + _QWEN_STEP,
+        trigger=_BRIDGE + _QWEN_STEP,
+        run=functools.partial(_install, _QWEN_STEP),
+        version_gates=("megatron-bridge >=0.7,<0.8",),
+        rationale="Bridge 0.7 Qwen3-VL step eagerly imports distillation/ModelOpt helpers at module import time.",
+        strategy="Scope lazy import bindings to qwen3_vl_step; ordinary masked-loss training runs without ModelOpt while distillation resolves lazily.",
+        upstream="Megatron-Bridge 0.7.x: " + _QWEN_STEP,
+        remove_when="Bridge lazily imports distillation helpers in qwen3_vl_step upstream.",
+    ),
 )
 
 

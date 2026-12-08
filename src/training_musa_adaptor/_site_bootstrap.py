@@ -121,10 +121,17 @@ def bootstrap() -> None:
     from ._engine.config import ConfigError
     from .activation import ENGINE
 
+    had_cached_activation = ENGINE.config._activation is not None
     try:
         autoload_enabled = ENGINE.config.autoload_enabled()
     except ConfigError:
         return
+    finally:
+        # Leave ENGINE.config uncached before import torch so code that sets
+        # TRAINING_MUSA_ADAPTOR_CONFIG (or overrides packaged config in tests)
+        # after interpreter startup still takes effect at the import boundary.
+        if not had_cached_activation and not ENGINE.config.frozen:
+            ENGINE.config._activation = None
     apply_env_bootstrap(
         os.environ,
         autoload_enabled=autoload_enabled,

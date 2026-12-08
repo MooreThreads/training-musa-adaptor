@@ -226,7 +226,189 @@ def _moe_unpermute_unfused_core17(original: Any) -> Any:
     return unpermute
 
 
+def _reviewed_row_reduction(original):
+    return not hasattr(original, "__wrapped__")
+
+
+def _deterministic_routed_tokens(torch, values):
+    return (
+        type(values) is torch.Tensor
+        and values.device.type == "musa"
+        and values.dtype == torch.bfloat16
+        and values.layout == torch.strided
+        and values.ndim == 2
+        and values.is_contiguous()
+        and torch.are_deterministic_algorithms_enabled()
+        and not torch.compiler.is_compiling()
+        and not torch._C._are_functorch_transforms_active()
+        and torch.autograd.forward_ad._current_level < 0
+        and not torch.musa.is_current_stream_capturing()
+        and torch.musa.get_device_capability(values.device) == (3, 1)
+    )
+
+
+def _moe_permute_unfused_core20(original):
+    """Core 0.20.0/0.20.1 add a fifth result and the batch-invariant map."""
+    import torch
+
+    from ...ops.row_lookup import bind_row_lookup, make_stable_row_lookup
+
+    gathered = None
+    if _reviewed_row_reduction(original):
+        gathered = bind_row_lookup(
+            original,
+            "tokens",
+            "sorted_indices",
+            make_stable_row_lookup(torch),
+            "index_select",
+        )
+
+    @functools.wraps(original)
+    def permute(
+        tokens,
+        routing_map,
+        probs=None,
+        num_out_tokens=None,
+        fused=False,
+        drop_and_pad=False,
+        tokens_per_expert=None,
+        align_size=0,
+        return_batch_invariant_inverse_map=False,
+    ):
+        if (
+            fused
+            and type(tokens) is torch.Tensor
+            and _fused_permute_unsupported(tokens)
+            and num_out_tokens is not None
+            and tokens.numel() > 0
+            and not return_batch_invariant_inverse_map
+            and not (
+                probs is not None and tokens_per_expert is not None and align_size > 0
+            )
+        ):
+            # The reference path does not insert TE's per-expert alignment pads.
+            # Leave aligned layouts and the upstream fused/inverse-map error intact.
+            fused = False
+        implementation = original
+        if (
+            gathered is not None
+            and not fused
+            and not drop_and_pad
+            and not return_batch_invariant_inverse_map
+            and num_out_tokens is not None
+            and torch.is_grad_enabled()
+            and _deterministic_routed_tokens(torch, tokens)
+            and tokens.requires_grad
+            and type(routing_map) is torch.Tensor
+            and routing_map.device == tokens.device
+            and routing_map.dtype == torch.bool
+            and not original.__globals__["is_batch_invariant_mode_enabled"]()
+        ):
+            # IndexSelectBackward adds one gradient per expert back into the
+            # same token row. Keep Core's forward gather and routing metadata.
+            implementation = gathered
+        return implementation(
+            tokens,
+            routing_map,
+            probs,
+            num_out_tokens,
+            fused,
+            drop_and_pad,
+            tokens_per_expert,
+            align_size,
+            return_batch_invariant_inverse_map,
+        )
+
+    return permute
+
+
+def _moe_unpermute_unfused_core20(original):
+    import torch
+    from megatron.core.transformer.custom_layers.batch_invariant_kernels import (
+        is_batch_invariant_mode_enabled,
+    )
+
+    from ...ops.row_lookup import make_stable_row_sum
+
+    row_sum = None
+    if _reviewed_row_reduction(original):
+        row_sum = make_stable_row_sum(torch)
+
+    @functools.wraps(original)
+    def unpermute(
+        permuted_tokens,
+        sorted_indices,
+        restore_shape,
+        probs=None,
+        routing_map=None,
+        fused=False,
+        drop_and_pad=False,
+        pad_offsets=None,
+        batch_invariant_inverse_map=None,
+    ):
+        if (
+            fused
+            and type(permuted_tokens) is torch.Tensor
+            and permuted_tokens.device.type == "musa"
+            and sorted_indices.ndim == 1
+            and sorted_indices.dtype == torch.int64
+            and pad_offsets is None
+            and not is_batch_invariant_mode_enabled()
+        ):
+            # The reference permutation emits flat token indices. TE emits a 2-D
+            # row map (also when aligned expert counts happen to need no padding).
+            # Follow the map that was produced, even if expert compute changed dtype.
+            fused = False
+        if (
+            row_sum is not None
+            and not fused
+            and probs is None
+            and not drop_and_pad
+            and pad_offsets is None
+            and batch_invariant_inverse_map is None
+            and _deterministic_routed_tokens(torch, permuted_tokens)
+            and type(sorted_indices) is torch.Tensor
+            and sorted_indices.device == permuted_tokens.device
+            and sorted_indices.dtype == torch.int64
+            and not is_batch_invariant_mode_enabled()
+            and sorted_indices.layout == torch.strided
+            and sorted_indices.is_contiguous()
+            and sorted_indices.ndim == 1
+            and len(sorted_indices) == len(permuted_tokens)
+            and isinstance(restore_shape, (tuple, list))
+            and len(restore_shape) == 2
+            and permuted_tokens.shape[1] == restore_shape[1] > 0
+        ):
+            # BF16 index_add_ on S5000 can vary between identical calls under
+            # deterministic algorithms. Accumulate each token in input order.
+            return row_sum(permuted_tokens, sorted_indices, restore_shape[0])
+        return original(
+            permuted_tokens,
+            sorted_indices,
+            restore_shape,
+            probs,
+            routing_map,
+            fused,
+            drop_and_pad,
+            pad_offsets,
+            batch_invariant_inverse_map,
+        )
+
+    return unpermute
+
+
+def _device_fp64_router(original, torch, inp, weight, bias):
+    # Core saves the original-precision operands and casts them inside its GEMMs.
+    # Its no-bias FP64 branch reaches vendor BLAS; add the bias on-device.
+    output = original(inp.contiguous(), weight.contiguous(), None, torch.float64)
+    if output.requires_grad:
+        output.register_hook(lambda grad: grad.contiguous())
+    return output if bias is None else output + bias.to(torch.float64)
+
+
 def _router_fp64_linear(original):
+    device_blas = callable(original.__globals__.get("RouterGatingLinearFunction"))
+
     @functools.wraps(original)
     def linear(inp, weight, bias, router_dtype):
         import torch
@@ -237,8 +419,37 @@ def _router_fp64_linear(original):
             or not _musa_live()
         ):
             return original(inp, weight, bias, router_dtype)
-        # Keep true FP64 arithmetic and gradients. MuDNN's addmm/mm does
-        # not support this router dtype; demoting would change routing ties.
+        plain = (torch.Tensor, torch.nn.Parameter)
+        dtypes = (torch.bfloat16, torch.float32, torch.float64)
+        if (
+            device_blas
+            and type(inp) in plain
+            and type(weight) in plain
+            and inp.device == weight.device
+            and inp.layout == weight.layout == torch.strided
+            and not (inp.is_nested or weight.is_nested)
+            and inp.dtype in dtypes
+            and weight.dtype in dtypes
+            and inp.ndim in (2, 3)
+            and weight.ndim == 2
+            and inp.shape[-1] == weight.shape[1]
+            and inp.numel()
+            and weight.numel()
+            and (
+                bias is None
+                or (
+                    type(bias) in plain
+                    and bias.device == inp.device
+                    and bias.dtype == weight.dtype
+                    and bias.layout == torch.strided
+                    and not bias.is_nested
+                    and bias.shape == (weight.shape[0],)
+                )
+            )
+            and torch.musa.get_device_capability(inp.device) == (3, 1)
+        ):
+            return _device_fp64_router(original, torch, inp, weight, bias)
+        # Earlier Core and vendor builds retain their verified FP64 path.
         return torch.nn.functional.linear(
             inp.to(device="cpu", dtype=torch.float64),
             weight.to(device="cpu", dtype=torch.float64),
@@ -322,9 +533,9 @@ PATCHES = (
         replace=_router_fp64_linear,
         rationale="FP64 router addmm fails in MuDNN RunWithBiasAdd once delayed-wgrad construction succeeds.",
         strategy=(
-            "Compute only FP64 MUSA router projection on CPU with differentiable transfers; "
-            "retain FP64 logits, input/parameter gradient dtypes and bias. This costs "
-            "host transfers and CPU GEMM; other precisions keep the upstream implementation."
+            "For reviewed Core 0.20.1 on S5000, reuse its no-bias FP64 autograd function with BLAS-compatible "
+            "operand and gradient strides, and add a trainable bias on-device. Other supported MUSA FP64 paths "
+            "retain the differentiable CPU projection. Other router precisions use upstream."
         ),
         upstream="Megatron-LM megatron/core/transformer/moe/moe_utils.py:RouterGatingLinearFunction",
         remove_when="Remove when native FP64 router projection and gradients pass on MUSA with bias.",
@@ -470,8 +681,8 @@ PATCHES = (
         # the a2a dispatcher passes it explicitly (token_dispatcher.py:684 in
         # core_v0.20.1), which this fixed-signature wrapper does not accept.
         # <0.20 is therefore a confirmed contract boundary, not a
-        # conservative check line; the 0.20.x contract needs a separate
-        # core20 variant (tracked as a known gap on this stack).
+        # conservative check line; the 0.20.x contract is handled by the
+        # separate .core20 variant below.
         version_gates=("megatron-core >=0.17.0rc0,<0.20",),
         replace=_moe_permute_unfused_core17,
         rationale=(
@@ -507,8 +718,8 @@ PATCHES = (
         # batch_invariant_inverse_map and the a2a dispatcher passes it
         # explicitly (token_dispatcher.py:904 in core_v0.20.1), which this
         # fixed-signature wrapper does not accept. <0.20 is therefore a
-        # confirmed contract boundary; the 0.20.x contract needs a separate
-        # core20 variant (tracked as a known gap on this stack).
+        # confirmed contract boundary; the 0.20.x contract is handled by the
+        # separate .core20 variant below.
         version_gates=("megatron-core >=0.17.0rc0,<0.20",),
         replace=_moe_unpermute_unfused_core17,
         requires=("megatron.moe.permutation.unfused-musa.core17",),
@@ -532,6 +743,29 @@ PATCHES = (
             "after the MUSA TE permutation kernel supports 32-bit inputs and "
             "the a2a dispatcher forward/backward passes on the fused path."
         ),
+    ),
+    AttrPatch(
+        id="megatron.moe.permutation.unfused-musa.core20",
+        rebind_prefixes=("megatron",),
+        target="megatron.core.transformer.moe.moe_utils:permute",
+        version_gates=("megatron-core >=0.20,<0.21",),
+        replace=_moe_permute_unfused_core20,
+        rationale="The MUSA TE permutation kernel rejects FP32/FP64. Core 0.20 added an inverse map.",
+        strategy="Use the five-result reference for unaligned FP32/FP64 routing. On S5000 keep eager deterministic BF16 index_select and accumulate its repeated expert gradients per token in input order in FP32.",
+        upstream="NVIDIA/Megatron-LM core_v0.20.0/0.20.1 moe_utils.permute and token_dispatcher.py",
+        remove_when="Native TE passes the FP32/FP64 AllToAll permutation checks and repeated BF16 gather gradients are bitwise stable on S5000.",
+    ),
+    AttrPatch(
+        id="megatron.moe.unpermutation.unfused-musa.core20",
+        rebind_prefixes=("megatron",),
+        target="megatron.core.transformer.moe.moe_utils:unpermute",
+        version_gates=("megatron-core >=0.20,<0.21",),
+        replace=_moe_unpermute_unfused_core20,
+        requires=("megatron.moe.permutation.unfused-musa.core20",),
+        rationale="The reference dispatcher's flat indices require the matching scatter for correct token order and gradients.",
+        strategy="Select the matching index layout. For deterministic eager BF16 unweighted flat maps on S5000, sum contributions per token in a fixed order in FP32. Preserve batch-invariant routing and its inverse map.",
+        upstream="NVIDIA/Megatron-LM core_v0.20.0/0.20.1 moe_utils.unpermute and token_dispatcher.py",
+        remove_when="Native deterministic BF16 unpermutation gives repeatable results on S5000 and the paired Core 0.20 forward permutation fallback is retired.",
     ),
     AttrPatch(
         id="megatron.moe.fused-router.topk-with-score-function",

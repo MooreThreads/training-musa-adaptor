@@ -37,7 +37,7 @@ def _run(code: str, env_extra: dict[str, str] | None = None, timeout: int = 900)
     env["TRAINING_MUSA_ADAPTOR_AUTOLOAD"] = "1"  # the automatic channel is opt-in
     env.update(env_extra or {})
     return subprocess.run(
-        [sys.executable, "-c", textwrap.dedent(code)],
+        [sys.executable, "-P", "-c", textwrap.dedent(code)],
         capture_output=True,
         text=True,
         env=env,
@@ -82,6 +82,44 @@ def _script(body: str) -> str:
 
 @pytest.mark.skipif(not musa_available, reason="no live MUSA stack")
 class TestAttentionMusa:
+    def test_core020_paged_prefill_respects_request_lengths_and_visible_nan(self):
+        result = _run("""
+            import importlib.metadata as md
+            import torch
+            import torch_musa
+            import training_musa_adaptor as tma
+            if (md.version("megatron-core") != "0.20.1"
+                    or torch.musa.get_device_capability(0) != (3, 1)
+                    or md.version("mate") != "0.2.8.post2"):
+                raise SystemExit(77)
+            tma.install()
+            from megatron.core.transformer.attention import flash_attn_varlen_func
+            # Two requests share a physical page and see different prefixes.
+            q = torch.ones(2, 2, 16, device="musa", dtype=torch.bfloat16)
+            k = torch.zeros(1, 256, 1, 16, device="musa", dtype=q.dtype)
+            v = torch.full_like(k, float("nan"))
+            v[:, :3] = 1
+            v[:, 2, :, 4] = float("nan")
+            before = v.cpu().view(torch.uint8)
+            cuq = torch.tensor([0, 1, 2], dtype=torch.int32, device="musa")
+            cuk = torch.tensor([0, 2, 5], dtype=torch.int32, device="musa")
+            pages = torch.zeros(2, 1, dtype=torch.int32, device="musa")
+            with torch.inference_mode():
+                out, lse, _ = flash_attn_varlen_func(
+                    q, k, v, cuq, cuk, 1, 3, causal=True, block_table=pages,
+                    return_attn_probs=True,
+                )
+            expected = torch.ones_like(q, device="cpu")
+            expected[1, :, 4] = float("nan")
+            torch.testing.assert_close(out.cpu(), expected, rtol=0, atol=0, equal_nan=True)
+            normalization = torch.tensor([2., 3.]).log().expand(2, 2)
+            torch.testing.assert_close(lse.cpu(), normalization)
+            assert torch.equal(before, v.cpu().view(torch.uint8))
+        """)
+        if result.returncode == 77:
+            pytest.skip("requires the Core 0.20.1 and MATE paged path on S5000")
+        assert result.returncode == 0, result.stderr
+
     def test_automatic_channel_applies_and_runs_bf16(self):
         result = _run(_script("""
                 attn = make_attn(heads=16)
@@ -91,7 +129,14 @@ class TestAttentionMusa:
                 out.to(torch.float32).pow(2).mean().backward()
                 assert torch.isfinite(q.grad).all()
                 by_id = {p["id"]: p["status"] for p in tma.report()["patches"]}
-                assert by_id["megatron.te.attention.capability-dispatch"] == "applied"
+                applied_ids = {
+                    k for k in (
+                        "megatron.te.attention.capability-dispatch",
+                        "megatron.te.attention.capability-dispatch.core20",
+                    )
+                    if by_id.get(k) == "applied"
+                }
+                assert applied_ids, {k: by_id.get(k) for k in by_id if "capability-dispatch" in k}
                 print("OK")
                 """))
         assert result.returncode == 0, result.stderr

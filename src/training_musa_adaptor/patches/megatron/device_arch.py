@@ -12,6 +12,7 @@ use the backend's native API.
 from __future__ import annotations
 
 import logging
+from functools import wraps
 from typing import Any
 
 from ..._engine import AttrPatch, HookPatch
@@ -81,6 +82,30 @@ def _replace_arch_version(original: Any) -> Any:
     return get_device_arch_version
 
 
+def _dsv4_backend_default(original):
+    if not musa_available():
+        return None
+    import torch
+
+    @wraps(original)
+    def post_init(self):
+        if (
+            self.experimental_attention_variant == "dsv4_hybrid"
+            and self.dsa_kernel_backend is None
+            and not torch._C._has_cuda
+            and torch.cuda.is_available()
+            and torch.musa.get_device_capability() == (3, 1)
+            and torch.cuda.get_device_capability()[0] < 9
+        ):
+            # Core exposes the same PyTorch CSA implementation for all three
+            # compression ratios. Its cuDNN default requires an NVIDIA SM90+
+            # device; preserve callers/tests that explicitly spoof SM90+.
+            self.dsa_kernel_backend = "none"
+        return original(self)
+
+    return post_init
+
+
 PATCHES = (
     HookPatch(
         id="torch.cuda.device-capability.nvidia-scale",
@@ -139,6 +164,26 @@ PATCHES = (
             "Review on Megatron and backend upgrades; remove with the capability "
             "hook when architecture checks become backend-aware, after TP/CP/FSDP "
             "connection-limit and priority-stream initialization tests."
+        ),
+    ),
+    AttrPatch(
+        id="megatron.dsv4.native-backend-default",
+        target="megatron.core.transformer.transformer_config:TransformerConfig.__post_init__",
+        replace=_dsv4_backend_default,
+        version_gates=("megatron-core >=0.20,<0.21",),
+        rationale=(
+            "Core defaults to cuDNN for DSv4. On S5000, MATE 0.2.8.post2 provides "
+            "a sparse forward kernel with per-token KV indices and attention sinks. "
+            "Neither this MATE build nor muDNN 3.1.10.1 exposes the sparse backward "
+            "kernel Core needs to compute dQ, dKV and d_sink. Core's PyTorch backend "
+            "supports training for SWA, CSA and HCA."
+        ),
+        strategy="Resolve an omitted DSv4 backend to the upstream PyTorch path on S5000, then run Core's original config validation.",
+        upstream="Megatron Core 0.20.1 TransformerConfig.__post_init__.",
+        remove_when=(
+            "With this patch disabled and the backend omitted, Core selects a DSv4 "
+            "training kernel on S5000 whose forward output and dQ, dKV and d_sink "
+            "match the PyTorch reference."
         ),
     ),
 )

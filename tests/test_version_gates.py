@@ -296,27 +296,12 @@ _CHECKED_CORE_VERSIONS = (
     "0.20.1",
 )
 
-#: Families whose (family-base, version) tiles deliberately have no owner:
-#: the newest variant's contract was source-confirmed BROKEN there and no
-#: successor variant exists yet. Evidence per family:
-#: - moe permutation/unpermutation (core17 wrappers): core_v0.20.0's
-#:   moe_utils permute gained return_batch_invariant_inverse_map and
-#:   unpermute gained batch_invariant_inverse_map, and core_v0.20.1's a2a
-#:   dispatcher passes both explicitly (/home/Megatron-LM-v0.20.1
-#:   token_dispatcher.py:684 and :904).
-#: - rope-fusion unfused fallback (core19 wrapper): core_v0.20.0's
-#:   apply_rotary_pos_emb gains inverse, mla_output_remove_interleaving
-#:   and max_seqlen, and core_v0.20.1's attention and MLA callers pass
-#:   max_seqlen= explicitly (attention.py:1586/1605,
-#:   multi_latent_attention.py:1221/1232).
-#: Each core20 variant is a tracked known gap (see the patch comments and
-#: ledger); until it exists these tiles must stay empty rather than pick up
-#: stale gates.
-_CONFIRMED_BREAK_NO_OWNER = {
-    "megatron.moe.permutation.unfused-musa": ("0.20.1",),
-    "megatron.moe.unpermutation.unfused-musa": ("0.20.1",),
-    "megatron.embeddings.rope-fusion.unfused-fallback": ("0.20.1",),
-}
+#: Families whose (family-base, version) tiles deliberately have no owner.
+#: All three previously unowned 0.20.1 families now have audited .core20
+#: variants (megatron.moe.permutation.unfused-musa.core20,
+#: megatron.moe.unpermutation.unfused-musa.core20, and
+#: megatron.embeddings.rope-fusion.unfused-fallback.core20).
+_CONFIRMED_BREAK_NO_OWNER: dict[str, tuple[str, ...]] = {}
 
 
 def test_registered_variant_families_tile_the_checked_core_versions():
@@ -351,6 +336,36 @@ def test_registered_variant_families_tile_the_checked_core_versions():
             ]
             expected = 0 if version in _CONFIRMED_BREAK_NO_OWNER.get(base, ()) else 1
             assert len(owners) == expected, (base, version, owners, expected)
+
+
+@pytest.mark.parametrize("version", ["0.19.1", "0.20.0", "0.20.1", "0.21.0"])
+def test_core20_selects_the_audited_contract_for_each_variant(version):
+    from packaging.specifiers import SpecifierSet
+
+    from training_musa_adaptor.patches import PATCHES
+
+    core19_suffixes = {
+        "megatron.te.attention.capability-dispatch": "",
+        "megatron.fsdp.premul-sum.device-prescale": "",
+        "megatron.moe.permutation.unfused-musa": ".core17",
+        "megatron.moe.unpermutation.unfused-musa": ".core17",
+        "megatron.embeddings.rope-fusion.unfused-fallback": ".core19",
+    }
+    for base, previous in core19_suffixes.items():
+        active = {
+            patch.id
+            for patch in PATCHES
+            if patch.id == base or patch.id.startswith(base + ".core")
+            for gate in patch.version_gates
+            if gate.startswith("megatron-core ")
+            and version in SpecifierSet(gate.split(" ", 1)[1])
+        }
+        if version == "0.19.1":
+            assert active == {base + previous}
+        elif version == "0.21.0":
+            assert not active
+        else:
+            assert active == {base + ".core20"}
 
 
 @pytest.mark.parametrize(
@@ -479,3 +494,117 @@ def test_checkout_version_blocks_hook_before_exec(
     record = engine.report()["patches"][0]
     assert record["status"] == "skipped"
     assert "megatron.core.__version__" in record["detail"]
+
+
+def test_source_shim_reports_the_selected_bridge_and_core(tmp_path):
+    import json
+    import os
+    import runpy
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    helper = Path(__file__).resolve().parents[1] / "scripts/ut_sweep/mcore_shim.py"
+    shim = runpy.run_path(str(helper))
+    core = tmp_path / "core"
+    bridge = tmp_path / "bridge"
+    core_pkg = core / "megatron/core"
+    bridge_pkg = bridge / "src/megatron/bridge"
+    for pkg, minor, patch in ((core_pkg, 20, 1), (bridge_pkg, 6, 2)):
+        pkg.mkdir(parents=True)
+        (pkg / "__init__.py").touch()
+        (pkg / "package_info.py").write_text(
+            f'MAJOR=0\nMINOR={minor}\nPATCH={patch}\nPRE_RELEASE=""\n'
+        )
+    for repo in (bridge, core):
+        examples = repo / "examples"
+        examples.mkdir()
+        (examples / "__init__.py").write_text(f"origin={repo.name!r}")
+    installed = tmp_path / "installed"
+    shim["write_dist_info"](installed, "0.19.1")
+    shim["write_dist_info"](installed, "0.4.2", "megatron-bridge")
+    root = tmp_path / "out"
+    old = shim["make_shim"](core, root, bridge)
+    (bridge_pkg / "package_info.py").write_text(
+        'MAJOR=0\nMINOR=7\nPATCH=1\nPRE_RELEASE=""\n'
+    )
+    new = shim["make_shim"](core, root, bridge)
+    assert old != new
+    assert (new / "megatron").resolve() == core_pkg.parent
+    assert shim["make_shim"](core, root, bridge) == new
+    check = (
+        "import importlib.metadata as md, json, examples, megatron.core, megatron.bridge; "
+        "print(json.dumps([md.version('megatron-core'), md.version('megatron-bridge'), "
+        "megatron.core.__file__, megatron.bridge.__file__, examples.origin]))"
+    )
+    paths = (bridge / "src", new, bridge, installed)
+    out = subprocess.check_output(
+        [sys.executable, "-S", "-c", check],
+        cwd=tmp_path,
+        text=True,
+        env={**os.environ, "PYTHONPATH": os.pathsep.join(map(str, paths))},
+    )
+    core_v, bridge_v, core_file, bridge_file, examples_owner = json.loads(out)
+    assert (core_v, bridge_v, examples_owner) == ("0.20.1", "0.7.1", "bridge")
+    assert Path(core_file).resolve().parent == core_pkg
+    assert Path(bridge_file).resolve().parent == bridge_pkg
+    assert not (shim["make_shim"](None, root, bridge) / "megatron").exists()
+    assert shim["make_shim"](core, root / "core-only") == root / "core-only"
+
+
+@pytest.mark.parametrize(
+    "release,admitted",
+    [
+        ("0.4.1", False),
+        ("0.4.2", True),
+        ("0.6.2", True),
+        ("0.7.1+vendor", True),
+        ("0.8.0", False),
+    ],
+)
+def test_bridge071_shared_contract_keeps_the_legacy_range(
+    monkeypatch, stub_module, release, admitted
+):
+    from training_musa_adaptor.patches.megatron_bridge import BRIDGE_THROUGH_071
+
+    monkeypatch.setattr(_compat, "distribution_version", lambda name: None)
+    stub_module("megatron.bridge", __version__=release)
+    blocked, _ = _compat.check_version_gate(BRIDGE_THROUGH_071[0])
+    assert (not blocked) == admitted
+
+
+def test_bridge_sweep_resolves_checkout_scripts_before_an_installed_package(tmp_path):
+    import os
+    import runpy
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    runner = Path(__file__).resolve().parents[1] / "scripts/ut_sweep/mcore_shim.py"
+    bridge = tmp_path / "release"
+    info = bridge / "src/megatron/bridge/package_info.py"
+    info.parent.mkdir(parents=True)
+    info.write_text("MAJOR=0\nMINOR=7\nPATCH=1\nPRE_RELEASE=''\n")
+    common = bridge / "scripts/common/benchmark_parallelism.py"
+    common.parent.mkdir(parents=True)
+    common.write_text("SOURCE = 'bridge'\n")
+    foreign = tmp_path / "foreign/scripts"
+    foreign.mkdir(parents=True)
+    (foreign / "__init__.py").touch()
+    (foreign / "unrelated.py").write_text("SOURCE = 'foreign'\n")
+    meta = runpy.run_path(str(runner))["make_shim"](None, tmp_path / "shim", bridge)
+    env = dict(
+        os.environ, PYTHONPATH=os.pathsep.join(map(str, [meta, bridge, foreign.parent]))
+    )
+    subprocess.run(
+        [
+            sys.executable,
+            "-BS",
+            "-c",
+            "from scripts.common.benchmark_parallelism import SOURCE; assert SOURCE == 'bridge'; "
+            "from scripts.unrelated import SOURCE; assert SOURCE == 'foreign'",
+        ],
+        cwd=tmp_path,
+        env=env,
+        check=True,
+    )

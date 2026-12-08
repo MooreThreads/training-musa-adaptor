@@ -66,10 +66,7 @@ def _attn_mask_type_value(name):
 def _frozen_selection():
     """Frozen policy for this call site (patch_options override the
     operator-generic attention section)."""
-    from ...activation import ENGINE
-
-    config = ENGINE.config.config
-    selection = config.options_for(_PATCH_ID) or config.attention()
+    selection = _ops.configured_attention_selection()
     if _RESOLVED.get("selection") != selection:
         candidates, pre_rejections = _ops.resolve_candidates(
             selection.policy, selection.implementations, selection.fallback
@@ -141,7 +138,16 @@ def _may_require_backward(self, tensors) -> bool:
 
 
 def _eligible(
-    self, query, key, value, packed, num_splits, mask_name, attention_mask
+    self,
+    query,
+    key,
+    value,
+    packed,
+    num_splits,
+    mask_name,
+    attention_mask,
+    *,
+    max_cp_size=1,
 ) -> bool:
     """Do not bypass upstream validation/parallel or quantization protocols."""
     import torch
@@ -184,7 +190,9 @@ def _eligible(
             group = None
         elif local_size is not None:
             return False
-    if group is not None and (isinstance(group, (list, tuple)) or group.size() > 1):
+    if group is not None and (
+        isinstance(group, (list, tuple)) or group.size() > max_cp_size
+    ):
         return False
     if group is None and getattr(config, "context_parallel_size", 1) > 1:
         if packed is None or getattr(packed, "local_cp_size", None) != 1:
@@ -310,6 +318,8 @@ def _dense_dispatch(
     attention_bias,
     layout,
     original,
+    *,
+    patch_id=_PATCH_ID,
 ):
     """Run the resolved candidate order for one dense sbhd/bshd call."""
     mask_name = _mask_type_name(attn_mask_type)
@@ -341,7 +351,7 @@ def _dense_dispatch(
         meta,
     )
     return _ops.select_and_run(
-        _PATCH_ID,
+        patch_id,
         candidates,
         pre_rejections,
         meta,
@@ -361,16 +371,7 @@ def _dense_dispatch(
     )
 
 
-def _packed_forward(self, query, key, value, mask_name, packed, original):
-    """Segmented THD via per-sequence vendor calls (ported fix).
-
-    The MUSA flash wrapper drops cu_seqlens and yields NaN once physical
-    offsets are padded, so each sequence is dispatched separately in sbhd
-    layout through the same dense dispatch.  Empty sequences keep
-    zero-valued outputs with gradient edges.
-    """
-    import torch
-
+def _validated_packed_spans(query, key, value, packed, max_seqlen):
     q_spans = _packed_spans(
         packed.cu_seqlens_q,
         getattr(packed, "cu_seqlens_q_padded", None),
@@ -383,6 +384,88 @@ def _packed_forward(self, query, key, value, mask_name, packed, original):
     )
     if len(q_spans) != len(k_spans) or key.shape[0] != value.shape[0]:
         raise ValueError("Packed query/key/value sequences must match")
+    if max_seqlen is not None and any(length > max_seqlen for _, length, _ in q_spans):
+        raise ValueError("Packed sequence exceeds the declared max_seqlen")
+    return q_spans, k_spans
+
+
+@functools.lru_cache(maxsize=1)
+def _verified_packed_te_stack():
+    return _musa_live() and _te213_musa_flash_shim()
+
+
+def _packed_self_padding_mask(module, query, key, value, mask, mask_name, packed):
+    """TE's THD self-attention derives padding from cu_seqlens on this stack."""
+    import torch
+
+    # Core maps causal/no_mask to the corresponding padding variant for THD.
+    # A Boolean [1, 1, T, T] mask is accepted by the vendor but does not define any
+    # additional exclusions in this layout. Arbitrary masks use another contract.
+    if (
+        mask_name not in ("causal", "padding_causal", "no_mask", "padding")
+        or type(mask) is not torch.Tensor
+        or mask.dtype != torch.bool
+        or mask.device != query.device
+        or getattr(getattr(module, "config", None), "context_parallel_size", 1) != 1
+        or _effective_dropout(module) != 0
+        or getattr(packed, "qkv_format", None) != "thd"
+        or getattr(packed, "cu_seqlens_q_padded", None) is not None
+        or getattr(packed, "cu_seqlens_kv_padded", None) is not None
+        or query.ndim != 3
+        or query.shape != key.shape
+        or query.shape != value.shape
+        or query.size(-1) != 16
+        or query.size(1) not in (4, 8)
+        or any(
+            t.dtype != torch.bfloat16 or t.layout != torch.strided
+            for t in (query, key, value)
+        )
+        or mask.shape != (1, 1, query.size(0), key.size(0))
+    ):
+        return False
+    lengths: Any = getattr(packed, "cu_seqlens_q", None)
+    kv_lengths: Any = getattr(packed, "cu_seqlens_kv", None)
+    if (
+        lengths is None
+        or type(lengths) is not torch.Tensor
+        or kv_lengths is not lengths
+    ):
+        return False
+    return (
+        lengths.device == query.device
+        and lengths.dtype == torch.int32
+        and lengths.ndim == 1
+        and lengths.is_contiguous()
+        and lengths.numel() >= 2
+        and _verified_packed_te_stack()
+        and torch.musa.get_device_capability(query.device) == (3, 1)
+        and not torch.musa.is_current_stream_capturing()
+        and not torch.compiler.is_compiling()
+    )
+
+
+def _packed_forward(
+    self,
+    query,
+    key,
+    value,
+    mask_name,
+    packed,
+    original,
+    *,
+    patch_id=_PATCH_ID,
+    max_seqlen=None,
+):
+    """Segmented THD via per-sequence vendor calls (ported fix).
+
+    The MUSA flash wrapper drops cu_seqlens and yields NaN once physical
+    offsets are padded, so each sequence is dispatched separately in sbhd
+    layout through the same dense dispatch.  Empty sequences keep
+    zero-valued outputs with gradient edges.
+    """
+    import torch
+
+    q_spans, k_spans = _validated_packed_spans(query, key, value, packed, max_seqlen)
     # Spans hold only valid tokens; the padding qualifier is meaningless per
     # span, causal alignment (incl. rectangular bottom-right) is kept.
     span_mask = mask_name.removeprefix("padding_")
@@ -408,6 +491,7 @@ def _packed_forward(self, query, key, value, mask_name, packed, original):
                 None,
                 "sbhd",
                 original,
+                patch_id=patch_id,
             )
             out = out.reshape(nq, q.shape[-2], v.shape[-1])
         else:
@@ -435,35 +519,7 @@ _FA2_MUSA_MIN_DIM, _FA2_MUSA_MAX_DIM = 64, 192
 
 
 def _te213_musa_flash_shim() -> bool:
-    """Recognize the RC5 FA2/muDNN shim that produced Qwen3.5 backward NaNs.
-
-    TE 2.13 has a backend selector but this vendor shim still needs the
-    measured capability windows: the real D=256 run fails although small
-    random-input probes can pass. Do not infer that other native selectors
-    need interception merely because the legacy hard-coded marker is gone.
-    """
-    from ..._engine.compat import check_version_gate, distribution_version
-
-    if distribution_version("transformer_engine") is None:
-        return False
-    blocked, _ = check_version_gate("transformer_engine >=2.13,<2.14")
-    if blocked:
-        return False
-    return all(
-        module_source_contains(module, marker) is True
-        for module, marker in (
-            (
-                "flash_attn.flash_attn_interface",
-                "from flash_attn.backends import musa as flash_attn_musa",
-            ),
-            ("flash_attn.backends.musa", "_MIN_MUSA_DIM = 64"),
-            ("flash_attn.backends.musa", "_MAX_MUSA_DIM = 192"),
-            (
-                "flash_attn.backends.musa",
-                'dense_bwd_op = _resolve_extension_op("dense_bwd")',
-            ),
-        )
-    )
+    return _ops.te213_musa_flash_shim(module_source_contains)
 
 
 def _rc5_flash_gap(self, query, key, value) -> bool:
@@ -576,8 +632,17 @@ def _tedpa_forward(original: Any) -> Any:
                 layout == "thd"
                 and packed is not None
                 and mask_name != "arbitrary"
-                and attention_mask is None
                 and attention_bias is None
+                and (
+                    attention_mask is None
+                    or (
+                        selection is not None
+                        and selection.policy == "auto"
+                        and _packed_self_padding_mask(
+                            self, query, key, value, attention_mask, mask_name, packed
+                        )
+                    )
+                )
             ):
                 return _packed_forward(
                     self, query, key, value, mask_name, packed, original
@@ -616,6 +681,99 @@ def _tedpa_forward(original: Any) -> Any:
             packed_seq_params=packed,
             num_splits=num_splits,
         )
+
+    return forward
+
+
+def _tedpa_forward_core20(original):
+    import torch
+
+    dispatch = _tedpa_forward(original)
+    if dispatch is None:
+        return None
+
+    retain_offsets = True
+
+    @functools.wraps(original)
+    def forward(
+        self,
+        query,
+        key,
+        value,
+        attention_mask,
+        attn_mask_type,
+        attention_bias=None,
+        packed_seq_params=None,
+        num_splits=None,
+        bf16_backward=None,
+    ):
+        if bf16_backward is not None:
+            # TE owns explicit backward precision. No alternate backend in
+            # this selector currently advertises that call contract.
+            if getattr(getattr(query, "device", None), "type", None) == "musa":
+                selection = _frozen_selection()[0]
+                if selection.policy == "force":
+                    raise _ops.NoCompatibleImplementation(
+                        _PATCH_ID + ".core20",
+                        f"bf16_backward={bf16_backward}",
+                        [
+                            (
+                                selection.implementations[0],
+                                "explicit TE backward precision",
+                            )
+                        ],
+                    )
+            return original(
+                self,
+                query,
+                key,
+                value,
+                attention_mask,
+                attn_mask_type,
+                attention_bias=attention_bias,
+                packed_seq_params=packed_seq_params,
+                num_splits=num_splits,
+                bf16_backward=bf16_backward,
+            )
+        token = None
+        if packed_seq_params is not None:
+            # The public forward has already bound this microbatch's group.
+            # _forward strips the Core-only fields before handing kwargs to TE.
+            self.kept_packed_seq_params.discard("cp_group")
+            self.kept_packed_seq_params.discard("local_cp_size")
+            if (
+                retain_offsets
+                and not torch.compiler.is_compiling()
+                and getattr(getattr(query, "device", None), "type", None) == "musa"
+                and getattr(packed_seq_params, "qkv_format", None) == "thd"
+                and getattr(packed_seq_params, "cu_seqlens_q_padded", None) is not None
+                and getattr(packed_seq_params, "cu_seqlens_kv_padded", None) is not None
+            ):
+                # The FA2 interface drops the separate physical offsets during backend
+                # selection. The ring reads them only for this exact packed call.
+                token = _ops.core_packed_cp_offsets.set(
+                    (
+                        packed_seq_params.cu_seqlens_q,
+                        packed_seq_params.cu_seqlens_kv,
+                        packed_seq_params.cu_seqlens_q_padded,
+                        packed_seq_params.cu_seqlens_kv_padded,
+                    )
+                )
+        try:
+            return dispatch(
+                self,
+                query,
+                key,
+                value,
+                attention_mask,
+                attn_mask_type,
+                attention_bias=attention_bias,
+                packed_seq_params=packed_seq_params,
+                num_splits=num_splits,
+            )
+        finally:
+            if token is not None:
+                _ops.core_packed_cp_offsets.reset(token)
 
     return forward
 
@@ -660,8 +818,94 @@ def _is_megatron_wrapper(module) -> bool:
     )
 
 
+def _native_packed_fp32(original, module, args, query, key, value, mask_name, patch_id):
+    """Run direct TE self-attention per unpadded sequence on the verified Core 0.20.1 stack."""
+    from types import SimpleNamespace
+
+    import torch
+
+    lengths = args.get("cu_seqlens_q")
+    limit = args.get("max_seqlen_q")
+    if (
+        mask_name not in ("padding", "padding_causal")
+        or args.get("attention_mask") is not None
+        or args.get("core_attention_bias") is not None
+        or args.get("window_size") is not None
+        or type(limit) is not int
+        or limit != args.get("max_seqlen_kv")
+        or type(lengths) is not torch.Tensor
+        or lengths is not args.get("cu_seqlens_kv")
+        or lengths.dtype != torch.int32
+        or lengths.ndim != 1
+        or lengths.device != query.device
+        or not lengths.is_contiguous()
+        or any(
+            type(t) is not torch.Tensor or t.dtype != torch.float32 or t.ndim != 3
+            for t in (query, key, value)
+        )
+        or query.shape != key.shape
+        or key.shape != value.shape
+        or getattr(module, "attention_type", "self") != "self"
+        or getattr(module, "softmax_type", "vanilla") != "vanilla"
+        or getattr(module, "return_max_logit", False)
+        or getattr(module, "fp8", False)
+        or torch.compiler.is_compiling()
+        or torch.musa.get_device_capability(query.device) != (3, 1)
+    ):
+        return NotImplemented
+    packed = SimpleNamespace(cu_seqlens_q=lengths, cu_seqlens_kv=lengths)
+    if not _eligible(module, query, key, value, packed, None, mask_name, None):
+        return NotImplemented
+    if _frozen_selection()[0].policy == "upstream":
+        return NotImplemented
+
+    def dense_original(
+        layer,
+        q,
+        k,
+        v,
+        attention_mask,
+        attn_mask_type,
+        attention_bias=None,
+        packed_seq_params=None,
+        num_splits=None,
+    ):
+        return original(
+            layer,
+            q,
+            k,
+            v,
+            attention_mask=attention_mask,
+            qkv_format="sbhd",
+            attn_mask_type=_mask_type_name(attn_mask_type),
+        )
+
+    with torch.musa.device(query.device):
+        if torch.musa.is_current_stream_capturing():
+            return NotImplemented
+        return _packed_forward(
+            module,
+            query,
+            key,
+            value,
+            mask_name,
+            packed,
+            dense_original,
+            patch_id=patch_id,
+            max_seqlen=limit,
+        )
+
+
 def _native_dispatch(
-    original, signature, self, args, kwargs, *, patch_id, rc5_gaps_only
+    original,
+    signature,
+    self,
+    args,
+    kwargs,
+    *,
+    patch_id,
+    rc5_gaps_only,
+    packed_fp32=False,
 ):
     """Dispatch one bound DotProductAttention.forward call (both TE variants).
 
@@ -699,10 +943,7 @@ def _native_dispatch(
     bias = arguments.get("core_attention_bias")
     if (
         getattr(getattr(query, "device", None), "type", None) != "musa"
-        or layout not in ("sbhd", "bshd")
         or mask_type is None
-        or arguments.get("cu_seqlens_q") is not None
-        or arguments.get("cu_seqlens_kv") is not None
         or arguments.get("checkpoint_core_attention", False)
         or arguments.get("alibi_slopes") is not None
         or (window is not None and tuple(window) not in ((-1, -1), (-1, 0)))
@@ -711,6 +952,18 @@ def _native_dispatch(
     ):
         return original(self, *args, **kwargs)
     mask_name = _mask_type_name(mask_type)
+    if packed_fp32 and layout == "thd":
+        result = _native_packed_fp32(
+            original, self, arguments, query, key, value, mask_name, patch_id
+        )
+        if result is not NotImplemented:
+            return result
+    if (
+        layout not in ("sbhd", "bshd")
+        or arguments.get("cu_seqlens_q") is not None
+        or arguments.get("cu_seqlens_kv") is not None
+    ):
+        return original(self, *args, **kwargs)
     if not _eligible(self, query, key, value, None, None, mask_name, attention_mask):
         return original(self, *args, **kwargs)
     selection, candidates, pre_rejections = _frozen_selection()
@@ -838,6 +1091,58 @@ _TE213_HARDCODED_FLASH = (
 )
 
 
+def _te_selected_local_sink(original):
+    import inspect
+    import textwrap
+
+    if not callable(original):
+        return None
+    raw = inspect.unwrap(original)
+    try:
+        lines, first = inspect.getsourcelines(raw)
+    except (OSError, TypeError):
+        return None
+    source = textwrap.dedent("".join(lines))
+    if source.count(_TE213_HARDCODED_FLASH) != 1 or raw.__code__.co_freevars:
+        return None
+    # All input checks, cache updates, RNG and softmax-offset handling stay in
+    # TE. Its locally forced flash survives unless TE selected only unfused.
+    source = source.replace(
+        _TE213_HARDCODED_FLASH,
+        "use_flash_attention = use_flash_attention or use_fused_attention or not use_unfused_attention",
+    )
+    namespace: dict[str, Any] = {}
+    exec(
+        compile("\n" * (first - 1) + source, raw.__code__.co_filename, "exec"),
+        raw.__globals__,
+        namespace,
+    )
+    return namespace[raw.__name__]
+
+
+def _uses_bridge_local_sink(module, query, key, value, qkv_format):
+    import sys
+
+    import torch
+
+    owner = sys.modules.get(
+        "megatron.bridge.models.mimo_v2_flash.modeling_mimo_v2_flash"
+    )
+    cls = getattr(owner, "MiMoV2FlashTEDotProductAttention", None)
+    return (
+        cls is not None
+        and isinstance(module, cls)
+        and module.softmax_type == "learnable"
+        and module.config.context_parallel_size == 1
+        and (qkv_format or module.qkv_format) == "sbhd"
+        and all(type(t) is torch.Tensor and t.ndim == 4 for t in (query, key, value))
+        and query.device.type == "musa"
+        and query.device == key.device == value.device
+        and query.dtype == key.dtype == value.dtype == torch.bfloat16
+        and _frozen_selection()[0].policy == "auto"
+    )
+
+
 def _native_dpa_dispatch_te213(original: Any) -> Any:
     """TE 2.13 variant: the vendor build overrides its own backend selector.
 
@@ -860,6 +1165,9 @@ def _native_dpa_dispatch_te213(original: Any) -> Any:
     if not _te213_musa_flash_shim():
         return None
     signature = inspect.signature(original)
+    packed_fp32 = _musa_live()
+
+    local_sink = _te_selected_local_sink(original) if packed_fp32 else None
 
     @functools.wraps(original)
     def forward(
@@ -911,14 +1219,20 @@ def _native_dpa_dispatch_te213(original: Any) -> Any:
             fp8_output=fp8_output,
             num_splits=num_splits,
         )
+        selected_forward = original
+        if local_sink is not None and _uses_bridge_local_sink(
+            self, query_layer, key_layer, value_layer, qkv_format
+        ):
+            selected_forward = local_sink
         return _native_dispatch(
-            original,
+            selected_forward,
             signature,
             self,
             args,
             kwargs,
             patch_id=_NATIVE_TE213_PATCH_ID,
             rc5_gaps_only=True,
+            packed_fp32=packed_fp32,
         )
 
     return forward
@@ -936,7 +1250,7 @@ def _skip_when_core_te_unavailable(module):
     return None
 
 
-PATCHES = (
+PATCHES: tuple[AttrPatch, ...] = (
     AttrPatch(
         id=_PATCH_ID,
         target=_TARGET,
@@ -987,6 +1301,17 @@ PATCHES = (
             "test_multi_latent_attention.py and resharding/test_model_swap.py; "
             "delete only if the native path passes."
         ),
+    ),
+    AttrPatch(
+        id=_PATCH_ID + ".core20",
+        target="megatron.core.extensions.transformer_engine:TEDotProductAttention._forward",
+        version_gates=("megatron-core >=0.20,<0.21",),
+        skip_when=_skip_when_core_te_unavailable,
+        replace=_tedpa_forward_core20,
+        rationale="On the audited MUSA FA2 stack, Core packed attention with dropout reaches a kernel that rejects nonzero dropout.",
+        strategy="Dispatch inside Core's runtime CP binding, reuse the measured attention capabilities, and preserve explicit TE backward precision. During local graph capture, keep bounded padded THD sequence lengths and offsets on the device, isolating the storage of each sequence.",
+        upstream="Megatron-Core 0.20.0 and 0.20.1 TEDotProductAttention.forward and _forward in megatron/core/extensions/transformer_engine.py.",
+        remove_when="Disable this variant and verify packed/padded THD with dropout and dynamic CP binding, restoration and backward on the vendor stack.",
     ),
     AttrPatch(
         id=_NATIVE_PATCH_ID,
@@ -1042,9 +1367,10 @@ PATCHES = (
         # Vendor TE 2.13 (213a232e, develop-v2.13 773c4c1a, develop-v2.13-musa520
         # 0dc5c761) shares this forward signature and forces flash after the
         # selector; the 2.0 line keeps the hard-code in musa/pytorch/attention.py
-        # (previous variant). Same megatron envelope as that variant.
+        # (previous variant). Core 0.20's fully-sharded tests also construct
+        # native TE layers and call this same versioned TE target.
         version_gates=(
-            "megatron-core >=0.16,<0.20",
+            "megatron-core >=0.16,<0.21",
             "transformer_engine >=2.13,<2.14",
         ),
         replace=_native_dpa_dispatch_te213,
@@ -1058,8 +1384,9 @@ PATCHES = (
             "'FlashAttention only supports FP16 and BF16 data types'."
         ),
         strategy=(
-            "Same in-place forward replacement and dense-only scope as the TE 2.0 "
-            "variant, with the 2.13 signature; the four new arguments must keep "
+            "Dispatch dense calls and, on Core 0.20.1/S5000, FP32 unpadded THD "
+            "self-attention with shared sequence boundaries through the same dense "
+            "backend for each segment. TE 2.13's four new arguments must keep "
             "their defaults or the call stays TE's. Under the auto policy only "
             "the measured RC5 shim gaps (FP32, D=192/256, training dropout, q "
             "head dim outside [64, 192]) are dispatched; every other call and "
@@ -1079,5 +1406,262 @@ PATCHES = (
             "distributed/mfsdp_v1/test_mfsdp_fully_shard.py with FP32 "
             "te_transformer models."
         ),
+    ),
+)
+
+
+def _rope_audio_windows(policies, count, device):
+    """Map the two Core audio mask policies back to the original sequence order."""
+    import torch
+
+    windows = {}
+    for policy in policies:
+        if not isinstance(policy, dict) or set(policy) != {
+            "mask_type",
+            "window_size",
+            "sequence_ids",
+        }:
+            return None
+        mask, window, ids = (
+            policy["mask_type"],
+            policy["window_size"],
+            policy["sequence_ids"],
+        )
+        if (
+            not isinstance(window, tuple)
+            or len(window) != 2
+            or not all(type(x) is int for x in window)
+        ):
+            return None
+        if mask == "padding" and window == (-1, -1):
+            left = None
+        elif mask == "padding_causal" and window[0] >= -1 and window[1] == 0:
+            left = window[0]
+        else:
+            return None
+        if (
+            type(ids) is not torch.Tensor
+            or ids.ndim != 1
+            or ids.dtype not in (torch.int32, torch.int64)
+            or ids.device != device
+        ):
+            return None
+        for index in ids.detach().cpu().tolist():
+            if not 0 <= index < count or index in windows:
+                return None
+            windows[index] = left
+    if len(windows) != count:
+        return None
+    return [windows[i] for i in range(count)]
+
+
+def _rope_audio_attention(query, key, value, spans, windows):
+    """Evaluate each sequence on device, bounding the score tensor per query tile."""
+    import torch
+
+    heads, dim = query.shape[1:]
+    blocks = []
+    with torch.autocast(device_type=query.device.type, enabled=False):
+        for (start, length, _), left in zip(spans, windows, strict=True):
+            if length == 0:
+                continue
+            q, k, v = (
+                x.narrow(0, start, length).transpose(0, 1).float()
+                for x in (query, key, value)
+            )
+            tile = max(1, 1048576 // (heads * length))
+            for begin in range(0, length, tile):
+                end = min(length, begin + tile)
+                k0 = max(0, begin - left) if left is not None and left >= 0 else 0
+                k1 = length if left is None else end
+                scores = (q[:, begin:end] @ k[:, k0:k1].transpose(1, 2)) * (dim**-0.5)
+                if left is not None:
+                    rows = torch.arange(begin, end, device=q.device)[:, None]
+                    cols = torch.arange(k0, k1, device=q.device)[None, :]
+                    mask = cols > rows
+                    if left >= 0:
+                        mask = mask | (cols < rows - left)
+                    scores = scores.masked_fill(mask, float("-inf"))
+                out = scores.softmax(-1) @ v[:, k0:k1]
+                blocks.append(out.transpose(0, 1).to(query.dtype))
+    return torch.cat(blocks).reshape(query.shape[0], heads * dim)
+
+
+def _rope_audio_mixed_policies(original):
+    import inspect
+
+    if not _musa_live():
+        return None
+    try:
+        from transformer_engine.pytorch import DotProductAttention
+    except ImportError:
+        return None
+    if (
+        "thd_attention_policies"
+        in inspect.signature(DotProductAttention.forward).parameters
+    ):
+        return None
+    import torch
+
+    @functools.wraps(original)
+    def _run_packed_te_attention(
+        self,
+        query,
+        key,
+        value,
+        cu_seqlens,
+        max_seqlen,
+        *,
+        is_causal,
+        attention_policies=None,
+    ):
+        if (
+            attention_policies is not None
+            and type(query) is torch.Tensor
+            and query.device.type == "musa"
+            and query.dtype in (torch.float32, torch.bfloat16)
+            and query.ndim == 3
+            and all(query.shape)
+            and all(
+                type(x) is torch.Tensor
+                and x.shape == query.shape
+                and x.dtype == query.dtype
+                and x.device == query.device
+                for x in (key, value)
+            )
+            and type(cu_seqlens) is torch.Tensor
+            and cu_seqlens.ndim == 1
+            and cu_seqlens.dtype == torch.int32
+            and cu_seqlens.device == query.device
+            and type(max_seqlen) is int
+            and max_seqlen > 0
+            and isinstance(getattr(attention_policies, "policies", None), (tuple, list))
+            and not torch.compiler.is_compiling()
+            and torch.musa.get_device_capability(query.device) == (3, 1)
+            and _frozen_selection()[0].policy == "auto"
+        ):
+            from transformer_engine.pytorch import DotProductAttention
+
+            attention = self._packed_te_attention()
+            with torch.musa.device(query.device):
+                if (
+                    type(attention) is DotProductAttention
+                    and getattr(attention, "cp_group", None) is None
+                    and not _effective_dropout(attention)
+                    and not torch.musa.is_current_stream_capturing()
+                ):
+                    spans = _packed_spans(cu_seqlens, None, query.shape[0])
+                    windows = _rope_audio_windows(
+                        attention_policies.policies, len(spans), query.device
+                    )
+                    if windows is not None and all(
+                        n <= max_seqlen for _, n, _ in spans
+                    ):
+                        with torch.autocast("musa", enabled=False):
+                            return _rope_audio_attention(
+                                query, key, value, spans, windows
+                            )
+        return original(
+            self,
+            query,
+            key,
+            value,
+            cu_seqlens,
+            max_seqlen,
+            is_causal=is_causal,
+            attention_policies=attention_policies,
+        )
+
+    return _run_packed_te_attention
+
+
+PATCHES += (
+    AttrPatch(
+        id="megatron.audio.rope-packed-policies",
+        target="megatron.core.models.audio.nemo_rope_transformer_encoder:MultiHeadAttention._run_packed_te_attention",
+        # nemo_rope_transformer_encoder.py is byte-identical in core_v0.20.0 (685fb8b)
+        # and core_v0.20.1 (f7aa73b); the defect is TE 2.13 rejecting
+        # thd_attention_policies, independent of torch_musa. <0.21/<2.14 conservative.
+        version_gates=(
+            "megatron-core >=0.20,<0.21",
+            "transformer_engine >=2.13,<2.14",
+        ),
+        replace=_rope_audio_mixed_policies,
+        rationale="Core 0.20.1 passes grouped per-sequence mask policies to packed RoPE audio attention. Vendor TE 2.13 rejects the thd_attention_policies keyword.",
+        strategy="Honor the padding, causal and left-context masks in original token order using tiled FP32 device attention for eager S5000 BF16/FP32 training. Scalar policies retain the original TE path.",
+        upstream="Megatron-Core 0.20.1 nemo_rope_transformer_encoder.MultiHeadAttention._run_packed_te_attention and RopeTransformerEncoder.forward_packed.",
+        remove_when="The installed TE supports grouped THD policies and the original mixed-window audio test and training gradients pass on MUSA.",
+    ),
+)
+
+
+def _with_stable_csa_lookup(original, lookup):
+    from ...ops.row_lookup import bind_row_lookup
+
+    return bind_row_lookup(
+        original, "kv_flat", "safe_indices.reshape(-1)", lookup, "index"
+    )
+
+
+def _csa_repeated_kv(original):
+
+    if not _musa_live():
+        return None
+    import torch
+
+    from ...ops.row_lookup import make_stable_row_lookup
+
+    stable = _with_stable_csa_lookup(original, make_stable_row_lookup(torch))
+    if stable is None:
+        return None
+
+    @functools.wraps(original)
+    def attention(query, kv_full, attn_sink, topk_indices, softmax_scale):
+        if (
+            type(kv_full) is torch.Tensor
+            and kv_full.device.type == "musa"
+            and kv_full.dtype == torch.bfloat16
+            and kv_full.requires_grad
+            and torch.is_grad_enabled()
+            and all(
+                type(t) is torch.Tensor
+                and t.device == kv_full.device
+                and t.layout == torch.strided
+                for t in (query, attn_sink, topk_indices)
+            )
+            and kv_full.layout == torch.strided
+            and query.dtype == torch.bfloat16
+            and topk_indices.dtype in (torch.int32, torch.int64)
+            and query.ndim == 4
+            and kv_full.ndim == 3
+            and topk_indices.ndim == 3
+            and all(n > 0 for n in kv_full.shape)
+            and topk_indices.numel() > 0
+            and not torch.compiler.is_compiling()
+            and torch.musa.get_device_capability(kv_full.device) == (3, 1)
+        ):
+            with torch.musa.device(kv_full.device):
+                if not torch.musa.is_current_stream_capturing():
+                    return stable(
+                        query, kv_full, attn_sink, topk_indices, softmax_scale
+                    )
+        return original(query, kv_full, attn_sink, topk_indices, softmax_scale)
+
+    return attention
+
+
+PATCHES += (
+    AttrPatch(
+        id="megatron.csa.repeated-kv-gradient",
+        target="megatron.core.transformer.experimental_attention_variant.csa:unfused_compressed_sparse_attn",
+        rebind_prefixes=("megatron.core.transformer.experimental_attention_variant",),
+        # Audited on torch_musa 2.9.0.post1 and 2.13.0.post1+ea6d1ac: skewed
+        # BF16 index_select backward precision loss still reproduces on 2.13.
+        version_gates=("megatron-core >=0.20,<0.21", "torch_musa >=2.9,<2.14"),
+        replace=_csa_repeated_kv,
+        rationale="Core's native compressed sparse attention gathers the same KV row for many queries. On S5000 the BF16 backward accumulates that row in varying order and loses precision.",
+        strategy="Reuse the deterministic row lookup with FP32 segmented sums for trainable BF16 KV. Preserve Core's score, sink, masking, softmax, output dtype and inference path.",
+        upstream="Core 0.20.1 experimental_attention_variant/csa.py unfused_compressed_sparse_attn and the MUSA 2.9/2.13 index_select backward.",
+        remove_when="The native BF16 gather backward is repeatable, agrees with a high precision reference on skewed indices, and produces repeatable compressor gradients in DeepSeek V4.",
     ),
 )

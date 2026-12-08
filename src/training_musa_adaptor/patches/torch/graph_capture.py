@@ -63,6 +63,77 @@ def replace_capture_begin(original: Any) -> Any:
     return capture_begin
 
 
+def _device_capture_stream(original):
+    import inspect
+
+    params = tuple(inspect.signature(original).parameters)
+    if params[:4] != ("self", "musa_graph", "pool", "stream"):
+        return None
+    from threading import Lock
+
+    streams = {}
+    lock = Lock()
+
+    @functools.wraps(original)
+    def init(self, musa_graph, pool=None, stream=None, capture_error_mode="global"):
+        import torch
+
+        musa = torch.musa
+        if stream is None:
+            with lock:
+                default = type(self).default_capture_stream
+                current = musa.current_device()
+                if (
+                    isinstance(default, musa.Stream)
+                    and default.device.index != current
+                    and musa.get_device_capability(current) == (3, 1)
+                ):
+                    if current not in streams:
+                        streams[current] = musa.Stream(device=current)
+                    stream = streams[current]
+                return original(self, musa_graph, pool, stream, capture_error_mode)
+        return original(self, musa_graph, pool, stream, capture_error_mode)
+
+    return init
+
+
+def _same_device_capture(torch, outputs):
+    if not outputs or not torch.autograd.is_multithreading_enabled():
+        return False
+    first = outputs[0]
+    return (
+        type(first) in (torch.Tensor, torch.nn.Parameter)
+        and first.device.type == "musa"
+        and first.device.index == torch.musa.current_device()
+        and torch.musa.is_current_stream_capturing()
+        and torch.musa.get_device_capability(first.device) == (3, 1)
+        and all(
+            type(t) in (torch.Tensor, torch.nn.Parameter) and t.device == first.device
+            for t in outputs[1:]
+        )
+    )
+
+
+def _capturing_backward(original):
+    import inspect
+
+    params = tuple(inspect.signature(original).parameters)
+    if not params or params[0] != "t_outputs":
+        return None
+
+    @functools.wraps(original)
+    def run_backward(t_outputs, *args, **kwargs):
+        import torch
+
+        if _same_device_capture(torch, t_outputs):
+            # The relaxed capture mode belongs to the calling host thread.
+            with torch.autograd.set_multithreading_enabled(False):
+                return original(t_outputs, *args, **kwargs)
+        return original(t_outputs, *args, **kwargs)
+
+    return run_backward
+
+
 PATCHES = (
     AttrPatch(
         id="torch.musa-graph.relaxed-capture-allocation",
@@ -73,5 +144,32 @@ PATCHES = (
         strategy="Wrap MUSAGraph.capture_begin, which torch.musa.graph/torch.cuda.graph and make_graphed_callables all reach, and start global/thread_local captures in relaxed mode. Pool, relaxed and unknown modes pass through unchanged; the allocator, graph pools and replay are untouched. Declines unless the audited Python signature is present.",
         upstream="torch_musa release/2.7.1 b7862e1c, release/2.9.0 08d66e77 and release/2.9.1 01a53e62: MUSACachingAllocator.cpp musaMallocMaybeCapturing and musa_graph/graphs.py MUSAGraph.capture_begin; PyTorch CUDACachingAllocator cudaMallocMaybeCapturing. See MUSA_GRAPH_CAPTURE_2026-10-20.md.",
         remove_when="Remove once the delivered torch_musa enables the relaxed guard in musaMallocMaybeCapturing (2.9.1 built against MUSA >= 5.1); verify with this patch disabled that x.float(), x + 1 and a fresh segment capture and replay in global and thread_local modes.",
+    ),
+    AttrPatch(
+        id="torch.musa-graph.backward-capture-thread",
+        target="torch.autograd.graph:_engine_run_backward",
+        # Audited on torch_musa 2.9.0.post1 and 2.13.0.post1+ea6d1ac: PyTorch
+        # _engine_run_backward signature and autograd worker thread behavior
+        # are unchanged; <2.14 is a conservative unaudited-release boundary.
+        version_gates=("torch_musa >=2.9,<2.14",),
+        replace=_capturing_backward,
+        rebind_prefixes=("torch.autograd",),
+        rationale="A fresh allocator segment in an autograd worker can invalidate a relaxed S5000 graph capture. The upstream GDN backward first hits this in a FP32 multiply.",
+        strategy="While the calling stream is capturing, run an all-MUSA backward on its host thread with PyTorch's scoped autograd setting. Restore the setting on return and exception.",
+        upstream="PyTorch 2.9.0 autograd.graph._engine_run_backward, torch_musa allocator and Megatron Core 0.20.1 test_torch_chunk_gated_delta_rule_cuda_graph.",
+        remove_when="Fresh backward allocations and changed-input GDN replays succeed on the native autograd worker during capture.",
+    ),
+    AttrPatch(
+        id="torch.musa-graph.device-capture-stream",
+        target=f"{_GRAPHS}:graph.__init__",
+        # Audited on torch_musa 2.9.0.post1 and 2.13.0.post1+ea6d1ac:
+        # graph.default_capture_stream is still cached as a single class
+        # attribute on device 0 when capturing on device 1.
+        version_gates=("torch_musa >=2.9,<2.14",),
+        replace=_device_capture_stream,
+        rationale="This torch_musa context caches one implicit capture stream across devices. A graph captured after moving to a second S5000 silently replays stale results.",
+        strategy="Reuse the vendor default on its device. On another S5000, pass a persistent native capture stream belonging to the current device. Explicit streams and pool handles retain their original semantics.",
+        upstream="torch_musa 2.9.0.post1 musa_graph/graphs.py graph.__init__ and Transformer Engine make_graphed_callables.",
+        remove_when="The vendor selects an implicit stream per device and alternating two-device forward and backward graph replays agree with eager execution.",
     ),
 )

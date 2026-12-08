@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import functools
 import logging
+import sys
 from typing import Any
 
 from ..._engine import AttrPatch
@@ -151,7 +152,97 @@ def _noop_set_jit_fusion_options_core19(original: Any) -> Any:
     return set_jit_fusion_options
 
 
+class _PackedStatsTorch:
+    """Torch binding of the packed SFT logging module."""
+
+    def __init__(self, torch):
+        self._torch = torch
+
+    def __getattr__(self, name):
+        return getattr(self._torch, name)
+
+    def quantile(
+        self, input, q, dim=None, keepdim=False, *, interpolation="linear", out=None
+    ):
+        torch = self._torch
+        if (
+            type(input) is torch.Tensor
+            and input.device.type == "musa"
+            and input.dtype == torch.float64
+            and input.ndim == 1
+            and not input.requires_grad
+            and type(q) is float
+            and q == 0.5
+            and dim is None
+            and not keepdim
+            and interpolation == "linear"
+            and out is None
+            and torch.musa.get_device_capability(input.device) == (3, 1)
+        ):
+            # One length per original sample, after the upstream all-gather.
+            # The caller immediately logs this scalar using .item().
+            return torch.quantile(input.cpu(), q).to(input.device)
+        return torch.quantile(
+            input, q, dim, keepdim, interpolation=interpolation, out=out
+        )
+
+
+def _packed_stats_torch(original):
+    if not musa_available():
+        return None
+    module = sys.modules.get("megatron.training.logging.packed_sequence_stats")
+    if not callable(
+        getattr(module, "consume_packed_sequence_stats_in_iteration", None)
+    ):
+        return None
+    return _PackedStatsTorch(original)
+
+
+def _accept_fused_musa_l2(original):
+    if "_FUSED_L2_NORM_DTYPES" not in getattr(original, "__globals__", {}):
+        return None
+    torch = original.__globals__["torch"]
+    dtypes = original.__globals__["_FUSED_L2_NORM_DTYPES"]
+
+    @functools.wraps(original)
+    def accepts(tensor):
+        if type(tensor) is torch.Tensor and tensor.device.type == "musa":
+            return (
+                tensor.numel() > 0
+                and tensor.is_contiguous()
+                and tensor.dtype in dtypes
+                and torch.musa.get_device_capability(tensor.device) == (3, 1)
+            )
+        return original(tensor)
+
+    return accepts
+
+
 PATCHES = (
+    AttrPatch(
+        id="megatron.training.tensor-metric.fused-l2",
+        target="megatron.training.tensor_metrics.definitions:_accepts_fused_l2_norm",
+        replace=_accept_fused_musa_l2,
+        # Audited on TE 2.13.0+496599c8 and TE 2.20.2+14b44a12: both expose
+        # tex.multi_tensor_l2norm working on S5000 while Core checks cuda.
+        version_gates=("megatron-core >=0.20,<0.21", "transformer_engine >=2.13,<2.21"),
+        rationale="Core's fused L2 admission recognizes only the CUDA device spelling, excluding supported S5000 inputs from the batched TE kernel.",
+        strategy="Admit nonempty contiguous plain MUSA tensors in Core's original dtype set on S5000. Core performs grouping, per-tensor reduction and placement.",
+        upstream="Megatron Core 0.20.1 megatron/training/tensor_metrics/definitions.py and MUSA TE 2.13/2.20.2 multi_tensor_l2norm.",
+        remove_when="Core recognizes the private-use device for TE L2 and passes the original three-dtype replay with the MUSA kernel.",
+    ),
+    AttrPatch(
+        id="megatron.training.packed-stats.fp64-median",
+        target="megatron.training.logging.packed_sequence_stats:torch",
+        replace=_packed_stats_torch,
+        # Audited on torch_musa 2.9.0.post1 and 2.13.0.post1+ea6d1ac: FP64
+        # torch.quantile on S5000 still fails with muDNN Sort NOT_SUPPORTED.
+        version_gates=("megatron-core >=0.20,<0.21", "torch_musa >=2.9,<2.14"),
+        rationale="The per-iteration packed SFT median calls torch.quantile on a gathered FP64 length vector. S5000 muDNN rejects the underlying FP64 sort.",
+        strategy="Evaluate the scalar FP64 median of sample lengths with native CPU torch.quantile, then return it to the input device. The module keeps its original state, reset and MCCL collectives.",
+        upstream="NVIDIA/Megatron-LM core_v0.20.1 megatron/training/logging/packed_sequence_stats.py.",
+        remove_when="The native FP64 quantile passes the original eight-rank packed statistics file and returns the exact midpoint of large adjacent integer lengths.",
+    ),
     AttrPatch(
         id="megatron.training.profile.pytorch",
         rebind_prefixes=("megatron",),

@@ -523,6 +523,42 @@ def _unfused_where_apex_cannot_fuse_core19(original: Any) -> Any:
     return apply_rotary_pos_emb
 
 
+def _unfused_where_apex_cannot_fuse_core20(original):
+    from inspect import signature
+
+    if "max_seqlen" not in signature(original).parameters:
+        return None
+
+    @functools.wraps(original)
+    def apply_rotary_pos_emb(
+        t,
+        freqs,
+        config,
+        cu_seqlens=None,
+        mscale=1.0,
+        cp_group=None,
+        mla_rotary_interleaved=False,
+        inverse=False,
+        mla_output_remove_interleaving=False,
+        max_seqlen=None,
+    ):
+        return _dispatch_rope(
+            original,
+            t,
+            freqs,
+            config,
+            cu_seqlens,
+            mscale,
+            cp_group,
+            mla_rotary_interleaved=mla_rotary_interleaved,
+            inverse=inverse,
+            mla_output_remove_interleaving=mla_output_remove_interleaving,
+            max_seqlen=max_seqlen,
+        )
+
+    return apply_rotary_pos_emb
+
+
 PATCHES = (
     AttrPatch(
         id="megatron.embeddings.fused-rope.aten",
@@ -739,8 +775,7 @@ PATCHES = (
         # (attention.py:1586/1605 and multi_latent_attention.py:1221/1232
         # in /home/Megatron-LM-v0.20.1), which this fixed-signature wrapper
         # does not accept. <0.20 is therefore a confirmed contract boundary;
-        # the 0.20.x contract needs a separate core20 variant (tracked as a
-        # known gap on this stack).
+        # the 0.20.x contract is handled by the separate .core20 variant below.
         version_gates=("megatron-core >=0.19,<0.20",),
         replace=_unfused_where_apex_cannot_fuse_core19,
         rationale=(
@@ -765,5 +800,16 @@ PATCHES = (
             "when the MUSA fused kernels cover interleaved and context-parallel "
             "packed sequences, or upstream selects the unfused kernel for them."
         ),
+    ),
+    AttrPatch(
+        id="megatron.embeddings.rope-fusion.unfused-fallback.core20",
+        rebind_prefixes=("megatron",),
+        target=f"{_ROPE_UTILS}:apply_rotary_pos_emb",
+        version_gates=("megatron-core >=0.20,<0.21",),
+        replace=_unfused_where_apex_cannot_fuse_core20,
+        rationale="Core 0.20 adds inverse rotation, MLA output layout and packed max_seqlen to the dispatcher. The installed fallback must preserve all three.",
+        strategy="Retain upstream routing for the new options and reuse the existing fused-kernel checks for dense, interleaved and packed CP input.",
+        upstream="Megatron-Core 0.20.0 and 0.20.1 megatron/core/models/common/embeddings/rope_utils.py:apply_rotary_pos_emb.",
+        remove_when="Retire after native fused kernels serve the MUSA configurations covered by this dispatcher and their gradients.",
     ),
 )

@@ -96,6 +96,12 @@ def test_registration_and_suite():
         "torch.linalg.qr.cpu-fallback",
         "torch.linalg.svd.cpu-fallback",
         "torch.linalg.det.cpu-fallback",
+        "torch.ops.bucketize.mixed-int-musa",
+        "torch.ops.equal.fp8-musa",
+        "torch.ops.equal.fp8-tensor-musa",
+        "torch.ops.norm.empty-musa",
+        "torch.ops.mean.empty-musa",
+        "torch.ops.mean.empty-tensor-musa",
     }
     assert _torch_ops in SUITES["torch_ops"]
     assert all(patch in PATCHES for patch in _torch_ops.PATCHES)
@@ -2723,3 +2729,311 @@ def test_linalg_det_musa_tensor_passes_to_native(torch_musa_runtime, monkeypatch
     sentinel = object()
     wrapped = _lapackless_wrapper(monkeypatch, _DET_ID, Mock(return_value=sentinel))
     assert wrapped(A) is sentinel
+
+
+def test_bucketize_mixed_int_cpu_passthrough():
+    # Real CPU calls keep exact native behavior including both overloads and errors.
+    wrapped = _torch_ops.replace_bucketize_mixed_int(torch.bucketize)
+    a = torch.tensor([0, 2, 5], dtype=torch.int64)
+    b = torch.tensor([1, 3], dtype=torch.int32)
+    torch.testing.assert_close(
+        wrapped(a, b, right=True), torch.bucketize(a, b, right=True)
+    )
+    torch.testing.assert_close(
+        wrapped(2, b, right=True), torch.bucketize(2, b, right=True)
+    )
+    with pytest.raises(TypeError):
+        wrapped(a, b, True)
+
+
+def test_bucketize_mixed_int_promotes_only_musa_int32_operand(stub_module):
+    from unittest.mock import Mock
+
+    class Tensor:
+        layout = "strided"
+        is_nested = False
+
+        def __init__(self, dtype, dev="musa"):
+            self.dtype = dtype
+            self.device = types.SimpleNamespace(type=dev)
+            self.to = Mock(return_value=("promoted", dtype))
+
+    stub_module(
+        "torch",
+        Tensor=Tensor,
+        nn=types.SimpleNamespace(Parameter=type("Parameter", (Tensor,), {})),
+        strided="strided",
+        int32="i32",
+        int64="i64",
+    )
+    orig = Mock(return_value="sentinel")
+    wrapped = _torch_ops.replace_bucketize_mixed_int(orig)
+
+    i64 = Tensor("i64")
+    i32 = Tensor("i32")
+    i64.device = i32.device
+    assert wrapped(i64, i32, right=True) == "sentinel"
+    i32.to.assert_called_once_with("i64")
+    i64.to.assert_not_called()
+    orig.assert_called_once_with(i64, ("promoted", "i32"), right=True)
+
+    orig.reset_mock()
+    i32.to.reset_mock()
+    assert wrapped(i32, i64, out_int32=True) == "sentinel"
+    i32.to.assert_called_once_with("i64")
+    orig.assert_called_once_with(("promoted", "i32"), i64, out_int32=True)
+
+    orig.reset_mock()
+    i32.to.reset_mock()
+    assert wrapped(3, i32, right=True) == "sentinel"
+    i32.to.assert_called_once_with("i64")
+    orig.assert_called_once_with(3, ("promoted", "i32"), right=True)
+
+    # Same-dtype and CPU delegate without calling .to().
+    orig.reset_mock()
+    i64_b = Tensor("i64")
+    i64_b.device = i64.device
+    assert wrapped(i64, i64_b) == "sentinel"
+    orig.assert_called_once_with(i64, i64_b)
+    i64.to.assert_not_called()
+
+    orig.reset_mock()
+    cpu64 = Tensor("i64", dev="cpu")
+    cpu32 = Tensor("i32", dev="cpu")
+    cpu64.device = cpu32.device
+    assert wrapped(cpu64, cpu32) == "sentinel"
+    orig.assert_called_once_with(cpu64, cpu32)
+    cpu32.to.assert_not_called()
+
+
+def test_fp8_equal_promotes_only_musa_e4m3_and_e5m2(stub_module):
+    from unittest.mock import Mock
+
+    class Tensor:
+        layout = "strided"
+        is_nested = False
+
+        def __init__(self, dtype, dev="musa"):
+            self.dtype = dtype
+            self.device = types.SimpleNamespace(type=dev)
+            self.float = Mock(return_value=("fp32", dtype))
+
+    stub_module(
+        "torch",
+        Tensor=Tensor,
+        nn=types.SimpleNamespace(Parameter=type("Parameter", (Tensor,), {})),
+        strided="strided",
+        float8_e4m3fn="e4m3",
+        float8_e5m2="e5m2",
+        float32="fp32",
+    )
+    for factory, kw_ok in (
+        (_torch_ops.replace_fp8_equal, True),
+        (_torch_ops.replace_fp8_tensor_equal, False),
+    ):
+        orig = Mock(return_value=True)
+        wrapped = factory(orig)
+        a = Tensor("e4m3")
+        b = Tensor("e4m3")
+        b.device = a.device
+        assert wrapped(a, b) is True
+        a.float.assert_called_once_with()
+        b.float.assert_called_once_with()
+        orig.assert_called_once_with(("fp32", "e4m3"), ("fp32", "e4m3"))
+
+        # Non-FP8 or CPU delegates without .float().
+        orig.reset_mock()
+        cpu_a = Tensor("e4m3", dev="cpu")
+        cpu_b = Tensor("e4m3", dev="cpu")
+        cpu_b.device = cpu_a.device
+        assert wrapped(cpu_a, cpu_b) is True
+        cpu_a.float.assert_not_called()
+        orig.assert_called_once_with(cpu_a, cpu_b)
+
+        if not kw_ok:
+            with pytest.raises(TypeError):
+                wrapped(self=a, other=b)
+
+
+def test_empty_musa_norm_routes_to_vector_norm(stub_module):
+    from unittest.mock import Mock
+
+    class Tensor:
+        layout = "strided"
+        is_nested = False
+
+        def __init__(self, n, dev="musa"):
+            self._n = n
+            self.device = types.SimpleNamespace(type=dev)
+
+        def numel(self):
+            return self._n
+
+    vec = Mock(return_value="vec_zero")
+    stub_module(
+        "torch",
+        Tensor=Tensor,
+        SymInt=int,
+        nn=types.SimpleNamespace(Parameter=type("Parameter", (Tensor,), {})),
+        strided="strided",
+        linalg=types.SimpleNamespace(vector_norm=vec),
+    )
+    orig = Mock(return_value="orig_val")
+    wrapped = _torch_ops.replace_empty_musa_norm(orig)
+
+    empty_m = Tensor(0, "musa")
+    assert wrapped(empty_m) == "vec_zero"
+    vec.assert_called_once_with(empty_m, 2, None, False, dtype=None)
+    orig.assert_not_called()
+
+    vec.reset_mock()
+    out_buf = object()
+    assert (
+        wrapped(empty_m, p=1, dim=0, keepdim=True, out=out_buf, dtype="fp32")
+        == "vec_zero"
+    )
+    vec.assert_called_once_with(empty_m, 1, [0], True, dtype="fp32", out=out_buf)
+    orig.assert_not_called()
+
+    # Non-empty MUSA, CPU empty, and nuclear norm stay on original.
+    vec.reset_mock()
+    orig.reset_mock()
+    non_empty_m = Tensor(6, "musa")
+    assert wrapped(non_empty_m, p="fro") == "orig_val"
+    orig.assert_called_once_with(
+        non_empty_m, p="fro", dim=None, keepdim=False, out=None, dtype=None
+    )
+    vec.assert_not_called()
+
+    orig.reset_mock()
+    empty_cpu = Tensor(0, "cpu")
+    assert wrapped(empty_cpu) == "orig_val"
+    orig.assert_called_once()
+    vec.assert_not_called()
+
+    orig.reset_mock()
+    assert wrapped(empty_m, p="nuc") == "orig_val"
+    orig.assert_called_once()
+    vec.assert_not_called()
+
+
+def test_empty_musa_mean_routes_to_sum_div_zero(stub_module):
+    from unittest.mock import Mock
+
+    class _DType:
+        def __init__(self, *, is_floating_point=False, is_complex=False):
+            self.is_floating_point = is_floating_point
+            self.is_complex = is_complex
+
+    f32 = _DType(is_floating_point=True)
+    f64 = _DType(is_floating_point=True)
+    i64 = _DType()
+
+    class _DivResult:
+        def __init__(self, label):
+            self.label = label
+
+        def __truediv__(self, other):
+            return (self.label, "/", other)
+
+        def div_(self, other):
+            return (self.label, "div_", other)
+
+    class Tensor:
+        layout = "strided"
+        is_nested = False
+
+        def __init__(self, n, dev, dt=f32):
+            self._n = n
+            self.device = types.SimpleNamespace(type=dev)
+            self.dtype = dt
+
+        def numel(self):
+            return self._n
+
+    sum_mock = Mock(return_value=_DivResult("summed"))
+    stub_module(
+        "torch",
+        Tensor=Tensor,
+        dtype=_DType,
+        float64=f64,
+        nn=types.SimpleNamespace(Parameter=type("Parameter", (Tensor,), {})),
+        strided="strided",
+        sum=sum_mock,
+    )
+    orig = Mock(return_value="orig_val")
+    orig.__name__ = "mean"
+    wrapped_fn = _torch_ops.replace_empty_musa_mean(orig)
+    wrapped_m = _torch_ops.replace_empty_musa_tensor_mean(orig)
+
+    empty_m = Tensor(0, "musa", f32)
+    assert wrapped_fn(empty_m) == ("summed", "/", 0)
+    sum_mock.assert_called_once_with(empty_m, (), False)
+    orig.assert_not_called()
+    assert wrapped_fn.__dict__["_tma_cpu_double_builtin"][1] == "aten::mean"
+
+    sum_mock.reset_mock()
+    assert wrapped_m(empty_m, 0, True, dtype=f32) == ("summed", "/", 0)
+    sum_mock.assert_called_once_with(empty_m, 0, True, dtype=f32)
+    orig.assert_not_called()
+
+    sum_mock.reset_mock()
+    out_buf = Tensor(0, "musa", f32)
+    out_buf.device = empty_m.device
+    assert wrapped_fn(empty_m, dim=0, out=out_buf) == ("summed", "div_", 0)
+    sum_mock.assert_called_once_with(empty_m, 0, False, out=out_buf)
+    orig.assert_not_called()
+
+    # Non-empty MUSA, CPU empty, FP64 (handled by double.py), and integral without float dtype delegate.
+    for case in (
+        Tensor(4, "musa", f32),
+        Tensor(0, "cpu", f32),
+        Tensor(0, "musa", f64),
+        Tensor(0, "musa", i64),
+    ):
+        sum_mock.reset_mock()
+        orig.reset_mock()
+        assert wrapped_m(case) == "orig_val"
+        orig.assert_called_once_with(case)
+        sum_mock.assert_not_called()
+
+    # Integral empty MUSA with explicit float32 dtype uses sum/0.
+    sum_mock.reset_mock()
+    orig.reset_mock()
+    empty_i64 = Tensor(0, "musa", i64)
+    assert wrapped_m(empty_i64, dtype=f32) == ("summed", "/", 0)
+    sum_mock.assert_called_once_with(empty_i64, (), False, dtype=f32)
+    orig.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "patch_id,musa_version,allowed",
+    [
+        ("torch.ops.bucketize.mixed-int-musa", "2.9.0.post1", False),
+        ("torch.ops.bucketize.mixed-int-musa", "2.13.0.post1+ea6d1ac", True),
+        ("torch.ops.bucketize.mixed-int-musa", "2.14.0rc1", False),
+        ("torch.ops.equal.fp8-musa", "2.8.0", False),
+        ("torch.ops.equal.fp8-musa", "2.9.0.post1", True),
+        ("torch.ops.equal.fp8-musa", "2.13.0.post1+ea6d1ac", True),
+        ("torch.ops.equal.fp8-musa", "2.14.0rc1", False),
+        ("torch.ops.equal.fp8-tensor-musa", "2.9.0.post1", True),
+        ("torch.ops.equal.fp8-tensor-musa", "2.14.0", False),
+        ("torch.ops.norm.empty-musa", "2.8.0", False),
+        ("torch.ops.norm.empty-musa", "2.9.0.post1", True),
+        ("torch.ops.norm.empty-musa", "2.13.0.post1+ea6d1ac", True),
+        ("torch.ops.norm.empty-musa", "2.14.0rc1", False),
+        ("torch.ops.mean.empty-musa", "2.8.0", False),
+        ("torch.ops.mean.empty-musa", "2.9.0.post1", True),
+        ("torch.ops.mean.empty-musa", "2.13.0.post1+ea6d1ac", True),
+        ("torch.ops.mean.empty-musa", "2.14.0rc1", False),
+        ("torch.ops.mean.empty-tensor-musa", "2.9.0.post1", True),
+        ("torch.ops.mean.empty-tensor-musa", "2.14.0", False),
+    ],
+)
+def test_bucketize_and_fp8_equal_gates(monkeypatch, patch_id, musa_version, allowed):
+    from training_musa_adaptor._engine import compat
+
+    spec = next(p for p in _torch_ops.PATCHES if p.id == patch_id)
+    monkeypatch.setattr(compat, "distribution_version", lambda name: musa_version)
+    blocked, _ = compat.check_version_gate(spec.version_gates[0])
+    assert (not blocked) is allowed

@@ -2,8 +2,7 @@
 
 [项目首页](../../../README.md) · [兼容性](../../../docs/compatibility.md) · [逐 ID 台账](../../../docs/PATCH_LEDGER.md)
 
-本示例同时支持 **Megatron-Bridge 0.4.2 和 0.6.2**，配合 Megatron-Core `core_v0.19.0` 与 training-musa-adaptor，
-在 8 × MTT S5000 上运行 LLaVA-Pretrain 多模态训练。
+本示例使用 training-musa-adaptor 在 8 × MTT S5000 上运行 LLaVA-Pretrain 多模态训练。下列实测覆盖 Megatron-Bridge **0.4.2、0.6.2 和 0.7.1**。
 本目录提供专用入口，默认 **Qwen3.5-4B、TP=2、PP=1、DP=4、BF16**；
 AutoBridge 从本地 HF 配置识别模型结构。Qwen3.8-27B 和 Qwen3.5-35B-A3B 的配置见下文。
 
@@ -16,7 +15,7 @@ AutoBridge 从本地 HF 配置识别模型结构。Qwen3.8-27B 和 Qwen3.5-35B-A
 
 - Bridge **0.4.2**：2026-10-26 镜像（RC5 更新版）完成预检与历史验收。
 - Bridge **0.6.2**：2026-11-03 镜像完成依赖预检，2026-11-04 实测。
-- 版本分别适配，使用匹配版本的预装镜像；无需安装依赖或卸载包。历史 NumPy / FLA 等版本以各轮实测说明为准。
+- Bridge **0.7.1** 配合 Core **0.20.1**，使用 Qwen3.5-4B 本地 HF 权重与 LLaVA 图片完成 BF16 四步训练，TP2、PP1、DP4、GBS8、序列长 2048。通过 `MBRIDGE_PATH` 和 `MEGATRON_LM_PATH` 选择两个源码目录。
 
 worker35012 的 Bridge 0.6.2，8 卡、GBS64、micro batch2、seq2048、加载 HF 权重，均完成 20 步：
 

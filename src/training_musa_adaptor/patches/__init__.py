@@ -20,7 +20,15 @@ from __future__ import annotations
 
 __all__ = ["PATCHES", "MODULES", "SUITES", "PATCH_SUITES"]
 
-from . import deepspeed, flash_attn, mate, peft, platform, transformer_engine
+from . import (
+    deepspeed,
+    flash_attn,
+    mate,
+    peft,
+    platform,
+    transformer_engine,
+    transformer_engine_fp8,
+)
 from .accelerate import data_loader as accelerate_data_loader
 from .accelerate import ddp as accelerate_ddp
 from .automodel import checkpoint as automodel_checkpoint
@@ -36,14 +44,21 @@ from .mcore_bridge import qwen_mlp_spec as mcore_bridge_qwen_mlp_spec
 from .mcore_bridge import ssm as mcore_bridge_ssm
 from .megatron import (
     attention,
+    batch_invariant,
     checkpointing,
+    context_parallel,
     control_collectives,
     cuda_graphs,
     delayed_wgrad,
+    deterministic_embedding,
     device_arch,
     distributed,
+    dsa,
     frozen_linear,
+    graph_pool,
+    graph_rng,
     grouped_gemm,
+    inference,
     layer_norm,
     moe,
     offloading,
@@ -54,6 +69,7 @@ from .megatron import (
     training,
 )
 from .megatron_bridge import energon as megatron_bridge_energon
+from .megatron_bridge import mapping as megatron_bridge_mapping
 from .megatron_bridge import modelopt_optional as megatron_bridge_modelopt_optional
 from .megatron_bridge import muon_checkpointing as megatron_bridge_muon_checkpointing
 from .megatron_bridge import muon_comm_overlap as megatron_bridge_muon_comm_overlap
@@ -63,6 +79,7 @@ from .megatron_bridge import muon_model_provider as megatron_bridge_muon_model_p
 from .megatron_bridge import muon_optim as megatron_bridge_muon_optim
 from .megatron_bridge import muon_setup as megatron_bridge_muon_setup
 from .megatron_bridge import muon_train as megatron_bridge_muon_train
+from .megatron_bridge import peft as megatron_bridge_peft
 from .megatron_bridge import qwen3_vl_data as megatron_bridge_qwen3_vl_data
 from .megatron_bridge import qwen3_vl_model as megatron_bridge_qwen3_vl_model
 from .megatron_bridge import (
@@ -167,16 +184,24 @@ _REGISTRATION = (
     ("ms_swift", swift_galore_svd),
     ("platform", torch_sort),
     ("megatron", delayed_wgrad),
+    ("megatron", deterministic_embedding),
     ("megatron", device_arch),
     ("megatron", distributed),
     ("megatron", frozen_linear),
     ("transformer_engine", transformer_engine),
+    ("transformer_engine", transformer_engine_fp8),
+    ("megatron", graph_rng),
+    ("megatron", graph_pool),
     ("megatron", cuda_graphs),
     ("megatron", attention),
+    ("megatron", dsa),
+    ("megatron", context_parallel),
     ("megatron", layer_norm),
     ("megatron", moe),
     ("megatron", offloading),
     ("megatron", grouped_gemm),
+    ("megatron", inference),
+    ("megatron", batch_invariant),
     ("megatron", rope),
     ("megatron", softmax),
     ("megatron", training),
@@ -203,7 +228,9 @@ _REGISTRATION = (
     ("megatron_bridge", megatron_bridge_muon_comm_overlap),
     ("megatron_bridge", megatron_bridge_muon_setup),
     ("megatron_bridge", megatron_bridge_muon_train),
+    ("megatron_bridge", megatron_bridge_mapping),
     ("megatron_bridge", megatron_bridge_modelopt_optional),
+    ("megatron_bridge", megatron_bridge_peft),
     ("torch_ops", torch_checkpoint),
     ("torch_ops", torch_checkpoint_validation),
     ("torch_ops", torch_optimizer),

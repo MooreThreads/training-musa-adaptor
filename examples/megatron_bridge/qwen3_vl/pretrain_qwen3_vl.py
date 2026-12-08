@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Qwen3-VL LLaVA-Pretrain on Megatron-Bridge 0.4.2 or 0.6.2, running on training-musa-adaptor.
+"""Qwen3-VL LLaVA-Pretrain on Megatron-Bridge 0.4.2, 0.6.2 or 0.7.1, running on training-musa-adaptor.
 
 The adaptor is activated explicitly (``install()``) before torch or Megatron is imported, so this
 works in an image where the package is only on PYTHONPATH and its automatic channel is off.
@@ -103,7 +103,7 @@ def parse_args() -> tuple[argparse.Namespace, list[str]]:
         "--max-samples",
         type=int,
         default=0,
-        help="Bridge 0.6.2: LLaVA rows to convert (0 = the train_iters * global_batch_size consumed)",
+        help="LLaVA rows to convert for Bridge 0.6.2 or 0.7.1 (0 = the train_iters * global_batch_size consumed)",
     )
     # Schedule
     p.add_argument("--train-iters", type=int, default=1000)
@@ -148,7 +148,7 @@ def parse_args() -> tuple[argparse.Namespace, list[str]]:
 
 
 def _llava_to_conversation_jsonl(args: argparse.Namespace) -> str:
-    """Rewrite LLaVA rows into Bridge 0.6.2's canonical conversation JSONL (once per run dir).
+    """Rewrite LLaVA rows into Bridge's canonical conversation JSONL (once per run dir).
 
     Only the rows this run consumes are written (the sampler reads in file order), unless
     --max-samples asks for more. Every rank may call this: the file appears atomically.

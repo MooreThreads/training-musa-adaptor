@@ -60,7 +60,8 @@ def replace_native_operator_rules(original: Any) -> Any:
         return None
     operators = tuple(
         getattr(torch._C._VariableFunctions, name)
-        for name in ("mean", "softmax", "where")
+        for name in ("mean", "softmax", "where", "bucketize", "equal")
+        if hasattr(torch._C._VariableFunctions, name)
     )
 
     def extend(rules):
@@ -82,11 +83,17 @@ PATCHES: tuple[AttrPatch, ...] = (
         id="torch.dynamo.native-reduction-bindings",
         target="torch._dynamo.trace_rules:get_torch_obj_rule_map",
         replace=replace_native_operator_rules,
-        version_gates=_GATES,
-        rationale="Replacing torch.mean/softmax/where before Dynamo loads hides the original C builtins from its public-name rule map; delegated ordinary calls are then incorrectly skipped.",
-        strategy="Cache a copy of the native rule map with the three actual ATen builtin identities added only when absent. Keep existing rules and clear both caches on Dynamo reset. The public wrappers still execute their dtype/device checks, including FP64 eager-only behavior.",
-        upstream="PyTorch v2.7.1/v2.8.0/v2.9.0 trace_rules.get_torch_obj_rule_map resolves public-name strings and uses lru_cache; native _C._VariableFunctions identities persist in the audited 2.9 vendor build.",
-        remove_when="Remove when Dynamo recognizes captured original reduction builtins with the public compatibility wrappers installed; verify registered fullgraph forward/backward and cache reset without these aliases.",
+        # torch_musa 2.13.0.post1+ea6d1ac keeps the exact same trace_rules
+        # get_torch_obj_rule_map lru_cache + TorchInGraphFunctionVariable
+        # contract; torch.double, torch.ops.bucketize.mixed-int-musa and
+        # torch.ops.equal.fp8-musa wrap native _C._VariableFunctions handles
+        # before Dynamo loads, so this rule-map preservation extends to <2.14
+        # (unverified release boundary).
+        version_gates=("torch_musa >=2.9.0,<2.14",),
+        rationale="Replacing torch.mean/softmax/where/bucketize/equal before Dynamo loads hides the original C builtins from its public-name rule map; delegated ordinary calls are then incorrectly skipped.",
+        strategy="Cache a copy of the native rule map with the actual ATen builtin identities added only when absent. Keep existing rules and clear both caches on Dynamo reset. The public wrappers still execute their dtype/device checks, including FP64 eager-only behavior.",
+        upstream="PyTorch v2.7.1/v2.8.0/v2.9.0/v2.13.0 trace_rules.get_torch_obj_rule_map resolves public-name strings and uses cache/lru_cache; native _C._VariableFunctions identities persist in the audited 2.9 and 2.13 vendor builds.",
+        remove_when="Remove when Dynamo recognizes captured original operator builtins with the public compatibility wrappers installed; verify registered fullgraph forward/backward and cache reset without these aliases.",
     ),
     AttrPatch(
         id="torch.dynamo.sdp-probe.guards",
@@ -244,9 +251,17 @@ def replace_native_type_methods(original: Any) -> Any:
         or not hasattr(original, "cache_clear")
     ):
         return None
-    native = torch._C.TensorBase.type
+    tensor_base = getattr(getattr(torch, "_C", None), "TensorBase", None)
+    native_type = getattr(tensor_base, "type", None)
+    if native_type is None:
+        return None
+    methods_to_keep = frozenset(
+        getattr(tensor_base, name)
+        for name in ("type", "zero_", "equal")
+        if hasattr(tensor_base, name)
+    )
 
-    return _cached_lookup(original, lambda methods: methods | frozenset((native,)))
+    return _cached_lookup(original, lambda methods: methods | methods_to_keep)
 
 
 PATCHES += (
@@ -255,10 +270,10 @@ PATCHES += (
         target="torch._dynamo.trace_rules:get_tensor_method",
         replace=replace_native_type_methods,
         version_gates=_GATES,
-        rationale="TE/adaptor Tensor.type wrappers hide the original C descriptor from Dynamo's public Tensor scan. A previously populated cache can mask the issue until trace_rules.clear_lru_cache rebuilds it, then dtype conversions fail fullgraph tracing.",
-        strategy="Keep the native TensorBase.type descriptor in a cached copy of the method set, propagating cache_clear through the captured chain. Leave public type wrappers, no-argument string aliases, dtype/string/class overloads, CPU/subclass dispatch and native errors unchanged; reuse Dynamo's existing method_type lowering.",
-        upstream="Torch v2.7.1 and vendor 0fabc3ba get_tensor_method scan public Tensor attributes and return a frozenset; TensorVariable.method_type already implements native handling. Runtime support remains gated to the audited MUSA 2.9 line.",
-        remove_when="Remove when rebuilding Dynamo method caches after TE and adaptor import retains native TensorBase.type and all import orders pass fullgraph dtype/query behavior without this binding.",
+        rationale="TE/adaptor Tensor.type, Tensor.zero_ (UE8M0) and Tensor.equal (FP8) wrappers hide the original C descriptors from Dynamo's public Tensor scan. A previously populated cache can mask the issue until trace_rules.clear_lru_cache rebuilds it, then wrapped tensor method calls fail fullgraph tracing.",
+        strategy="Keep the native TensorBase.type, TensorBase.zero_ and TensorBase.equal descriptors in a cached copy of the method set, propagating cache_clear through the captured chain. Leave public method wrappers, dtype/string/class overloads, CPU/subclass dispatch and native errors unchanged; reuse Dynamo's existing method lowering.",
+        upstream="Torch v2.7.1 and vendor 0fabc3ba get_tensor_method scan public Tensor attributes and return a frozenset; TensorVariable already implements native handling. Runtime support for this variant stays gated to the audited MUSA 2.9 line (2.13 is served by torch.dynamo.native-type-binding-213).",
+        remove_when="Remove when rebuilding Dynamo method caches after TE and adaptor import retains native TensorBase.type/zero_/equal and all import orders pass fullgraph tracing without this binding.",
     ),
 )
 
@@ -366,15 +381,15 @@ PATCHES += (
 # Torch 2.13 resolves tensor-method callables through trace_rules
 # _lookup_inner Step 1: is_aten_op_or_tensor_method consults the
 # functools.cache'd get_tensor_method scan of public torch.Tensor
-# attributes. The TMA _type wrapper and the torchada wrapped_to
-# replacement swap public Tensor.type/Tensor.to with Python functions
-# before that cache first builds, so the native TensorBase descriptors
-# drop out of the method set and the wrappers' delegated
+# attributes. The TMA _type / UE8M0 zero_ / FP8 equal wrappers and the
+# torchada wrapped_to replacement swap public Tensor.type/to/zero_/equal with
+# Python functions before that cache first builds, so the native TensorBase
+# descriptors drop out of the method set and the wrappers' delegated
 # original_*(self, ...) calls are then marked skipped ("Attempted to call
-# function marked as skipped"). The 2.9 line repairs the same gap for type
-# only (torch.dynamo.native-type-binding, gate 2.9,<2.10); this variant
-# additionally restores the torchada-hidden to descriptor and is gated to
-# the audited 2.13 build like the other -213 patches.
+# function marked as skipped"). The 2.9 line repairs type/zero_/equal via
+# torch.dynamo.native-type-binding (gate 2.9,<2.10); this variant additionally
+# restores the torchada-hidden to descriptor and is gated to the audited 2.13
+# build like the other -213 patches.
 def replace_native_type_methods_213(original: Any) -> Any:
     import torch
 
@@ -393,10 +408,15 @@ def replace_native_type_methods_213(original: Any) -> Any:
     native_to = getattr(tensor_base, "to", None)
     if native_type is None or native_to is None:
         return None
+    methods_to_keep = frozenset(
+        getattr(tensor_base, name)
+        for name in ("type", "to", "zero_", "equal")
+        if hasattr(tensor_base, name)
+    )
 
     return _cached_lookup(
         original,
-        lambda methods: methods | frozenset((native_type, native_to)),
+        lambda methods: methods | methods_to_keep,
     )
 
 
@@ -406,10 +426,10 @@ PATCHES += (
         target="torch._dynamo.trace_rules:get_tensor_method",
         replace=replace_native_type_methods_213,
         version_gates=("torch_musa >=2.13,<2.14",),
-        rationale="The TMA _type wrapper and the torchada wrapped_to replacement swap public Tensor.type/Tensor.to before Dynamo 2.13 first builds its method set, hiding the native TensorBase descriptors; the wrappers' delegated original_*(self, ...) calls then fail fullgraph tracing with Unsupported.",
-        strategy="Keep the native TensorBase.type and TensorBase.to descriptors in a cached copy of the method set, propagating cache_clear through both layers exactly like the 2.9 type binding. Leave the public wrappers, string/dtype/class overloads and Dynamo's in-graph method lowering unchanged.",
+        rationale="The TMA _type / UE8M0 zero_ / FP8 equal wrappers and the torchada wrapped_to replacement swap public Tensor.type/to/zero_/equal before Dynamo 2.13 first builds its method set, hiding the native TensorBase descriptors; the wrappers' delegated original_*(self, ...) calls then fail fullgraph tracing with Unsupported.",
+        strategy="Keep the native TensorBase.type, TensorBase.to, TensorBase.zero_ and TensorBase.equal descriptors in a cached copy of the method set, propagating cache_clear through both layers exactly like the 2.9 binding. Leave the public wrappers, string/dtype/class overloads and Dynamo's in-graph method lowering unchanged.",
         upstream="Torch 2.13.0.post1 trace_rules.py get_tensor_method (functools.cache over dir(torch.Tensor) public attributes) feeds is_aten_op_or_tensor_method, which _lookup_inner resolves at Step 1 before the rule tables, and clear_lru_cache propagates get_tensor_method.cache_clear. The 2.9 line scans the same shape (torch.dynamo.native-type-binding, gate 2.9,<2.10); 2.10-2.12 sources were not obtained, so this variant starts at the audited 2.13 build.",
-        remove_when="Remove when rebuilding Dynamo's method cache after wrapper installation keeps the native type/to descriptors reachable and fullgraph dtype/query/conversion calls pass without this binding.",
+        remove_when="Remove when rebuilding Dynamo's method cache after wrapper installation keeps the native type/to/zero_/equal descriptors reachable and fullgraph dtype/query/conversion/tensor-op calls pass without this binding.",
     ),
 )
 

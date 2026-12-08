@@ -48,15 +48,26 @@ def _musa_rope(t: torch.Tensor, freqs: torch.Tensor, rotary_interleaved: bool):
 
 
 def wrap_apply_rotary_pos_emb_absolute(original):
-    """Route eligible calls to ``torch.rope``; keep upstream's fp32 handling and all other paths."""
+    """Route eligible FP32 non-interleaved calls to ``torch.rope``; preserve upstream paths."""
 
     @functools.wraps(original)
     def apply_rotary_pos_emb_absolute(t, freqs, config, cu_seqlens=None):
+        import torch
+
         if getattr(config, "apply_rope_fusion", False):
             return original(t, freqs, config, cu_seqlens)  # upstream asserts on this
+        # The fused operator computes trigonometry and products in FP32.
+        # Keep upstream's intermediate rounding when native low precision is
+        # requested, and preserve upstream's interleaved and non-FP32-freq paths.
+        if (
+            config.rotary_interleaved
+            or freqs.dtype != torch.float32
+            or (not config.apply_rotary_pos_emb_in_fp32 and t.dtype != torch.float32)
+        ):
+            return original(t, freqs, config, cu_seqlens)
         orig_t_dtype = t.dtype
         x = t.float() if config.apply_rotary_pos_emb_in_fp32 else t
-        result = _musa_rope(x, freqs, config.rotary_interleaved)
+        result = _musa_rope(x, freqs, False)
         if result is None:
             return original(t, freqs, config, cu_seqlens)
         if config.apply_rotary_pos_emb_in_fp32:
@@ -70,10 +81,10 @@ def wrap_apply_rotary_pos_emb_absolute(original):
 # Registration
 # ---------------------------------------------------------------------------
 
-#: Target digest-verified identical across Megatron-Bridge 0.4.2-0.7.1
-#: (0.7.0-0.7.1 changes are docstring/comment only); <0.8 is a conservative
-#: re-check bound (no 0.8 tag exists upstream at audit time).
-_BRIDGE_STABLE_GATES = ("megatron-bridge >=0.4.2,<0.8",)
+#: apply_rotary_pos_emb_absolute shares the identical 4-arg contract across
+#: Megatron-Bridge 0.4.2, 0.6.2 and 0.7.1 (v0.7.1 e5e4889); <0.8 is a
+#: conservative unaudited-release boundary.
+_BRIDGE_ROPE_GATES = ("megatron-bridge >=0.4.2,<0.8",)
 _ROPE = "megatron.bridge.models.qwen_vl.modelling_qwen3_vl.rope"
 #: mrope gate: the mcore-bridge clause covers v1.6.2..v1.6.5 plus v1.7.x.
 #: Every apply_rope_fusion consumer segment (gpt_model / transformer_layer /
@@ -145,7 +156,8 @@ PATCHES = (
         id="megatron.bridge.qwen3-vl.rope.musa-fused",
         target=f"{_ROPE}:apply_rotary_pos_emb_absolute",
         replace=_rope_factory,
-        version_gates=_BRIDGE_STABLE_GATES,
+        rebind_prefixes=("megatron.bridge.models.qwen_vl",),
+        version_gates=_BRIDGE_ROPE_GATES,
         rationale=(
             "Qwen3-VL applies its absolute (per-token) rotary frequencies with "
             "Megatron's unfused _apply_rotary_pos_emb_bshd in every vision and "
@@ -154,20 +166,79 @@ PATCHES = (
             "497a4ff6). MUSA-specific performance, not a correctness fix."
         ),
         strategy=(
-            "Wrapper: on MUSA tensors with freqs [S, 1, 1, D] covering the full head "
-            "dimension, run torch.rope (after upstream's optional fp32 cast, casting "
-            "back as upstream); everything else -- partial rotary, MRoPE freqs with a "
-            "batch dimension > 1, apply_rope_fusion, other devices, a torch without "
-            "torch.rope -- calls upstream unchanged."
+            "Wrapper: on MUSA tensors with non-interleaved full-head FP32 rotation "
+            "and FP32 freqs [S, 1, 1, D], run torch.rope (after upstream's optional "
+            "fp32 cast, casting back as upstream); everything else -- low-precision "
+            "rotation when apply_rotary_pos_emb_in_fp32 is False, non-FP32 freqs, "
+            "interleaved rotary, partial rotary, MRoPE freqs with batch > 1, "
+            "apply_rope_fusion, other devices, or a torch without torch.rope -- "
+            "calls upstream unchanged."
         ),
         upstream=(
-            "Megatron-Bridge 0.4.2/0.6.2 models/qwen_vl/modelling_qwen3_vl/rope.py:"
-            "apply_rotary_pos_emb_absolute; Megatron-Core 0.19 rope_utils.py:"
-            "_apply_rotary_pos_emb_bshd"
+            "Megatron-Bridge 0.4.2/0.6.2/0.7.1 (v0.7.1 e5e4889) "
+            "models/qwen_vl/modelling_qwen3_vl/rope.py:apply_rotary_pos_emb_absolute; "
+            "Megatron-Core 0.19/0.20 rope_utils.py:_apply_rotary_pos_emb_bshd"
         ),
         remove_when=(
             "Remove when upstream dispatches to a fused kernel for this layout or "
             "torch.rope no longer beats the unfused path in the vision rope benchmark."
         ),
+    ),
+)
+
+
+def _qwen_mrope_frequencies(original):
+    import inspect
+
+    if "kv_channels" not in inspect.signature(original).parameters:
+        return None
+
+    @functools.wraps(original)
+    def init(
+        self,
+        kv_channels,
+        rotary_percent=1.0,
+        rotary_interleaved=False,
+        seq_len_interpolation_factor=None,
+        rotary_base=10000,
+        cp_group=None,
+    ):
+        original(
+            self,
+            kv_channels,
+            rotary_percent,
+            rotary_interleaved,
+            seq_len_interpolation_factor,
+            rotary_base,
+            cp_group,
+        )
+        if self.inv_freq.device.type == "musa":
+            import torch
+
+            # Match the FP32 initialization used by the HF checkpoint. Computing
+            # pow and its reciprocal on MUSA introduces phase error at longer positions.
+            dim = (
+                int(kv_channels * rotary_percent)
+                if rotary_percent < 1.0
+                else kv_channels
+            )
+            exponent = torch.arange(0, dim, 2, dtype=torch.float32, device="cpu") / dim
+            self.inv_freq = (1.0 / (rotary_base**exponent)).to(self.inv_freq.device)
+
+    return init
+
+
+PATCHES += (
+    AttrPatch(
+        id="megatron.bridge.qwen3-vl.rope.inv-freq",
+        target=f"{_ROPE}:Qwen3VLMultimodalRotaryEmbedding.__init__",
+        replace=_qwen_mrope_frequencies,
+        # Audited on torch_musa 2.9.0.post1 and 2.13.0.post1+ea6d1ac: FP32
+        # power/reciprocal on S5000 still shows 5.96e-8 max diff vs CPU FP32.
+        version_gates=("megatron-bridge >=0.7,<0.8", "torch_musa >=2.9,<2.14"),
+        rationale="The FP32 S5000 frequency table differs from the HF initialization, exceeding the original Bridge phase tolerance at 1024 positions.",
+        strategy="Construct the small inverse-frequency table once using CPU FP32 and copy it to the original MUSA ordinal. Keep Bridge forward, MRoPE sections, interpolation, packing and context parallelism.",
+        upstream="Megatron-Bridge 0.7.1 Qwen3VLMultimodalRotaryEmbedding.__init__.",
+        remove_when="The native device initializer matches the HF rotary reference across positions.",
     ),
 )

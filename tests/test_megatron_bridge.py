@@ -30,6 +30,52 @@ from training_musa_adaptor.patches.megatron_bridge import (  # noqa: E402
 BLOCK = "megatron.bridge.models.qwen_vl.modelling_qwen3_vl.transformer_block"
 
 
+def test_sft_reopens_bridge_checkpoint_config_and_saved_tokenizer(
+    tmp_path, monkeypatch
+):
+    import runpy
+    from pathlib import Path
+    from unittest.mock import Mock
+
+    entry = (
+        Path(__file__).resolve().parents[1]
+        / "examples/megatron_bridge/qwen3_sft/finetune_main.py"
+    )
+    example = runpy.run_path(str(entry))
+    tokenizer = tmp_path / "hf-tokenizer"
+    tokenizer.mkdir()
+    root = tmp_path / "checkpoints"
+    iteration = root / "iter_0000004"
+    iteration.mkdir(parents=True)
+    (root / "latest_checkpointed_iteration.txt").write_text("4")
+    config = iteration / "run_config.yaml"
+    config.write_text(f"tokenizer:\n  tokenizer_model: {tokenizer}\n")
+    provider = object()
+    load = Mock(return_value=(provider, None))
+    read = Mock(return_value={"tokenizer": {"tokenizer_model": str(tokenizer)}})
+    monkeypatch.setitem(
+        sys.modules,
+        "megatron.bridge.training.model_load_save",
+        types.SimpleNamespace(load_model_config=load),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "megatron.bridge.training.checkpointing",
+        types.SimpleNamespace(read_run_config=read),
+    )
+    for path in (root, iteration):
+        assert example["provider_from_megatron_ckpt"](path, tokenizer) is provider
+        load.assert_called_with(str(iteration))
+        assert example["resolve_tokenizer"](path, None) == tokenizer
+        read.assert_called_with(str(config))
+    read.reset_mock()
+    assert example["resolve_tokenizer"](root, tmp_path) == tmp_path
+    read.assert_not_called()
+    read.return_value = {"tokenizer": {"tokenizer_model": str(tmp_path / "moved")}}
+    with pytest.raises(FileNotFoundError, match="--tokenizer-path"):
+        example["resolve_tokenizer"](iteration, None)
+
+
 @pytest.fixture(autouse=True)
 def _no_leaked_megatron_modules():
     """Tests here probe for a real Megatron-Bridge; a failed ``import
@@ -304,6 +350,9 @@ BRIDGE_SCRIPT = textwrap.dedent("""
         "megatron.bridge.data.energon.task_encoder_utils",
         "megatron.bridge.recipes.run_plugins",
         "megatron.bridge.training.pretrain",
+        "megatron.bridge.models.distillation_provider",
+        "megatron.bridge.training.gpt_step",
+        "megatron.bridge.training.post_training.checkpointing",
         "swift.megatron.model.utils",
     ):
         try:
@@ -345,6 +394,7 @@ BRIDGE_SCRIPT = textwrap.dedent("""
         [f.name for f in __import__("dataclasses").fields(energon_provider.EnergonProvider)]
         if energon_provider else None
     )
+    import torch as _torch
     import typing as _typing
 
     print("RESULT" + json.dumps({
@@ -352,6 +402,9 @@ BRIDGE_SCRIPT = textwrap.dedent("""
         "status": {i: [report[i]["status"], report[i]["detail"]] for i in ids},
         "in_range": in_range,
         "typing_self_module": getattr(_typing.Self, "__module__", None),
+        "device_memory_used_installed": callable(
+            getattr(getattr(_torch, "cuda", None), "device_memory_used", None)
+        ),
         "energon_fields": fields,
         "energon_target": energon_provider.EnergonProvider.__module__ + "."
         + energon_provider.EnergonProvider.__qualname__ if energon_provider else None,
@@ -1482,3 +1535,252 @@ def test_bridge_cache_and_packing_extensions_are_keyword_only():
         signature.parameters["build_packed_seq_params"].kind
         is inspect.Parameter.KEYWORD_ONLY
     )
+
+
+def test_bridge071_vision_inherits_process_wide_backend(monkeypatch):
+    from training_musa_adaptor import backends
+
+    monkeypatch.setattr(backends, "musa_available", lambda: True)
+    vision = types.SimpleNamespace(
+        attention_backend="auto", flash_attention_version=None, hidden=32
+    )
+    fn = qwen3_vl_vision._vision_attention_backend(
+        lambda hf_config, megatron_config=None: vision
+    )
+    parent = types.SimpleNamespace(attention_backend="flash", flash_attention_version=3)
+    assert fn(object(), parent) is vision
+    assert vars(vision) == {
+        "attention_backend": "flash",
+        "flash_attention_version": 3,
+        "hidden": 32,
+    }
+
+
+def test_bridge071_graph_padding_forward_delegates_to_release(monkeypatch):
+    monkeypatch.setattr(qwen3_vl_vision, "source_digest_matches", lambda *args: True)
+    received = []
+
+    def native(model, hidden, grid, params, extra):
+        received.append((model, hidden, grid, params, extra))
+        return "graph-pad-and-merge"
+
+    f = qwen3_vl_vision._forward_062(native)
+    model = types.SimpleNamespace(_uses_vision_cuda_graph=lambda: True)
+    assert f(model, "pixels", "grid", None, {"flag": 1}) == "graph-pad-and-merge"
+    assert received == [(model, "pixels", "grid", None, {"flag": 1})]
+
+    # Declines when neither the 0.6.2 nor the 0.7.1 source digest matches.
+    monkeypatch.setattr(qwen3_vl_vision, "source_digest_matches", lambda *args: False)
+    assert qwen3_vl_vision._forward_062(native) is None
+
+
+@pytest.mark.parametrize(
+    "dispatcher,backend,device,major,vendor,expected",
+    [
+        ("flex", "deepep", "MTT S5000", 3, True, "accept"),
+        ("flex", "deepep", "MTT S5000", 3, False, "reject"),
+        ("flex", "deepep", "NVIDIA GB200", 10, True, "reject"),
+        ("flex", "deepep", "NVIDIA B200", 10, False, "accept"),
+        ("flex", "deepep", "NVIDIA H100", 9, False, "accept"),
+        ("flex", "hybridep", "MTT S5000", 3, True, "delegate"),
+        ("alltoall", None, "MTT S5000", 3, True, "delegate"),
+    ],
+)
+def test_bridge071_deepep_delegation(
+    stub_module, monkeypatch, dispatcher, backend, device, major, vendor, expected
+):
+    from unittest.mock import Mock
+
+    from training_musa_adaptor.patches.megatron_bridge import training
+
+    monkeypatch.setattr(training, "musa_available", lambda: True)
+    probe = Mock(return_value=types.SimpleNamespace(name=device, major=major))
+    stub_module("torch", cuda=types.SimpleNamespace(get_device_properties=probe))
+    buffer = (
+        types.SimpleNamespace(dispatch_ace=lambda: None, combine_ace=lambda: None)
+        if vendor
+        else object()
+    )
+    stub_module("deep_ep", Buffer=buffer)
+    config = types.SimpleNamespace(
+        moe_token_dispatcher_type=dispatcher, moe_flex_dispatcher_backend=backend
+    )
+    original = Mock(return_value=config)
+
+    def native_validate(model_config):
+        return original(model_config)
+
+    wrapped = training._validate_musa_deepep(native_validate)
+    if expected == "delegate":
+        assert wrapped(config) is config
+        original.assert_called_once_with(config)
+        probe.assert_not_called()
+    else:
+        if expected == "reject":
+            with pytest.raises(
+                ValueError, match="explicitly set moe_token_dispatcher_type"
+            ):
+                wrapped(config)
+        else:
+            assert wrapped(config) is None
+        original.assert_not_called()
+        probe.assert_called_once_with(0)
+
+
+def test_bridge071_vision_forward_respects_instance_and_subclass_overrides(monkeypatch):
+    monkeypatch.setattr(qwen3_vl_vision, "source_digest_matches", lambda *args: True)
+    monkeypatch.setattr(qwen3_vl_vision, "forward", lambda *args: "cached")
+    validate = qwen3_vl_vision._forward_062(lambda *args: "release")
+
+    class Vision:
+        def _uses_vision_cuda_graph(self):
+            return False
+
+        fast_pos_embed_interpolate = qwen3_vl_vision.fast_pos_embed_interpolate
+        rot_pos_emb = qwen3_vl_vision.rot_pos_emb
+        build_packed_seq_params = qwen3_vl_vision.build_packed_seq_params
+
+    class CustomVision(Vision):
+        def rot_pos_emb(self, grid_thw):
+            return grid_thw
+
+    vision = Vision()
+    assert validate(vision, None, None) == "cached"
+    assert validate(CustomVision(), None, None) == "release"
+    vision.fast_pos_embed_interpolate = lambda grid_thw: grid_thw
+    assert validate(vision, None, None) == "release"
+
+
+@pytest.mark.parametrize(
+    "dtype,frequency_dtype,fp32,interleaved,expected",
+    [
+        (torch.bfloat16, torch.float32, False, False, "release"),
+        (torch.float16, torch.float32, False, False, "release"),
+        (torch.bfloat16, torch.float32, True, False, "fused"),
+        (torch.float32, torch.float32, False, False, "fused"),
+        (torch.float32, torch.bfloat16, True, False, "release"),
+        (torch.float32, torch.float32, True, True, "release"),
+    ],
+)
+def test_bridge071_absolute_rope_respects_precision(
+    monkeypatch, dtype, frequency_dtype, fp32, interleaved, expected
+):
+    from training_musa_adaptor.patches.megatron_bridge import qwen3_vl_rope as rope
+
+    called = []
+
+    def fake_musa_rope(t, freqs, interleaved_flag):
+        called.append((t.dtype, freqs.dtype, interleaved_flag))
+        return torch.empty(0, dtype=t.dtype)
+
+    monkeypatch.setattr(rope, "_musa_rope", fake_musa_rope)
+    apply = rope.wrap_apply_rotary_pos_emb_absolute(lambda *args: "release")
+    config = types.SimpleNamespace(
+        apply_rotary_pos_emb_in_fp32=fp32, rotary_interleaved=interleaved
+    )
+    out = apply(
+        torch.empty(0, dtype=dtype), torch.empty(0, dtype=frequency_dtype), config
+    )
+    if expected == "fused":
+        assert isinstance(out, torch.Tensor) and out.dtype == dtype
+        assert called == [(torch.float32, torch.float32, False)]
+    else:
+        assert out == "release"
+        assert called == []
+
+
+def test_bridge071_deepep_missing_vs_broken_import(stub_module, monkeypatch):
+    import builtins
+    from unittest.mock import Mock
+
+    from training_musa_adaptor.patches.megatron_bridge import training
+
+    monkeypatch.setattr(training, "musa_available", lambda: True)
+    probe = Mock(return_value=types.SimpleNamespace(name="MTT S5000", major=3))
+    stub_module("torch", cuda=types.SimpleNamespace(get_device_properties=probe))
+    config = types.SimpleNamespace(
+        moe_token_dispatcher_type="flex", moe_flex_dispatcher_backend="deepep"
+    )
+
+    def native_validate(model_config):
+        return model_config
+
+    wrapped = training._validate_musa_deepep(native_validate)
+    real_import = builtins.__import__
+
+    def make_importer(exc):
+        def _imp(name, *args, **kwargs):
+            if name == "deep_ep":
+                raise exc
+            return real_import(name, *args, **kwargs)
+
+        return _imp
+
+    monkeypatch.delitem(sys.modules, "deep_ep", raising=False)
+    monkeypatch.setattr(
+        builtins,
+        "__import__",
+        make_importer(ModuleNotFoundError("no deep_ep", name="deep_ep")),
+    )
+    with pytest.raises(ValueError, match="explicitly set moe_token_dispatcher_type"):
+        wrapped(config)
+
+    monkeypatch.setattr(
+        builtins, "__import__", make_importer(OSError("libdeep_ep.so broken"))
+    )
+    with pytest.raises(OSError, match="libdeep_ep.so broken"):
+        wrapped(config)
+
+    monkeypatch.setattr(
+        builtins,
+        "__import__",
+        make_importer(ModuleNotFoundError("missing subdep", name="deep_ep_subdep")),
+    )
+    with pytest.raises(ModuleNotFoundError, match="missing subdep"):
+        wrapped(config)
+
+
+def test_verify_roundtrip_async_strategy_and_sync_option(monkeypatch):
+    import importlib.util
+    from dataclasses import dataclass
+    from pathlib import Path
+
+    script = (
+        Path(__file__).resolve().parents[1]
+        / "examples/megatron_bridge/qwen3_sft/verify_roundtrip.py"
+    )
+    spec = importlib.util.spec_from_file_location("_verify_roundtrip_test", script)
+    mod = importlib.util.module_from_spec(spec)
+    assert spec is not None and spec.loader is not None
+    spec.loader.exec_module(mod)
+
+    @dataclass
+    class FakeCheckpointConfig:
+        async_strategy: str = "nvrx"
+
+    # Core version drives auto strategy selection.
+    monkeypatch.delenv("ROUNDTRIP_ASYNC_STRATEGY", raising=False)
+    monkeypatch.setattr(mod, "version", lambda pkg: "0.20.1")
+    assert mod._resolve_async_strategy(FakeCheckpointConfig) == "nvrx"
+    monkeypatch.setattr(mod, "version", lambda pkg: "0.19.1")
+    assert mod._resolve_async_strategy(FakeCheckpointConfig) == "mcore"
+
+    # Explicit overrides and invalid values.
+    monkeypatch.setenv("ROUNDTRIP_ASYNC_STRATEGY", "nvrx")
+    assert mod._resolve_async_strategy(FakeCheckpointConfig) == "nvrx"
+    monkeypatch.setenv("ROUNDTRIP_ASYNC_STRATEGY", "mcore")
+    assert mod._resolve_async_strategy(FakeCheckpointConfig) == "mcore"
+    monkeypatch.setenv("ROUNDTRIP_ASYNC_STRATEGY", "bogus")
+    with pytest.raises(ValueError, match="ROUNDTRIP_ASYNC_STRATEGY"):
+        mod._resolve_async_strategy(FakeCheckpointConfig)
+
+    # Sync/async save toggle.
+    monkeypatch.delenv("ROUNDTRIP_ASYNC_SAVE", raising=False)
+    assert mod._resolve_async_save() is True
+    monkeypatch.setenv("ROUNDTRIP_ASYNC_SAVE", "0")
+    assert mod._resolve_async_save() is False
+    monkeypatch.setenv("ROUNDTRIP_ASYNC_SAVE", "false")
+    assert mod._resolve_async_save() is False
+    monkeypatch.setenv("ROUNDTRIP_ASYNC_SAVE", "maybe")
+    with pytest.raises(ValueError, match="ROUNDTRIP_ASYNC_SAVE"):
+        mod._resolve_async_save()

@@ -67,7 +67,9 @@ export SFT_OUTPUT_DIR="$OUTPUT_DIR"
 # of the stamp so an immediate restart does not collide with the previous run.
 export TENSORBOARD_DIR=${TENSORBOARD_DIR:-"$OUTPUT_DIR/tf_logs/$(date +%Y%m%d-%H%M%S)"}
 export SFT_WORLD_SIZE=$((NPROC_PER_NODE * NNODES))
-export PYTHONPATH="$MEGATRON_HOME:$BRIDGE_HOME/src${PYTHONPATH:+:$PYTHONPATH}"
+SOURCE_SHIM=$("$PYTHON" -B "$SCRIPT_DIR/../../../scripts/ut_sweep/mcore_shim.py" \
+    --ml "$MEGATRON_HOME" --bridge "$BRIDGE_HOME" --out "$OUTPUT_DIR/mcore_shim/node-$NODE_RANK")
+export PYTHONPATH="$BRIDGE_HOME/src:$SOURCE_SHIM:$MEGATRON_HOME${PYTHONPATH:+:$PYTHONPATH}"
 export HF_HUB_OFFLINE=${HF_HUB_OFFLINE:-1}
 export HF_DATASETS_OFFLINE=${HF_DATASETS_OFFLINE:-1}
 # dataset cache dir: set by DATASETS_CACHE, default under OUTPUT_DIR.

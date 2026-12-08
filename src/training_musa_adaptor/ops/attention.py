@@ -27,6 +27,7 @@ evidence, not a universal MUSA ranking.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any
@@ -51,8 +52,63 @@ DECLARED_IMPLEMENTATIONS = tuple(sorted(ATTENTION_IMPLEMENTATIONS))
 #: join through fallback=reference, not through the default order.
 DEFAULT_CANDIDATE_ORDER = ("mudnn", "mate")
 
+# Core retains physical THD storage offsets across the vendor FA2 backend selection.
+core_packed_cp_offsets: ContextVar[Any] = ContextVar(
+    "musa_core_packed_offsets", default=None
+)
+
 # One bounded snapshot per call site; no tensors or unbounded event history.
 _LAST_DISPATCH: dict[str, dict[str, Any]] = {}
+
+
+def configured_attention_selection():
+    """Return the frozen Megatron attention policy, including call-site overrides."""
+    from .._engine.config import ATTENTION_PATCH_ID
+    from ..activation import ENGINE
+
+    config = ENGINE.config.config
+    return config.options_for(ATTENTION_PATCH_ID) or config.attention()
+
+
+def te213_musa_flash_shim(source_probe=None) -> bool:
+    """Recognize the RC5 FA2/muDNN shim that produced Qwen3.5 backward NaNs.
+
+    TE 2.13 has a backend selector but this vendor shim still needs the
+    measured capability windows: the real D=256 run fails although small
+    random-input probes can pass. Do not infer that other native selectors
+    need interception merely because the legacy hard-coded marker is gone.
+    """
+    from .._engine.compat import (
+        check_version_gate,
+        distribution_version,
+        module_source_contains,
+    )
+
+    if source_probe is None:
+        source_probe = module_source_contains
+    if distribution_version("transformer_engine") is None:
+        return False
+    # Audited across MUSA TE 2.13 (496599c8) and 2.20.2 (14b44a12), both paired
+    # with the same flash_attn.backends.musa shim (2.8.3.post4). <2.21 is a
+    # conservative unaudited-release boundary, not a proven incompatibility.
+    blocked, _ = check_version_gate("transformer_engine >=2.13,<2.21")
+    if blocked:
+        return False
+    return all(
+        source_probe(module, marker) is True
+        for module, marker in (
+            (
+                "flash_attn.flash_attn_interface",
+                "from flash_attn.backends import musa as flash_attn_musa",
+            ),
+            ("flash_attn.backends.musa", "_MIN_MUSA_DIM = 64"),
+            ("flash_attn.backends.musa", "_MAX_MUSA_DIM = 192"),
+            (
+                "flash_attn.backends.musa",
+                'dense_bwd_op = _resolve_extension_op("dense_bwd")',
+            ),
+        )
+    )
 
 
 def dispatch_report() -> dict[str, dict[str, Any]]:
@@ -524,7 +580,10 @@ def _te_unfused_alibi_cache() -> dict | None:
 
     if distribution_version("transformer_engine") is None:
         return None
-    blocked, _ = check_version_gate("transformer_engine >=2.13,<2.14")
+    # Audited on MUSA TE 2.13 (496599c8) and 2.20.2 (14b44a12): both pass
+    # dot_product_attention._alibi_cache as the first argument to
+    # UnfusedDotProductAttention.forward / _forward.
+    blocked, _ = check_version_gate("transformer_engine >=2.13,<2.21")
     if blocked:
         return None
     from importlib import import_module

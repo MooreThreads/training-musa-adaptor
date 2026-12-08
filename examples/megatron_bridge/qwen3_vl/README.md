@@ -2,7 +2,7 @@
 
 [项目首页](../../../README.md) · [兼容性](../../../docs/compatibility.md) · [逐 ID 台账](../../../docs/PATCH_LEDGER.md)
 
-本示例同时支持 **Megatron-Bridge 0.4.2 和 0.6.2**，在 MUSA 上运行 Qwen3-VL-32B 的 LLaVA-Pretrain 训练。
+本示例支持 **Megatron-Bridge 0.4.2、0.6.2 和 0.7.1**，在 MUSA 上运行 Qwen3-VL-32B 的 LLaVA-Pretrain 训练。
 本例展示适配器与上游训练入口的接入方式；固定使用 8 个 worker、TP=1、PP=8、BF16，
 不是任意模型和并行规模的通用启动器。
 
@@ -15,9 +15,9 @@
 
 - Bridge **0.4.2**：2026-10-26 镜像（RC5 更新版）完成预检与历史验收。
 - Bridge **0.6.2**：2026-11-03 镜像完成预检，2026-11-04 实测。
-- 两版分别适配，使用匹配版本的预装镜像；无需在训练前安装依赖或手动卸载包。
+- Bridge **0.7.1** 配合 Core **0.20.1**，在 8 张 S5000 上使用本地 HF 权重与 LLaVA 图片完成 BF16 四步训练，TP1、PP8、GBS8、序列长 2048。通过 `MBRIDGE_PATH` 和 `MEGATRON_LM_PATH` 选择两个源码目录。
 
-最新 worker35012 / Bridge 0.6.2 结果：8 卡 TP1/PP8、first4/last6、optimizer offload0.6、GBS64、micro batch2、seq2048、加载 HF 权重。
+worker35012 的 Bridge 0.6.2 实测使用 8 卡 TP1/PP8、first4/last6、optimizer offload0.6、GBS64、micro batch2、seq2048、加载 HF 权重。
 完成 20 步，首步 **128.267 s**，第 11–20 步中位数 **25.579 s**，lm loss **6.047277 → 3.649220**，skipped/NaN 均为 0。
 日志：`/home/bridge-work/runs/qwen3vl_32b_20261104_215451/train.log`。
 

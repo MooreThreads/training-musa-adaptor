@@ -7,7 +7,9 @@ backends, C++ dispatch included. This module imports it (shielded from its
 import-time ``sgl_kernel`` pull), verifies the version floor, and owns only
 the gaps the adapter leaves open on this stack: CUDA tensor type names, the
 ``torch.cuda.graphs.CUDAGraph`` module binding, the ``torch.backends.musa``
-namespace for torch_musa builds that lack it, torch's standard inductor
+namespace for torch_musa builds that lack it, ``torch.cuda.memory._dump_snapshot``
+and ``torch.cuda.device_memory_used`` when absent from torch_musa/torchada,
+torch's standard inductor
 device-op overrides, the graph-safe RNG methods the adapter's ``Generator``
 proxy drops, the allocator OOM-observer binding, the fp32 matmul TF32
 contract, and tensor subclass transfers. No torch or accelerator package is
@@ -395,6 +397,41 @@ def _restore_generator_graphsafe_api(torch: Any) -> None:
         _set_attr(generator, name, getattr(original, name))
 
 
+def _expose_memory_dump(torch: Any, musa: Any) -> None:
+    """Serialize the MUSA allocator's full snapshot with the PyTorch file format."""
+    memory = getattr(torch.cuda, "memory", None)
+    snapshot = getattr(getattr(musa, "memory", None), "_snapshot", None)
+    if memory is None or hasattr(memory, "_dump_snapshot") or not callable(snapshot):
+        return
+
+    def dump_snapshot(filename="dump_snapshot.pickle"):
+        import pickle
+
+        state = snapshot()
+        with open(filename, "wb") as stream:
+            pickle.dump(state, stream)
+
+    _set_attr(memory, "_dump_snapshot", dump_snapshot)
+
+
+def _expose_device_memory_used(torch: Any, musa: Any) -> None:
+    """Expose global used bytes on ``torch.cuda`` via ``musa.mem_get_info``."""
+    cuda = getattr(torch, "cuda", None)
+    mem_get_info = getattr(musa, "mem_get_info", None)
+    if (
+        cuda is None
+        or hasattr(cuda, "device_memory_used")
+        or not callable(mem_get_info)
+    ):
+        return
+
+    def device_memory_used(device=None):
+        free, total = mem_get_info(device)
+        return total - free
+
+    _set_attr(cuda, "device_memory_used", device_memory_used)
+
+
 def _alias_oom_observer(torch: Any) -> None:
     """Register allocator OOM observers under the CUDA binding name.
 
@@ -664,6 +701,8 @@ def apply() -> None:
 
             _alias_tensor_type_names(torch)
             _alias_graphs_cudagraph(musa)
+            _expose_memory_dump(torch, musa)
+            _expose_device_memory_used(torch, musa)
             _expose_backends_musa(torch)
             _register_standard_inductor_overrides(torch)
             _restore_generator_graphsafe_api(torch)

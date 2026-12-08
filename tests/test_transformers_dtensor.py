@@ -86,7 +86,12 @@ def test_strided_loader_view_keeps_owner_unchanged(monkeypatch):
     monkeypatch.setattr(
         torch, "musa", SimpleNamespace(is_available=lambda: True), raising=False
     )
-    owner = SimpleNamespace(placements=(Shard(0), _StridedShard(1, split_factor=2)))
+    strided = _StridedShard(1, split_factor=2)
+    # PyTorch 2.7 classified _StridedShard as plain Shard (is_shard() == True);
+    # PyTorch 2.13+ returns False natively, so synthesize the 2.7 contract on
+    # the test instance to exercise the wrapper deterministically across builds.
+    monkeypatch.setattr(strided, "is_shard", lambda dim=None: True)
+    owner = SimpleNamespace(placements=(Shard(0), strided))
     before = owner.placements
 
     def original(view, source, tensor_idx=None, device=None, dtype=None):

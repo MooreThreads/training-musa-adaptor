@@ -2,9 +2,45 @@
 
 from __future__ import annotations
 
+import dataclasses
+from importlib.metadata import PackageNotFoundError, version
 import os
 import runpy
 from pathlib import Path
+
+
+def _resolve_async_save() -> bool:
+    raw = os.getenv("ROUNDTRIP_ASYNC_SAVE", "1").strip().lower()
+    if raw in {"1", "true", "yes", "on"}:
+        return True
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    raise ValueError(f"ROUNDTRIP_ASYNC_SAVE must be 0, 1, true, or false: {raw!r}")
+
+
+def _resolve_async_strategy(checkpoint_config_cls=None) -> str:
+    strategy = os.getenv("ROUNDTRIP_ASYNC_STRATEGY", "auto").strip()
+    if strategy in {"mcore", "nvrx"}:
+        return strategy
+    if strategy != "auto":
+        raise ValueError(
+            f"ROUNDTRIP_ASYNC_STRATEGY must be auto, mcore, or nvrx: {strategy}"
+        )
+    try:
+        from packaging.version import Version
+
+        if Version(version("megatron-core")) >= Version("0.20"):
+            return "nvrx"
+        return "mcore"
+    except (PackageNotFoundError, ImportError, ValueError):
+        pass
+    if checkpoint_config_cls is not None and dataclasses.is_dataclass(
+        checkpoint_config_cls
+    ):
+        field = checkpoint_config_cls.__dataclass_fields__.get("async_strategy")
+        if field is not None and isinstance(field.default, str):
+            return field.default
+    return "mcore"
 
 
 def _save_megatron_model_async(
@@ -44,11 +80,7 @@ def _save_megatron_model_async(
             hf_tokenizer_kwargs=hf_tokenizer_kwargs or {},
         )
 
-    async_strategy = os.getenv("ROUNDTRIP_ASYNC_STRATEGY", "mcore")
-    if async_strategy not in {"mcore", "nvrx"}:
-        raise ValueError(
-            f"ROUNDTRIP_ASYNC_STRATEGY must be mcore or nvrx: {async_strategy}"
-        )
+    async_strategy = _resolve_async_strategy(CheckpointConfig)
 
     state = GlobalState()
     state.cfg = ConfigContainer(
@@ -92,7 +124,8 @@ def _save_megatron_model_async(
 def main():
     from megatron.bridge import AutoBridge
 
-    AutoBridge.save_megatron_model = _save_megatron_model_async
+    if _resolve_async_save():
+        AutoBridge.save_megatron_model = _save_megatron_model_async
     workspace_root = Path(
         os.getenv("WORKSPACE_ROOT") or os.getenv("REPO_ROOT") or Path.cwd()
     )

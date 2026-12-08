@@ -133,6 +133,7 @@ def test_apex_pair_is_installed_when_the_torch_op_is_unavailable(
         "skipped",
         "applied",  # the <0.19 dispatcher fallback
         "skipped",  # its core19 variant (stub dispatcher has no mla keyword)
+        "skipped",  # the core20 variant also needs the packed max_seqlen contract
     ]
     assert _rope._is_apex_kernel(module.fused_apply_rotary_pos_emb)
     assert _rope._is_apex_kernel(module.fused_apply_rotary_pos_emb_thd)
@@ -174,6 +175,7 @@ def test_aten_binding_is_preferred_over_apex(engine, stub_module, monkeypatch):
         "skipped",
         "applied",  # the <0.19 dispatcher fallback
         "skipped",  # its core19 variant (stub dispatcher has no mla keyword)
+        "skipped",  # the core20 variant also needs the packed max_seqlen contract
     ]
     bound = module.fused_apply_rotary_pos_emb
     assert getattr(bound, "_tma_aten_rope", False)
@@ -436,6 +438,7 @@ def test_transformer_engine_kernels_are_never_replaced(engine, stub_module):
         "skipped",
         "applied",  # the <0.19 dispatcher fallback
         "skipped",  # its core19 variant (stub dispatcher has no mla keyword)
+        "skipped",  # the core20 variant also needs the packed max_seqlen contract
     ]
     assert module.fused_apply_rotary_pos_emb is te_bshd
     assert module.fused_apply_rotary_pos_emb_thd is te_thd
@@ -458,6 +461,7 @@ def test_kernel_patches_decline_when_no_apex_kernels_are_available(
         "skipped",
         "applied",  # the <0.19 dispatcher fallback
         "skipped",  # its core19 variant (stub dispatcher has no mla keyword)
+        "skipped",  # the core20 variant also needs the packed max_seqlen contract
     ]
     assert module.fused_apply_rotary_pos_emb is None
     assert module.fused_apply_rotary_pos_emb_thd is None
@@ -649,7 +653,7 @@ def test_pre_core19_dispatcher_keeps_the_base_wrapper(engine, stub_module, monke
     )
 
 
-def test_dispatcher_gates_split_at_core_0_19():
+def test_dispatcher_gates_tile_releases():
     from packaging.specifiers import SpecifierSet
     from packaging.version import Version
 
@@ -665,8 +669,19 @@ def test_dispatcher_gates_split_at_core_0_19():
         "megatron.embeddings.rope-fusion.unfused-fallback.core19": (
             "megatron-core >=0.19,<0.20",
         ),
+        "megatron.embeddings.rope-fusion.unfused-fallback.core20": (
+            "megatron-core >=0.20,<0.21",
+        ),
     }
-    for version in ("0.13.0", "0.16.1", "0.17.0", "0.18.0", "0.19.1"):
+    for version in (
+        "0.13.0",
+        "0.16.1",
+        "0.17.0",
+        "0.18.0",
+        "0.19.1",
+        "0.20.0",
+        "0.20.1",
+    ):
         hits = [
             pid
             for pid, specs in gates.items()
@@ -675,13 +690,9 @@ def test_dispatcher_gates_split_at_core_0_19():
             )
         ]
         assert len(hits) == 1, (version, hits)
-    # core_v0.20.0 breaks the core19 dispatcher contract: apply_rotary_pos_emb
-    # gains inverse, mla_output_remove_interleaving and max_seqlen, and the
-    # 0.20.1 attention/MLA callers pass max_seqlen= explicitly, which the
-    # fixed-signature core19 wrapper cannot accept. <0.20 is a confirmed
-    # boundary; 0.20.x has no owner until a core20 variant exists (known
-    # gap, tracked in the ledger).
-    for version in ("0.20.0", "0.20.1"):
+    # core_v0.20.0+ is owned by megatron.embeddings.rope-fusion.unfused-fallback.core20;
+    # <0.21 is the conservative unaudited-release boundary.
+    for version in ("0.21.0",):
         hits = [
             pid
             for pid, specs in gates.items()
@@ -774,3 +785,42 @@ def test_apex_internal_failures_propagate(monkeypatch, failure):
     with pytest.raises(type(failure)) as caught:
         _rope._apex_kernels()
     assert caught.value is failure
+
+
+def test_core20_dispatch_forwards_inverse_mla_layout_and_packed_length(monkeypatch):
+    from unittest.mock import Mock
+
+    def original(
+        t,
+        freqs,
+        config,
+        cu_seqlens=None,
+        mscale=1.0,
+        cp_group=None,
+        mla_rotary_interleaved=False,
+        inverse=False,
+        mla_output_remove_interleaving=False,
+        max_seqlen=None,
+    ):
+        pass
+
+    dispatch = Mock(return_value="rotated")
+    monkeypatch.setattr(_rope, "_dispatch_rope", dispatch)
+    t, freqs, cfg, lengths, group = (object() for _ in range(5))
+    wrapped = _rope._unfused_where_apex_cannot_fuse_core20(original)
+    assert (
+        wrapped(t, freqs, cfg, lengths, 1.5, group, True, True, True, 37) == "rotated"
+    )
+    dispatch.assert_called_once_with(
+        original,
+        t,
+        freqs,
+        cfg,
+        lengths,
+        1.5,
+        group,
+        mla_rotary_interleaved=True,
+        inverse=True,
+        mla_output_remove_interleaving=True,
+        max_seqlen=37,
+    )

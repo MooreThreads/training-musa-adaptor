@@ -251,6 +251,53 @@ def test_list_causal_window_rejects_noncausal_mask():
     )
 
 
+@pytest.mark.parametrize("precision", [False, True])
+def test_core20_explicit_backward_precision_reaches_te(monkeypatch, precision):
+    Tensor, original, dense, _ = _rc5_scope_setup(monkeypatch)
+    forward = attn._tedpa_forward_core20(original)
+    q, k, v = [Tensor(16) for _ in range(3)]
+    module, packed = _module(), object()
+    assert (
+        forward(module, q, k, v, None, "causal", None, packed, 2, precision) == "native"
+    )
+    original.assert_called_once_with(
+        module,
+        q,
+        k,
+        v,
+        None,
+        "causal",
+        attention_bias=None,
+        packed_seq_params=packed,
+        num_splits=2,
+        bf16_backward=precision,
+    )
+    dense.assert_not_called()
+
+
+def test_core20_packed_dispatch_runs_inside_public_cp_binding(monkeypatch):
+    from unittest.mock import Mock
+
+    Tensor, original, _, _ = _rc5_scope_setup(monkeypatch)
+    module = _module(training=True, attention_dropout=0.1)
+    module.kept_packed_seq_params = {"qkv_format", "cp_group", "local_cp_size"}
+    packed = SimpleNamespace(qkv_format="thd")
+    dispatch = Mock(return_value="packed result")
+    monkeypatch.setattr(attn, "_packed_forward", dispatch)
+    patch = next(p for p in attn.PATCHES if p.id == attn._PATCH_ID + ".core20")
+    assert patch.target.endswith(":TEDotProductAttention._forward")
+    q, k, v = [Tensor(64, ndim=3) for _ in range(3)]
+    assert (
+        patch.replace(original)(
+            module, q, k, v, None, "causal", packed_seq_params=packed
+        )
+        == "packed result"
+    )
+    assert module.kept_packed_seq_params == {"qkv_format"}
+    dispatch.assert_called_once_with(module, q, k, v, "causal", packed, original)
+    original.assert_not_called()
+
+
 # --- TransformerEngine's own DotProductAttention (direct te.pytorch models) ---
 
 
@@ -604,7 +651,7 @@ def test_native213_signature_and_registration(native213):
         "dot_product_attention:DotProductAttention.forward"
     )
     assert patch.version_gates == (
-        "megatron-core >=0.16,<0.20",
+        "megatron-core >=0.16,<0.21",
         "transformer_engine >=2.13,<2.14",
     )
 
@@ -629,7 +676,13 @@ def test_native_actual_signature_and_invalid_call_precede_dispatch(native, monke
 
 @pytest.mark.parametrize(
     "version,expected",
-    [(None, False), ("2.12.0", False), ("2.13.0+213a232e", True), ("2.14.0", False)],
+    [
+        (None, False),
+        ("2.12.0", False),
+        ("2.13.0+213a232e", True),
+        ("2.20.2+14b44a12", True),
+        ("2.21.0", False),
+    ],
 )
 def test_rc5_shim_requires_audited_te_version(monkeypatch, version, expected):
     from training_musa_adaptor._engine import compat
@@ -844,3 +897,1062 @@ def test_rc5_fp32_unpadded_thd_reaches_the_packed_dispatch(monkeypatch):
     assert forward(_module(), q, k, v, None, mask_type, packed_seq_params=packed) == (
         "native"
     )
+
+
+@pytest.mark.parametrize("causal", [False, True])
+def test_packed_gqa_tile_uses_global_output_with_empty_and_padded_sequences(causal):
+    from training_musa_adaptor.patches.megatron import context_parallel as cp
+
+    rng = torch.Generator().manual_seed(3239)
+
+    def sample(tokens, heads):
+        return torch.randn(tokens, heads, 8, generator=rng).double().requires_grad_()
+
+    q, k, v = sample(5, 4), sample(6, 2), sample(6, 2)
+    dout = sample(5, 4).detach()
+    outputs, normalizers = [], []
+    for qpart, kpart, vpart in zip(
+        q.split([3, 0, 2]), k.split([2, 0, 4]), v.split([2, 0, 4]), strict=True
+    ):
+        if not len(qpart):
+            continue
+        qt = qpart.transpose(0, 1)
+        kt = kpart.repeat_interleave(2, dim=1).transpose(0, 1)
+        vt = vpart.repeat_interleave(2, dim=1).transpose(0, 1)
+        scores = qt @ kt.transpose(1, 2) * 0.25
+        if causal:
+            scores = scores.masked_fill(
+                torch.arange(len(kpart))[None, :]
+                > torch.arange(len(qpart))[:, None] + len(kpart) - len(qpart),
+                -torch.inf,
+            )
+        # Other ranks contribute to the denominator and output of every query.
+        remote_scores = torch.randn(4, len(qpart), 2, generator=rng).double()
+        remote_values = torch.randn(4, 2, 8, generator=rng).double()
+        all_scores = torch.cat((remote_scores, scores), dim=-1)
+        normalizers.append(all_scores.logsumexp(-1))
+        outputs.append(
+            (all_scores.softmax(-1) @ torch.cat((remote_values, vt), dim=1)).transpose(
+                0, 1
+            )
+        )
+    output = torch.cat(outputs)
+    reference = torch.autograd.grad(output, (q, k, v), dout)
+
+    def padded(tensor):
+        tensor = tensor.detach().float()
+        return torch.cat((tensor, torch.full_like(tensor[:1], torch.nan)))
+
+    cu_q = torch.tensor([0, 3, 3, 5], dtype=torch.int32)
+    cu_k = torch.tensor([0, 2, 2, 6], dtype=torch.int32)
+    lse = padded(torch.cat(normalizers, dim=1).T).T
+    got = cp._packed_gqa_backward(
+        padded(q),
+        padded(k),
+        padded(v),
+        padded(dout),
+        padded(output),
+        lse,
+        cu_q,
+        cu_k,
+        0.25,
+        causal,
+    )
+    for actual, expected in zip(got, reference, strict=True):
+        torch.testing.assert_close(actual[:-1].double(), expected, rtol=2e-5, atol=1e-6)
+        assert actual[-1].count_nonzero() == 0
+
+
+def test_cp_ring_dropout_tiles_use_global_normalization_and_replay_the_mask():
+    from training_musa_adaptor.patches.megatron import context_parallel as cp
+
+    generator = torch.Generator().manual_seed(127)
+
+    def sample():
+        return torch.randn(2, 67, 2, 16, generator=generator).to(torch.bfloat16)
+
+    q, k1, v1, k2, v2, dy = [sample() for _ in range(6)]
+    seeds = [torch.tensor(177680), torch.tensor(3977641)]
+    dropout, scale = 0.1, 0.25
+    state = torch.random.get_rng_state()
+    parts = [(k1, v1, True, seeds[0]), (k2, v2, False, seeds[1])]
+    with torch.autocast(device_type="cpu", dtype=torch.bfloat16):
+        tiles = [
+            cp._tile_forward(q, k, v, causal, scale, dropout, seed)
+            for k, v, causal, seed in parts
+        ]
+    global_lse = torch.logaddexp(tiles[0][1], tiles[1][1])
+    merged = sum(
+        out.float() * (lse - global_lse).exp().transpose(1, 2).unsqueeze(-1)
+        for out, lse, _ in tiles
+    ).to(q.dtype)
+    with torch.autocast(device_type="cpu", dtype=torch.bfloat16):
+        tile_grads = [
+            cp._tile_backward(
+                q, k, v, causal, scale, dropout, seed, merged, dy, global_lse
+            )
+            for k, v, causal, seed in parts
+        ]
+    assert torch.equal(torch.random.get_rng_state(), state)
+
+    query, key, values = [
+        t.double().requires_grad_()
+        for t in (q, torch.cat((k1, k2), 1), torch.cat((v1, v2), 1))
+    ]
+    scores = query.transpose(1, 2) @ key.transpose(1, 2).transpose(-1, -2) * scale
+    future = torch.ones(67, 67, dtype=torch.bool).triu(1)
+    scores = scores.masked_fill(
+        torch.cat((future, torch.zeros_like(future)), 1), float("-inf")
+    )
+    masks = []
+    for seed in seeds:
+        rng = torch.Generator().manual_seed(int(seed))
+        draws = [torch.rand(2, 2, length, 67, generator=rng) for length in (64, 3)]
+        masks.append((torch.cat(draws, 2) >= dropout).double() / (1 - dropout))
+    dense = (
+        (scores.softmax(-1) * torch.cat(masks, -1)) @ values.transpose(1, 2)
+    ).transpose(1, 2)
+    reference = torch.autograd.grad(dense, (query, key, values), dy.double())
+    grads = [
+        sum(t[0].float() for t in tile_grads),
+        torch.cat([t[1] for t in tile_grads], 1),
+        torch.cat([t[2] for t in tile_grads], 1),
+    ]
+    torch.testing.assert_close(
+        global_lse.double(), scores.logsumexp(-1), rtol=1e-6, atol=1e-6
+    )
+    for actual, expected in zip([merged, *grads], [dense, *reference], strict=True):
+        assert (actual.double() - expected).norm() / expected.norm() < 0.01
+
+
+@pytest.mark.parametrize("section", ["diagonal", "upper-triangle", "lower-triangle"])
+def test_packed_ring_converts_only_the_selected_lse_tile(monkeypatch, section):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    import torch
+
+    from training_musa_adaptor.patches.megatron import context_parallel as cp
+
+    native_lse = torch.empty(2, 4, 64)
+    compact_lse = torch.empty(4, 96)
+    full_lse, half_lse = torch.empty(4, 96), torch.empty(4, 48)
+    provider = SimpleNamespace(
+        _compact_varlen_lse=Mock(return_value=compact_lse),
+        _expand_varlen_lse=Mock(return_value=native_lse),
+        _same_api_enabled=Mock(return_value=False),
+    )
+    monkeypatch.setattr(cp, "musa_available", lambda: True)
+    monkeypatch.setattr(cp, "te213_musa_flash_shim", lambda: True)
+    monkeypatch.setattr(cp, "_packed_lse_provider", lambda _: provider)
+    monkeypatch.setattr(cp, "_packed_tile", lambda *args: True)
+    monkeypatch.setattr(cp, "_eligible", lambda *args: False)
+    q = torch.empty(48 if section == "upper-triangle" else 96, 4, 128)
+    offsets = [object(), object()]
+    out, rng = object(), object()
+
+    def forward(*args):
+        return out, native_lse, rng
+
+    monkeypatch.setitem(forward.__globals__, "is_graph_capturing", lambda: False)
+    result = cp._forward(forward)(
+        False, "thd", {}, None, 64, 64, q, q, q, offsets[1], None, section
+    )
+    assert result[0] is out and result[1] is compact_lse and result[2] is rng
+    limit = 32 if section == "upper-triangle" else 64
+    provider._compact_varlen_lse.assert_called_once_with(
+        native_lse, offsets[1], q.size(0), limit
+    )
+
+    def backward(*args):
+        return args[11], args[12]
+
+    bwd = cp._backward(backward)
+    args = (
+        False,
+        "thd",
+        64,
+        64,
+        offsets,
+        offsets,
+        0,
+        2,
+        {},
+        None,
+        [torch.empty(0)] * 2,
+        full_lse,
+        half_lse,
+        q,
+        q,
+        q,
+        q,
+        q,
+        section,
+    )
+    full, half = bwd(*args)
+    if section == "upper-triangle":
+        assert full is full_lse and half is native_lse
+    else:
+        assert full is native_lse and half is half_lse
+    provider._expand_varlen_lse.assert_called_once_with(
+        half_lse if section == "upper-triangle" else full_lse,
+        offsets[1],
+        q.size(0),
+        limit,
+    )
+    provider._same_api_enabled.return_value = True
+    full, half = bwd(*args)
+    assert full is full_lse and half is half_lse
+    assert provider._expand_varlen_lse.call_count == 1
+
+
+@pytest.mark.parametrize("mask", ["padding", "padding_causal"])
+def test_direct_te_fp32_packed_segments_keep_sequence_boundaries(monkeypatch, mask):
+    from contextlib import nullcontext
+    from unittest.mock import Mock
+
+    import torch.nn.functional as F
+
+    gen = torch.Generator().manual_seed(85)
+    q, k, v = [
+        torch.randn(5, 2, 4, generator=gen, requires_grad=True) for _ in range(3)
+    ]
+    cu = torch.tensor([0, 2, 2, 5], dtype=torch.int32)
+    args = dict(cu_seqlens_q=cu, cu_seqlens_kv=cu, max_seqlen_q=3, max_seqlen_kv=3)
+    monkeypatch.setattr(
+        torch,
+        "musa",
+        SimpleNamespace(
+            device=lambda _: nullcontext(),
+            get_device_capability=lambda _: (3, 1),
+            is_current_stream_capturing=lambda: False,
+        ),
+        raising=False,
+    )
+    _policy(monkeypatch, "auto")
+    monkeypatch.setattr(
+        attn, "_attn_mask_type_value", lambda name: SimpleNamespace(name=name)
+    )
+    module = _module(attn_mask_type=mask)
+    original = Mock()
+
+    def select(site, candidates, rejections, meta, call, **callbacks):
+        assert site == attn._NATIVE_TE213_PATCH_ID
+        assert meta.layout == "sbhd" and call.module is module
+        qq, kk, vv = (t.permute(1, 2, 0, 3) for t in (call.query, call.key, call.value))
+        return F.scaled_dot_product_attention(
+            qq, kk, vv, is_causal=meta.mask_kind == "causal"
+        ).permute(2, 0, 1, 3)
+
+    monkeypatch.setattr(attn._ops, "select_and_run", select)
+    pred = attn._native_packed_fp32(
+        original, module, args, q, k, v, mask, attn._NATIVE_TE213_PATCH_ID
+    )
+    ids = torch.tensor([0, 0, 2, 2, 2])
+    allowed = ids[:, None] == ids[None, :]
+    if mask == "padding_causal":
+        allowed = allowed.tril()
+    ref = (
+        F.scaled_dot_product_attention(
+            q.transpose(0, 1), k.transpose(0, 1), v.transpose(0, 1), attn_mask=allowed
+        )
+        .transpose(0, 1)
+        .reshape(5, 8)
+    )
+    torch.testing.assert_close(pred, ref)
+    grad = torch.randn(ref.shape, generator=gen)
+    for got, want in zip(
+        torch.autograd.grad(pred, (q, k, v), grad),
+        torch.autograd.grad(ref, (q, k, v), grad),
+        strict=True,
+    ):
+        torch.testing.assert_close(got, want)
+    original.assert_not_called()
+    with pytest.raises(ValueError, match="max_seqlen"):
+        attn._native_packed_fp32(
+            original,
+            module,
+            dict(args, max_seqlen_q=1, max_seqlen_kv=1),
+            q,
+            k,
+            v,
+            mask,
+            "test",
+        )
+    separate = dict(args, cu_seqlens_kv=cu.clone())
+    assert (
+        attn._native_packed_fp32(original, module, separate, q, k, v, mask, "test")
+        is NotImplemented
+    )
+    _policy(monkeypatch, "upstream")
+    assert (
+        attn._native_packed_fp32(original, module, args, q, k, v, mask, "test")
+        is NotImplemented
+    )
+
+
+@pytest.mark.parametrize("width", [16, 32, 64, 128, 256])
+def test_dsa_butterflies_and_gradient_match_dense_hadamard(width):
+    g = torch.Generator().manual_seed(891)
+    x = (
+        torch.randn(3, width, 2, generator=g)
+        .to(torch.bfloat16)
+        .transpose(1, 2)
+        .requires_grad_()
+    )
+    grad = torch.randn(x.shape, generator=g).to(x.dtype)
+    # An entry of a Sylvester matrix is negative exactly when the bitwise
+    # product of its two indices has odd parity.
+    matrix = (
+        torch.tensor(
+            [
+                [(-1.0) ** ((i & j).bit_count()) for j in range(width)]
+                for i in range(width)
+            ],
+            dtype=torch.float64,
+        )
+        * width**-0.5
+    )
+    from training_musa_adaptor.patches.megatron import dsa
+
+    pred = dsa._normalized_hadamard().apply(x)
+    torch.testing.assert_close(pred, (x.double() @ matrix).to(x.dtype), rtol=0, atol=0)
+    got = torch.autograd.grad(pred, x, grad)[0]
+    torch.testing.assert_close(
+        got, (grad.double() @ matrix).to(x.dtype), rtol=0, atol=0
+    )
+
+
+def test_sparse_mla_forward_retains_upstream_tuning_on_cpu(monkeypatch):
+    def original(
+        q, kv, indices, sm_scale=None, d_v=512, block_I=64, num_stages=2, threads=256
+    ):
+        return q, kv, indices, sm_scale, d_v, block_I, num_stages, threads
+
+    from training_musa_adaptor.patches.megatron import dsa
+
+    monkeypatch.setattr(dsa, "_musa_live", lambda: True)
+    monkeypatch.setattr(compat, "source_digest_matches", lambda *_: True)
+    monkeypatch.setitem(original.__globals__, "HAVE_TILELANG", False)
+    assert dsa._dsa_sparse_mla_forward(original) is None
+    monkeypatch.setitem(original.__globals__, "HAVE_TILELANG", True)
+    monkeypatch.setitem(original.__globals__, "_get_cached_kernel", None)
+    monkeypatch.setitem(original.__globals__, "_normalize_sm_scale", float)
+    q = torch.zeros(3, 16, 576, dtype=torch.bfloat16)
+    kv = torch.zeros(5, 1, 576, dtype=q.dtype)
+    idx = torch.zeros(3, 1, 64, dtype=torch.int32)
+    got = dsa._dsa_sparse_mla_forward(original)(q, kv, idx, 0.17, 512, 16, 1, 64)
+    assert got[0] is q and got[1] is kv and got[2] is idx
+    assert got[3:] == (0.17, 512, 16, 1, 64)
+
+
+def test_sparse_mla_backward_preserves_optional_delta_on_cpu(monkeypatch):
+    def original(q, kv, o, do, indices, lse, sm_scale=None, delta=None):
+        return q, kv, o, do, indices, lse, sm_scale, delta
+
+    from training_musa_adaptor.patches.megatron import dsa
+
+    monkeypatch.setattr(dsa, "_musa_live", lambda: True)
+    monkeypatch.setattr(compat, "source_digest_matches", lambda *_: True)
+    monkeypatch.setitem(original.__globals__, "HAVE_TILELANG", False)
+    assert dsa._dsa_sparse_mla_backward(original) is None
+    monkeypatch.setitem(original.__globals__, "HAVE_TILELANG", True)
+    monkeypatch.setitem(original.__globals__, "_get_cached_kernel", None)
+    monkeypatch.setitem(original.__globals__, "_normalize_sm_scale", float)
+    wrapper = dsa._dsa_sparse_mla_backward(original)
+    q, kv, indices, lse, grad, delta = [torch.empty(1) for _ in range(6)]
+    result = wrapper(q, kv, None, grad, indices, lse, 0.17, delta)
+    assert all(
+        got is want
+        for got, want in zip(result[:6], (q, kv, None, grad, indices, lse), strict=True)
+    )
+    assert result[6] == 0.17 and result[7] is delta
+
+
+def test_dsa_indexer_backward_preserves_cpu_and_requires_tilelang(monkeypatch):
+    def original(index_q, weights, index_k, topk_indices, grad_scores, use_relu=True):
+        return index_q, weights, index_k, topk_indices, grad_scores, use_relu
+
+    from training_musa_adaptor.patches.megatron import dsa
+
+    monkeypatch.setattr(dsa, "_musa_live", lambda: True)
+    monkeypatch.setattr(compat, "source_digest_matches", lambda *_: True)
+    monkeypatch.setitem(original.__globals__, "HAVE_TILELANG", False)
+    assert dsa._dsa_indexer_backward(original) is None
+    monkeypatch.setitem(original.__globals__, "HAVE_TILELANG", True)
+    monkeypatch.setitem(original.__globals__, "_get_cached_kernel", None)
+    args = (
+        torch.zeros(1, 8, 16),
+        torch.ones(1, 8),
+        torch.zeros(9, 16),
+        torch.zeros(1, 7, dtype=torch.int32),
+        torch.ones(1, 7),
+        False,
+    )
+    got = dsa._dsa_indexer_backward(original)(*args)
+    assert all(actual is expected for actual, expected in zip(got, args, strict=True))
+
+
+def test_dsa_sparse_target_delegates_cpu_and_checks_both_source_bodies(monkeypatch):
+    def original(query, key, topk_indices, softmax_scale):
+        return query, key, topk_indices, softmax_scale
+
+    kernel = object()
+    monkeypatch.setitem(original.__globals__, "_get_target_kernel", kernel)
+    from training_musa_adaptor.patches.megatron import dsa
+
+    monkeypatch.setattr(dsa, "_musa_live", lambda: True)
+    args = (
+        torch.empty(1, 2, 576, dtype=torch.bfloat16),
+        torch.empty(7, 576, dtype=torch.bfloat16),
+        torch.zeros(1, 64, dtype=torch.int32),
+        0.125,
+    )
+    result = dsa._dsa_sparse_target(original)(*args)
+    assert all(
+        actual is expected for actual, expected in zip(result, args, strict=True)
+    )
+
+
+def test_rope_audio_mixed_masks_preserve_order_and_gradients():
+    import torch.nn.functional as F
+
+    g = torch.Generator().manual_seed(91)
+    qkv = [torch.randn(8, 2, 4, generator=g, requires_grad=True) for _ in range(3)]
+    cu = torch.tensor([0, 2, 2, 7, 8], dtype=torch.int32)
+    groups = [
+        {
+            "mask_type": "padding_causal",
+            "window_size": (1, 0),
+            "sequence_ids": torch.tensor([2, 0]),
+        },
+        {
+            "mask_type": "padding",
+            "window_size": (-1, -1),
+            "sequence_ids": torch.tensor([3, 1]),
+        },
+    ]
+    windows = attn._rope_audio_windows(groups, 4, cu.device)
+    assert windows == [1, None, 1, None]
+    assert attn._rope_audio_windows(groups[:1], 4, cu.device) is None
+    assert attn._rope_audio_windows(groups + groups[:1], 4, cu.device) is None
+    spans = attn._packed_spans(cu, None, 8)
+    actual = attn._rope_audio_attention(*qkv, spans, windows)
+    cpu = [v.detach().double().requires_grad_() for v in qkv]
+    outputs = []
+    for (start, length, _), left in zip(spans, windows, strict=True):
+        if not length:
+            continue
+        ar = torch.arange(length)
+        distance = ar[:, None] - ar
+        mask = None if left is None else ((distance >= 0) & (distance <= left))
+        qs = [x[start : start + length].transpose(0, 1) for x in cpu]
+        outputs.append(
+            F.scaled_dot_product_attention(*qs, attn_mask=mask).transpose(0, 1)
+        )
+    expected = torch.cat(outputs).flatten(1)
+    go = torch.randn(actual.shape, generator=g)
+    grad = torch.autograd.grad(actual, qkv, go)
+    refs = torch.autograd.grad(expected, cpu, go.double())
+    for a, b in zip([actual, *grad], [expected, *refs], strict=True):
+        torch.testing.assert_close(a.double(), b, rtol=3e-5, atol=2e-6)
+
+
+@pytest.mark.parametrize("heads,rows,widths", [(128, 65, [32, 32, 1]), (16, 37, [37])])
+def test_sparse_target_preserves_row_order_and_zero_columns(heads, rows, widths):
+    query = torch.arange(rows).bfloat16()[:, None, None].expand(rows, heads, 576)
+    key = torch.arange(576).bfloat16()[None]
+    indices = (
+        torch.arange(rows, dtype=torch.int32)[:, None].expand(rows, 1024).contiguous()
+    )
+    launches = []
+    keys = []
+
+    def kernel(q, k, idx):
+        launches.append(q.size(0))
+        keys.append(k)
+        assert q.is_contiguous() and q.shape[1:] == (heads, 640)
+        assert (
+            torch.count_nonzero(q[..., 576:]) == torch.count_nonzero(k[..., 576:]) == 0
+        )
+        assert torch.equal(k[..., :576], key)
+        torch.testing.assert_close(q[:, 0, 0].float(), idx[:, 0].float())
+        return q[:, 0, 0].float().unsqueeze(1)
+
+    from training_musa_adaptor.patches.megatron import dsa
+
+    out = dsa._run_sparse_target(kernel, query, key, indices)
+    assert launches == widths and all(k is keys[0] for k in keys)
+    torch.testing.assert_close(out.flatten(), torch.arange(rows).float())
+
+
+@pytest.mark.parametrize("width", [7, 1024, 2048])
+def test_wide_sparse_target_masks_invalid_keys_and_preserves_repeats(width):
+    rng = torch.Generator().manual_seed(249)
+    q = torch.randn(11, 5, 18, generator=rng).bfloat16()
+    k = torch.randn(13, 18, generator=rng).bfloat16()
+    ids = torch.randint(-2, 15, (11, width), generator=rng, dtype=torch.int32)
+    ids[0] = -1
+    ids[1, :3] = 6
+    scale = 0.25
+    from training_musa_adaptor.patches.megatron import dsa
+
+    with torch.autocast("cpu", dtype=torch.bfloat16):
+        result = dsa._wide_sparse_target(q, k, ids, scale)
+    expected = torch.zeros(11, width, dtype=torch.float64)
+    for row in range(q.size(0)):
+        valid = (ids[row] >= 0) & (ids[row] < k.size(0))
+        if valid.any():
+            selected = k[ids[row, valid].long()].double()
+            probabilities = (q[row].double() @ selected.T * scale).softmax(-1)
+            expected[row, valid] = probabilities.sum(0)
+    assert result.dtype == torch.float32
+    torch.testing.assert_close(result.double(), expected, rtol=2e-6, atol=1e-7)
+
+
+@pytest.mark.parametrize("width", [16, 32])
+def test_narrow_packed_ring_preserves_scale_and_gradient_columns(monkeypatch, width):
+    from types import SimpleNamespace
+
+    from training_musa_adaptor.patches.megatron import context_parallel as cp
+
+    monkeypatch.setattr(cp, "musa_available", lambda: True)
+    monkeypatch.setattr(cp, "te213_musa_flash_shim", lambda: True)
+    monkeypatch.setattr(
+        cp,
+        "_packed_lse_provider",
+        lambda _: SimpleNamespace(_same_api_enabled=lambda: True),
+    )
+    # Exercise the reviewed native ABI on CPU. Physical S5000 dispatch has its
+    # own true CP2/CP4 forward/backward sweep.
+    monkeypatch.setattr(
+        cp,
+        "_packed_tile",
+        lambda provider, fa3, layout, q, opt, dimensions=(128,): q.size(-1)
+        in dimensions,
+    )
+    monkeypatch.setattr(
+        torch,
+        "musa",
+        SimpleNamespace(is_current_stream_capturing=lambda: False),
+        raising=False,
+    )
+    scale = 0.173
+    opts = {"softmax_scale": scale, "dropout_p": 0.0}
+    q, k, v = (torch.randn(7, heads, width).bfloat16() for heads in (4, 2, 2))
+    out, dy = torch.randn_like(q), torch.randn_like(q)
+    lse = torch.randn(4, 7)
+    offsets = torch.tensor([0, 7], dtype=torch.int32)
+    rng = torch.empty(0)
+
+    def check(t, original):
+        assert t.size(-1) == 128
+        assert torch.equal(t[..., :width], original)
+        assert torch.count_nonzero(t[..., width:]) == 0
+
+    def forward(*args):
+        assert args[2]["softmax_scale"] == scale
+        for padded, original in zip(args[6:9], (q, k, v), strict=True):
+            check(padded, original)
+        return args[6], lse, rng
+
+    monkeypatch.setitem(forward.__globals__, "is_graph_capturing", lambda: False)
+    y, saved_lse, saved_rng = cp._forward(forward)(
+        False, "thd", opts, None, 7, 7, q, k, v, offsets, offsets, "diagonal"
+    )
+    assert (
+        torch.equal(y, q)
+        and y.is_contiguous()
+        and saved_lse is lse
+        and saved_rng is rng
+    )
+
+    def backward(*args):
+        assert args[8]["softmax_scale"] == scale and args[11] is lse
+        for padded, original in zip(args[13:18], (q, k, v, out, dy), strict=True):
+            check(padded, original)
+        return args[13:16]
+
+    grads = cp._backward(backward)(
+        False,
+        "thd",
+        7,
+        7,
+        [offsets] * 2,
+        [offsets] * 2,
+        0,
+        2,
+        opts,
+        None,
+        [rng] * 2,
+        lse,
+        lse,
+        q,
+        k,
+        v,
+        out,
+        dy,
+        "diagonal",
+    )
+    for grad, original in zip(grads, (q, k, v), strict=True):
+        assert torch.equal(grad, original) and grad.is_contiguous()
+
+
+def test_csa_repeated_kv_preserves_forward_and_sums_duplicate_rows():
+    import torch
+
+    from training_musa_adaptor.ops.row_lookup import make_stable_row_lookup
+    from training_musa_adaptor.patches.megatron import attention as port
+
+    def audited_shape(kv_flat, safe_indices):
+        return kv_flat.index_select(0, safe_indices.reshape(-1))
+
+    def other(kv_flat, safe_indices):
+        return kv_flat[safe_indices]
+
+    fn = port._with_stable_csa_lookup(audited_shape, make_stable_row_lookup(torch))
+    assert port._with_stable_csa_lookup(other, make_stable_row_lookup(torch)) is None
+    kv = torch.arange(20, dtype=torch.float32).reshape(5, 4).requires_grad_()
+    ids = torch.tensor([[2, 4, 2, 0], [4, 2, 2, 0]])
+    got = fn(kv, ids)
+    torch.testing.assert_close(got, audited_shape(kv, ids), rtol=0, atol=0)
+    dy = torch.arange(32, dtype=torch.float32).reshape_as(got).requires_grad_()
+    (grad,) = torch.autograd.grad(got, kv, dy, create_graph=True)
+    expected = torch.stack([dy[ids.flatten() == i].sum(0) for i in range(len(kv))])
+    torch.testing.assert_close(grad, expected, rtol=0, atol=0)
+    tangent = torch.arange(5, dtype=torch.float32)[:, None].expand_as(kv)
+    (second,) = torch.autograd.grad(grad, dy, tangent)
+    torch.testing.assert_close(second, tangent[ids.flatten()], rtol=0, atol=0)
+
+
+def test_packed_self_attention_uses_padding_lengths_only_with_the_audited_contract(
+    monkeypatch,
+):
+    q = torch.arange(5 * 4 * 16, dtype=torch.bfloat16).reshape(5, 4, 16)
+    lengths = torch.tensor([0, 2, 5], dtype=torch.int32)
+    packed = SimpleNamespace(
+        qkv_format="thd", cu_seqlens_q=lengths, cu_seqlens_kv=lengths
+    )
+    mask = torch.zeros(1, 1, 5, 5, dtype=torch.bool)
+    module = _module(training=True)
+    monkeypatch.setattr(attn, "_verified_packed_te_stack", lambda: True)
+    monkeypatch.setattr(
+        torch,
+        "musa",
+        SimpleNamespace(
+            get_device_capability=lambda _: (3, 1),
+            is_current_stream_capturing=lambda: False,
+        ),
+        raising=False,
+    )
+
+    def eligible(value, kind="causal"):
+        return attn._packed_self_padding_mask(module, q, q, q, value, kind, packed)
+
+    for name in ("causal", "padding_causal", "no_mask", "padding"):
+        assert eligible(mask, name) and eligible(~mask, name)
+    assert not eligible(mask, "arbitrary")
+    assert not eligible(mask.float()) and not eligible(mask[:, :, :-1])
+    packed.cu_seqlens_kv = lengths.clone()
+    assert not eligible(mask)
+    packed.cu_seqlens_kv = lengths
+    packed.cu_seqlens_kv_padded = lengths
+    assert not eligible(mask)
+    packed.cu_seqlens_kv_padded = None
+    module.config.context_parallel_size = 2
+    assert not eligible(mask)
+
+
+@pytest.mark.parametrize("layout", ["dense", "expand", "transpose", "step"])
+def test_multimodal_cp_gradient_packs_by_rank_then_batch(monkeypatch, layout):
+    from training_musa_adaptor.patches.megatron import context_parallel as cp
+
+    a = torch.arange(2 * 12 * 5).reshape(2, 12, 5).float()
+    if layout == "expand":
+        a = a[:, :1].expand_as(a)
+    elif layout == "transpose":
+        a = a.transpose(1, 2).contiguous().transpose(1, 2)
+    elif layout == "step":
+        a = torch.stack((a, a + 9), dim=2).flatten(1, 2)[:, ::2]
+    before = a.clone()
+    group = object()
+
+    def collect(local, packed, *, group):
+        assert group is expected_group
+        assert packed.is_contiguous()
+        torch.testing.assert_close(
+            packed, torch.cat(a.chunk(3, dim=1), dim=0), rtol=0, atol=0
+        )
+        local.copy_(packed[2:4])
+
+    expected_group = group
+    monkeypatch.setattr(torch.distributed, "reduce_scatter_tensor", collect)
+    got = cp._scatter_sequence_gradient(a, 3, group)
+    torch.testing.assert_close(got, a[:, 4:8], rtol=0, atol=0)
+    torch.testing.assert_close(a, before, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("size", [2, 4])
+def test_padded_cp_tracks_each_ranks_two_chunks(size):
+    from training_musa_adaptor.patches.megatron.context_parallel import (
+        _local_valid_tokens,
+        _mask_packed_tokens,
+    )
+
+    lengths = (0, 3, 8, 1, 0)
+    spans = (8, 8, 8, 16, 0)
+    actual = torch.tensor((0, *lengths), dtype=torch.int32).cumsum(0, dtype=torch.int32)
+    physical = torch.tensor((0, *spans), dtype=torch.int32).cumsum(0, dtype=torch.int32)
+    for rank in range(size):
+        want = []
+        for span, length in zip(spans, lengths, strict=True):
+            chunks = torch.tensor_split(torch.arange(span) < length, 2 * size)
+            want.extend((chunks[rank], chunks[2 * size - rank - 1]))
+        expected = torch.cat(want)
+        valid = _local_valid_tokens(actual, physical, len(expected), size, rank)
+        torch.testing.assert_close(valid, expected)
+        source = torch.ones(len(valid), 3, requires_grad=True)
+        output = _mask_packed_tokens(source, valid)
+        (gradient,) = torch.autograd.grad(output.sum(), source)
+        torch.testing.assert_close(output, expected[:, None].expand_as(source).float())
+        torch.testing.assert_close(gradient, output)
+
+
+def test_te220_cp_padded_selector_retries_fa2_only_on_eligible_nobackend(
+    monkeypatch, stub_module
+):
+    from dataclasses import dataclass
+    from types import SimpleNamespace
+
+    from training_musa_adaptor.patches.megatron import context_parallel as cp
+
+    @dataclass
+    class Params:
+        pad_between_seqs: bool = True
+        context_parallel: bool = True
+        cp_comm_type: str = "p2p"
+        cp_size: int = 4
+        qkv_type: object = torch.Tensor
+        qkv_dtype: object = torch.bfloat16
+        qkv_layout: str = "thd_thd_thd"
+        attn_mask_type: str = "padding_causal"
+        max_seqlen_q: int = 16
+        max_seqlen_kv: int = 16
+        num_tokens_q: int = 32
+        num_tokens_kv: int = 32
+        num_heads: int = 8
+        num_gqa_groups: int = 4
+        head_dim_qk: int = 64
+        head_dim_v: int = 64
+        attention_dropout: float = 0.0
+        softcap: float = 0.0
+        fp8: bool = False
+        fp8_output: bool = False
+        return_max_logit: bool = False
+        core_attention_bias_type: str = "no_bias"
+        core_attention_bias_shape: object = None
+        softmax_type: str = "vanilla"
+        window_size: object = (-1, 0)
+        inference_params: object = None
+        has_score_mod: bool = False
+        cuda_graph: bool = False
+
+    monkeypatch.setattr(cp, "musa_available", lambda: True)
+    monkeypatch.setattr(cp, "te213_musa_flash_shim", lambda: True)
+    monkeypatch.setattr(cp, "_packed_lse_provider", lambda _: SimpleNamespace())
+    monkeypatch.setattr(
+        cp, "configured_attention_selection", lambda: SimpleNamespace(policy="auto")
+    )
+    monkeypatch.setattr(
+        torch,
+        "musa",
+        SimpleNamespace(get_device_capability=lambda: (3, 1)),
+        raising=False,
+    )
+    monkeypatch.delenv("NVTE_FLASH_ATTN", raising=False)
+    monkeypatch.delenv("NVTE_FLASH_ATTN_V2", raising=False)
+
+    active_ring = SimpleNamespace(_tma_padded_ring_te220=True)
+    cp_mod = stub_module(cp._TARGET, attn_forward_func_with_cp=active_ring)
+
+    seen = []
+
+    def original(attention_params=None):
+        seen.append(attention_params.pad_between_seqs)
+        if attention_params.pad_between_seqs:
+            return (False, None, False, None, False, [False, False, False])
+        return (True, "2.8.3.post4", False, None, False, [True, False, False])
+
+    wrapped = cp._padded_cp_backend_selector_te220(original)
+    out = wrapped(Params())
+    assert out[0] is True and seen == [True, False]
+
+    # NVTE_FLASH_ATTN=0 stays NoBackend (does not bypass explicit disable).
+    seen.clear()
+    monkeypatch.setenv("NVTE_FLASH_ATTN", "0")
+    out = wrapped(Params())
+    assert out[0] is False and seen == [True]
+
+    # Unsupported head_dim stays NoBackend.
+    seen.clear()
+    monkeypatch.delenv("NVTE_FLASH_ATTN")
+    out = wrapped(Params(head_dim_qk=32, head_dim_v=32))
+    assert out[0] is False and seen == [True]
+
+    # Padded cross-attention (mismatched Q/KV sequence or token lengths) stays NoBackend.
+    for bad in (
+        Params(max_seqlen_q=8, max_seqlen_kv=12),
+        Params(num_tokens_q=16, num_tokens_kv=24),
+        Params(num_heads=7, num_gqa_groups=4),
+    ):
+        seen.clear()
+        out = wrapped(bad)
+        assert out[0] is False and seen == [True]
+
+    # Standalone ring disabled (or uninstalled) must not admit FA2 for padded THD CP.
+    seen.clear()
+    cp_mod.attn_forward_func_with_cp = lambda *a, **kw: None
+    out = wrapped(Params())
+    assert out[0] is False and seen == [True]
+
+
+def test_te220_cp_padded_ring_rejects_unhandled_padded_cross_attention(monkeypatch):
+    from types import SimpleNamespace
+
+    from training_musa_adaptor.patches.megatron import context_parallel as cp
+
+    monkeypatch.setattr(cp, "musa_available", lambda: True)
+    monkeypatch.setattr(cp, "te213_musa_flash_shim", lambda: True)
+    monkeypatch.setattr(cp, "_packed_lse_provider", lambda _: SimpleNamespace())
+    monkeypatch.setattr(
+        cp, "configured_attention_selection", lambda: SimpleNamespace(policy="auto")
+    )
+    monkeypatch.setattr(
+        torch,
+        "musa",
+        SimpleNamespace(
+            get_device_capability=lambda dev=None: (3, 1),
+            is_current_stream_capturing=lambda: False,
+        ),
+        raising=False,
+    )
+
+    called = []
+
+    def original(
+        is_training,
+        q,
+        k,
+        v,
+        cu_seqlens_q,
+        cu_seqlens_kv,
+        max_seqlen_q,
+        max_seqlen_kv,
+        cu_seqlens_q_padded,
+        cu_seqlens_kv_padded,
+        dropout_p,
+        cp_group,
+        cp_global_ranks,
+        cp_stream,
+        cp_comm_type,
+        softmax_scale=None,
+        qkv_format="bshd",
+        attn_mask_type="causal",
+        attn_bias_type="no_bias",
+        attn_bias=None,
+        deterministic=False,
+        use_fused_attention=False,
+        window_size=None,
+        softcap=0.0,
+        fp8=False,
+        fp8_meta=None,
+        quantizers=None,
+        pad_between_seqs=False,
+        use_flash_attn_3=False,
+        use_flash_attn_4=False,
+        softmax_type="vanilla",
+        softmax_offset=None,
+        fp8_output=False,
+        layer_number=1,
+        return_max_logit=False,
+        load_balancing_strategy="dual_chunk_swap",
+    ):
+        called.append(True)
+        return q
+
+    wrapped = cp._padded_causal_ring_te220(original)
+    assert getattr(wrapped, "_tma_padded_ring_te220", False) is True
+
+    # Equal max_seqlen (12) and equal total padded tokens (32), but Q=[8, 12] vs KV=[12, 8].
+    cu_q = torch.tensor([0, 8, 20], dtype=torch.int32)
+    cu_kv = torch.tensor([0, 12, 20], dtype=torch.int32)
+    cu_pad = torch.tensor([0, 16, 32], dtype=torch.int32)
+    monkeypatch.setattr(cp, "_has_padded_offsets", lambda _t, lq, lk, pq, pk: True)
+    fake_q = SimpleNamespace(
+        device=SimpleNamespace(type="musa"),
+        layout=torch.strided,
+        ndim=3,
+        dtype=torch.bfloat16,
+        shape=(16, 4, 64),
+        size=lambda i: (16, 4, 64)[i],
+    )
+    monkeypatch.setattr(torch, "Tensor", type(fake_q))
+    with pytest.raises(RuntimeError, match="matching Q/KV sequence offsets"):
+        wrapped(
+            True,
+            fake_q,
+            fake_q,
+            fake_q,
+            cu_q,
+            cu_kv,
+            12,
+            12,
+            cu_pad,
+            cu_pad,
+            0.0,
+            None,
+            [0, 1],
+            None,
+            "p2p",
+            qkv_format="thd",
+            attn_mask_type="padding_causal",
+            pad_between_seqs=True,
+        )
+    assert not called
+
+
+@pytest.mark.parametrize(
+    "patch_id,te_ver,musa_ver,allowed",
+    [
+        (
+            "megatron.attention.cp-ring-dropout.backward.te220",
+            "2.13.0",
+            "2.13.0.post1",
+            False,
+        ),
+        (
+            "megatron.attention.cp-ring-dropout.backward.te220",
+            "2.20.2+14b44a12",
+            "2.13.0.post1",
+            True,
+        ),
+        (
+            "megatron.attention.cp-ring-dropout.backward.te220",
+            "2.21.0",
+            "2.13.0.post1",
+            False,
+        ),
+        (
+            "megatron.attention.cp-ring-dropout.forward.te220",
+            "2.20.2+14b44a12",
+            "2.13.0.post1",
+            True,
+        ),
+        (
+            "megatron.attention.cp-ring-padded-offsets.te220",
+            "2.20.2+14b44a12",
+            "2.9.0.post1",
+            False,
+        ),
+        (
+            "megatron.attention.cp-ring-padded-offsets.te220",
+            "2.20.2+14b44a12",
+            "2.13.0.post1+ea6d1ac",
+            True,
+        ),
+        (
+            "megatron.attention.cp-ring-padded-offsets.te220",
+            "2.20.2+14b44a12",
+            "2.14.0rc1",
+            False,
+        ),
+        (
+            "megatron.attention.cp-padded-selector.te220",
+            "2.13.0",
+            "2.13.0.post1",
+            False,
+        ),
+        (
+            "megatron.attention.cp-padded-selector.te220",
+            "2.20.2+14b44a12",
+            "2.13.0.post1+ea6d1ac",
+            True,
+        ),
+        (
+            "megatron.attention.cp-padded-selector.te220",
+            "2.21.0",
+            "2.13.0.post1+ea6d1ac",
+            False,
+        ),
+    ],
+)
+def test_te220_cp_ring_gates(monkeypatch, patch_id, te_ver, musa_ver, allowed):
+    from training_musa_adaptor._engine import compat
+    from training_musa_adaptor.patches.megatron import context_parallel as cp
+
+    versions = {
+        "transformer_engine": te_ver,
+        "transformer-engine": te_ver,
+        "flash-attn": "2.8.3.post4",
+        "flash_attn": "2.8.3.post4",
+        "torch_musa": musa_ver,
+        "torch-musa": musa_ver,
+    }
+    monkeypatch.setattr(compat, "distribution_version", lambda name: versions.get(name))
+    spec = next(p for p in cp.PATCHES if p.id == patch_id)
+    blocked = any(compat.check_version_gate(g)[0] for g in spec.version_gates)
+    assert (not blocked) is allowed
+
+
+def test_te_selected_local_sink_declines_on_unreadable_source(monkeypatch):
+    import inspect
+
+    monkeypatch.setattr(
+        inspect, "getsourcelines", lambda fn: (_ for _ in ()).throw(OSError("no src"))
+    )
+    assert attn._te_selected_local_sink(lambda self: None) is None
+
+
+def test_tedpa_forward_core20_force_error_reports_core20_patch_id(monkeypatch):
+    from types import SimpleNamespace
+
+    from training_musa_adaptor.ops.attention import NoCompatibleImplementation
+
+    monkeypatch.setattr(attn, "_musa_live", lambda: True)
+    monkeypatch.setattr(
+        attn,
+        "_frozen_selection",
+        lambda: (
+            SimpleNamespace(policy="force", implementations=("mate",)),
+            (),
+            (),
+        ),
+    )
+
+    def original(
+        self,
+        query,
+        key,
+        value,
+        attention_mask,
+        attn_mask_type,
+        attention_bias=None,
+        packed_seq_params=None,
+        num_splits=None,
+        bf16_backward=None,
+    ):
+        return "native"
+
+    wrapped = attn._tedpa_forward_core20(original)
+    q = SimpleNamespace(device=SimpleNamespace(type="musa"))
+    with pytest.raises(NoCompatibleImplementation) as exc_info:
+        wrapped(
+            SimpleNamespace(),
+            q,
+            q,
+            q,
+            None,
+            SimpleNamespace(name="causal"),
+            bf16_backward=True,
+        )
+    assert "megatron.te.attention.capability-dispatch.core20" in str(exc_info.value)

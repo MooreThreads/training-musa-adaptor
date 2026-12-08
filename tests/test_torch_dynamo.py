@@ -234,6 +234,9 @@ def test_registered_wrappers_with_real_inductor(tmp_path):
             "torch.dynamo.double-wrapper-allow-binding",
             "torch.dynamo.sdp-probe.guards-213",
             "torch.dynamo.sdp-probe.constant-fold-213",
+            "torch.dynamo.native-type-binding-213",
+            "torch.dynamo.musa-device-ctx",
+            "torch.compiler.musagraph-mark-step",
             "torch.ops.mean.double-tensor-cpu",
             "torch.ops.softmax.double-cpu",
             "torch.ops.where.double-cpu",
@@ -380,7 +383,18 @@ def test_native_method_set_preserves_entries_and_both_caches(monkeypatch, name):
 
     factory = getattr(dynamo, f"replace_native_{name}_methods")
     wrapped = factory(original)
-    assert wrapped() == frozenset((entry, getattr(torch._C.TensorBase, name)))
+    if name == "contiguous":
+        expected = frozenset((entry, torch._C.TensorBase.contiguous))
+    else:
+        expected = frozenset(
+            (
+                entry,
+                torch._C.TensorBase.type,
+                torch._C.TensorBase.zero_,
+                torch._C.TensorBase.equal,
+            )
+        )
+    assert wrapped() == expected
     assert original() == frozenset((entry,))
     assert wrapped() is wrapped()
     wrapped.cache_clear()
@@ -439,7 +453,13 @@ def test_native_type_binding_chain_and_ownership(
     engine.install()
     assert all(record["status"] == "applied" for record in engine.report()["patches"])
     assert target.methods() == frozenset(
-        (entry, torch._C.TensorBase.type, torch._C.TensorBase.contiguous)
+        (
+            entry,
+            torch._C.TensorBase.type,
+            torch._C.TensorBase.zero_,
+            torch._C.TensorBase.equal,
+            torch._C.TensorBase.contiguous,
+        )
     )
     assert original() == frozenset((entry,))
     target.methods.cache_clear()
@@ -481,10 +501,16 @@ def test_native_type_binding_213_chain_and_ownership(
     )
     engine.install()
     assert all(record["status"] == "applied" for record in engine.report()["patches"])
-    # 2.13 变体把 type 与 to 两个裸 descriptor 一并并入方法集：TMA _type
-    # wrapper 与 torchada wrapped_to 的委托调用形态共用该集合。
+    # 2.13 变体把 type/to/zero_/equal 四个裸 descriptor 一并并入方法集：
+    # TMA _type / UE8M0 zero_ / FP8 equal wrapper 与 torchada wrapped_to 共用该集合。
     assert target.methods() == frozenset(
-        (entry, torch._C.TensorBase.type, torch._C.TensorBase.to)
+        (
+            entry,
+            torch._C.TensorBase.type,
+            torch._C.TensorBase.to,
+            torch._C.TensorBase.zero_,
+            torch._C.TensorBase.equal,
+        )
     )
     assert original() == frozenset((entry,))
     target.methods.cache_clear()
@@ -950,3 +976,40 @@ def test_double_wrapper_allow_restores_fullgraph_tracing(monkeypatch):
     torch._dynamo.reset()
     assert torch.equal(out_where, native_where(condition, left, right))
     assert torch.allclose(out_softmax, native_softmax(value, -1))
+
+
+@pytest.mark.parametrize(
+    "musa_version,allowed",
+    [
+        ("2.8.0", False),
+        ("2.9.0.post1", True),
+        ("2.13.0.post1+ea6d1ac", True),
+        ("2.14.0rc1", False),
+        ("2.14.0", False),
+    ],
+)
+def test_native_reduction_bindings_gate(
+    engine, stub_module, monkeypatch, musa_version, allowed
+):
+    from unittest.mock import Mock
+
+    versions = {"torch": musa_version, "torch-musa": musa_version}
+    monkeypatch.setattr(compat, "distribution_version", versions.get)
+    before, after = object(), object()
+    target = stub_module("dynamo_bindings_gate", value=before)
+    factory = Mock(return_value=after)
+    spec = next(
+        p for p in dynamo.PATCHES if p.id == "torch.dynamo.native-reduction-bindings"
+    )
+    engine.register(
+        [replace(spec, target="dynamo_bindings_gate:value", replace=factory)]
+    )
+    engine.install()
+    record = engine.report()["patches"][0]
+    if allowed:
+        assert record["status"] == "applied" and target.value is after
+        factory.assert_called_once_with(before)
+    else:
+        assert record["status"] == "skipped" and "does not match" in record["detail"]
+        assert target.value is before
+        factory.assert_not_called()

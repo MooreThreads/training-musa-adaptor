@@ -50,3 +50,10 @@ hook/ckpt_fast_validation.py NumPy overlap implementation. Their contracts are
 checked against PyTorch (BSD-3-Clause), Copyright Meta Platforms, Inc. and
 affiliates. NumPy remains an optional runtime dependency supplied by the image;
 no NumPy or PyTorch implementation module is vendored.
+
+The S5000 sparse-attention kernels in ops/dsa_indexer_backward.py,
+ops/dsa_sparse_mla_forward.py and ops/dsa_sparse_mla_backward.py adapt
+the corresponding TileLang kernels from NVIDIA/Megatron-LM core_v0.20.1
+(f7aa73b2d9cdda75421be7067d221a5cb90e0f43), in
+megatron/core/transformer/experimental_attention_variant/ops/. Their source
+headers retain the upstream copyright and the cited TileLang example revisions.

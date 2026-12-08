@@ -96,7 +96,14 @@ def test_capture_rejected_before_conversion(runtime, decode):
 def test_ordinary_fp32_conversion_is_fullgraph_traceable():
     import torch
 
-    wrapped = patch.replace_to_fp32(torch.Tensor.to)
+    # When an earlier test in the same process loads torchada, torchada wraps
+    # torch.Tensor.to before Dynamo scans get_tensor_method(), hiding
+    # TensorBase.to from Dynamo's descriptor table. Exercise the wrapper via
+    # ordinary tensor method dispatch (or a traceable lambda) so fullgraph
+    # checks our wrapper's control flow independently of torchada's cache.
+    wrapped = patch.replace_to_fp32(
+        lambda self, *args, **kwargs: self.to(*args, **kwargs)
+    )
 
     def convert(value):
         return wrapped(value, torch.float32) + 1
@@ -381,3 +388,191 @@ def test_real_ue8m0_join(autoload, tmp_path):
         pytest.skip("no MUSA device")
     assert result.returncode == 0, result.stdout + result.stderr
     assert '"graph_replay": true' in result.stdout
+
+
+def test_ue8m0_zero_in_place_and_delegation(runtime):
+    runtime.uint8 = object()
+    x = runtime.Tensor()
+    x.dtype = runtime.float8_e8m0fnu
+    payload = object()
+    x.view = Mock(return_value=payload)
+    original = Mock(return_value=payload)
+    wrapped = patch.replace_zero_(original)
+    assert wrapped(x) is x
+    x.view.assert_called_once_with(runtime.uint8)
+    original.assert_called_once_with(payload)
+    # Non-MUSA and non-e8m0 tensors delegate unchanged.
+    original.reset_mock()
+    cpu = runtime.Tensor()
+    cpu.device = SimpleNamespace(type="cpu")
+    cpu.dtype = runtime.float8_e8m0fnu
+    assert wrapped(cpu) is original.return_value
+    original.assert_called_once_with(cpu)
+    original.reset_mock()
+    fp32 = runtime.Tensor()
+    assert wrapped(fp32) is original.return_value
+    original.assert_called_once_with(fp32)
+
+
+def test_ue8m0_zeros_and_zeros_like_wrappers(runtime):
+    class FakeDevice:
+        def __init__(self, spec):
+            self.type = spec.split(":")[0] if isinstance(spec, str) else spec.type
+
+    runtime.uint8 = "uint8"
+    runtime.device = FakeDevice
+    runtime.get_default_device = lambda: FakeDevice("cpu")
+    e8m0 = runtime.float8_e8m0fnu
+
+    out_view = Mock()
+    out_view.view = Mock(return_value="e8m0_tensor")
+    orig_zeros = Mock(return_value=out_view)
+    w_zeros = patch._wrap_ue8m0_zeros(orig_zeros)
+
+    # MUSA / CUDA e8m0 swaps dtype to uint8 and views back.
+    assert w_zeros((2, 3), device="musa", dtype=e8m0) == "e8m0_tensor"
+    orig_zeros.assert_called_once_with((2, 3), device="musa", dtype="uint8")
+    out_view.view.assert_called_once_with(e8m0)
+
+    # CPU e8m0 delegates untouched.
+    orig_zeros.reset_mock()
+    w_zeros((2, 3), device="cpu", dtype=e8m0)
+    orig_zeros.assert_called_once_with((2, 3), device="cpu", dtype=e8m0)
+
+    # out= preserves caller identity and syncs resized shape/stride via uint8 view.
+    orig_zeros.reset_mock()
+    out_t = runtime.Tensor()
+    out_t.dtype = e8m0
+    out_t.shape = (0,)
+    out_t.stride = Mock(return_value=(1,))
+    out_t.storage_offset = Mock(return_value=0)
+    out_t.set_ = Mock()
+    out_u8 = SimpleNamespace(
+        shape=(2, 3),
+        stride=lambda: (3, 1),
+        storage_offset=lambda: 0,
+        untyped_storage=lambda: "u8_storage",
+    )
+    out_t.view = Mock(return_value=out_u8)
+    orig_zeros.return_value = out_u8
+    assert w_zeros((2, 3), device="musa", dtype=e8m0, out=out_t) is out_t
+    orig_zeros.assert_called_once_with((2, 3), device="musa", dtype="uint8", out=out_u8)
+    out_t.set_.assert_called_once_with("u8_storage", 0, (2, 3), (3, 1))
+
+    # zeros_like on MUSA e8m0 views input as uint8 and restores e8m0.
+    x = runtime.Tensor()
+    x.device = FakeDevice("musa")
+    x.dtype = e8m0
+    x.view = Mock(return_value="x_u8")
+    zl_ret = Mock()
+    zl_ret.view = Mock(return_value="zl_e8m0")
+    orig_zl = Mock(return_value=zl_ret)
+    w_zl = patch._wrap_ue8m0_zeros_like(orig_zl)
+    assert w_zl(x) == "zl_e8m0"
+    orig_zl.assert_called_once_with(
+        "x_u8",
+        dtype="uint8",
+        layout=None,
+        device=None,
+        requires_grad=False,
+        memory_format=runtime.preserve_format,
+        pin_memory=False,
+    )
+    zl_ret.view.assert_called_once_with(e8m0)
+
+    # zeros_like with CPU override delegates untouched.
+    orig_zl.reset_mock()
+    w_zl(x, device="cpu")
+    orig_zl.assert_called_once_with(
+        x,
+        dtype=None,
+        layout=None,
+        device="cpu",
+        requires_grad=False,
+        memory_format=runtime.preserve_format,
+        pin_memory=False,
+    )
+
+
+def test_ue8m0_zeros_out_resizes_caller_tensor(monkeypatch):
+    import torch
+
+    e8m0 = getattr(torch, "float8_e8m0fnu", None)
+    if e8m0 is None:
+        pytest.skip("torch.float8_e8m0fnu unavailable")
+
+    monkeypatch.setattr(patch, "_is_musa_target_device", lambda _t, dev: True)
+    monkeypatch.setattr(
+        patch,
+        "_eligible",
+        lambda _t, tensor: isinstance(tensor, torch.Tensor)
+        and tensor.layout == torch.strided
+        and not tensor.requires_grad,
+    )
+    wrapped = patch._wrap_ue8m0_zeros(torch.zeros)
+
+    # Resizing an empty out= tensor must update the caller tensor's shape and stride.
+    out = torch.empty((0,), dtype=e8m0)
+    ret = wrapped((2, 3), dtype=e8m0, out=out)
+    assert ret is out
+    assert out.shape == (2, 3)
+    assert out.stride() == (3, 1)
+    assert torch.equal(out.view(torch.uint8), torch.zeros((2, 3), dtype=torch.uint8))
+
+    # Already-shaped non-contiguous out= preserves its view layout in-place.
+    backing = torch.full((4, 4), 7, dtype=torch.uint8).view(e8m0)
+    sliced = backing[:, ::2]
+    ret2 = wrapped((4, 2), dtype=e8m0, out=sliced)
+    assert ret2 is sliced
+    assert sliced.shape == (4, 2) and sliced.stride() == (4, 2)
+    assert torch.equal(
+        backing.view(torch.uint8)[:, ::2], torch.zeros((4, 2), dtype=torch.uint8)
+    )
+    assert torch.equal(
+        backing.view(torch.uint8)[:, 1::2], torch.full((4, 2), 7, dtype=torch.uint8)
+    )
+
+
+def test_ue8m0_zeros_hook_install_and_undo(monkeypatch):
+    import sys
+
+    torch_mod = sys.modules["torch"]
+    orig_zeros = torch_mod.zeros
+    orig_zeros_like = torch_mod.zeros_like
+    monkeypatch.setattr(patch, "musa_available", lambda: True)
+    try:
+        assert patch._install_ue8m0_zeros_factories() is None
+        assert torch_mod.zeros is not orig_zeros
+        assert torch_mod.zeros_like is not orig_zeros_like
+        assert patch._install_ue8m0_zeros_factories() is False
+        patch._uninstall_ue8m0_zeros_factories()
+        assert torch_mod.zeros is orig_zeros
+        assert torch_mod.zeros_like is orig_zeros_like
+    finally:
+        patch._uninstall_ue8m0_zeros_factories()
+
+
+@pytest.mark.parametrize(
+    "patch_id",
+    [
+        "torch.ops.ue8m0.zero_-bytes",
+        "torch.ops.ue8m0.zeros-bytes",
+        "torch.ops.ue8m0.zeros-bytes.megatron-late-boundary",
+    ],
+)
+@pytest.mark.parametrize(
+    "musa_version,allowed",
+    [
+        ("2.8.0", False),
+        ("2.9.0.post1", True),
+        ("2.13.0.post1+ea6d1ac", True),
+        ("2.14.0rc1", False),
+    ],
+)
+def test_ue8m0_zeros_gates(monkeypatch, patch_id, musa_version, allowed):
+    from training_musa_adaptor._engine import compat
+
+    spec = next(p for p in patch.PATCHES if p.id == patch_id)
+    monkeypatch.setattr(compat, "distribution_version", lambda name: musa_version)
+    blocked, _ = compat.check_version_gate(spec.version_gates[0])
+    assert (not blocked) is allowed

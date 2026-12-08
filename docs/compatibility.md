@@ -15,7 +15,7 @@
 | Transformers | attention 探针及本地 FA3 接入，模型数值修复、设备映射、offload、ZeRO 初始化、量化和音频加载 | 模型类、框架版本、加载方式和所选 kernel |
 | Megatron-Core / TE | attention、norm、RoPE、MoE、GEMM、SSM，以及通信、checkpoint、图接口和训练系统适配 | Core / TE 版本组合、并行配置、dropout、重算和恢复语义 |
 | DeepSpeed / PEFT | 指定调度器、优化器、ZeRO 及 PEFT 调用点 | provider 的真实实现、参数分片、优化器状态和多 rank 验证 |
-| Megatron-Bridge | 训练接口及 Qwen3-VL 多模态接入 | 分别适配 **0.4.2 和 0.6.2** 的源码契约和输入数据；见[示例](../examples/megatron_bridge/qwen3_vl/README.md) |
+| Megatron-Bridge | 训练接口及 Qwen3-VL 多模态接入 | 已适配 **0.4.2、0.6.2 和 0.7.1** 的训练接口与数据输入。见[示例](../examples/megatron_bridge/qwen3_vl/README.md) |
 | mcore-bridge | 独立 SSM 调用点接入共享 GDN 实现 | 与 Megatron-Bridge 是不同项目；不能共用验证结论 |
 | MATE | 指定本地构建的 attention sink 梯度修复 | 安装包的源码契约与该调用路径 |
 
@@ -40,6 +40,8 @@ Transformers 各使用阶段的相关适配与应验证的行为：
 | torch / torch_musa 2.7.1（`>=2.7.1,<2.7.2`） | 台账主要历史设备记录：TE 2.0.0、Megatron-Core 0.16.1、transformers 5.16.1（transformers 门控 `>=5.16.1,<5.20`） |
 | RC5：torch / torch_musa 2.9.0.post1（Python 3.12） | 指定 Qwen 训练配置的 eager 路径：TE 2.13.0、MATE / flash-attn-3 0.2.8、flash-attn 2.8.3.post2、tilelang-musa 0.1.12+musa.4、transformers 5.16.1 |
 | Megatron-Core 0.19；Megatron-Bridge 0.4.2 / 0.6.2 | 专项记录 |
+| Megatron-Core 0.20.1，8×MTT S5000 | 已用上游 UT 验证 MCCL 子组、packed attention 和 eager activation offload。逐项结果与图捕获限制见[八卡验证记录](PATCH_LEDGER.md#core-0201-八卡验证)。 |
+| Megatron-Bridge 0.7.1 + Core 0.20.1，8×MTT S5000 | 真实 HF 权重与 LLaVA 数据下，Qwen3-VL-32B（PP8）和 Qwen3.5-4B（TP2、DP4）均完成 BF16 四步训练，进程正常退出。见[训练入口](PATCH_LEDGER.md#bridge-071-在-s5000-的训练入口)。 |
 
 具体 build、源码、设备和运行条件以[台账](PATCH_LEDGER.md)及各示例 README 为准：
 这不是安装清单，也不是门控范围内全部版本的兼容承诺。RC5 范围只覆盖 eager 路径，

@@ -615,6 +615,11 @@ def test_real_te_attention_with_head_dim_256_runs_on_mate():
             pytest.skip(f"{name} unavailable")
     if check_version_gate(f"mate {ops._MATE_D256}")[0]:
         pytest.skip(f"head dim 256 is measured only on mate {ops._MATE_D256}")
+    # This smoke verifies the adaptor's TE 2.13 direct-DPA mate dispatch;
+    # TE 2.20+ honors its own selector and flash_attn.backends.musa routes
+    # D=256 to MATE natively (patch gated to transformer_engine >=2.13,<2.14).
+    if check_version_gate("transformer_engine >=2.13,<2.14")[0]:
+        pytest.skip("direct TE DotProductAttention mate dispatch is gated to TE 2.13")
     result = subprocess.run(
         [sys.executable, str(Path(__file__).with_name("mate_d256_smoke.py"))],
         env=integration_env(),

@@ -44,6 +44,7 @@ python3 scripts/ut_sweep/sweep_bridge.py \
 | `--timeout` | 单文件超时，默认 900 秒 |
 | `--force` | 重跑已经有结果的文件 |
 | Bridge `--groups` / `--workers` | 配置设备组与并发 worker |
+| 两个 runner 的 `--extra-pythonpath` | 为 worker 添加独立的测试依赖目录，可重复指定。所选 Bridge、Core 与适配器源码优先。 |
 | Megatron `--env` | 添加该轮运行的 KEY=VALUE 环境项 |
 
 完整参数以各脚本 `--help` 为准。已完成文件默认跳过；续跑时保持软件和配置一致，
@@ -54,6 +55,10 @@ python3 scripts/ut_sweep/sweep_megatron.py \
   --ml /path/to/Megatron-LM --engine new \
   --only unit_tests/test_basic.py --out /path/to/results/basic
 ```
+
+MFSDP v2 的普通分配用例在本地分配器上运行。图捕获、DBuffer 和通信重叠文件按原始测试参数选择 fixture；请求对称内存的用例继续执行上游的分配器初始化。
+
+Core 0.20.1 的 runner 在加载上游 conftest 之前按 torchrun 的 `LOCAL_RANK` 绑定 MUSA 设备。每个结果的 `worker_devices` 记录 rank、逻辑设备及可见卡掩码。对照实验可传 `--env TMA_SWEEP_BIND_LOCAL_RANK=0` 重放未绑定的启动方式。
 
 ## 完整一轮的标准流程
 
@@ -96,8 +101,14 @@ Bridge 214 个文件的单文件耗时合计约 1.2 小时。
 
 ## 运行机制
 
+- 两个 runner 都接受可重复的 `--extra-pythonpath DIR`。各 worker 按参数顺序在源码后加载这些隔离依赖，绝对路径同时记入 `manifest.json`。例如，Core 的数据预处理 UT 可传入按其 `uv.lock` 准备的 `gigatoken` 包目录。
 - Core 版本元数据由指定 checkout 的 `package_info.py` 生成，避免拿安装环境中另一份版本进行门控。
-- Bridge 只通过 shim 暴露 Core 的 `megatron` 包，防止 Core 的 `examples / tools` 遮蔽 Bridge 同名包。
+- Core 0.20.1 的 MFSDP v2 普通分配用例覆盖参数、checkpoint、内存统计、gather/scatter、流水线及专家并行。S5000 的适配模式核对这六个测试文件及 fixture 源码，只在该 fixture 为 MUSA 本地参数选择分配器时绕过 CUDA 的 NCCL 设置。原来的设备网格、分片、反向、内存断言和清理均由上游执行。每个 rank 在 `mfsdp-ordinary-allocator.jsonl` 记录实际设备。`--upstream-fixtures` 可复现原始分配器选择。
+- Core 0.20.1 的 `data/test_bin_reader.py` 使用本地对象存储 fixture。插件为该用例启用已安装的 MSC，在原始 GitLab runner 词表缺失时复用 `/opt/data/tokenizers/megatron` 下经 SHA-256 校验的 GPT2 词表，随后恢复状态。用 `--upstream-fixtures` 可运行原始环境配置。
+- Core 0.20.1 的 hash-router checkpoint 文件在设置 TP 拓扑前先对共享目录执行分布式 barrier。逐文件运行时，sweep 通过 Core 自己的 `Utils.initialize_distributed()` 建立默认通信组。原始用例自行执行 TP1 ↔ TP8 保存、加载和映射表比对，原始 session fixture 释放通信组。`--upstream-fixtures` 可复现全新进程里的原始初始化顺序。
+- 对 `tests/unit_tests/determinism/` 和同样导入确定性测试工具的 `tests/unit_tests/resharding/test_copy_services.py`，Core 的 `--engine new` 启用已核验的 fixture 恢复逻辑。`torch.testing._internal.common_utils` 冻结后端配置后，Core 0.20.1 的清理函数需要在 PyTorch 的配置上下文内恢复先前设置。插件核对清理源码及 torch / torch-musa 版本，逐项检查设置与冻结状态，并将成功的恢复写入各 rank 的 `torch-settings-restore.jsonl`。通过 `--upstream-fixtures` 可复现上游直接写入冻结配置的行为；该参数与实际 worker 命令均有记录。
+- Core 0.20.1 的 `training/test_param_norm.py` 和 `transformer/moe/test_aux_loss.py` 会在同一进程内反复重建 Gloo 子组。8 卡 S5000 上各有一次捕获到单个 rank 的 `connectFullMesh: Connection closed by peer`，其他 rank 等待后续集合通信。适配模式对这两个文件默认采用 PyTorch 的 `TORCH_GLOO_LAZY_INIT=1` 按需建连，原始整文件分别完成 14 passed / 3 skipped 和 74 passed。已有环境值和 `--env TORCH_GLOO_LAZY_INIT=0` 优先，每个文件的结果记录实际值。
+- Bridge runner 与两个 Qwen-VL 示例从所选 Bridge 的 `src/megatron/bridge/package_info.py` 读取发行版本。shim 按 Bridge/Core 版本组合生成元数据，并仅暴露 Core 的 `megatron` 包。版本门控与实际导入的源码一致，Bridge 的 `examples` 和 `tools` 也可以正常导入。
 - Bridge 默认排除 diffusion 文件和 `pleasefixme` marker；这部分不能计入已完成验证。
 - Bridge 对检测到的端口冲突文件做串行重跑，保留原记录。
 - 超时和退出阶段卡住会被终止并记录。pytest 打出通过汇总不代表分布式 teardown 正常。
@@ -113,6 +124,10 @@ Bridge 214 个文件的单文件耗时合计约 1.2 小时。
 ```
 
 分析时分别记录 passed、failed、error、skipped、timeout 和未运行范围。
+Core 的每个 rank 在 torchrun 日志目录写入 `pytest-outcomes.jsonl`，记录用例的 call 结果，以及 setup、teardown 或收集阶段的跳过和失败。
+首个失败保存在 `pytest-first-failure.log`，正常走完 pytest 时还会写入 `pytest-exit.json`。
+Core runner 使用 Python 原生 traceback，避免 pytest 在错误路径打印分片参数时再次发起设备操作。
+MUSA 驱动产生的设备转储默认落在该测试的日志目录，可以通过 `--env MUSA_COREDUMP_FILE=...` 指定位置。
 对比相同 node ID 的原始 outcome、触发路径和环境，再判断是否回归；总通过数相近不构成等价证据。
 端口冲突重试成功与首次运行失败均保留，不覆盖原记录。
 
@@ -173,3 +188,6 @@ EXC_CAPTURE_DIR=/path/to/capture PYTHONPATH=<runner 的 PYTHONPATH>:/path/to/plu
 
 runner 的 `PYTHONPATH` 可从运行中 worker 的 `/proc/<pid>/environ` 读取，
 或按 `manifest.json` 的 `env_overrides` 重建。
+
+
+Bridge 0.7.1 的 Slurm conversion wrapper 使用 `git rev-parse --show-toplevel` 解析挂载目录。运行 `conversion/launcher/test_slurm_examples.py` 时应使用有 Git 元数据的源码工作树。在发行版 tarball 验证中，可以将同一归档解压到单独目录，校验文件后用 `git init` 初始化这个目录，再以 `--bridge` 选中它。

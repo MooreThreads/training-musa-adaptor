@@ -1,4 +1,4 @@
-"""Preserve default-device queries after a native default-context reset."""
+"""Preserve default-device queries on MUSA."""
 
 from __future__ import annotations
 

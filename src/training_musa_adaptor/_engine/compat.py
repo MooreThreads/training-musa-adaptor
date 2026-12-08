@@ -43,6 +43,7 @@ _IMPORT_NAMES: dict[str, str] = {
     "flash-attn": "flash_attn",
     "flash-linear-attention": "flash_linear_attention",
     "megatron-core": "megatron.core",
+    "megatron-bridge": "megatron.bridge",
     "megatron-lm": "megatron",
     "ms-swift": "swift",
     "mcore-bridge": "mcore_bridge",

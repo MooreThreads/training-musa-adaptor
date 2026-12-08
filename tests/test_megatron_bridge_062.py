@@ -150,7 +150,45 @@ def test_pad_and_pack_062_matches_upstream_values_without_host_sync(
 # ---------------------------------------------------------------------------
 
 
-def test_strip_null_media_fields_removes_only_schema_nulls():
+@pytest.mark.parametrize(
+    "release,admitted",
+    [
+        ("0.6.1", False),
+        ("0.6.2", True),
+        ("0.6.3", True),
+        ("0.7.0", True),
+        ("0.7.1+vendor", True),
+        ("0.8.0", False),
+    ],
+)
+def test_qwen_collator_normalizes_preloaded_energon(
+    engine, stub_module, monkeypatch, release, admitted
+):
+    from training_musa_adaptor._engine import compat
+
+    def collate(examples, processor, *, enable_in_batch_packing):
+        return examples, processor, enable_in_batch_packing
+
+    monkeypatch.setattr(compat, "distribution_version", lambda name: release)
+    data = "megatron.bridge.models.qwen_vl.data"
+    owner = stub_module(f"{data}.collate_fn", qwen2_5_collate_fn=collate)
+    energon = stub_module(f"{data}.energon", qwen2_5_collate_fn=collate)
+    engine.register(
+        p
+        for p in qwen3_vl_data.PATCHES
+        if p.target == f"{owner.__name__}:qwen2_5_collate_fn"
+    )
+    engine.install()
+    (record,) = engine.report()["patches"]
+    assert record["id"] == "megatron.bridge.qwen3-vl.data.null-media-fields.bridge062"
+    assert energon.qwen2_5_collate_fn is owner.qwen2_5_collate_fn
+    if not admitted:
+        assert record["status"] == "skipped"
+        assert record["detail"].startswith("version gate:")
+        assert owner.qwen2_5_collate_fn is collate
+        return
+
+    assert record["status"] == "applied"
     examples = [
         {
             "conversation": [
@@ -164,7 +202,10 @@ def test_strip_null_media_fields_removes_only_schema_nulls():
             ]
         }
     ]
-    out = qwen3_vl_data._strip_null_media_fields(examples)
+    out, processor, packing = energon.qwen2_5_collate_fn(
+        examples, "processor", enable_in_batch_packing=True
+    )
+    assert (processor, packing) == ("processor", True)
     assert out is not examples and out[0] is not examples[0]
     assert out[0]["conversation"][0]["content"] == [
         {"type": "image", "image": "/tmp/a.jpg"},

@@ -2287,3 +2287,400 @@ PATCHES += (
         ),
     ),
 )
+
+
+def _is_plain_tensor(torch: Any, value: Any) -> bool:
+    tensor_type = torch.Tensor
+    nn_mod = getattr(torch, "nn", None)
+    param_type = getattr(nn_mod, "Parameter", None)
+    value_type = type(value)
+    return value_type is tensor_type or (
+        param_type is not None and value_type is param_type
+    )
+
+
+def replace_bucketize_mixed_int(original: Any) -> Any:
+    """Promote mixed int32/int64 MUSA bucketize operands losslessly to int64."""
+    import torch
+
+    mixed_ints = frozenset(((torch.int64, torch.int32), (torch.int32, torch.int64)))
+
+    # torch.bucketize exposes two native C overloads:
+    #   (Tensor input, Tensor boundaries, *, bool out_int32=False, bool right=False, Tensor out=None)
+    #   (Number self, Tensor boundaries, *, bool out_int32=False, bool right=False)
+    # Preserve the native parser for both overloads and invalid calls; only
+    # normalize mixed int32/int64 MUSA pairs (or int scalar + int32 boundaries).
+    @functools.wraps(original)
+    def bucketize(*args, **kwargs):
+        if len(args) > 2:
+            return original(*args, **kwargs)
+        allowed = {"input", "self", "boundaries", "out_int32", "right", "out"}
+        if set(kwargs) - allowed:
+            return original(*args, **kwargs)
+        if len(args) >= 1 and ("input" in kwargs or "self" in kwargs):
+            return original(*args, **kwargs)
+        if len(args) == 2 and "boundaries" in kwargs:
+            return original(*args, **kwargs)
+        if "input" in kwargs and "self" in kwargs:
+            return original(*args, **kwargs)
+        has_input = len(args) >= 1 or "input" in kwargs or "self" in kwargs
+        has_boundaries = len(args) == 2 or "boundaries" in kwargs
+        if not (has_input and has_boundaries):
+            return original(*args, **kwargs)
+        inp = (
+            args[0]
+            if len(args) >= 1
+            else kwargs["input"] if "input" in kwargs else kwargs["self"]
+        )
+        boundaries = args[1] if len(args) == 2 else kwargs["boundaries"]
+        if not (
+            _is_plain_tensor(torch, boundaries)
+            and boundaries.layout == torch.strided
+            and not boundaries.is_nested
+            and boundaries.device.type == "musa"
+        ):
+            return original(*args, **kwargs)
+        new_inp = inp
+        new_boundaries = boundaries
+        if (
+            _is_plain_tensor(torch, inp)
+            and inp.layout == torch.strided
+            and not inp.is_nested
+            and inp.device == boundaries.device
+            and (inp.dtype, boundaries.dtype) in mixed_ints
+        ):
+            if inp.dtype == torch.int32:
+                new_inp = inp.to(torch.int64)
+            else:
+                new_boundaries = boundaries.to(torch.int64)
+        elif (
+            type(inp) is int
+            and boundaries.dtype == torch.int32
+            and "input" not in kwargs
+            and "out" not in kwargs
+        ):
+            new_boundaries = boundaries.to(torch.int64)
+        else:
+            return original(*args, **kwargs)
+        if len(args) == 2:
+            return original(new_inp, new_boundaries, **kwargs)
+        if len(args) == 1:
+            return original(new_inp, **{**kwargs, "boundaries": new_boundaries})
+        key = "input" if "input" in kwargs else "self"
+        return original(**{**kwargs, key: new_inp, "boundaries": new_boundaries})
+
+    return bucketize
+
+
+def _make_fp8_equal(original: Any, *, method: bool) -> Any:
+    """Serve FP8 MUSA equality via lossless on-device FP32 promotion."""
+    import torch
+
+    fp8_dtypes = tuple(
+        dt
+        for dt in (
+            getattr(torch, "float8_e4m3fn", None),
+            getattr(torch, "float8_e5m2", None),
+        )
+        if dt is not None
+    )
+    if not fp8_dtypes:
+        return None
+
+    def _convert_pair(left: Any, right: Any) -> tuple[Any, Any] | None:
+        if (
+            _is_plain_tensor(torch, left)
+            and _is_plain_tensor(torch, right)
+            and left.layout == right.layout == torch.strided
+            and not left.is_nested
+            and not right.is_nested
+            and left.device.type == "musa"
+            and right.device == left.device
+            and left.dtype == right.dtype
+            and left.dtype in fp8_dtypes
+        ):
+            return left.float(), right.float()
+        return None
+
+    if method:
+
+        @functools.wraps(original)
+        def equal_method(self, /, other):
+            pair = _convert_pair(self, other)
+            if pair is not None:
+                return original(pair[0], pair[1])
+            return original(self, other)
+
+        return equal_method
+
+    @functools.wraps(original)
+    def equal(input, other):
+        pair = _convert_pair(input, other)
+        if pair is not None:
+            return original(pair[0], pair[1])
+        return original(input, other)
+
+    return equal
+
+
+def replace_fp8_equal(original: Any) -> Any:
+    return _make_fp8_equal(original, method=False)
+
+
+def replace_fp8_tensor_equal(original: Any) -> Any:
+    return _make_fp8_equal(original, method=True)
+
+
+def replace_empty_musa_norm(original: Any) -> Any:
+    """Route empty MUSA strided norm calls through torch.linalg.vector_norm.
+
+    torch_musa comments out ``_privateuse1_backend_name`` in ``torch.functional.norm``,
+    sending MUSA tensors to legacy ``_VF.frobenius_norm`` / ``_VF.norm``. For 0-numel
+    MUSA tensors, that legacy kernel skips writing the scalar/reduced output buffer and
+    leaks stale caching-allocator memory, whereas ``torch.linalg.vector_norm`` matches
+    CPU semantics (returning 0.0 for finite p and raising the same error for +/-inf).
+    """
+    import torch
+
+    @functools.wraps(original)
+    def norm(
+        input,
+        p="fro",
+        dim=None,
+        keepdim=False,
+        out=None,
+        dtype=None,
+    ):
+        if (
+            _is_plain_tensor(torch, input)
+            and input.layout == torch.strided
+            and not input.is_nested
+            and input.device.type == "musa"
+            and input.numel() == 0
+            and p != "nuc"
+        ):
+            _dim = [dim] if isinstance(dim, (int, torch.SymInt)) else dim
+            if isinstance(p, str):
+                if p == "fro" and (
+                    _dim is None
+                    or isinstance(dim, (int, torch.SymInt))
+                    or len(_dim) <= 2
+                ):
+                    if out is None:
+                        return torch.linalg.vector_norm(
+                            input, 2, _dim, keepdim, dtype=dtype
+                        )
+                    return torch.linalg.vector_norm(
+                        input, 2, _dim, keepdim, dtype=dtype, out=out
+                    )
+            else:
+                _p = 2.0 if p is None else p
+                if out is None:
+                    return torch.linalg.vector_norm(
+                        input, _p, _dim, keepdim, dtype=dtype
+                    )
+                return torch.linalg.vector_norm(
+                    input, _p, _dim, keepdim, dtype=dtype, out=out
+                )
+        return original(input, p=p, dim=dim, keepdim=keepdim, out=out, dtype=dtype)
+
+    return norm
+
+
+class _EmptyMeanBuiltin:
+    """Picklable TorchScript-resolvable callable for torch.mean."""
+
+    def __init__(self, function: Any, original: Any) -> None:
+        functools.update_wrapper(self, original)
+        self._function = function
+        self._name = getattr(original, "__name__", "mean")
+        self.__dict__["_tma_cpu_double_builtin"] = (self, "aten::mean")
+
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        return self._function(*args, **kwargs)
+
+    def __reduce__(self) -> str:
+        return self._name
+
+
+def _make_empty_musa_mean(original: Any, *, method: bool) -> Any:
+    """Return NaN on empty MUSA floating/complex mean reductions.
+
+    torch_musa's ``Reduction``/``MeanOut`` in ``Reduce.cpp`` fills 0-numel
+    reductions with ``0.0`` (and skips writing ``out`` altogether), violating
+    PyTorch/CUDA/CPU semantics where empty mean produces ``NaN`` (``nan+nanj``
+    for complex) when the reduced dimension has length 0. Computing
+    ``torch.sum(...) / 0`` (or ``.div_(0)`` on ``out``) stays on device,
+    preserves dtype/shape/keepdim/autograd/out-resize/``torch.compile`` and
+    keeps non-empty/CPU/integral-error paths on the original implementation.
+    """
+    import torch
+
+    names = ("input", "dim", "keepdim")
+    allowed = {*names, "dtype"} | (set() if method else {"out"})
+
+    @functools.wraps(original)
+    def mean(*args, **kwargs):
+        value: Any = args[0] if args else kwargs.get("input")
+        if not (
+            _is_plain_tensor(torch, value)
+            and value.layout == torch.strided
+            and not value.is_nested
+            and value.device.type == "musa"
+            and value.numel() == 0
+        ):
+            return original(*args, **kwargs)
+        if (
+            (method and not args)
+            or len(args) > 3
+            or set(kwargs) - allowed
+            or set(names[: len(args)]) & set(kwargs)
+        ):
+            return original(*args, **kwargs)
+        dtype = kwargs.get("dtype")
+        # Preserve PyTorch's dtype validation: integral/bool inputs without an
+        # explicit floating/complex dtype raise RuntimeError in original mean,
+        # and FP64 reductions belong to torch.ops.mean.double-cpu.
+        if dtype is None:
+            if not (value.dtype.is_floating_point or value.dtype.is_complex):
+                return original(*args, **kwargs)
+            if value.dtype == torch.float64:
+                return original(*args, **kwargs)
+        else:
+            if not isinstance(dtype, torch.dtype):
+                return original(*args, **kwargs)
+            if not (dtype.is_floating_point or dtype.is_complex):
+                return original(*args, **kwargs)
+            if dtype == torch.float64:
+                return original(*args, **kwargs)
+        out = kwargs.get("out")
+        if out is not None and (
+            not _is_plain_tensor(torch, out)
+            or out.layout != torch.strided
+            or out.is_nested
+            or out.device != value.device
+            or not (out.dtype.is_floating_point or out.dtype.is_complex)
+            or out.dtype == torch.float64
+        ):
+            return original(*args, **kwargs)
+        dim = args[1] if len(args) > 1 else kwargs.get("dim")
+        keepdim = args[2] if len(args) > 2 else kwargs.get("keepdim", False)
+        if not isinstance(keepdim, bool):
+            return original(*args, **kwargs)
+        if dim is not None:
+            if isinstance(dim, int):
+                dims_arg: Any = dim
+            elif isinstance(dim, (tuple, list)) and all(
+                isinstance(d, int) for d in dim
+            ):
+                dims_arg = dim
+            else:
+                # Named dimensions or invalid dim types delegate natively.
+                return original(*args, **kwargs)
+        else:
+            dims_arg = ()
+        sum_kwargs: dict[str, Any] = {}
+        if dtype is not None:
+            sum_kwargs["dtype"] = dtype
+        if out is not None:
+            sum_kwargs["out"] = out
+            return torch.sum(value, dims_arg, keepdim, **sum_kwargs).div_(0)
+        return torch.sum(value, dims_arg, keepdim, **sum_kwargs) / 0
+
+    if not method:
+        # Preserve pickle identity ("mean") and TorchScript aten::mean lookup
+        # without importing sibling patch modules.
+        return _EmptyMeanBuiltin(mean, original)
+    return mean
+
+
+def replace_empty_musa_mean(original: Any) -> Any:
+    return _make_empty_musa_mean(original, method=False)
+
+
+def replace_empty_musa_tensor_mean(original: Any) -> Any:
+    return _make_empty_musa_mean(original, method=True)
+
+
+PATCHES += (
+    AttrPatch(
+        id="torch.ops.bucketize.mixed-int-musa",
+        target="torch._torch_docs:torch.bucketize",
+        replace=replace_bucketize_mixed_int,
+        # torch_musa 2.9.0.post1+ea46892 handles (int64, int32) natively;
+        # torch_musa 2.13.0.post1+ea6d1ac Bucketize.mu:168-172 registers only
+        # (f32,f32), (i64,i64), (i32,i32), (i32,f32), (i64,f32), rejecting
+        # (i64,i32), (i32,i64) and (int scalar, i32) with "Bucketize func unsupported!".
+        # <2.14 is an unverified-release boundary, not a known incompatibility.
+        version_gates=("torch_musa >=2.13,<2.14",),
+        rationale="torch_musa 2.13 Bucketize.mu omits mixed (int64, int32) and (int32, int64) kernel registrations, breaking Megatron Core 0.20 sequence_roll.py bucketize(int64, cu_seqlens_int32).",
+        strategy="For plain dense MUSA tensors with mixed (int64, int32) or (int32, int64) dtypes (or Python int scalar with int32 boundaries), losslessly promote the int32 operand to int64 on device before calling captured bucketize. Preserve out, out_int32, right, graph capture, Dynamo traceability (via native-reduction-bindings), non-MUSA, subclasses and invalid-call errors.",
+        upstream="PyTorch 2.13 torch.bucketize Tensor/Number overloads; torch_musa 2.13.0.post1+ea6d1ac Bucketize.cpp & musa/Bucketize.mu:144-201; Megatron Core 0.20.1 megatron/core/context_parallel/sequence_roll.py:20.",
+        remove_when="Remove when native MUSA Bucketize.mu registers mixed int32/int64 kernels and Megatron test_contiguous_sequence_roll.py passes with this ID disabled.",
+    ),
+    AttrPatch(
+        id="torch.ops.equal.fp8-musa",
+        target="torch._torch_docs:torch.equal",
+        replace=replace_fp8_equal,
+        # Audited live on both torch_musa 2.9.0.post1+ea46892 (muDNN v3110) and
+        # 2.13.0.post1+ea6d1ac (muDNN v3500): Binary::Run EQ rejects FP8_E4M3 and
+        # FP8_E5M2; lossless FP8->FP32 promotion matches CPU eq across all 256x256
+        # code pairs including +0.0==-0.0 and NaN!=NaN. <2.14 is unverified boundary.
+        version_gates=("torch_musa >=2.9,<2.14",),
+        rationale="muDNN Binary::Run rejects EQ on FP8_E4M3 and FP8_E5M2 tensors in torch_musa 2.9 and 2.13, causing torch.equal on MUSA FP8 tensors to fail with BinaryCall MUDNN failed in: Run EqualTensor.",
+        strategy="For plain dense matching-device MUSA float8_e4m3fn or float8_e5m2 pairs, promote both operands losslessly to float32 on device (verified identical to CPU across all 256x256 bit patterns, including +0==-0 and NaN!=NaN) and delegate to captured equal. Preserve shape/dtype/device error checks and all other dtypes/devices.",
+        upstream="PyTorch 2.9/2.13 torch.equal(input, other) contract; torch_musa Equal.cpp (at::musa::eq) and muDNN v3110/v3500 Binary::Run EQ gap; Core 0.20.1 test_mxfp8_utils.py.",
+        remove_when="Remove alongside torch.ops.equal.fp8-tensor-musa when muDNN EQ natively supports FP8_E4M3 and FP8_E5M2 across all 256x256 pairs.",
+    ),
+    AttrPatch(
+        id="torch.ops.equal.fp8-tensor-musa",
+        target="torch._tensor:Tensor.equal",
+        replace=replace_fp8_tensor_equal,
+        version_gates=("torch_musa >=2.9,<2.14",),
+        rationale="Tensor.equal shares the same MUSA FP8 BinaryCall EQ failure as torch.equal.",
+        strategy="Apply the same lossless on-device FP8->FP32 promotion for plain dense matching-device MUSA float8_e4m3fn/float8_e5m2 pairs on Tensor.equal while keeping positional-only self binding and delegating all other calls.",
+        upstream="Same audit as torch.ops.equal.fp8-musa.",
+        remove_when="Remove alongside torch.ops.equal.fp8-musa.",
+    ),
+    AttrPatch(
+        id="torch.ops.norm.empty-musa",
+        target="torch.functional:norm",
+        rebind_prefixes=("torch",),
+        replace=replace_empty_musa_norm,
+        # Audited live on torch_musa 2.9.0.post1+ea46892 and 2.13.0.post1+ea6d1ac:
+        # torch_patches/torch_functional.py.patch comments out
+        # _privateuse1_backend_name in torch.functional.norm, routing MUSA tensors
+        # to legacy _VF.frobenius_norm/_VF.norm which leaves 0-numel output
+        # buffers uninitialized (e.g. returning 1000.0 from a previously freed
+        # tensor). <2.14 is an unverified-release boundary.
+        version_gates=("torch_musa >=2.9,<2.14",),
+        rationale="torch_musa comments out _privateuse1_backend_name in torch.functional.norm; the legacy _VF.frobenius_norm/_VF.norm fallback leaves output memory uninitialized on 0-numel MUSA tensors (e.g. Core test_tensor_metrics all-padding router logits).",
+        strategy="For plain dense 0-numel MUSA tensors (p != 'nuc'), delegate to torch.linalg.vector_norm with matching p/dim/keepdim/out/dtype semantics so empty reductions return 0.0 (and +/-inf raises the same RuntimeError) while keeping non-empty, CPU, subclass, autograd and torch.compile(fullgraph=True) paths unchanged.",
+        upstream="PyTorch 2.9/2.13 torch/functional.py:norm and torch_musa torch_patches/torch_functional.py.patch; Megatron Core 0.20.1 tests/unit_tests/test_tensor_metrics.py.",
+        remove_when="Remove when torch_musa re-enables _privateuse1_backend_name in torch.functional.norm or fixes 0-numel _VF.frobenius_norm/_VF.norm initialization, and empty MUSA norm returns 0.0 after freeing a non-zero buffer.",
+    ),
+    AttrPatch(
+        id="torch.ops.mean.empty-musa",
+        target="torch._meta_registrations:torch.mean",
+        replace=replace_empty_musa_mean,
+        # Audited live on torch_musa 2.9.0.post1+ea46892 and 2.13.0.post1+ea6d1ac:
+        # Reduce.cpp:Reduction() fills 0-numel MEAN outputs with 0.0 instead of
+        # NaN, and ReduceCall() returns without writing out= on 0-numel tensors.
+        # <2.14 is an unverified-release boundary.
+        version_gates=("torch_musa >=2.9,<2.14",),
+        rationale="torch_musa Reduce.cpp fills 0-numel MEAN outputs with 0.0 (and leaves out= unwritten) instead of PyTorch/CUDA NaN, breaking empty-population reductions such as Megatron Core 0.20.1 test_tensor_metrics LayerRouterDecisionEntropyMetric.",
+        strategy="For plain dense 0-numel MUSA tensors with non-FP64 floating/complex output dtype, compute torch.sum(value, dims, keepdim, ...)/0 (or .div_(0) on out) on device so empty reduced axes yield NaN (nan+nanj for complex), non-reduced 0-length axes preserve empty shapes, and autograd/out-resize/torch.compile/TorchScript contracts stay intact. Delegate non-empty, CPU, FP64 (handled by torch.ops.mean.double-cpu), subclasses and invalid-call errors.",
+        upstream="PyTorch 2.9/2.13 aten/src/ATen/native/ReduceOps.cpp:mean_out; torch_musa 2.9/2.13 Reduce.cpp:Reduction/Mean/MeanDim/MeanOut; Megatron Core 0.20.1 tests/unit_tests/test_tensor_metrics.py.",
+        remove_when="Remove alongside torch.ops.mean.empty-tensor-musa when native torch_musa Mean/MeanDim/MeanOut return NaN on 0-numel inputs and resize/write out= consistently with CPU/CUDA.",
+    ),
+    AttrPatch(
+        id="torch.ops.mean.empty-tensor-musa",
+        target="torch._tensor:Tensor.mean",
+        replace=replace_empty_musa_tensor_mean,
+        version_gates=("torch_musa >=2.9,<2.14",),
+        rationale="Tensor.mean shares the same torch_musa Reduce.cpp 0-numel 0.0-instead-of-NaN defect as torch.mean.",
+        strategy="Apply the same on-device torch.sum(...)/0 repair to Tensor.mean for plain dense 0-numel MUSA tensors with non-FP64 floating/complex output dtype, preserving the method API (no out kwarg) and delegating all other calls.",
+        upstream="Same audit as torch.ops.mean.empty-musa.",
+        remove_when="Remove alongside torch.ops.mean.empty-musa.",
+    ),
+)

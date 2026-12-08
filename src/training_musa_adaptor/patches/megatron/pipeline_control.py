@@ -122,11 +122,15 @@ def replace_shape_exchange(original: Any) -> Any:
             if tensor_send_next is not None
             else None
         )
+        # Match upstream _batched_p2p_ops: enqueue forward traffic before
+        # backward traffic so PP=2 (where prev_rank == next_rank) pairs
+        # send_next with recv_prev and send_prev with recv_next even when
+        # forward and backward shapes differ.
         operations = []
         for op, tensor, peer in (
-            (dist.isend, send_prev, self.prev_rank),
-            (dist.irecv, prev_shape, self.prev_rank),
             (dist.isend, send_next, self.next_rank),
+            (dist.irecv, prev_shape, self.prev_rank),
+            (dist.isend, send_prev, self.prev_rank),
             (dist.irecv, next_shape, self.next_rank),
         ):
             if tensor is not None:

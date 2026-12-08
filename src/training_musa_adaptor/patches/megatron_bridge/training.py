@@ -7,6 +7,7 @@ import sys
 import types
 
 from ..._engine import AttrPatch, HookPatch
+from ...backends import musa_available
 
 # ---------------------------------------------------------------------------
 # nvidia-resiliency-ext: annotation-only import in training/pretrain.py
@@ -172,5 +173,118 @@ PATCHES = (
             "Remove when Bridge guards the CallWrapper import, or when "
             "nvidia-resiliency-ext is installable on the MUSA image."
         ),
+    ),
+)
+
+
+def _validate_musa_deepep(original):
+    import inspect
+
+    if tuple(inspect.signature(original).parameters) != ("model_config",):
+        return None
+
+    @functools.wraps(original)
+    def validate_flex_dispatcher_backend(model_config):
+        if (
+            model_config.moe_token_dispatcher_type != "flex"
+            or model_config.moe_flex_dispatcher_backend != "deepep"
+            or not musa_available()
+        ):
+            return original(model_config)
+
+        import torch
+
+        properties = torch.cuda.get_device_properties(0)
+        if properties.major in (8, 9) or properties.name.startswith(
+            ("NVIDIA B200", "NVIDIA B300")
+        ):
+            return None
+        if properties.name == "MTT S5000":
+            try:
+                from deep_ep import Buffer
+            except ModuleNotFoundError as exc:
+                if exc.name != "deep_ep":
+                    raise
+                Buffer = None
+            if callable(getattr(Buffer, "dispatch_ace", None)) and callable(
+                getattr(Buffer, "combine_ace", None)
+            ):
+                return None
+        # The source-pinned DeepEP branch uses precisely this rejection. Retain its
+        # migration guidance and the single hardware query, including for other GPUs.
+        raise ValueError(
+            "DeepEP is supported for Ampere, Hopper, and Blackwell (B200/B300) GPUs. "
+            f"Current GPU: {properties.name}."
+            " Choose a supported flex backend, or explicitly set "
+            "moe_token_dispatcher_type='alltoall' and moe_flex_dispatcher_backend=None. "
+            "The requested backend will not be changed automatically."
+        )
+
+    return validate_flex_dispatcher_backend
+
+
+PATCHES += (
+    AttrPatch(
+        id="megatron.bridge.training.flex-dispatcher.musa-deepep",
+        target="megatron.bridge.training.flex_dispatcher_backend:validate_flex_dispatcher_backend",
+        replace=_validate_musa_deepep,
+        rebind_prefixes=("megatron.bridge",),
+        version_gates=("megatron-bridge >=0.7,<0.8", "deep-ep >=1.1,<2.0"),
+        rationale="Bridge rejects the supported S5000 DeepEP Buffer because its device generation list covers NVIDIA GPUs.",
+        strategy="Query the device once for flex/deepep, preserving the release GPU allowlist and rejection. Also admit an S5000 with the vendor DeepEP v1 Buffer. Delegate other dispatcher configurations to the release validator.",
+        upstream="Megatron-Bridge 0.7.1 training/flex_dispatcher_backend.py:validate_flex_dispatcher_backend",
+        remove_when="Bridge accepts the native MUSA MoE communication backend and an EP training step passes with the patch disabled.",
+    ),
+)
+
+
+def _shared_expert_mccl_broadcast(original):
+    if "_process_group_size" not in getattr(original, "__globals__", {}):
+        return None
+    import torch
+
+    @functools.wraps(original)
+    def broadcast(weights, ep_group):
+        dist = torch.distributed
+        if (
+            ep_group is None
+            or type(weights) not in (list, tuple)
+            or not weights
+            or not dist.is_available()
+            or not dist.is_initialized()
+            or not isinstance(ep_group, dist.ProcessGroup)
+            or not any(
+                weight.device.type == "cpu" and not weight.is_cuda for weight in weights
+            )
+            or original.__globals__["_process_group_size"](ep_group) <= 1
+            or dist.get_backend(ep_group) != "mccl"
+        ):
+            return original(weights, ep_group)
+        with torch.no_grad():
+            for weight in weights:
+                if weight.device.type == "cpu" and not weight.is_cuda:
+                    staged = weight.to(
+                        torch.device("musa", torch.musa.current_device())
+                    )
+                    original([staged], ep_group)
+                    weight.copy_(staged)
+                else:
+                    original([weight], ep_group)
+
+    return broadcast
+
+
+PATCHES += (
+    AttrPatch(
+        id="megatron.bridge.peft.mccl-cpu-broadcast",
+        target="megatron.bridge.peft.utils:_broadcast_shared_expert_weights",
+        replace=_shared_expert_mccl_broadcast,
+        # Audited on torch_musa 2.9.0.post1 and 2.13.0.post1+ea6d1ac:
+        # Bridge 0.7.1 still only stages CPU weights for backend == "nccl".
+        version_gates=("megatron-bridge >=0.7,<0.8", "torch_musa >=2.9,<2.14"),
+        rationale="Bridge stages shared expert LoRA parameters initialized on CPU only for NCCL. MCCL also requires device tensors.",
+        strategy="Delegate custom groups and device-resident requests before backend lookup. Stage each native CPU weight on the current MUSA device, broadcast on its real EP group through the original Bridge helper, then copy back into the same CPU storage. Preserve parameter order, group source rank and backend errors.",
+        upstream="Megatron-Bridge 0.7.1 peft/utils.py _broadcast_shared_expert_weights.",
+        remove_when="The unmodified Bridge native two-rank shared expert LoRA suite synchronizes CPU-initialized weights on MCCL.",
     ),
 )

@@ -55,7 +55,10 @@ def main():
             copy = Path(directory) / f"copy-{len(checks)}"
             loaded.save_pretrained(copy)
             reloaded, info = BertModel.from_pretrained(
-                copy, device_map={"": "cpu"}, output_loading_info=True
+                copy,
+                device_map={"": "cpu"},
+                attn_implementation="eager",
+                output_loading_info=True,
             )
             assert reloaded.hf_device_map == {"": "cpu"}
             assert not info["missing_keys"] and not info["unexpected_keys"]

@@ -1069,3 +1069,59 @@ PATCHES = (
         ),
     ),
 )
+
+_GATED_NORM_KERNELS = ("gated_norm_fwd", "gated_norm_bwd")
+_FLAT_STRIDES = "X_FLAT_TOKENS and X_STRIDES[1] == HEADS * D and X_STRIDES[2] == D and X_STRIDES[3] == 1"
+
+
+_X_OFFSETS = """    xrow = _row_offset(
+        row, SEQUENCE, HEADS, X_STRIDES[0], X_STRIDES[1], X_STRIDES[2], X_FLAT_TOKENS
+    )
+    xoff = xrow[:, None] + d[None, :] * X_STRIDES[3]
+"""
+
+
+def _gated_norm_strided_kernel(original):
+    """Use the kernel's general row addressing for contiguous and strided inputs."""
+    import textwrap
+
+    if not _musa_live():
+        return None
+    fn = getattr(original, "fn", None)
+    name = getattr(fn, "__name__", None)
+    if name not in _GATED_NORM_KERNELS:
+        return None
+    import triton
+
+    replacement = triton.jit(fn)
+    fast_and_general = (
+        f"    if {_FLAT_STRIDES}:\n        xoff = off\n    else:\n"
+        + textwrap.indent(_X_OFFSETS, "    ")
+    )
+    if replacement.src != original.src or original.src.count(fast_and_general) != 1:
+        return None
+    # The general stride formula also maps dense rows to row * D. Its constexpr
+    # strides specialize per launch, without the unsupported compound branch.
+    source = original.src.replace(fast_and_general, _X_OFFSETS)
+    # In 3.2 a tuple annotated tl.constexpr is wrapped as a single constexpr.
+    # Its Python tuple supports the same compile-time integer subscripts.
+    replacement.src = source.replace("X_STRIDES[", "X_STRIDES.value[").replace(
+        "GATE_STRIDES[", "GATE_STRIDES.value["
+    )
+    return replacement
+
+
+PATCHES += tuple(
+    AttrPatch(
+        id="megatron.fusions." + name.replace("_", "-") + ".triton32",
+        target="megatron.core.fusions.fused_gated_norm:" + name,
+        replace=_gated_norm_strided_kernel,
+        # Audited on triton 3.2.0+musa4.3.10 and triton-musa 3.2.0+musa5.3.0.
+        version_gates=("megatron-core >=0.20,<0.21", "triton_musa >=3.2,<3.3"),
+        rationale="The MUSA Triton frontend rejects the four-operand stride predicate in both GDN output RMSNorm kernels.",
+        strategy="Use the original general row-address calculation for every layout and unwrap the compile-time tuple strides on a fresh JIT kernel. Preserve activation rounding and gradient reductions.",
+        upstream="Megatron Core 0.20.0 and 0.20.1 fused_gated_norm." + name,
+        remove_when="The installed MUSA Triton frontend compiles the original multi-operand predicate.",
+    )
+    for name in _GATED_NORM_KERNELS
+)

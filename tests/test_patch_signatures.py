@@ -20,6 +20,41 @@ from training_musa_adaptor.patches.transformers import rms_norm
 # Transformers v5.16.1, DeepSpeed 0.19.7, Torch/MUSA 2.7.1, TE vendor 2.0.
 CONTRACTS = [
     (
+        "megatron.batch_invariant",
+        "_persistent_matmul.matmul_persistent",
+        "a, b, bias=None",
+    ),
+    (
+        "megatron.checkpointing",
+        "_persistent_worker_device.start_worker",
+        "self, rank",
+    ),
+    (
+        "megatron.distributed",
+        "_tensor_coefficient_clipping.clip",
+        "parameters, max_norm, total_norm, use_decoupled_grad=False",
+    ),
+    (
+        "megatron.distributed",
+        "_fsdp_context_musa.init",
+        "self, device=None, use_symmetric_memory=False, unify_communication_stream=False, parameter_to_owner=None, caller_managed_grad_sync=False",
+    ),
+    (
+        "megatron.inference",
+        "_paged_kv_append.append",
+        "layer_number, key, value, memory_buffer, padded_active_token_count, token_to_block_idx, token_to_local_position_within_kv_block, dummy_block_idx",
+    ),
+    (
+        "megatron.inference",
+        "_paged_prefill.varlen",
+        "q, k, v, cu_seqlens_q, cu_seqlens_k, max_seqlen_q, max_seqlen_k, dropout_p=0.0, softmax_scale=None, causal=False, window_size=(-1, -1), softcap=0.0, alibi_slopes=None, deterministic=False, return_attn_probs=False, block_table=None",
+    ),
+    (
+        "megatron.inference",
+        "_paged_decode.decode",
+        "q, k_cache, v_cache, k=None, v=None, rotary_cos=None, rotary_sin=None, cache_seqlens=None, cache_batch_idx=None, cache_leftpad=None, block_table=None, softmax_scale=None, causal=False, window_size=(-1, -1), softcap=0.0, rotary_interleaved=True, alibi_slopes=None, num_splits=0, return_softmax_lse=False",
+    ),
+    (
         "mcore_bridge.qwen35_gdn_compile",
         "replace_gdn.forward",
         "self, hidden_states, attention_mask, key_value_states=None, inference_context=None, attention_bias=None, packed_seq_params=None, sequence_len_offset=None, *, inference_params=None, **kwargs",
@@ -211,6 +246,26 @@ CONTRACTS = [
         "self, *, memory_format=torch.contiguous_format",
     ),
     (
+        "torch.ue8m0",
+        "replace_zero_.zero_",
+        "self, /",
+    ),
+    (
+        "torch.ue8m0",
+        "_wrap_ue8m0_zeros_like.zeros_like",
+        "input, *, dtype=None, layout=None, device=None, requires_grad=False, memory_format=torch.preserve_format, pin_memory=False",
+    ),
+    (
+        "torch.ops",
+        "_make_fp8_equal.equal",
+        "input, other",
+    ),
+    (
+        "torch.ops",
+        "_make_fp8_equal.equal_method",
+        "self, /, other",
+    ),
+    (
         "transformers.mimo_flash_attention",
         "replace_wide_value_head.forward",
         (
@@ -234,6 +289,16 @@ CONTRACTS = [
         "megatron.moe",
         "_moe_unpermute_unfused_core17.unpermute",
         "permuted_tokens, sorted_indices, restore_shape, probs=None, routing_map=None, fused=False, drop_and_pad=False, pad_offsets=None",
+    ),
+    (
+        "megatron.moe",
+        "_moe_permute_unfused_core20.permute",
+        "tokens, routing_map, probs=None, num_out_tokens=None, fused=False, drop_and_pad=False, tokens_per_expert=None, align_size=0, return_batch_invariant_inverse_map=False",
+    ),
+    (
+        "megatron.moe",
+        "_moe_unpermute_unfused_core20.unpermute",
+        "permuted_tokens, sorted_indices, restore_shape, probs=None, routing_map=None, fused=False, drop_and_pad=False, pad_offsets=None, batch_invariant_inverse_map=None",
     ),
     (
         "megatron.training",
@@ -497,8 +562,53 @@ CONTRACTS = [
         "replace_linalg_det.det",
         "A, *, out=None",
     ),
-    ("torch.double", "replace_jit_builtin_lookup.lookup", "fn"),
+    (
+        "torch.ops",
+        "replace_empty_musa_norm.norm",
+        "input, p='fro', dim=None, keepdim=False, out=None, dtype=None",
+    ),
+    (
+        "megatron.context_parallel",
+        "_forward_te220.forward",
+        "use_flash_attn_3, use_flash_attn_4, qkv_format, fa_forward_kwargs, flash_attn_fwd, max_seqlen_q, max_seqlen_kv, pad_between_seqs, cu_seqlens_q_padded, cu_seqlens_kv_padded, q_part, k_part, v_part, cu_seqlens_q_per_step, cu_seqlens_kv_per_step, section",
+    ),
+    (
+        "megatron.context_parallel",
+        "_backward_te220.backward",
+        "use_flash_attn_3, use_flash_attn_4, qkv_format, max_seqlen_q, max_seqlen_kv, cu_seqlens_q_per_step, cu_seqlens_kv_per_step, step, cp_size, fa_backward_kwargs, flash_attn_bwd, rng_states, softmax_lse, softmax_lse_, pad_between_seqs, cu_seqlens_q_padded, cu_seqlens_kv_padded, q_part, k_part, v_part, out_part, dout_part, section",
+    ),
+    (
+        "megatron.context_parallel",
+        "_padded_cp_backend_selector_te220.get_attention_backend",
+        "attention_params=None",
+    ),
+    (
+        "torch.distributed",
+        "replace_mccl_coalescing_manager.coalescing_manager",
+        "group=None, device=None, async_ops=False",
+    ),
+    (
+        "torch.double",
+        "replace_jit_builtin_lookup.lookup",
+        "fn",
+    ),
+    (
+        "megatron.rope",
+        "_unfused_where_apex_cannot_fuse_core20.apply_rotary_pos_emb",
+        "t, freqs, config, cu_seqlens=None, mscale=1.0, cp_group=None, mla_rotary_interleaved=False, inverse=False, mla_output_remove_interleaving=False, max_seqlen=None",
+    ),
+    (
+        "megatron.distributed",
+        "_fsdp_gradient_reduce_prescale_core20.gradient_reduce_preprocessing",
+        "grad_data, scaling_factor, ddp_config, group_size=None",
+    ),
+    ("megatron.offloading", "_offloadable_device_core20.can_manage", "tensor"),
     ("megatron.training", "_noop_fused_kernels_load.load", "args"),
+    (
+        "megatron.attention",
+        "_tedpa_forward_core20.forward",
+        "self, query, key, value, attention_mask, attn_mask_type, attention_bias=None, packed_seq_params=None, num_splits=None, bf16_backward=None",
+    ),
     (
         "megatron.attention",
         "_native_dpa_dispatch.forward",
@@ -729,6 +839,22 @@ AUDITED_VARIADIC = {
         "replace_apply.apply_model_infrastructure",
     ): "matches the upstream keyword catch-all and forwards every extra keyword",
     (
+        "transformer_engine.py",
+        "_bf16_gelu_extension.bind.call",
+    ): "Vendor TE GELU/dGELU forward all arguments to their pybind kernels. Only the original unquantized positional contract selects ATen.",
+    (
+        "megatron/batch_invariant.py",
+        "_PersistentKernel.__getitem__.run",
+    ): "Core matmul_persistent submits 13 positional operands and keyword tile, launch and stride metadata to Triton's variadic grid launcher. The public function is covered by CONTRACTS.",
+    (
+        "megatron/ssm.py",
+        "_mamba_combined_training_convolution.CombinedTraining.apply",
+    ): "PyTorch 2.9 autograd.Function.apply(cls, *args, **kwargs) owns argument binding. The locked mamba_split_conv1d_scan_combined passes its twenty operands positionally. Other call forms use the upstream apply unchanged.",
+    (
+        "torch/graph_capture.py",
+        "_capturing_backward.run_backward",
+    ): "PyTorch 2.9.0 graph._engine_run_backward explicitly declares t_outputs, *args, **kwargs. The shared grad/backward entry forwards the complete engine call inside the capture-thread context.",
+    (
         "mcore_bridge/qwen35_gdn_compile.py",
         "replace_gdn.forward",
     ): "Audited bridge GatedDeltaNet.forward explicitly declares trailing **kwargs; fixed positional and keyword-only defaults are preserved and compared to the actual original declaration",
@@ -793,9 +919,29 @@ AUDITED_VARIADIC = {
         "replace_oneformer_initializer.is_kind",
     ): "internal isinstance helper accepts audited candidate class names; public initializer stays (self, module)",
     (
+        "megatron/ssm.py",
+        "_mamba_chunk_scan.InitialStateLaunch.__getitem__.run",
+    ): "The private Triton launch forwards the reviewed upstream kernel's keyword-only operands, constexpr flags, configuration and strides at a fixed grid. The public _chunk_scan_fwd signature is preserved by its original code object.",
+    (
         "megatron/attention.py",
         "_native_dispatch.call_original",
     ): "internal dispatcher callback forwards normalized upstream arguments",
+    (
+        "megatron/ssm.py",
+        "_gdp_state_pointers.StatePointerHeuristics.run",
+    ): "Triton 3.2 Heuristics.run(self, *args, **kwargs) forwards launch metadata and arbitrary positional kernel operands",
+    (
+        "megatron/ssm.py",
+        "_gdn_wide_state_tile.WideStateTile.run",
+    ): "FLA Heuristics.run receives Triton launch operands and constexpr keywords for both dense state kernels",
+    (
+        "megatron/ssm.py",
+        "_dense_dqkwg_tile.DenseGradientTile.run",
+    ): "Preserve the installed Triton launch convention including all named operands and compiler options for the same native FLA backward kernel.",
+    (
+        "megatron/ssm.py",
+        "_gdp_prefill_tile.PrefillTile.run",
+    ): "Triton 3.2 Heuristics.run forwards the original FLA kernel operands and launch metadata to the selected autotuner",
     (
         "megatron/rope.py",
         "_dispatch_rope",
@@ -811,7 +957,7 @@ AUDITED_VARIADIC = {
     (
         "megatron_bridge/qwen3_vl_data.py",
         "wrap_qwen2_5_collate_062.collate",
-    ): "Bridge 0.6.2 qwen2_5_collate_fn forwards release-specific positional and keyword arguments after normalizing JSON null media fields",
+    ): "Bridge qwen2_5_collate_fn forwards processor and batching arguments after normalizing JSON null media fields",
     (
         "megatron_bridge/qwen3_vl_model.py",
         "qwen3_vl_forward",
@@ -833,6 +979,10 @@ AUDITED_VARIADIC = {
         "replace_group_creation.create",
     ): "different init_process_group/new_group signatures; bind before mapping",
     (
+        "torch/distributed.py",
+        "replace_mccl_sync_collective.collective",
+    ): "14 distinct distributed_c10d collective signatures share async_op promotion; exact signature.bind precedes rewriting",
+    (
         "megatron/control_collectives.py",
         "_DistributedProxy.all_reduce",
     ): "native distributed namespace proxy; bind before control side effects",
@@ -853,6 +1003,10 @@ AUDITED_VARIADIC = {
         "_SubgroupsDistributedProxy.new_subgroups_by_enumeration",
     ): "transparent c10d namespace proxy with release-specific options",
     (
+        "megatron/distributed.py",
+        "_prepare_reduce_scatter_sum.initialize",
+    ): "forward Core parallel initialization arguments after binding the original signature before first use",
+    (
         "megatron/grouped_gemm.py",
         "_te_grouped_wgrad.grouped",
     ): "TE grouped GEMM release-specific quantization/workspace options; bind first",
@@ -872,6 +1026,10 @@ AUDITED_VARIADIC = {
         "megatron/offloading.py",
         "_preserve_offload_markers.prepare",
     ): "upstream prepare_for_saving is variadic",
+    (
+        "megatron/offloading.py",
+        "_OffloadCuda.Event",
+    ): "forward native Event arguments outside the single external offload request",
     ("megatron/rope.py", "_warn_once"): "internal logging format arguments",
     (
         "transformers/image_numeric.py",
@@ -879,8 +1037,8 @@ AUDITED_VARIADIC = {
     ): "native BaseImageProcessor.preprocess takes images, *args and ImagesKwargs **kwargs",
     (
         "megatron_bridge/modelopt_optional.py",
-        "_scoped_import.loss_func_kd",
-    ): "lazy ModelOpt distillation import forwards release-specific loss arguments",
+        "_scoped_import.distillation_loss",
+    ): "Bridge GPT loss_func_kd and Qwen3-VL create_kd_loss_function forward their native signatures",
     (
         "megatron_bridge/modelopt_optional.py",
         "_LazyModule.__getattr__.optional",
@@ -901,6 +1059,22 @@ AUDITED_VARIADIC = {
         "torch/ue8m0.py",
         "replace_join.join",
     ): "native cat/stack accept axis alias, duplicate-argument and named-dimension overloads; only validated UE8M0 byte joins normalize arguments, other calls preserve native parsing",
+    (
+        "torch/ue8m0.py",
+        "_wrap_ue8m0_zeros.zeros",
+    ): "native torch.zeros accepts variadic *size or size= tuple plus keyword options; only validated MUSA UE8M0 allocations swap dtype to uint8 and view back",
+    (
+        "torch/ops.py",
+        "replace_bucketize_mixed_int.bucketize",
+    ): "native torch.bucketize exposes Tensor(input, boundaries) and Number(self, boundaries) overloads; only validated MUSA mixed int32/int64 pairs promote int32 to int64, preserving native parsing for all other calls",
+    (
+        "torch/ops.py",
+        "_EmptyMeanBuiltin.__call__",
+    ): "picklable callable adapter preserving native torch.mean overload resolution",
+    (
+        "torch/ops.py",
+        "_make_empty_musa_mean.mean",
+    ): "native torch.mean/Tensor.mean expose scalar/dim/keepdim/dtype/out overloads; only validated empty MUSA floating/complex reductions route to torch.sum/0, preserving native overload parsing for all other calls",
     (
         "torch/double.py",
         "_DoubleBuiltin.__call__",

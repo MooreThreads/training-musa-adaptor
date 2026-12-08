@@ -5,7 +5,8 @@ from __future__ import annotations
 import functools
 from typing import Any
 
-from ..._engine import AttrPatch
+from ..._engine import AttrPatch, HookPatch
+from ...backends import musa_available
 
 # 2.7.1 and 2.9.0.post1 targets/callers audited; no torch_musa 2.8 line.
 # <2.9.1 is an unaudited-release boundary, not a known incompatibility.
@@ -13,8 +14,11 @@ from ..._engine import AttrPatch
 
 
 def _eligible(torch, tensor):
+    nn_mod = getattr(torch, "nn", None)
+    param_type = getattr(nn_mod, "Parameter", None)
+    t_type = type(tensor)
     return (
-        type(tensor) in (torch.Tensor, torch.nn.Parameter)
+        (t_type is torch.Tensor or (param_type is not None and t_type is param_type))
         and tensor.device.type == "musa"
         and tensor.layout == torch.strided
         and not tensor.is_nested
@@ -115,7 +119,7 @@ def replace_float(original: Any) -> Any:
     return float
 
 
-PATCHES: tuple[AttrPatch, ...] = (
+PATCHES: tuple[AttrPatch | HookPatch, ...] = (
     AttrPatch(
         id="torch.ops.ue8m0.to-cpu-conversion",
         target="torch._tensor:Tensor.to",
@@ -291,4 +295,229 @@ PATCHES += tuple(
         remove_when="Remove when native MUSA UE8M0 joining preserves bytes, layouts and error/ownership contracts and expert checkpoint restoration passes without this bridge.",
     )
     for operation in ("stack", "cat")
+)
+
+
+def replace_zero_(original: Any) -> Any:
+    """Zero plain dense MUSA UE8M0 tensors via their uint8 byte view."""
+    import torch
+
+    dtype = getattr(torch, "float8_e8m0fnu", None)
+    if dtype is None:
+        return None
+
+    @functools.wraps(original)
+    def zero_(self, /):
+        if _eligible(torch, self) and self.dtype == dtype:
+            original(self.view(torch.uint8))
+            return self
+        return original(self)
+
+    return zero_
+
+
+def _is_musa_target_device(torch: Any, device: Any) -> bool:
+    if device is None:
+        device = torch.get_default_device()
+    if isinstance(device, str):
+        if device == "cuda" or device.startswith("cuda:"):
+            return True
+        if device == "musa" or device.startswith("musa:"):
+            return True
+        return False
+    if isinstance(device, torch.device):
+        return device.type in ("musa", "cuda")
+    return False
+
+
+def _wrap_ue8m0_zeros(original: Any) -> Any:
+    import torch
+
+    dtype = getattr(torch, "float8_e8m0fnu", None)
+    if dtype is None:
+        return original
+
+    @functools.wraps(original)
+    def zeros(*size, **kwargs):
+        if (
+            kwargs.get("dtype") is not dtype
+            or kwargs.get("layout", torch.strided) != torch.strided
+            or kwargs.get("requires_grad", False)
+            or not _is_musa_target_device(torch, kwargs.get("device"))
+        ):
+            return original(*size, **kwargs)
+        out = kwargs.get("out")
+        if out is not None:
+            if not (_eligible(torch, out) and out.dtype == dtype):
+                return original(*size, **kwargs)
+            forwarded = {k: v for k, v in kwargs.items() if k not in ("dtype", "out")}
+            forwarded["dtype"] = torch.uint8
+            out_u8 = out.view(torch.uint8)
+            forwarded["out"] = out_u8
+            result_u8 = original(*size, **forwarded)
+            if (
+                out.shape != result_u8.shape
+                or out.stride() != result_u8.stride()
+                or out.storage_offset() != result_u8.storage_offset()
+            ):
+                out.set_(
+                    result_u8.untyped_storage(),
+                    result_u8.storage_offset(),
+                    result_u8.shape,
+                    result_u8.stride(),
+                )
+            return out
+        forwarded = dict(kwargs)
+        forwarded["dtype"] = torch.uint8
+        return original(*size, **forwarded).view(dtype)
+
+    return zeros
+
+
+def _wrap_ue8m0_zeros_like(original: Any) -> Any:
+    import torch
+
+    dtype = getattr(torch, "float8_e8m0fnu", None)
+    if dtype is None:
+        return original
+
+    @functools.wraps(original)
+    def zeros_like(
+        input,
+        *,
+        dtype=None,
+        layout=None,
+        device=None,
+        requires_grad=False,
+        memory_format=torch.preserve_format,
+        pin_memory=False,
+    ):
+        e8m0 = getattr(torch, "float8_e8m0fnu", None)
+        target_dtype = (
+            input.dtype if dtype is None and isinstance(input, torch.Tensor) else dtype
+        )
+        if (
+            target_dtype is not e8m0
+            or not isinstance(input, torch.Tensor)
+            or type(input) not in (torch.Tensor, torch.nn.Parameter)
+            or input.is_nested
+            or (layout is not None and layout != torch.strided)
+            or input.layout != torch.strided
+            or requires_grad
+            or pin_memory
+        ):
+            return original(
+                input,
+                dtype=dtype,
+                layout=layout,
+                device=device,
+                requires_grad=requires_grad,
+                memory_format=memory_format,
+                pin_memory=pin_memory,
+            )
+        target_device = input.device if device is None else device
+        if not _is_musa_target_device(torch, target_device):
+            return original(
+                input,
+                dtype=dtype,
+                layout=layout,
+                device=device,
+                requires_grad=requires_grad,
+                memory_format=memory_format,
+                pin_memory=pin_memory,
+            )
+        base = input.view(torch.uint8) if input.dtype == e8m0 else input
+        return original(
+            base,
+            dtype=torch.uint8,
+            layout=layout,
+            device=device,
+            requires_grad=False,
+            memory_format=memory_format,
+            pin_memory=False,
+        ).view(e8m0)
+
+    return zeros_like
+
+
+_zeros_owned: dict[str, tuple[Any, Any]] = {}
+
+
+def _install_ue8m0_zeros_factories() -> bool | None:
+    """Wrap torch.zeros/zeros_like after the device-compat layer installs."""
+    import sys
+
+    torch = sys.modules.get("torch")
+    if (
+        _zeros_owned
+        or torch is None
+        or getattr(torch, "float8_e8m0fnu", None) is None
+        or not musa_available()
+    ):
+        return False
+    try:
+        for name, wrapper_factory in (
+            ("zeros", _wrap_ue8m0_zeros),
+            ("zeros_like", _wrap_ue8m0_zeros_like),
+        ):
+            original = getattr(torch, name, None)
+            if original is None:
+                continue
+            wrapped = wrapper_factory(original)
+            setattr(torch, name, wrapped)
+            _zeros_owned[name] = (original, wrapped)
+    except BaseException:
+        _uninstall_ue8m0_zeros_factories()
+        raise
+    return None if _zeros_owned else False
+
+
+def _uninstall_ue8m0_zeros_factories() -> None:
+    import sys
+
+    torch = sys.modules.get("torch")
+    if torch is None:
+        _zeros_owned.clear()
+        return
+    for name, (original, wrapped) in list(_zeros_owned.items()):
+        if getattr(torch, name, None) is wrapped:
+            setattr(torch, name, original)
+        _zeros_owned.pop(name, None)
+
+
+_UE8M0_ZEROS_GATES = ("torch_musa >=2.9,<2.14",)
+
+PATCHES += (
+    AttrPatch(
+        id="torch.ops.ue8m0.zero_-bytes",
+        target="torch._tensor:Tensor.zero_",
+        replace=replace_zero_,
+        version_gates=_UE8M0_ZEROS_GATES,
+        rationale="MUSA Fill.cpp rejects Float8_e8m0fnu via SetMUTensorDType on Tensor.zero_() in torch_musa 2.9 and 2.13.",
+        strategy="For plain dense no-grad MUSA UE8M0 tensors, zero the underlying storage in place via its uint8 byte view (matching CPU zero-bit semantics) and return self. No host transfer; graph-capture safe. Other dtypes, devices, subclasses and grad tensors delegate.",
+        upstream="PyTorch 2.9/2.13 Tensor.zero_() contract; torch_musa 2.9.0.post1+ea46892 and 2.13.0.post1+ea6d1ac Fill.cpp SetMUTensorDType gap verified live.",
+        remove_when="Remove when native MUSA Tensor.zero_() supports Float8_e8m0fnu on contiguous and strided views with zero-bit parity against CPU.",
+    ),
+    HookPatch(
+        id="torch.ops.ue8m0.zeros-bytes",
+        trigger="megatron.core",
+        run=_install_ue8m0_zeros_factories,
+        undo=_uninstall_ue8m0_zeros_factories,
+        version_gates=_UE8M0_ZEROS_GATES,
+        rationale="torch.zeros and torch.zeros_like with dtype=torch.float8_e8m0fnu call ATen C++ FillOp on MUSA, which fails with SetMUTensorDType Unsupported tensor dtype: Float8_e8m0fnu in torch_musa 2.9 and 2.13.",
+        strategy="After the platform device-compat hook installs torchada's factory wrappers (preserving torchada's _device_constructors discovery and AOT cache registration), wrap torch.zeros and torch.zeros_like so plain dense no-grad MUSA UE8M0 allocations zero uint8 storage on device and return a float8_e8m0fnu view. Preserve out= identity, memory_format, default-device contexts and all non-UE8M0/CPU calls. Boundary: earliest legal megatron boundary in torch-first order.",
+        upstream="PyTorch 2.9/2.13 torch.zeros/zeros_like contracts; torchada 0.1.112 _discover_factory_functions; torch_musa 2.9.0.post1+ea46892 and 2.13.0.post1+ea6d1ac Fill.cpp gap; Core 0.20.1 test_mxfp8_utils.py ref_swizzle.",
+        remove_when="Remove with the late-boundary hook when native MUSA torch.zeros/zeros_like support Float8_e8m0fnu without FillOp SetMUTensorDType errors.",
+    ),
+    HookPatch(
+        id="torch.ops.ue8m0.zeros-bytes.megatron-late-boundary",
+        trigger="megatron.core.parallel_state",
+        run=_install_ue8m0_zeros_factories,
+        undo=_uninstall_ue8m0_zeros_factories,
+        version_gates=_UE8M0_ZEROS_GATES,
+        rationale="Same MUSA UE8M0 torch.zeros/zeros_like FillOp defect when megatron.core triggers the first torch import.",
+        strategy="First megatron boundary reachable in megatron-first import order, after the platform late-boundary hook installs torchada. Declines if the primary hook already installed.",
+        upstream="Same audit as torch.ops.ue8m0.zeros-bytes and platform.py megatron-late-boundary.",
+        remove_when="Remove alongside torch.ops.ue8m0.zeros-bytes.",
+    ),
 )

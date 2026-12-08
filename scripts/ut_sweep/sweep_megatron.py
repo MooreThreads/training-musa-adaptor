@@ -32,7 +32,9 @@ NPROC = 8
 #: before declaring a teardown hang.  The test results are already complete.
 TEARDOWN_GRACE = 120
 SUMMARY_LINE_RE = re.compile(r"\bin \d+(?:\.\d+)?s")
-SUMMARY_KIND_RE = re.compile(r"(passed|failed|error|errors|skipped|warning|no tests ran)")
+SUMMARY_KIND_RE = re.compile(
+    r"(passed|failed|error|errors|skipped|warning|no tests ran)"
+)
 COUNT_RE = re.compile(
     r"(\d+)\s+(passed|failed|error|errors|skipped|xfailed|xpassed|deselected|warnings?)\b"
 )
@@ -43,6 +45,7 @@ NEW_PREFIX = "TRAINING_MUSA_ADAPTOR"
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from mcore_shim import mcore_version, write_dist_info  # noqa: E402
+from tma_core_mfsdp_files import ALLOCATOR_TEST_FILES  # noqa: E402
 
 #: this repository's src/, so the adaptor is importable without installing it
 REPO_SRC = HERE.parents[1] / "src"
@@ -68,6 +71,14 @@ def rc_from_summary(line: str) -> int:
     return 1 if (counts.get("failed", 0) or counts.get("error", 0)) else 0
 
 
+def worker_exit_statuses(logd: Path) -> dict[str, int]:
+    """Keep rank-local completion evidence even when torchrun hangs after pytest."""
+    exits = {}
+    for path in sorted(logd.glob("*/attempt_*/*/pytest-exit.json")):
+        exits[path.parent.name] = json.loads(path.read_text())["exitstatus"]
+    return exits
+
+
 def slugify(rel: str, tag: str = "") -> str:
     slug = rel.replace("tests/", "").replace("/", "__")
     if slug.endswith(".py"):
@@ -83,7 +94,9 @@ def parse_counts(text: str) -> dict:
             r"^\d+ (passed|failed|error|skipped)", line.strip()
         ):
             for num, kind in COUNT_RE.findall(line):
-                counts[kind.rstrip("s") if kind.startswith("error") else kind] = int(num)
+                counts[kind.rstrip("s") if kind.startswith("error") else kind] = int(
+                    num
+                )
             if counts:
                 break
     return counts
@@ -133,15 +146,24 @@ def set_engine_env(env: dict, engine: str) -> None:
     for key in list(env):
         if key.startswith(NEW_PREFIX):
             env.pop(key)
-    # tma_pytest activates the adaptor explicitly, so no entry point is needed.
-    env[f"{NEW_PREFIX}_ENABLED"] = "1" if engine == "new" else "0"
+    # The adapted worker installs explicitly through tma_pytest. Keep the
+    # installed torch entry point from activating the adaptor in stock workers.
+    if engine == "none":
+        env[f"{NEW_PREFIX}_AUTOLOAD"] = "0"
 
 
-def build_env(args) -> dict:
+_REPEATED_GLOO_GROUPS = {
+    "tests/unit_tests/training/test_param_norm.py",
+    "tests/unit_tests/transformer/moe/test_aux_loss.py",
+}
+
+
+def build_env(args, rel: str | None = None) -> dict:
     env = os.environ.copy()
-    parts = [args.meta, str(args.ml)]
+    parts = [str(HERE), args.meta, str(args.ml)]
     if args.engine == "new":
-        parts += [str(REPO_SRC), str(HERE)]  # the adaptor, and the tma_pytest module
+        parts.append(str(REPO_SRC))
+    parts.extend(str(path) for path in args.extra_pythonpath)
     env["PYTHONPATH"] = ":".join(parts)
     env["TORCH_DEVICE_BACKEND_AUTOLOAD"] = "1"
     env["MEGATRON_LM_PATH"] = str(args.ml)
@@ -149,7 +171,42 @@ def build_env(args) -> dict:
     for item in args.env or ():
         key, _, value = item.partition("=")
         env[key] = value
+    if mcore_version(args.ml) == "0.20.1":
+        env.setdefault("TMA_SWEEP_BIND_LOCAL_RANK", "1")
+    if (
+        args.engine == "new"
+        and rel in _REPEATED_GLOO_GROUPS
+        and mcore_version(args.ml) == "0.20.1"
+    ):
+        # These files rebuild many Gloo subgroups in one process. Lazy TCP
+        # connections avoid racing the teardown of the preceding topology.
+        env.setdefault("TORCH_GLOO_LAZY_INIT", "1")
     return env
+
+
+def fixture_plugins(args, rel):
+    if args.engine != "new" or getattr(args, "upstream_fixtures", False):
+        return []
+    # The resharding copy-service tests also import determinism.utils, which
+    # pulls in torch.testing helpers and freezes the process-wide backend flags.
+    if (
+        rel.startswith("tests/unit_tests/determinism/")
+        or rel == "tests/unit_tests/resharding/test_copy_services.py"
+    ) and mcore_version(args.ml) == "0.20.1":
+        return ["-p", "tma_core_torch_settings"]
+    if (
+        rel == "tests/unit_tests/data/test_bin_reader.py"
+        and mcore_version(args.ml) == "0.20.1"
+    ):
+        return ["-p", "tma_core_msc_fixture"]
+    if (
+        rel == "tests/unit_tests/dist_checkpointing/models/test_hash_router.py"
+        and mcore_version(args.ml) == "0.20.1"
+    ):
+        return ["-p", "tma_core_distributed_setup"]
+    if rel in ALLOCATOR_TEST_FILES and mcore_version(args.ml) == "0.20.1":
+        return ["-p", "tma_core_mfsdp_allocator"]
+    return []
 
 
 def run_one(args, rel: str, tag: str, marker: str, extra: list[str]) -> dict:
@@ -161,13 +218,36 @@ def run_one(args, rel: str, tag: str, marker: str, extra: list[str]) -> dict:
     logd.mkdir(parents=True, exist_ok=True)
     resfile = results / f"{slug}.json"
 
-    env = build_env(args)
+    env = build_env(args, rel)
+    env.setdefault("MUSA_COREDUMP_FILE", str(logd / "core_%t_%h_%p.mudmp"))
+    # Pytest's long format renders function arguments. Repr of a sharded
+    # parameter can itself enqueue device operations while a rank is failing.
     cmd = [
-        str(args.python), "-m", "torch.distributed.run", "--standalone",
-        f"--nproc_per_node={NPROC}", "--log-dir", str(logd), "--redirects", "3",
-        "-m", pytest_module(args), rel, "-o", "addopts=", "-q", "--tb=long", "-ra",
-        "-p", "no:cacheprovider", "-m", marker,
+        str(args.python),
+        "-m",
+        "torch.distributed.run",
+        "--standalone",
+        f"--nproc_per_node={NPROC}",
+        "--log-dir",
+        str(logd),
+        "--redirects",
+        "3",
+        "-m",
+        pytest_module(args),
+        rel,
+        "-o",
+        "addopts=",
+        "-q",
+        "--tb=native",
+        "-ra",
+        "-p",
+        "no:cacheprovider",
+        "-p",
+        "tma_sweep_reports",
+        "-m",
+        marker,
     ] + extra
+    cmd.extend(fixture_plugins(args, rel))
 
     def kill_group(sig=signal.SIGTERM) -> None:
         try:
@@ -187,8 +267,13 @@ def run_one(args, rel: str, tag: str, marker: str, extra: list[str]) -> dict:
 
     t0 = time.time()
     proc = subprocess.Popen(
-        cmd, cwd=str(args.ml), env=env, stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT, text=True, start_new_session=True,
+        cmd,
+        cwd=str(args.ml),
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        start_new_session=True,
     )
     timed_out = False
     teardown_hang = False
@@ -208,7 +293,9 @@ def run_one(args, rel: str, tag: str, marker: str, extra: list[str]) -> dict:
             teardown_hang = True
             kill_group(signal.SIGTERM)
             reap()
-            rc = rc_from_summary(pytest_line)
+            exits = worker_exit_statuses(logd)
+            all_ranks_passed = all(exits.get(str(rank)) == 0 for rank in range(NPROC))
+            rc = rc_from_summary(pytest_line) if all_ranks_passed else 1
             break
         if now - t0 > args.timeout:
             timed_out = True
@@ -241,10 +328,10 @@ def run_one(args, rel: str, tag: str, marker: str, extra: list[str]) -> dict:
 
     if text:
         (results / f"{slug}.log").write_text(text)
-    if rc == 0:
+    if rc == 0 and not teardown_hang:
         keep = r0s[-1] if r0s else None
         for f in logd.glob("*/attempt_*/*/*.log"):
-            if keep is None or f != keep:
+            if (keep is None or f != keep) and f.name != "pytest-first-failure.log":
                 try:
                     f.unlink()
                 except OSError:
@@ -253,8 +340,15 @@ def run_one(args, rel: str, tag: str, marker: str, extra: list[str]) -> dict:
     record = {
         "slug": slug,
         "path": rel,
+        "command": cmd,
+        "gloo_lazy_init": env.get("TORCH_GLOO_LAZY_INIT"),
+        "worker_devices": {
+            path.parent.name: json.loads(path.read_text())
+            for path in sorted(logd.glob("*/attempt_*/*/worker-device.json"))
+        },
         "tag": tag,
         "rc": rc,
+        "worker_exit_statuses": worker_exit_statuses(logd),
         "timed_out": timed_out,
         "teardown_hang": teardown_hang,
         "pytest_summary": pytest_line,
@@ -286,7 +380,7 @@ def gpus_busy(threshold_mib: int = 1024) -> list[str]:
 
 def write_manifest(args, tasks) -> None:
     probe = (
-        "import importlib.metadata as m,json,sys\n"
+        "import importlib.metadata as m,importlib.util as u,json,sys\n"
         "names=['torch','torch_musa','torchada','transformer_engine','apex','mate',"
         "'flash-attn','emerging-optimizers','nvidia-resiliency-ext','pytest','pytest-mock',"
         "'megatron-core','training-musa-adaptor','transformers']\n"
@@ -294,16 +388,24 @@ def write_manifest(args, tasks) -> None:
         "for n in names:\n"
         "    try: v[n]=m.version(n)\n"
         "    except Exception: v[n]=None\n"
-        "print(json.dumps({'python':sys.version.split()[0],'versions':v}))\n"
+        "origins={n:s.origin for n in ('megatron.core','training_musa_adaptor') "
+        "if (s:=u.find_spec(n)) is not None}\n"
+        "print(json.dumps({'python_version':sys.version.split()[0],"
+        "'versions':v,'module_origins':origins}))\n"
     )
     env = build_env(args)
     env["TORCH_DEVICE_BACKEND_AUTOLOAD"] = "0"
     try:
         info = json.loads(
             subprocess.run(
-                [str(args.python), "-c", probe], env=env, capture_output=True,
-                text=True, timeout=120,
-            ).stdout.strip().splitlines()[-1]
+                [str(args.python), "-c", probe],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+            .stdout.strip()
+            .splitlines()[-1]
         )
     except Exception as exc:  # noqa: BLE001 - manifest is diagnostic
         info = {"error": repr(exc)}
@@ -313,12 +415,15 @@ def write_manifest(args, tasks) -> None:
         "ml": str(args.ml),
         "python": str(args.python),
         "meta": args.meta,
+        "extra_pythonpath": [str(path) for path in args.extra_pythonpath],
         "engine": args.engine,
         "pytest_module": pytest_module(args),
+        "upstream_fixtures": getattr(args, "upstream_fixtures", False),
         "timeout": args.timeout,
         "files": len(tasks),
         "env_overrides": {
-            k: v for k, v in build_env(args).items()
+            k: v
+            for k, v in build_env(args).items()
             if k.startswith(NEW_PREFIX) or k in ("PYTHONPATH", "MEGATRON_LM_PATH")
         },
         **info,
@@ -331,22 +436,45 @@ def write_manifest(args, tasks) -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--ml", type=Path, required=True, help="Megatron-LM checkout under test")
+    ap.add_argument(
+        "--ml", type=Path, required=True, help="Megatron-LM checkout under test"
+    )
     ap.add_argument("--python", type=Path, default=Path(sys.executable))
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--meta", default="", help="dir with a megatron_core dist-info (default: generated)")
+    ap.add_argument(
+        "--upstream-fixtures",
+        action="store_true",
+        help="Run Core with its original fixture environment, including distributed setup and torch settings restoration.",
+    )
+    ap.add_argument(
+        "--meta",
+        default="",
+        help="dir with a megatron_core dist-info (default: generated)",
+    )
     ap.add_argument("--engine", choices=("new", "none"), required=True)
     ap.add_argument("--env", action="append", help="extra KEY=VALUE for the runs")
+    ap.add_argument(
+        "--extra-pythonpath",
+        type=Path,
+        action="append",
+        default=[],
+        help="append an isolated dependency directory to worker PYTHONPATH (repeatable)",
+    )
     ap.add_argument("--list", help="file containing relative test paths")
     ap.add_argument("--timeout", type=int, default=900)
     ap.add_argument("--only", help="substring filter on path")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--force", action="store_true", help="re-run even if result exists")
     ap.add_argument("--allow-busy", action="store_true")
-    ap.add_argument("--experimental", action="store_true", help="run experimental marker pass")
+    ap.add_argument(
+        "--experimental", action="store_true", help="run experimental marker pass"
+    )
     args = ap.parse_args()
 
     args.ml = args.ml.resolve()
+    args.extra_pythonpath = [
+        path.resolve(strict=True) for path in args.extra_pythonpath
+    ]
     args.out = args.out.resolve()
     (args.out / "logs").mkdir(parents=True, exist_ok=True)
     (args.out / "results").mkdir(parents=True, exist_ok=True)
@@ -359,7 +487,11 @@ def main() -> int:
         return 2
 
     if args.list:
-        rels = [line.strip() for line in Path(args.list).read_text().splitlines() if line.strip()]
+        rels = [
+            line.strip()
+            for line in Path(args.list).read_text().splitlines()
+            if line.strip()
+        ]
     else:
         rels = sorted(
             str(p.relative_to(args.ml))
@@ -390,7 +522,9 @@ def main() -> int:
             continue
         rec = run_one(args, rel, tag, marker, extra)
         done += 1
-        status = "TIMEOUT" if rec["timed_out"] else ("PASS" if rec["rc"] == 0 else "FAIL")
+        status = (
+            "TIMEOUT" if rec["timed_out"] else ("PASS" if rec["rc"] == 0 else "FAIL")
+        )
         print(
             f"[{i}/{len(tasks)}] {status} rc={rec['rc']} {rec['duration_s']}s "
             f"{rec['counts']} :: {slug}",

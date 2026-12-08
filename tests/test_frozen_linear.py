@@ -46,6 +46,9 @@ def test_gate_preserves_descriptor_and_excluded_target(
     }
     versions[package] = version
     monkeypatch.setattr(compat, "distribution_version", versions.get)
+    if version is None:
+        import_name = compat._IMPORT_NAMES.get(package, package.replace("-", "_"))
+        monkeypatch.setitem(sys.modules, import_name, None)
     monkeypatch.setattr(patch, "musa_available", lambda: True)
 
     class Frozen:

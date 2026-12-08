@@ -402,3 +402,15 @@ def test_pth_line_bootstrap(tmp_path, extra_env, expected):
         base["TORCHADA_FORCE_CUDA_AVAILABLE"] = "1"
     expected = {**base, **expected}
     assert fields == {key: str(value) for key, value in expected.items()}
+
+
+def test_bootstrap_does_not_precache_engine_activation(monkeypatch):
+    """Startup .pth probe must not lock ENGINE.config._activation before import torch."""
+    from training_musa_adaptor.activation import ENGINE
+
+    monkeypatch.delenv("TRAINING_MUSA_ADAPTOR_AUTOLOAD", raising=False)
+    monkeypatch.delenv("TRAINING_MUSA_ADAPTOR_CONFIG", raising=False)
+    ENGINE.config._activation = None
+    with _touched_env():
+        site_bootstrap.bootstrap()
+        assert ENGINE.config._activation is None

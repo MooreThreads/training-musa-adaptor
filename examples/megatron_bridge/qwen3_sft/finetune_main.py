@@ -1,5 +1,4 @@
-"""Full-parameter SFT entrypoint with format auto-detection.
-"""
+"""Full-parameter SFT entrypoint with format auto-detection."""
 
 from __future__ import annotations
 
@@ -38,7 +37,7 @@ def parse_args() -> tuple[argparse.Namespace, list[str]]:
         "--tokenizer-path",
         type=Path,
         default=os.getenv("SFT_TOKENIZER_PATH"),
-        help="Tokenizer directory; defaults to --init.",
+        help="Local tokenizer directory. Defaults to the tokenizer in the model directory or the one recorded by Bridge.",
     )
     parser.add_argument(
         "--accelerator",
@@ -55,8 +54,11 @@ def parse_args() -> tuple[argparse.Namespace, list[str]]:
 
 
 def latest_iter_dir(checkpoint: Path) -> Path:
-    """Resolve the iteration directory that carries ``args``."""
-    if (checkpoint / "metadata.json").is_file() or (checkpoint / "common.pt").is_file():
+    """Resolve a Bridge or Megatron-LM checkpoint root to its iteration."""
+    if any(
+        (checkpoint / name).is_file()
+        for name in ("run_config.yaml", "metadata.json", "common.pt")
+    ):
         return checkpoint
     tracker = checkpoint / "latest_checkpointed_iteration.txt"
     content = tracker.read_text().strip()
@@ -65,6 +67,29 @@ def latest_iter_dir(checkpoint: Path) -> Path:
         if content.lower() == "release"
         else checkpoint / f"iter_{int(content):07d}"
     )
+
+
+def resolve_tokenizer(checkpoint: Path, explicit: Path | None) -> Path:
+    if explicit is not None:
+        return explicit.resolve()
+    if any(
+        (checkpoint / name).is_file()
+        for name in ("config.json", "tokenizer.json", "tokenizer_config.json")
+    ):
+        return checkpoint
+    run_config = latest_iter_dir(checkpoint) / "run_config.yaml"
+    if run_config.is_file():
+        from megatron.bridge.training.checkpointing import read_run_config
+
+        recorded = (
+            read_run_config(str(run_config)).get("tokenizer", {}).get("tokenizer_model")
+        )
+        if recorded and Path(recorded).is_dir():
+            return Path(recorded).resolve()
+        raise FileNotFoundError(
+            f"Tokenizer directory {recorded!r} from {run_config} is unavailable. Pass --tokenizer-path."
+        )
+    return checkpoint
 
 
 def tokenizer_vocab_size(tokenizer_path: Path) -> int:
@@ -84,18 +109,20 @@ def provider_from_hf(checkpoint: Path) -> Any:
 
 
 def provider_from_megatron_ckpt(checkpoint: Path, tokenizer_path: Path) -> Any:
-    """Rebuild a Bridge provider from the training ``args`` inside the checkpoint.
+    """Read the native Bridge provider or rebuild one from Megatron-LM training args."""
+    iter_dir = latest_iter_dir(checkpoint)
+    if (iter_dir / "run_config.yaml").is_file():
+        from megatron.bridge.training.model_load_save import load_model_config
 
-    ``core_transformer_config_from_args`` is the same helper Megatron-LM uses, so
-    the provider follows dense GPT / MLA / MoE / MTP without a per-model mapping.
-    """
+        provider, _ = load_model_config(str(iter_dir))
+        return provider
+
     from megatron.bridge.models.gpt_provider import GPTModelProvider
     from megatron.bridge.models.mla_provider import MLAModelProvider
     from megatron.core.dist_checkpointing import load_common_state_dict
     from megatron.core.models.gpt.gpt_layer_specs import get_gpt_decoder_block_spec
     from megatron.training.argument_utils import core_transformer_config_from_args
 
-    iter_dir = latest_iter_dir(checkpoint)
     try:
         state_dict = load_common_state_dict(str(iter_dir))
     except (
@@ -204,9 +231,11 @@ def main() -> None:
         format="%(asctime)s %(levelname)s %(message)s",
     )
 
-    # MUSA: skip Bridge's flex-dispatcher checks, which assume NVIDIA DeepEP.
+    from importlib.metadata import version
+
     import megatron.bridge.training.config as _bcfg
     import megatron.bridge.training.flex_dispatcher_backend as _fdb
+    from packaging.version import Version
 
     _orig_validate_fdb = _fdb.validate_flex_dispatcher_backend
 
@@ -221,12 +250,15 @@ def main() -> None:
             return
         return _orig_validate_fdb(model_config)
 
-    _fdb.validate_flex_dispatcher_backend = _musa_validate_fdb
-    _bcfg.validate_flex_dispatcher_backend = _musa_validate_fdb
+    # Older example deployments use this local check. On 0.7.1 the adaptor
+    # validates both the S5000 and the actual DeepEP backend for all callers.
+    if Version(version("megatron-bridge")) < Version("0.7"):
+        _fdb.validate_flex_dispatcher_backend = _musa_validate_fdb
+        _bcfg.validate_flex_dispatcher_backend = _musa_validate_fdb
 
     init_path = args.init.resolve()
     is_hf = (init_path / "config.json").is_file()
-    tokenizer_path = Path(args.tokenizer_path or init_path).resolve()
+    tokenizer_path = resolve_tokenizer(init_path, args.tokenizer_path)
     provider = (
         provider_from_hf(init_path)
         if is_hf

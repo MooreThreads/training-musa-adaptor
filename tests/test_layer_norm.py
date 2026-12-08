@@ -242,3 +242,25 @@ def test_te_norm_gates_split_at_core_0_17():
             )
         ]
         assert hits == [owner], (version, hits)
+
+
+def test_gated_norm_uses_original_general_offsets(stub_module, monkeypatch):
+    import textwrap
+
+    def gated_norm_fwd():
+        pass
+
+    prefix = "def gated_norm_fwd():\n"
+    branch = f"    if {_layer_norm._FLAT_STRIDES}:\n        xoff = off\n    else:\n"
+    tail = "    return xoff, GATE_STRIDES[3]\n"
+    source = prefix + branch + textwrap.indent(_layer_norm._X_OFFSETS, "    ") + tail
+    original = SimpleNamespace(fn=gated_norm_fwd, src=source)
+    stub_module("triton", jit=lambda fn: SimpleNamespace(fn=fn, src=source))
+    patched = _layer_norm._gated_norm_strided_kernel(original)
+    assert original.src == source and patched.fn is original.fn
+    expected = prefix + _layer_norm._X_OFFSETS + tail
+    assert patched.src == expected.replace("X_STRIDES[", "X_STRIDES.value[").replace(
+        "GATE_STRIDES[", "GATE_STRIDES.value["
+    )
+    original.src += "# another owner\n"
+    assert _layer_norm._gated_norm_strided_kernel(original) is None

@@ -139,7 +139,8 @@ Suite 表示适配职责，不从补丁 ID 前缀或被替换的库名推导。�
 ## Attention 实现选择
 
 该配置作用于已接入共享 dispatcher 的调用点，目前为
-`megatron.te.attention.capability-dispatch`；它不是所有 Transformers attention 或 PyTorch
+`megatron.te.attention.capability-dispatch`。Core 0.20 的分页预填充补丁也遵守 `upstream` 和
+`force`；该页表调用点接入的实现为 `mate`。该配置不是所有 Transformers attention 或 PyTorch
 SDPA 的全局选择开关。Transformers 侧继续通过模型配置和公开接口选择 attention，本库只在
 已审查的模型、provider 和输入条件内接入本地实现；Torch SDPA 补丁按各自 ID 和输入条件生效。
 

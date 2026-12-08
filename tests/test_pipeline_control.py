@@ -111,10 +111,12 @@ def test_world_cache_timeout_protocol_and_stale_instance(environment):
     next_ = SimpleNamespace(size=lambda: (5, 1, 8))
     assert shapes(first, next_, prev, True, True) == ([3, 2, 8], [5, 2, 8])
     assert [op.op for op in events] == [dist.isend, dist.irecv, dist.isend, dist.irecv]
-    assert [op.peer for op in events] == [2, 2, 4, 4]
+    # Forward (send_next, recv_prev) precedes backward (send_prev, recv_next)
+    # to match Core _batched_p2p_ops when PP=2 shares a single peer.
+    assert [op.peer for op in events] == [4, 2, 2, 4]
     assert all(op.group is first._training_musa_adaptor_host_shapes[2] for op in events)
-    assert events[0].tensor.tolist() == [7, 2, 8]
-    assert events[2].tensor.tolist() == [5, 1, 8]
+    assert events[0].tensor.tolist() == [5, 1, 8]
+    assert events[2].tensor.tolist() == [7, 2, 8]
     assert all(
         op.tensor.device.type == "cpu" and op.tensor.dtype == torch.int64
         for op in events
@@ -218,10 +220,51 @@ def test_pipeline_subgroup_keeps_global_peers_on_world_control_group(environment
     next_ = SimpleNamespace(size=lambda: (5, 1, 8))
     assert shapes(obj, next_, prev, True, True) == ([3, 2, 8], [5, 2, 8])
     native.assert_not_called()
-    # Peers stay global ranks (2/4), carried by the WORLD-wide control group.
-    assert [op.peer for op in events] == [2, 2, 4, 4]
+    # Peers stay global ranks (2/4), carried by the WORLD-wide control group,
+    # with forward (next=4, prev=2) enqueued before backward (prev=2, next=4).
+    assert [op.peer for op in events] == [4, 2, 2, 4]
     assert all(op.group is host_group for op in events)
     dist.batch_isend_irecv.assert_called_once()
+
+
+def test_pp2_same_peer_variable_shapes_match_forward_before_backward(environment):
+    """With PP=2 (prev_rank == next_rank), forward shapes must precede backward."""
+    dist, config, _, events, _, Group = environment
+    pipeline = Group()
+    pipeline.size = lambda: 2
+
+    def init_pp2(self, pp_group, cfg):
+        self.pp_group, self.config = pp_group, cfg
+        self.prev_rank, self.next_rank = 1, 1
+
+    # Simulate FIFO peer-matched exchange: rank 1 sends [16, 1, 128] (forward)
+    # then [32, 1, 128] (backward), so recv #1 must get forward and recv #2 backward.
+    peer_sends = iter([[16, 1, 128], [32, 1, 128]])
+
+    def fifo_exchange(ops):
+        events.extend(ops)
+        requests = []
+        for op in ops:
+            effect = None
+            if op.op is dist.irecv:
+                payload = next(peer_sends)
+                effect = lambda target=op.tensor, vals=payload: target.copy_(
+                    torch.tensor(vals, dtype=torch.int64)
+                )
+            requests.append(Mock(wait=Mock(side_effect=effect)))
+        return requests
+
+    dist.batch_isend_irecv.side_effect = fifo_exchange
+    obj = SimpleNamespace()
+    patch.replace_initializer(init_pp2)(obj, pipeline, config)
+    shapes = patch.replace_shape_exchange(Mock())
+    fwd = SimpleNamespace(size=lambda: (16, 1, 128))
+    bwd = SimpleNamespace(size=lambda: (32, 1, 128))
+    recv_prev, recv_next = shapes(obj, fwd, bwd, True, True)
+    assert recv_prev == [16, 1, 128]
+    assert recv_next == [32, 1, 128]
+    sent = [op.tensor.tolist() for op in events if op.op is dist.isend]
+    assert sent == [[16, 1, 128], [32, 1, 128]]
 
 
 @pytest.mark.parametrize(

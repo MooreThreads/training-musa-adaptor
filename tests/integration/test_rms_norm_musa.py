@@ -36,7 +36,7 @@ def _run(code: str, env_extra: dict[str, str] | None = None):
     env["TRAINING_MUSA_ADAPTOR_AUTOLOAD"] = "1"  # which is opt-in
     env.update(env_extra or {})
     return subprocess.run(
-        [sys.executable, "-c", textwrap.dedent(code)],
+        [sys.executable, "-P", "-c", textwrap.dedent(code)],
         capture_output=True,
         text=True,
         env=env,

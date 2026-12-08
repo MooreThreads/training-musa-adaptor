@@ -279,7 +279,9 @@ def replace_jit_builtin_lookup(original: Any) -> Any:
         result = original(fn)
         if result is not None:
             return result
-        if isinstance(fn, (types.FunctionType, _DoubleBuiltin)):
+        if isinstance(fn, types.FunctionType) or (
+            callable(fn) and isinstance(getattr(fn, "__dict__", None), dict)
+        ):
             marker = fn.__dict__.get("_tma_cpu_double_builtin")
             if (
                 isinstance(marker, tuple)

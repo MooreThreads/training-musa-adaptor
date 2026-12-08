@@ -21,7 +21,10 @@ import functools
 import logging
 from contextlib import contextmanager
 from threading import RLock
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    import triton.language as tl
 
 from .._engine import AttrPatch, HookPatch
 from .._engine import compat as _compat
@@ -1346,5 +1349,817 @@ PATCHES += (
             "torch.get_autocast_dtype('musa') answers bfloat16)."
         ),
         remove_when="Remove when vendor TE reads the MUSA dtype and BF16/FP16 mixed precision plus checkpoint tests pass with the patch disabled.",
+    ),
+)
+
+
+def _prepare_qkv_for_flash_attention(original):
+    """The vendor extension omits TE's optimized sbh3d packing kernels."""
+    globals_map = getattr(getattr(original, "forward", None), "__globals__", None)
+    if not isinstance(globals_map, dict):
+        return None
+    extension = globals_map.get("tex")
+    if extension is None:
+        # TE 2.20 routes _PrepareQKVForFA through custom_ops.fa_prepare_{fwd,bwd},
+        # whose _init_fn globals bind transformer_engine_torch as ``tex``.
+        op = globals_map.get("fa_prepare_fwd")
+        op_globals = getattr(getattr(op, "_init_fn", None), "__globals__", None)
+        if isinstance(op_globals, dict):
+            extension = op_globals.get("tex")
+    if extension is None:
+        return None
+    if all(
+        callable(getattr(extension, name, None))
+        for name in ("fa_prepare_fwd", "fa_prepare_bwd")
+    ):
+        return None
+
+    base: Any = original
+
+    class PrepareQKV(base):
+        @classmethod
+        def apply(cls, query_layer, key_layer, value_layer):
+            inputs = (query_layer, key_layer, value_layer)
+            if any(x.device.type != "musa" for x in inputs):
+                return original.apply(*inputs)
+            # The enclosing TE forward uses this same transformation for all
+            # other sbhd shapes. Autograd scatters each transposed gradient to
+            # its own input, including interleaved views with a shared base.
+            return tuple(x.transpose(0, 1).contiguous() for x in inputs)
+
+    return PrepareQKV
+
+
+PATCHES += (
+    AttrPatch(
+        id="te.flash-attention.sbh3d-prepare",
+        target="transformer_engine.pytorch.attention.dot_product_attention.backends:_PrepareQKVForFA",
+        replace=_prepare_qkv_for_flash_attention,
+        # Audited on MUSA TE 2.13.0+496599c8 and 2.20.2+14b44a12: both lack
+        # tex.fa_prepare_fwd/bwd; the factory probes those symbols live.
+        # <2.21 is a conservative unaudited-release boundary.
+        version_gates=("transformer_engine >=2.13,<2.21",),
+        rationale="Core multimodule pipeline tests reach the TE sbh3d fast path for head size 128 and at least 512 tokens. The installed extension omits its packing kernels.",
+        strategy="For MUSA inputs and a missing extension kernel, perform TE's sbhd to contiguous bshd transpose on the three actual views with native autograd.",
+        upstream="MUSA Transformer Engine 2.13.0+496599c8 and 2.20.2+14b44a12 FlashAttention.forward and _PrepareQKVForFA.",
+        remove_when="The MUSA TE extension implements both native packing directions.",
+    ),
+)
+
+
+def _mask_permute_without_probabilities(original):
+    import inspect
+
+    mask = getattr(original, "__globals__", {}).get("_moe_permute_mask_map")
+    if mask is None or len(inspect.signature(mask.forward).parameters) != 7:
+        return None
+
+    @functools.wraps(original)
+    def permute(inp, routing_map, num_out_tokens=-1, max_token_num=-1, map_type="mask"):
+        if map_type == "mask" and inp.device.type == "musa":
+            output, row_ids, _ = mask.apply(
+                inp, routing_map, num_out_tokens, None, None, None
+            )
+            return output, row_ids
+        return original(inp, routing_map, num_out_tokens, max_token_num, map_type)
+
+    return permute
+
+
+def _restore_routed(  # pragma: no cover
+    row_map,
+    probabilities,
+    offsets,
+    output,
+    row_stride,
+    slot_stride,
+    probability_stride,
+    offset_stride,
+    experts: tl.constexpr,
+    PADDED: tl.constexpr,
+    BLOCK: tl.constexpr,
+):
+    token = tl.program_id(0).to(tl.int64)
+    slot = tl.program_id(1) * BLOCK + tl.arange(0, BLOCK)
+    row = row_map + token * row_stride
+    count = tl.load(row + 2 * experts * slot_stride)
+    routed = slot < count
+    source = tl.load(row + slot * slot_stride, mask=routed, other=0).to(tl.int64)
+    expert = tl.load(row + (experts + slot) * slot_stride, mask=routed, other=0).to(
+        tl.int64
+    )
+    if PADDED:
+        source += tl.load(offsets + expert * offset_stride, mask=routed, other=0)
+    value = tl.load(probabilities + source * probability_stride, mask=routed, other=0)
+    tl.store(output + token * experts + expert, value, mask=routed)
+
+
+@functools.lru_cache(maxsize=1)
+def _restore_routed_kernel():
+    from types import FunctionType
+
+    import triton
+    import triton.language as tl
+
+    bound = FunctionType(
+        _restore_routed.__code__,
+        {**_restore_routed.__globals__, "tl": tl},
+        _restore_routed.__name__,
+        _restore_routed.__defaults__,
+    )
+    bound.__annotations__ = dict(_restore_routed.__annotations__)
+    return triton.jit(bound)
+
+
+def _restore_probabilities(row_map, probabilities, offsets, tokens, experts):
+    import triton
+
+    # Zero and scatter on the same stream. Each routed (token, expert) then
+    # has one writer and inactive experts retain their zero gradient.
+    output = probabilities.new_zeros((tokens, experts))
+    if tokens and experts:
+        block = min(128, triton.next_power_of_2(experts))
+        _restore_routed_kernel()[(tokens, triton.cdiv(experts, block))](
+            row_map,
+            probabilities,
+            offsets,
+            output,
+            *row_map.stride(),
+            probabilities.stride(0),
+            offsets.stride(0) if offsets is not None else 0,
+            experts,
+            PADDED=offsets is not None,
+            BLOCK=block,
+        )
+    return output
+
+
+def _s5000_inverse_probabilities(original):
+    if "torch" not in getattr(original, "__globals__", {}):
+        return None
+    torch = original.__globals__["torch"]
+
+    @functools.wraps(original)
+    def unpermute(
+        inp,
+        row_id_map,
+        merging_probs,
+        permuted_probs,
+        pad_offsets,
+        num_tokens,
+        num_experts,
+        hidden_size,
+        preallocated_out=None,
+    ):
+        if (
+            permuted_probs is None
+            or inp.device.type != "musa"
+            or permuted_probs.device != inp.device
+            or row_id_map.device != inp.device
+            or permuted_probs.ndim != 1
+            or row_id_map.shape != (num_tokens, 2 * num_experts + 1)
+            or torch.musa.get_device_capability(inp.device) != (3, 1)
+        ):
+            return original(
+                inp,
+                row_id_map,
+                merging_probs,
+                permuted_probs,
+                pad_offsets,
+                num_tokens,
+                num_experts,
+                hidden_size,
+                preallocated_out,
+            )
+        with torch.musa.device(inp.device):
+            activations, _ = original(
+                inp,
+                row_id_map,
+                merging_probs,
+                None,
+                pad_offsets,
+                num_tokens,
+                num_experts,
+                hidden_size,
+                preallocated_out,
+            )
+            probabilities = _restore_probabilities(
+                row_id_map, permuted_probs, pad_offsets, num_tokens, num_experts
+            )
+        return activations, probabilities
+
+    return unpermute
+
+
+def _s5000_mask_permutation(original):
+    """Select TE's Triton row map before forward or backward consumes it."""
+    import inspect
+    import textwrap
+    from types import CodeType, FunctionType
+
+    if (
+        not inspect.isfunction(original)
+        or inspect.unwrap(original) is not original
+        or original.__closure__
+    ):
+        return None
+    try:
+        lines, start = inspect.getsourcelines(original)
+    except (OSError, TypeError):
+        return None
+    source = textwrap.dedent("".join(lines))
+    selection = "use_musa_kernel = not fp8 and num_experts % 4 == 0"
+    if source.count(selection) != 1:
+        return None
+    # The two row-map layouts are incompatible. Change only the vendor's
+    # first selection, which follows validation and precedes row-map creation.
+    source = source.replace(
+        selection,
+        selection + " and not (inp.device.type == 'musa' and "
+        "torch.musa.get_device_capability(inp.device) == (3, 1))",
+    )
+    compiled = compile(
+        "\n" * (start - 1) + source,
+        original.__code__.co_filename,
+        "exec",
+        dont_inherit=True,
+    )
+    code = next(
+        item
+        for item in compiled.co_consts
+        if isinstance(item, CodeType) and item.co_name == original.__name__
+    )
+    forward = FunctionType(
+        code, original.__globals__, original.__name__, original.__defaults__
+    )
+    forward.__kwdefaults__ = original.__kwdefaults__
+    return functools.update_wrapper(forward, original)
+
+
+PATCHES += (
+    AttrPatch(
+        id="transformer_engine.moe.mask-permutation.probability-gradient",
+        target="transformer_engine.pytorch.triton.permutation:unpermute_with_mask_map",
+        replace=_s5000_inverse_probabilities,
+        version_gates=("transformer_engine >=2.13,<2.14", "torch_musa >=2.9,<2.10"),
+        rationale="On S5000 the vendor inverse occasionally overwrites a routed router gradient with zero on an otherwise identical replay.",
+        strategy="Use TE for activation reduction and restore the dense router gradient on the same stream with separate initialization and one store per routed expert.",
+        upstream="MUSA TE 2.13.0+496599c8 pytorch/triton/permutation.py and common/triton/permutation.py.",
+        remove_when="All routed and inactive gradients agree with the independent row-map inverse on S5000 in repeated large expert replays.",
+    ),
+    AttrPatch(
+        id="transformer_engine.moe.mask-permute.buffer-argument",
+        target="transformer_engine.pytorch.permutation:moe_permute",
+        rebind_prefixes=("transformer_engine.pytorch", "megatron"),
+        replace=_mask_permute_without_probabilities,
+        version_gates=("transformer_engine >=2.13,<2.14", "torch_musa >=2.9,<2.10"),
+        rationale="The installed public no-probability mask route supplies five arguments to an autograd Function whose forward and backward use six.",
+        strategy="Supply the absent optional preallocated activation buffer as None in the MUSA mask branch and retain both public return values.",
+        upstream="MUSA Transformer Engine 2.13.0+496599c8 permutation.moe_permute and _moe_permute_mask_map.",
+        remove_when="The vendor caller supplies all six autograd inputs.",
+    ),
+    AttrPatch(
+        id="transformer_engine.moe.mask-permutation.s5000",
+        target="transformer_engine.pytorch.permutation:_moe_permute_mask_map.forward",
+        replace=_s5000_mask_permutation,
+        version_gates=("transformer_engine >=2.13,<2.14", "torch_musa >=2.9,<2.10"),
+        rationale="The native mask-permutation backward fails with invalid device context on an S5000 autograd thread. Supplying a primary driver context can abort the process.",
+        strategy="Select the vendor Triton mask-permutation implementation at the original first-forward decision on S5000. Forward, backward, permutation and inverse permutation all use the same row-map layout.",
+        upstream="MUSA TE 2.13.0+496599c8 pytorch/permutation.py, _moe_permute_mask_map and _moe_unpermute_mask_map.",
+        remove_when="Remove when native mask-permutation gradients on S5000 match an independent reference on a fresh autograd worker.",
+    ),
+)
+
+
+def _borrow_graph_storage(torch, source):
+    # This is the non-owning storage constructor used by PyTorch's graph trees.
+    # Use the starting address of the storage and apply the view offset exactly once.
+    storage = source.untyped_storage()
+    borrowed = torch._C._construct_storage_from_data_pointer(
+        storage.data_ptr(), source.device, storage.nbytes()
+    )
+    return torch.empty(0, device=source.device, dtype=source.dtype).set_(
+        borrowed, source.storage_offset(), source.size(), source.stride()
+    )
+
+
+def _graph_weak_ref(original):
+    import torch
+
+    dtypes = getattr(original, "__globals__", {}).get("_torch_dtype_to_np_typestr_dict")
+    if (
+        getattr(torch, "musa", None) is None
+        or not isinstance(dtypes, dict)
+        or not callable(getattr(torch._C, "_construct_storage_from_data_pointer", None))
+    ):
+        return None
+
+    @functools.wraps(original)
+    def make_weak_ref(x):
+        if (
+            type(x) in (torch.Tensor, torch.nn.Parameter)
+            and x.device.type == "musa"
+            and x.layout == torch.strided
+            and not x.is_nested
+            and not x.is_quantized
+            and not x.is_neg()
+            and not x.is_conj()
+            and x.dtype in dtypes
+            and torch.musa.get_device_capability(x.device) == (3, 1)
+        ):
+            return _borrow_graph_storage(torch, x)
+        # TE owns recursive container handling and rejects its unsupported types.
+        return original(x)
+
+    return make_weak_ref
+
+
+def _graph_pool_handle(original):
+
+    import torch
+
+    native = getattr(torch, "musa", None)
+    dummy = getattr(original, "__globals__", {}).get("_graph_pool_handle")
+    if (
+        not isinstance(dummy, type)
+        or dummy.__module__ != "torch._utils"
+        or dummy.__name__ != "_graph_pool_handle"
+        or dummy is not getattr(torch._C, "_graph_pool_handle", None)
+        or native is None
+        or not native.is_available()
+        or not callable(getattr(native, "graph_pool_handle", None))
+    ):
+        return None
+
+    @functools.wraps(original)
+    def graph_pool_handle():
+        if native.get_device_capability() == (3, 1):
+            return native.graph_pool_handle()
+        return original()
+
+    return graph_pool_handle
+
+
+PATCHES += (
+    AttrPatch(
+        id="transformer_engine.graph.musa-weak-storage",
+        target="transformer_engine.pytorch.utils:make_weak_ref",
+        rebind_prefixes=("transformer_engine.pytorch",),
+        replace=_graph_weak_ref,
+        # Audited on TE 2.13.0+496599c8 / torch_musa 2.9.0.post1 and
+        # TE 2.20.2+14b44a12 / torch_musa 2.13.0.post1: make_weak_ref still
+        # fails on MUSA tensors via CUDA array interface ("Unknown device: 49").
+        version_gates=("transformer_engine >=2.13,<2.21", "torch_musa >=2.9,<2.14"),
+        rationale="TE creates a non-owning reference to graph outputs through the CUDA array interface. PyTorch cannot import a MUSA pointer through that interface.",
+        strategy="Construct a non-owning PrivateUse1 storage over the allocation, then restore the original dtype, sizes, strides and offset without retaining the source tensor or its storage.",
+        upstream="TE 2.13/2.20.2 pytorch/utils.py make_weak_ref and PyTorch 2.9/2.13 graph trees _construct_storage_from_data_pointer.",
+        remove_when="The installed TE can create a non-owning MUSA graph tensor and partial graph A2A replays with fresh inputs.",
+    ),
+    AttrPatch(
+        id="transformer_engine.graph.musa-pool-handle",
+        target="transformer_engine.pytorch.graph:graph_pool_handle",
+        replace=_graph_pool_handle,
+        # Audited on TE 2.13.0+496599c8 / torch_musa 2.9.0.post1 and
+        # TE 2.20.2+14b44a12 / torch_musa 2.13.0.post1: TE still imports the
+        # torch._utils dummy _graph_pool_handle class.
+        version_gates=("transformer_engine >=2.13,<2.21", "torch_musa >=2.9,<2.14"),
+        rationale="TE's graph builder imports the CUDA-only pool-handle placeholder directly from torch._C on the S5000 build.",
+        strategy="Obtain the pool token from the installed MUSA graph allocator when the TE helper references the exact PyTorch dummy class. Explicit caller-supplied pools remain under TE's control.",
+        upstream="Transformer Engine 2.13.0+496599c8 and 2.20.2+14b44a12 pytorch/graph.py and torch_musa musa_graph/graphs.py.",
+        remove_when="The vendor TE obtains a native pool and its graphed model forward and backward replay with fresh inputs on MUSA.",
+    ),
+)
+
+
+def _padded_mask_permute_buffer(original):
+    import inspect
+    from types import FunctionType, SimpleNamespace
+
+    mask = getattr(original, "__globals__", {}).get("_moe_permute_mask_map")
+    if mask is None or len(inspect.signature(mask.forward).parameters) != 7:
+        return None
+
+    def apply(inp, routing_map, count, probs, offsets):
+        return mask.apply(inp, routing_map, count, probs, offsets, None)
+
+    # Keep TE's count validation, alignment, CPU-count transfer, offsets and
+    # five return values. Only the private autograd invocation lacks its last argument.
+    bindings = dict(
+        original.__globals__, _moe_permute_mask_map=SimpleNamespace(apply=apply)
+    )
+    adapted = FunctionType(
+        original.__code__, bindings, original.__name__, original.__defaults__
+    )
+
+    @functools.wraps(original)
+    def permute(inp, probs, routing_map, tokens_per_expert, align_size):
+        call = adapted if inp.device.type == "musa" else original
+        return call(inp, probs, routing_map, tokens_per_expert, align_size)
+
+    return permute
+
+
+PATCHES += (
+    AttrPatch(
+        id="transformer_engine.moe.padded-permute.buffer-argument",
+        target="transformer_engine.pytorch.permutation:moe_permute_and_pad_with_probs",
+        rebind_prefixes=("transformer_engine.pytorch", "megatron"),
+        replace=_padded_mask_permute_buffer,
+        version_gates=("transformer_engine >=2.13,<2.14", "torch_musa >=2.9,<2.10"),
+        rationale="The S5000 TE padding entry calls its six-input autograd forward with five arguments in Core's DeepEP FP8 alignment path.",
+        strategy="Supply the missing optional activation buffer to the reviewed MUSA invocation while retaining TE's row maps, router gradients and alignment metadata.",
+        upstream="MUSA TE 2.13.0+496599c8 pytorch/permutation.py moe_permute_and_pad_with_probs.",
+        remove_when="The vendor's padding entry passes the sixth autograd argument.",
+    ),
+)
+
+
+def _bf16_gelu_extension(extension):
+    import sys
+
+    from ..backends import musa_available
+
+    module = sys.modules.get("transformer_engine.pytorch.ops.basic.activation")
+    gelu = getattr(module, "GELU", None)
+    if gelu is None or not musa_available():
+        return None
+    if not callable(getattr(extension, "gelu", None)) or not callable(
+        getattr(extension, "dgelu", None)
+    ):
+        return None
+
+    import torch
+    from transformer_engine.pytorch.quantization import FP8GlobalStateManager
+
+    def bind(native, backward):
+        @functools.wraps(native)
+        def call(*args, **kwargs):
+            if kwargs or len(args) != (3 if backward else 2) or args[-1] is not None:
+                return native(*args, **kwargs)
+            value = args[-2]
+            if (
+                type(value) is not torch.Tensor
+                or value.device.type != "musa"
+                or value.dtype != torch.bfloat16
+                or not 2 <= value.ndim <= 4
+                or not value.numel()
+                or not value.is_contiguous()
+                or torch.compiler.is_compiling()
+                or torch.musa.is_current_stream_capturing()
+                or torch.musa.get_device_capability(value.device) != (3, 1)
+                or FP8GlobalStateManager.is_fp8_enabled()
+            ):
+                return native(*args, **kwargs)
+            if backward:
+                grad_output = args[0]
+                if (
+                    type(grad_output) is not torch.Tensor
+                    or grad_output.device != value.device
+                    or grad_output.shape != value.shape
+                    or grad_output.dtype != value.dtype
+                    or not grad_output.is_contiguous()
+                ):
+                    return native(*args, **kwargs)
+                return torch.ops.aten.gelu_backward.default(
+                    grad_output, value, approximate="tanh"
+                )
+            return torch.nn.functional.gelu(value, approximate="tanh")
+
+        return call
+
+    class ActivationExtension:
+        gelu = staticmethod(bind(extension.gelu, False))
+        dgelu = staticmethod(bind(extension.dgelu, True))
+
+        def __getattr__(self, name):
+            return getattr(extension, name)
+
+    return ActivationExtension()
+
+
+PATCHES += (
+    AttrPatch(
+        id="transformer_engine.ops.gelu.bf16",
+        target="transformer_engine.pytorch.ops.basic.activation:tex",
+        replace=_bf16_gelu_extension,
+        # Audited on TE 2.13.0+496599c8 / torch_musa 2.9.0.post1 and
+        # TE 2.20.2+14b44a12 / torch_musa 2.13.0.post1: te.ops.GELU() on BF16
+        # MUSA fails in quantize.cuh:117 ("Rowwise-only FP8 quantization
+        # provider is not enabled on MUSA") on TE 2.20.2 as well.
+        version_gates=("transformer_engine >=2.13,<2.21", "torch_musa >=2.9,<2.14"),
+        rationale="On S5000 the operation-based TE GELU fails or returns non-reproducible BF16 activations/gradients on non-quantized MLP calls.",
+        strategy="Use the device ATen tanh-approximate GELU and its matching derivative at the reviewed TE activation boundary. The original TE fuser, linear layers, parameter hooks and bias reduction still run.",
+        upstream="MUSA TE 2.13.0+496599c8 and 2.20.2+14b44a12 pytorch/ops/basic/activation.py GELU and _ActivationOperation, used by Core 0.20.1 TEFusedMLP.",
+        remove_when="The vendor's GELU and dGELU match the tanh formula and the original fused MLP repeats its result and gradients under stream contention.",
+    ),
+)
+
+
+def _fa2_s5000_capability(original: Any) -> Any:
+    """Allow TE 2.20's backend selector to admit FA2 on S5000 compute cap (3, 1)."""
+    import inspect
+
+    from ..backends import musa_available
+
+    if not musa_available() or inspect.signature(original).parameters:
+        return None
+    import torch
+
+    @functools.wraps(original)
+    def get_device_compute_capability():
+        cap = original()
+        if cap == (3, 1) and torch.musa.get_device_capability() == (3, 1):
+            # sm80 satisfies the FA2 >= (8, 0) gate while keeping FA3 (==9,0),
+            # FA4 (>=(9,0)) and Hopper/Blackwell paths disabled.
+            return (8, 0)
+        return cap
+
+    return get_device_compute_capability
+
+
+def _softmax_kernel_unavailable_on_musa(original: Any) -> Any:
+    """Avoid NVRTC-compiled scaled masked softmax kernels on MUSA TE 2.20."""
+    import inspect
+
+    from ..backends import musa_available
+
+    if not musa_available() or tuple(inspect.signature(original).parameters) != (
+        "self",
+        "mask",
+        "b",
+        "np",
+        "sq",
+        "sk",
+    ):
+        return None
+
+    @functools.wraps(original)
+    def is_kernel_available(self, mask, b, np, sq, sk):
+        if (
+            mask is None
+            or getattr(getattr(mask, "device", None), "type", None) == "musa"
+        ):
+            return False
+        return original(self, mask, b, np, sq, sk)
+
+    return is_kernel_available
+
+
+def _layernorm_tensors(x: Any, weight: Any, bias: Any) -> bool:
+    import torch
+
+    if not (
+        isinstance(x, torch.Tensor)
+        and isinstance(weight, torch.Tensor)
+        and x.device.type == "musa"
+        and x.ndim >= 1
+        and weight.ndim == 1
+        and x.shape[-1] == weight.numel()
+        and x.device == weight.device
+        and x.dtype in (torch.float32, torch.float16, torch.bfloat16)
+        and weight.dtype in (torch.float32, torch.float16, torch.bfloat16)
+    ):
+        return False
+    if bias is not None and not (
+        isinstance(bias, torch.Tensor)
+        and bias.ndim == 1
+        and bias.numel() == weight.numel()
+        and bias.device == x.device
+        and bias.dtype in (torch.float32, torch.float16, torch.bfloat16)
+    ):
+        return False
+    return True
+
+
+def _layernorm_fwd_musa(original: Any) -> Any:
+    """FP32-accumulated LayerNorm forward when TE 2.20 lacks NVRTC norm kernels."""
+    from ..backends import musa_available
+
+    if not musa_available():
+        return None
+    import torch
+
+    @functools.wraps(original)
+    def layernorm_fwd(
+        input,
+        weight,
+        bias,
+        eps,
+        ln_out,
+        quantizer,
+        otype,
+        sm_margin,
+        zero_centered_gamma,
+    ):
+        if quantizer is None and _layernorm_tensors(input, weight, bias):
+            dtype = _torch_dtype(otype)
+            if dtype is not None and (
+                ln_out is None
+                or (
+                    isinstance(ln_out, torch.Tensor)
+                    and ln_out.shape == input.shape
+                    and ln_out.dtype == dtype
+                    and ln_out.device == input.device
+                )
+            ):
+                inner = weight.numel()
+                outer = input.numel() // inner if inner > 0 else 0
+                with torch.no_grad():
+                    if outer == 0:
+                        mu = torch.empty(0, device=input.device, dtype=torch.float32)
+                        rsigma = torch.empty(
+                            0, device=input.device, dtype=torch.float32
+                        )
+                        y = (
+                            ln_out
+                            if ln_out is not None
+                            else torch.empty(
+                                input.shape, device=input.device, dtype=dtype
+                            )
+                        )
+                        return [y, mu, rsigma]
+                    x = input.float().reshape(outer, inner)
+                    mu = x.mean(-1)
+                    centered = x - mu.unsqueeze(-1)
+                    rsigma = torch.rsqrt(centered.square().mean(-1) + float(eps))
+                    scale = (
+                        weight.float() + 1.0 if zero_centered_gamma else weight.float()
+                    )
+                    y = centered * rsigma.unsqueeze(-1) * scale
+                    if bias is not None:
+                        y = y + bias.float()
+                    y = y.reshape(input.shape).to(dtype)
+                    if ln_out is not None:
+                        ln_out.copy_(y)
+                        y = ln_out
+                return [y, mu, rsigma]
+        return original(
+            input,
+            weight,
+            bias,
+            eps,
+            ln_out,
+            quantizer,
+            otype,
+            sm_margin,
+            zero_centered_gamma,
+        )
+
+    return layernorm_fwd
+
+
+def _layernorm_bwd_musa(original: Any) -> Any:
+    """Matching FP32-accumulated LayerNorm backward for TE 2.20 on MUSA."""
+    from ..backends import musa_available
+
+    if not musa_available():
+        return None
+    import torch
+
+    @functools.wraps(original)
+    def layernorm_bwd(dz, x, mu, rsigma, gamma, sm_margin, zero_centered_gamma, /):
+        if (
+            _layernorm_tensors(x, gamma, None)
+            and isinstance(dz, torch.Tensor)
+            and isinstance(mu, torch.Tensor)
+            and isinstance(rsigma, torch.Tensor)
+            and dz.shape == x.shape
+            and dz.device == x.device
+            and mu.device == x.device
+            and rsigma.device == x.device
+        ):
+            inner = gamma.numel()
+            outer = x.numel() // inner if inner > 0 else 0
+            if mu.shape == (outer,) and rsigma.shape == (outer,):
+                with torch.no_grad():
+                    if outer == 0:
+                        return [
+                            torch.empty_like(x),
+                            torch.zeros_like(gamma),
+                            torch.zeros_like(gamma),
+                        ]
+                    xf = x.float().reshape(outer, inner)
+                    dy = dz.float().reshape(outer, inner)
+                    inv = rsigma.float().unsqueeze(-1)
+                    xhat = (xf - mu.float().unsqueeze(-1)) * inv
+                    scale = (
+                        gamma.float() + 1.0 if zero_centered_gamma else gamma.float()
+                    )
+                    dy_scaled = dy * scale
+                    dx = inv * (
+                        dy_scaled
+                        - dy_scaled.mean(-1, keepdim=True)
+                        - xhat * (dy_scaled * xhat).mean(-1, keepdim=True)
+                    )
+                    dgamma = (dy * xhat).sum(0)
+                    dbeta = dy.sum(0)
+                return [
+                    dx.reshape(x.shape).to(x.dtype),
+                    dgamma.to(gamma.dtype),
+                    dbeta.to(gamma.dtype),
+                ]
+        return original(dz, x, mu, rsigma, gamma, sm_margin, zero_centered_gamma)
+
+    return layernorm_bwd
+
+
+_layernorm_owned: dict[tuple[Any, str], tuple[Any, Any]] = {}
+_LAYERNORM_ENTRY_POINTS = (
+    ("layernorm_fwd", _layernorm_fwd_musa),
+    ("layernorm_bwd", _layernorm_bwd_musa),
+)
+
+
+def _install_layernorm_musa() -> bool:
+    """Rebind TE's LayerNorm C++ entry points after load_framework_extension."""
+    import sys
+
+    from ..backends import musa_available
+
+    tex = sys.modules.get("transformer_engine_torch")
+    if _layernorm_owned or tex is None or not musa_available():
+        return False
+    originals = {
+        name: vars(tex).get(name)
+        for name, _ in _LAYERNORM_ENTRY_POINTS
+        if callable(vars(tex).get(name))
+    }
+    if len(originals) != len(_LAYERNORM_ENTRY_POINTS):
+        return False
+    wrappers = {
+        name: factory(originals[name]) for name, factory in _LAYERNORM_ENTRY_POINTS
+    }
+    if any(wrapper is None for wrapper in wrappers.values()):
+        return False
+    try:
+        for module_name, module in list(sys.modules.items()):
+            if module is None or not (
+                module_name == "transformer_engine_torch"
+                or module_name.startswith("transformer_engine.")
+            ):
+                continue
+            for name, original in originals.items():
+                if vars(module).get(name) is original:
+                    setattr(module, name, wrappers[name])
+                    _layernorm_owned[(module, name)] = (original, wrappers[name])
+    except BaseException:
+        _uninstall_layernorm_musa()
+        raise
+    return bool(_layernorm_owned)
+
+
+def _uninstall_layernorm_musa() -> None:
+    """Restore each original LayerNorm binding while this hook still owns it."""
+    for (module, name), (original, wrapper) in list(_layernorm_owned.items()):
+        if vars(module).get(name) is wrapper:
+            setattr(module, name, original)
+        _layernorm_owned.pop((module, name), None)
+
+
+PATCHES += (
+    AttrPatch(
+        id="transformer_engine.attention.fa2-capability.s5000",
+        target="transformer_engine.pytorch.attention.dot_product_attention.utils:get_device_compute_capability",
+        replace=_fa2_s5000_capability,
+        # Audited on MUSA TE 2.20.2+14b44a12: dpa/utils.py:640 disables FA2 when
+        # compute capability < (8, 0) even though line 1035 admits (3, 1).
+        # <2.21 is a conservative unaudited-release boundary.
+        version_gates=("transformer_engine >=2.20,<2.21",),
+        rationale="TE 2.20.2's attention backend selector disables FlashAttention-2 whenever compute capability is below (8, 0), excluding S5000 (3, 1) despite its working FA2 MUSA backend.",
+        strategy="Within dot_product_attention.utils only, map S5000 capability (3, 1) to (8, 0) so FA2 is eligible while FA3, FA4 and Hopper/Blackwell paths remain off. Other TE modules keep the true capability.",
+        upstream="MUSA TE 2.20.2+14b44a12 transformer_engine/pytorch/attention/dot_product_attention/utils.py:get_attention_backend (lines 546, 640, 1035).",
+        remove_when="Vendor TE's get_attention_backend admits MUSA (3, 1) for FA2 without requiring sm80.",
+    ),
+    AttrPatch(
+        id="transformer_engine.softmax.kernel-availability.musa",
+        target="transformer_engine.pytorch.attention.dot_product_attention.softmax:FusedScaleMaskSoftmax.is_kernel_available",
+        replace=_softmax_kernel_unavailable_on_musa,
+        # Audited on MUSA TE 2.20.2+14b44a12: tex.scaled_masked_softmax_forward
+        # aborts with "NVRTC compilation is unavailable in this MUSA build".
+        # <2.21 is a conservative unaudited-release boundary.
+        version_gates=("transformer_engine >=2.20,<2.21",),
+        rationale="TE 2.20.2's FusedScaleMaskSoftmax claims its fused kernel is available for BF16/FP16 inputs, but the MUSA build lacks NVRTC and crashes inside scaled_masked_softmax_forward.",
+        strategy="Report the fused softmax kernel unavailable for MUSA inputs (including causal/unmasked calls with mask=None) so TE uses its native forward_torch_softmax path.",
+        upstream="MUSA TE 2.20.2+14b44a12 transformer_engine/pytorch/attention/dot_product_attention/softmax.py:FusedScaleMaskSoftmax.is_kernel_available.",
+        remove_when="MUSA TE provides precompiled or runtime-compiled scaled masked softmax kernels and UnfusedDotProductAttention passes on BF16/FP16.",
+    ),
+    HookPatch(
+        id="transformer_engine.layernorm.functional.musa",
+        # load_framework_extension("torch") populates sys.modules["transformer_engine_torch"]
+        # directly before transformer_engine.pytorch imports .module, so this
+        # boundary intercepts before cpp_extensions or ops.basic.layer_norm copy
+        # layernorm_fwd/layernorm_bwd (same pattern as rmsnorm.zero-centered-gamma).
+        trigger="transformer_engine.pytorch.module",
+        run=_install_layernorm_musa,
+        undo=_uninstall_layernorm_musa,
+        # Audited on MUSA TE 2.20.2+14b44a12: RMSNorm works natively, whereas
+        # all LayerNorm entry points (te.LayerNorm, LayerNormLinear, LayerNormMLP,
+        # ops.LayerNorm) invoke tex.layernorm_fwd/bwd and crash on missing NVRTC.
+        # <2.21 is a conservative unaudited-release boundary.
+        version_gates=("transformer_engine >=2.20,<2.21",),
+        rationale="MUSA TE 2.20.2 does not compile LayerNorm kernels (NVRTC unavailable), crashing te.LayerNorm, LayerNormLinear(LayerNorm), LayerNormMLP(LayerNorm) and ops.LayerNorm.",
+        strategy="Atomically wrap layernorm_fwd and layernorm_bwd in transformer_engine_torch (and any already-loaded TE submodule holding them) with FP32-accumulated non-quantized MUSA implementations matching TE's exact signatures and contracts (ND inputs, empty rows, bias=None, ln_out, zero_centered_gamma). Quantized and non-MUSA calls delegate unchanged; native RMSNorm is untouched.",
+        upstream="MUSA TE 2.20.2+14b44a12 csrc/extensions/normalization.cpp:layernorm_fwd/bwd, module/_common.py, module/layernorm_linear.py, module/layernorm_mlp.py, ops/basic/layer_norm.py.",
+        remove_when="MUSA TE ships working native LayerNorm forward/backward kernels and te.LayerNorm / LayerNormLinear / LayerNormMLP pass without this patch.",
     ),
 )

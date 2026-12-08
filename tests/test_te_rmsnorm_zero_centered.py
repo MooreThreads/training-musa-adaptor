@@ -268,12 +268,17 @@ def test_real_te_modules_match_the_fp32_reference(tmp_path):
     from pathlib import Path
 
     from tests.conftest import integration_env, write_patch_config
+    from training_musa_adaptor._engine.compat import check_version_gate
 
     if (
         importlib.util.find_spec("torch_musa") is None
         or importlib.util.find_spec("transformer_engine") is None
     ):
         pytest.skip("torch_musa / transformer_engine unavailable")
+    for gate in SPEC.version_gates:
+        blocked, reason = check_version_gate(gate)
+        if blocked:
+            pytest.skip(reason)
     result = subprocess.run(
         [
             sys.executable,

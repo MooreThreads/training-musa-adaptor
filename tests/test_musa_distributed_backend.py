@@ -80,3 +80,338 @@ def test_other_meshes_delegate(musa):
         mesh = SimpleNamespace(device_type=device)
         wrapped(mesh)
         original.assert_called_with(mesh)
+
+
+def test_mccl_extended_factory_preserves_public_options_and_legacy_defaults():
+    from collections import namedtuple
+    from datetime import timedelta
+
+    class Native:
+        class Options:
+            pass
+
+        def __init__(self, store, rank, size, options):
+            self.arguments = (store, rank, size, options)
+
+    plugin = namedtuple("Plugin", "creator_fn extended_api")
+    original = plugin(Mock(), False)
+    extended = patch._mccl_plugin_with_options(original, Native)
+    info = SimpleNamespace(
+        store=object(), group_rank=1, group_size=2, timeout=timedelta(seconds=7)
+    )
+    opts = Native.Options()
+    opts.is_high_priority_stream = True
+    assert extended.extended_api
+    pg = extended.creator_fn(info, opts)
+    assert pg.arguments == (info.store, 1, 2, opts)
+    assert opts.is_high_priority_stream and opts._timeout == info.timeout
+    original.creator_fn.assert_not_called()
+    for other in (None, object()):
+        assert extended.creator_fn(info, other) is original.creator_fn.return_value
+        original.creator_fn.assert_called_with(info.store, 1, 2, info.timeout)
+
+
+@pytest.mark.parametrize("later_owner", [False, True])
+def test_mccl_hook_uninstall_respects_a_later_factory_and_class(
+    monkeypatch, later_owner
+):
+    native, previous, extended = (object() for _ in range(3))
+    module = SimpleNamespace(ProcessGroupNCCL=native)
+    plugins = {"MCCL": extended}
+    monkeypatch.setattr(
+        patch, "_mccl_registration", (module, native, plugins, previous, extended)
+    )
+    other = object()
+    if later_owner:
+        module.ProcessGroupNCCL = other
+        plugins["MCCL"] = other
+    patch._undo_mccl_options()
+    if later_owner:
+        assert module.ProcessGroupNCCL is other and plugins["MCCL"] is other
+    else:
+        assert not hasattr(module, "ProcessGroupNCCL") and plugins["MCCL"] is previous
+    assert patch._mccl_registration is None
+
+
+@pytest.mark.parametrize("device_count,expected", [(8, True), (0, False)])
+def test_musa_only_handles_mid_import_torch_musa_without_is_available(
+    monkeypatch, device_count, expected
+):
+    import sys
+
+    # Mirrors torch_musa 2.13 _full.py importing distributed_c10d before
+    # exporting is_available onto torch.musa.
+    partial_musa = SimpleNamespace(
+        _MUSAC=SimpleNamespace(_musa_getDeviceCount=lambda: device_count)
+    )
+    monkeypatch.setattr(torch, "musa", partial_musa, raising=False)
+    monkeypatch.setattr(torch._C, "_has_cuda", False)
+    monkeypatch.setitem(sys.modules, "torch_musa", partial_musa)
+    assert patch._musa_only() is expected
+
+
+def test_mccl_options_preserves_native_extended_api_plugin(monkeypatch):
+    import sys
+    from collections import namedtuple
+
+    class ProcessGroupMCCL:
+        class Options:
+            pass
+
+    ProcessGroupMCCL.__module__ = "torch.distributed"
+    ProcessGroupMCCL.__name__ = "ProcessGroupMCCL"
+    ProcessGroupMCCL.Options.__qualname__ = "ProcessGroupMCCL.Options"
+    plugin = namedtuple("Plugin", "creator_fn extended_api")
+    native_plugin = plugin(Mock(), True)
+    plugins = {"MCCL": native_plugin}
+    fake_dist = SimpleNamespace(
+        ProcessGroupMCCL=ProcessGroupMCCL,
+        Backend=SimpleNamespace(_plugins=plugins),
+    )
+    monkeypatch.setattr(patch, "_musa_only", lambda: True)
+    monkeypatch.setattr(patch, "_mccl_registration", None)
+    monkeypatch.setitem(sys.modules, "torch.distributed", fake_dist)
+    monkeypatch.setattr(torch, "distributed", fake_dist)
+    assert patch._install_mccl_options() is True
+    assert fake_dist.ProcessGroupNCCL is ProcessGroupMCCL
+    assert plugins["MCCL"] is native_plugin
+    patch._undo_mccl_options()
+    assert not hasattr(fake_dist, "ProcessGroupNCCL")
+    assert plugins["MCCL"] is native_plugin
+    assert patch._mccl_registration is None
+
+
+def test_mccl_sync_collective_promotes_musa_sync_and_preserves_other_paths(
+    musa, monkeypatch, stub_module
+):
+    mccl_group, gloo_group, hybrid_group = object(), object(), object()
+    backends = {
+        mccl_group: "mccl",
+        gloo_group: "gloo",
+        hybrid_group: "cpu:gloo,musa:mccl",
+    }
+    coalesce_state: dict[object, list[object]] = {}
+    stub_module(
+        "torch.distributed.distributed_c10d",
+        is_initialized=lambda: True,
+        _get_default_group=lambda: mccl_group,
+        get_backend=lambda g: backends[g],
+        _world=SimpleNamespace(pg_coalesce_state=coalesce_state),
+    )
+
+    class FakeTensor:
+        def __init__(self, device_type):
+            self.device = SimpleNamespace(type=device_type)
+
+    monkeypatch.setattr(torch, "Tensor", FakeTensor)
+    calls = []
+    waits = []
+
+    def broadcast(tensor, src=None, group=None, async_op=False, group_src=None):
+        calls.append((tensor, src, group, async_op, group_src))
+        if async_op:
+            work = Mock()
+            work.wait.side_effect = lambda: waits.append(len(calls))
+            return work
+        return None
+
+    wrapped = patch.replace_mccl_sync_collective(broadcast)
+    musa_t = FakeTensor("musa")
+    cpu_t = FakeTensor("cpu")
+
+    # Sync MUSA broadcast on default MCCL group -> async_op=True + work.wait(), returns None.
+    assert wrapped(musa_t, 0) is None
+    assert calls[-1] == (musa_t, 0, None, True, None)
+    assert waits == [1]
+
+    # Explicit async_op=True -> returns Work directly without calling wait().
+    work = wrapped(musa_t, src=1, async_op=True)
+    assert work is not None
+    work.wait.assert_not_called()
+    assert calls[-1] == (musa_t, 1, None, True, None)
+
+    # Gloo group or CPU tensor on hybrid group -> untouched sync call.
+    assert wrapped(musa_t, 0, group=gloo_group) is None
+    assert calls[-1] == (musa_t, 0, gloo_group, False, None)
+    assert wrapped(cpu_t, 0, group=hybrid_group) is None
+    assert calls[-1] == (cpu_t, 0, hybrid_group, False, None)
+
+    # Inside active _coalescing_manager -> keep async_op=False so c10d records _CollOp.
+    coalesce_state[mccl_group] = []
+    assert wrapped(musa_t, 0, group=mccl_group) is None
+    assert calls[-1] == (musa_t, 0, mccl_group, False, None)
+    coalesce_state.clear()
+
+    # Invalid arguments are rejected before backend lookup.
+    with pytest.raises(TypeError):
+        wrapped(musa_t, unknown=True)
+
+
+def test_mccl_sync_barrier_promotes_and_waits(musa, stub_module):
+    mccl_group, gloo_group = object(), object()
+    backends = {mccl_group: "mccl", gloo_group: "gloo"}
+    stub_module(
+        "torch.distributed.distributed_c10d",
+        is_initialized=lambda: True,
+        _get_default_group=lambda: mccl_group,
+        get_backend=lambda g: backends[g],
+        _world=SimpleNamespace(pg_coalesce_state={}),
+    )
+    calls = []
+    waited = []
+
+    def barrier(group=None, async_op=False, device_ids=None, timeout=None):
+        calls.append((group, async_op, device_ids, timeout))
+        if async_op:
+            work = Mock()
+            work.wait.side_effect = lambda: waited.append(group)
+            return work
+        return None
+
+    wrapped = patch.replace_mccl_sync_collective(barrier)
+    assert wrapped() is None
+    assert calls[-1] == (None, True, None, None)
+    assert waited == [None]
+
+    assert wrapped(group=gloo_group) is None
+    assert calls[-1] == (gloo_group, False, None, None)
+    assert len(waited) == 1
+
+
+def test_mccl_coalescing_manager_sync_uses_async_and_clears_works(musa, stub_module):
+    import contextlib
+
+    mccl_group, gloo_group = object(), object()
+    backends = {mccl_group: "mccl", gloo_group: "gloo"}
+    stub_module(
+        "torch.distributed.distributed_c10d",
+        is_initialized=lambda: True,
+        _get_default_group=lambda: mccl_group,
+        get_backend=lambda g: backends[g],
+        _world=SimpleNamespace(pg_coalesce_state={}),
+    )
+    seen = []
+
+    @contextlib.contextmanager
+    def _coalescing_manager(group=None, device=None, async_ops=False):
+        work = Mock()
+        cm = SimpleNamespace(
+            works=[work] if async_ops else [],
+            wait=Mock(side_effect=lambda: work.wait()),
+        )
+        seen.append((group, device, async_ops, cm))
+        yield cm
+
+    wrapped = patch.replace_mccl_coalescing_manager(_coalescing_manager)
+    with wrapped(group=mccl_group) as cm:
+        pass
+    assert seen[-1][:3] == (mccl_group, None, True)
+    cm.wait.assert_called_once_with()
+    assert cm.works == []
+
+    # Exception inside body skips cm.wait() and propagates.
+    with pytest.raises(RuntimeError, match="boom"):
+        with wrapped(group=mccl_group) as cm_err:
+            raise RuntimeError("boom")
+    cm_err.wait.assert_not_called()
+
+    # Explicit async_ops=True, Gloo, and CPU device delegate untouched.
+    with wrapped(group=mccl_group, async_ops=True) as cm_async:
+        pass
+    assert seen[-1][:3] == (mccl_group, None, True)
+    cm_async.wait.assert_not_called()
+    assert len(cm_async.works) == 1
+
+    with wrapped(group=gloo_group) as cm_gloo:
+        pass
+    assert seen[-1][:3] == (gloo_group, None, False)
+    cm_gloo.wait.assert_not_called()
+
+    with wrapped(group=mccl_group, device="cpu") as cm_cpu:
+        pass
+    assert seen[-1][:3] == (mccl_group, "cpu", False)
+    cm_cpu.wait.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "version,allowed",
+    [
+        ("2.9.0.post1", False),
+        ("2.12.9", False),
+        ("2.13.0", True),
+        ("2.13.0.post1+ea6d1ac", True),
+        ("2.14.0rc0", False),
+        ("2.14.0", False),
+    ],
+)
+def test_mccl_single_stream_version_gate(monkeypatch, version, allowed):
+    from training_musa_adaptor._engine import compat
+
+    monkeypatch.setattr(
+        compat,
+        "distribution_version",
+        lambda name: version if name == "torch-musa" else None,
+    )
+    specs = [p for p in patch.PATCHES if p.id.endswith(".mccl-single-stream")]
+    assert len(specs) == 15
+    for spec in specs:
+        assert len(spec.version_gates) == 1
+        blocked, detail = compat.check_version_gate(spec.version_gates[0])
+        assert (not blocked) is allowed, f"{spec.id} at torch_musa={version}: {detail}"
+        if not allowed:
+            assert "does not match" in detail
+
+
+def test_mccl_single_stream_applies_before_torch_musa_and_declines_on_cuda(monkeypatch):
+    def broadcast(tensor, src=None, group=None, async_op=False, group_src=None):
+        return None
+
+    monkeypatch.delattr(torch, "musa", raising=False)
+    monkeypatch.setattr(torch._C, "_has_cuda", False)
+    assert patch.replace_mccl_sync_collective(broadcast) is not None
+    assert patch.replace_mccl_coalescing_manager(lambda *a, **k: None) is not None
+
+    monkeypatch.setattr(torch._C, "_has_cuda", True)
+    assert patch.replace_mccl_sync_collective(broadcast) is None
+    assert patch.replace_mccl_coalescing_manager(lambda *a, **k: None) is None
+
+
+def test_mccl_single_stream_detects_composite_undefined_group(
+    musa, monkeypatch, stub_module
+):
+    class FakePGMCCL:
+        pass
+
+    class CompositeGroup:
+        def _get_backend(self, device):
+            assert str(device) == "musa"
+            return FakePGMCCL()
+
+    class FakeTensor:
+        def __init__(self, device_type):
+            self.device = SimpleNamespace(type=device_type)
+
+    composite = CompositeGroup()
+    stub_module(
+        "torch.distributed.distributed_c10d",
+        is_initialized=lambda: True,
+        _get_default_group=lambda: composite,
+        get_backend=lambda g: "undefined",
+        ProcessGroupMCCL=FakePGMCCL,
+        _world=SimpleNamespace(pg_coalesce_state={}),
+    )
+    monkeypatch.setattr(torch, "Tensor", FakeTensor)
+    monkeypatch.setattr(torch, "device", lambda name: name)
+    seen = []
+
+    def all_gather_single(output_tensor, input_tensor, group=None, async_op=False):
+        seen.append((group, async_op))
+        return Mock() if async_op else None
+
+    wrapped = patch.replace_mccl_sync_collective(all_gather_single)
+    # Composite "undefined" group with MUSA tensor promotes to async_op=True + wait().
+    assert wrapped(FakeTensor("musa"), FakeTensor("musa"), group=composite) is None
+    assert seen[-1] == (composite, True)
+    # Composite "undefined" group with CPU tensor stays untouched sync Gloo.
+    assert wrapped(FakeTensor("cpu"), FakeTensor("cpu"), group=composite) is None
+    assert seen[-1] == (composite, False)

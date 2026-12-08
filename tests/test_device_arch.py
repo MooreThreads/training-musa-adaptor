@@ -5,8 +5,31 @@ from unittest.mock import Mock
 
 import pytest
 
+from training_musa_adaptor._engine import compat
 from training_musa_adaptor.patches.megatron import device_arch as _device_arch
 from training_musa_adaptor.patches.megatron import distributed as _distributed
+
+
+@pytest.mark.parametrize(
+    "version,blocked",
+    [
+        ("0.5.0", True),
+        ("0.6.0", False),
+        ("0.19.1", False),
+        ("0.20.0", False),
+        ("0.20.1", False),
+        ("0.21.0", True),
+    ],
+)
+def test_grouped_gemm_capability_version_gate(monkeypatch, version, blocked):
+    hook = next(
+        p
+        for p in _device_arch.PATCHES
+        if p.id == "torch.cuda.device-capability.nvidia-scale"
+    )
+    monkeypatch.setattr(compat, "distribution_version", lambda name: version)
+    (gate,) = hook.version_gates
+    assert compat.check_version_gate(gate)[0] is blocked
 
 
 def test_arch_tuple_is_fixed_at_the_verified_default(monkeypatch):
@@ -187,3 +210,53 @@ def test_arch_patches_decline_without_musa(capability_hook, monkeypatch):
     assert _device_arch._install_torch_capability() is False
     assert cuda.get_device_capability is original
     assert _device_arch._replace_arch_version(original) is None
+
+
+@pytest.mark.parametrize(
+    "variant,requested,cuda_built,available,arch,cuda_cap,expected",
+    [
+        ("dsv4_hybrid", None, False, True, (3, 1), (8, 3), "none"),
+        ("dsv4_hybrid", None, False, True, (3, 1), (3, 1), "none"),
+        ("dsv4_hybrid", None, False, True, (3, 1), (10, 0), None),
+        ("dsv4_hybrid", "cudnn", False, True, (3, 1), (8, 3), "cudnn"),
+        ("dsv4_hybrid", "tilelang", False, True, (3, 1), (8, 3), "tilelang"),
+        ("dsv4_hybrid", "none", False, True, (3, 1), (8, 3), "none"),
+        ("dsa", None, False, True, (3, 1), (8, 3), None),
+        ("dsv4_hybrid", None, True, True, (3, 1), (8, 3), None),
+        ("dsv4_hybrid", None, False, False, (3, 1), (8, 3), None),
+        ("dsv4_hybrid", None, False, True, (10, 0), (8, 3), None),
+    ],
+)
+def test_dsv4_backend_selection(
+    monkeypatch,
+    stub_module,
+    variant,
+    requested,
+    cuda_built,
+    available,
+    arch,
+    cuda_cap,
+    expected,
+):
+    capability = Mock(return_value=arch)
+    stub_module(
+        "torch",
+        _C=SimpleNamespace(_has_cuda=cuda_built),
+        cuda=SimpleNamespace(
+            is_available=lambda: available, get_device_capability=lambda: cuda_cap
+        ),
+        musa=SimpleNamespace(get_device_capability=capability),
+    )
+    monkeypatch.setattr(_device_arch, "musa_available", lambda: True)
+    cfg = SimpleNamespace(
+        experimental_attention_variant=variant, dsa_kernel_backend=requested
+    )
+
+    def original(self):
+        assert self is cfg
+        return self.dsa_kernel_backend
+
+    assert _device_arch._dsv4_backend_default(original)(cfg) == expected
+    assert capability.call_count == int(
+        variant == "dsv4_hybrid" and requested is None and not cuda_built and available
+    )

@@ -153,8 +153,23 @@ def test_sampling_device_contract(script_name, marker):
     import sys
     from pathlib import Path
 
+    from training_musa_adaptor._engine.compat import check_version_gate
+
     if importlib.util.find_spec("torch_musa") is None:
         pytest.skip("torch_musa unavailable")
+    if script_name == "torchada_sampling_smoke.py":
+        # From torch_musa 2.11.0.post2 on, torchada._cpp_ops.load_cpp_ops itself
+        # sets TORCHADA_DISABLE_OP_OVERRIDE_multinomial="1" and our loader
+        # wrapper is gated out (<2.10.0).
+        spec = next(
+            p
+            for p in torch_ops.PATCHES
+            if p.id == "torchada.multinomial.preserve-native-rng"
+        )
+        for gate in spec.version_gates:
+            blocked, reason = check_version_gate(gate)
+            if blocked:
+                pytest.skip(reason)
     script = Path(__file__).with_name(script_name)
     env = integration_env()
     env.pop(KEY, None)

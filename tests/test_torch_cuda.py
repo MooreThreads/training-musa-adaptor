@@ -1808,3 +1808,92 @@ def test_torchada_force_cuda_available_value(force_env, redirected):
     assert fields["ENV"] == force_env
     assert fields["IDENT"] == str(redirected)
     assert fields["VALUE"] == str(redirected)
+
+
+def test_missing_dump_serializes_native_allocator_state(tmp_path):
+    import pickle
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    state = {
+        "segments": [{"device": 2}],
+        "device_traces": [[], [], [{"action": "alloc"}]],
+    }
+    source = Mock(return_value=state)
+    memory = SimpleNamespace(_snapshot=source)
+    backend = SimpleNamespace(memory=memory)
+    fake_torch = SimpleNamespace(cuda=backend)
+    try:
+        torch_cuda._expose_memory_dump(fake_torch, backend)
+        dump = memory._dump_snapshot
+        path = tmp_path / "capture.pickle"
+        dump(path)
+        with path.open("rb") as stream:
+            assert pickle.load(stream) == state
+        source.assert_called_once_with()
+        torch_cuda._expose_memory_dump(fake_torch, backend)
+        assert memory._dump_snapshot is dump
+    finally:
+        torch_cuda._restore_overrides()
+    assert not hasattr(memory, "_dump_snapshot")
+    missing = SimpleNamespace(memory=SimpleNamespace())
+    try:
+        torch_cuda._expose_memory_dump(SimpleNamespace(cuda=missing), missing)
+        assert not hasattr(missing.memory, "_dump_snapshot")
+    finally:
+        torch_cuda._restore_overrides()
+
+
+def test_device_memory_used_uses_logical_ordinal_and_owns_undo():
+    from types import SimpleNamespace
+
+    seen = []
+
+    def memory(device):
+        seen.append(device)
+        return (1024, 8192)
+
+    cuda = SimpleNamespace()
+    musa = SimpleNamespace(mem_get_info=memory)
+    fake_torch = SimpleNamespace(cuda=cuda, musa=musa)
+    try:
+        torch_cuda._expose_device_memory_used(fake_torch, musa)
+        installed = cuda.device_memory_used
+        assert installed(3) == 7168
+        assert seen == [3]
+        # Idempotent when already present.
+        torch_cuda._expose_device_memory_used(fake_torch, musa)
+        assert cuda.device_memory_used is installed
+    finally:
+        torch_cuda._restore_overrides()
+    assert not hasattr(cuda, "device_memory_used")
+
+    # Preserves third-party overwrite on restore and native attribute on install.
+    def third_party(device=None):
+        return 99
+
+    try:
+        torch_cuda._expose_device_memory_used(fake_torch, musa)
+        cuda.device_memory_used = third_party
+    finally:
+        torch_cuda._restore_overrides()
+    assert cuda.device_memory_used is third_party
+
+    # Preserves pre-existing native implementation.
+    native = SimpleNamespace(device_memory_used=third_party)
+    try:
+        torch_cuda._expose_device_memory_used(SimpleNamespace(cuda=native), musa)
+        assert native.device_memory_used is third_party
+    finally:
+        torch_cuda._restore_overrides()
+    assert native.device_memory_used is third_party
+
+    # No-op when musa.mem_get_info is absent.
+    bare = SimpleNamespace()
+    try:
+        torch_cuda._expose_device_memory_used(
+            SimpleNamespace(cuda=bare), SimpleNamespace()
+        )
+        assert not hasattr(bare, "device_memory_used")
+    finally:
+        torch_cuda._restore_overrides()

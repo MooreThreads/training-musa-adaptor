@@ -19,7 +19,9 @@ end-to-end async save safety. Review those paths separately on stack upgrades.
 from __future__ import annotations
 
 from collections import deque
+from contextvars import ContextVar
 from functools import wraps
+from types import FunctionType, SimpleNamespace
 from typing import Any
 
 from ..._engine import AttrPatch, HookPatch
@@ -28,6 +30,148 @@ from ...backends import musa_available
 __all__ = ["PATCHES"]
 
 _dcp_device_owned: tuple[Any, Any, Any] | None = None
+
+
+_LOCAL_ASYNC_SAVE = ContextVar("mcore_local_async_save", default=False)
+# Audited on nvrx 0.4.1 (worker35020) and 0.7.0 (worker35021): both expose
+# identical get_default_device_from_type (rejecting "musa") and
+# BaseCheckpointManager.save(self, state_dict, iteration, is_async=False).
+_LOCAL_GATES = (
+    "megatron-core >=0.20,<0.21",
+    "nvidia-resiliency-ext >=0.4,<0.8",
+    "torch_musa >=2.9,<2.14",
+)
+
+
+def _replica_default_device(original):
+    if not musa_available():
+        return None
+
+    @wraps(original)
+    def get_default_device_from_type(device_type):
+        if device_type == "musa":
+            import torch
+
+            return torch.device("musa", torch.musa.current_device())
+        return original(device_type)
+
+    return get_default_device_from_type
+
+
+def _local_save_scope(original):
+    if not musa_available():
+        return None
+
+    @wraps(original)
+    def save(self, state_dict, iteration, is_async=False):
+        enabled = is_async is True
+        if enabled == _LOCAL_ASYNC_SAVE.get():
+            return original(self, state_dict, iteration, is_async)
+        token = _LOCAL_ASYNC_SAVE.set(enabled)
+        try:
+            return original(self, state_dict, iteration, is_async)
+        finally:
+            _LOCAL_ASYNC_SAVE.reset(token)
+
+    return save
+
+
+def _local_pageable_shards(original):
+    if not musa_available():
+        return None
+    import torch
+
+    @wraps(original)
+    def copy_tensors_to_cpu(self, non_blocking=False):
+        if not _LOCAL_ASYNC_SAVE.get() or non_blocking is not True:
+            return original(self, non_blocking=non_blocking)
+        assert not self.is_hollow
+        for shard in self._sharded_tensors:
+            value = shard.data
+            if value.device.type == "cpu":
+                if not hasattr(shard, "orig_device"):
+                    shard.data = value.clone()
+                continue
+            source = value.detach()
+            if (
+                type(source) is torch.Tensor
+                and source.device.type == "musa"
+                and source.layout == torch.strided
+                and not source.is_nested
+                and not source.is_quantized
+                and torch.musa.get_device_capability(source.device) == (3, 1)
+            ):
+                # The async manager synchronizes staging before it returns its
+                # request. A fork can then read ordinary CPU storage safely.
+                host = torch.empty_like(source, device="cpu", pin_memory=False)
+                host.copy_(source, non_blocking=True)
+            else:
+                host = source.to("cpu", non_blocking=True)
+            if not hasattr(shard, "orig_device"):
+                shard.orig_device = value.device.type
+            shard.data = host
+
+    return copy_tensors_to_cpu
+
+
+def _nvrx_musa_worker(
+    target,
+    rank,
+    queue,
+    preload_q,
+    comp_q,
+    log_level,
+    cpu_priority,
+    io_priority,
+    cpu_shm_mode,
+):
+    # Spawn imports this module again in a fresh interpreter. The native
+    # target selects a CUDA-spelled local device before reading the first IPC handle.
+    from ...backends.torch_cuda import ensure_cuda_compat
+
+    ensure_cuda_compat()
+    return target(
+        rank,
+        queue,
+        preload_q,
+        comp_q,
+        log_level,
+        cpu_priority,
+        io_priority,
+        cpu_shm_mode,
+    )
+
+
+def _persistent_worker_device(original):
+    if not musa_available():
+        return None
+    native_mp = original.__globals__["mp"]
+
+    def get_context(method):
+        ctx = native_mp.get_context(method)
+
+        def process(*, target, args, daemon):
+            return ctx.Process(
+                target=_nvrx_musa_worker, args=(target, *args), daemon=daemon
+            )
+
+        return SimpleNamespace(Process=process)
+
+    local = FunctionType(
+        original.__code__,
+        {**original.__globals__, "mp": SimpleNamespace(get_context=get_context)},
+        original.__name__,
+        original.__defaults__,
+        original.__closure__,
+    )
+
+    @wraps(original)
+    def start_worker(self, rank):
+        if self.cpu_shm_mode:
+            return original(self, rank)
+        return local(self, rank)
+
+    return start_worker
 
 
 def _install_dcp_device() -> bool:
@@ -188,6 +332,49 @@ def _serial_writer(original: Any) -> Any:
 
 
 PATCHES = (
+    AttrPatch(
+        id="megatron.dist-ckpt.replica-device",
+        target="nvidia_resiliency_ext.checkpointing.local.replication.torch_device_utils:get_default_device_from_type",
+        version_gates=_LOCAL_GATES,
+        replace=_replica_default_device,
+        rationale="NVRx records the physical device type of each tensor in checkpoint replica metadata. Its default-device resolver rejects musa before a receiver can allocate the broadcast buffer.",
+        strategy="Resolve musa to the receiving process's current MUSA device. Delegate all other device types to NVRx.",
+        upstream="NVRx 0.7.0 checkpointing/local/replication/torch_device_utils.py, consumed by Core 0.20.1 local replication.",
+        remove_when="NVRx can allocate and restore MUSA tensor placeholders and the upstream multi-rank replica save/load passes.",
+    ),
+    AttrPatch(
+        id="megatron.dist-ckpt.local-async-scope",
+        target="nvidia_resiliency_ext.checkpointing.local.ckpt_managers.base_manager:BaseCheckpointManager.save",
+        version_gates=_LOCAL_GATES,
+        replace=_local_save_scope,
+        rationale="The NVRx temporal checkpoint writer forks after local checkpoint staging. The S5000 child cannot serialize inherited MUSA-pinned storage.",
+        strategy="Scope fork-readable staging to asynchronous local saves during NVRx's own synchronized snapshot preparation. Preserve its iteration, replication, asynchronous write and finalization protocol.",
+        upstream="NVRx 0.7.0 local/ckpt_managers/base_manager.py BaseCheckpointManager.save.",
+        remove_when="The vendor supports serializing inherited pinned CPU storage or the local writer no longer uses a fork.",
+    ),
+    AttrPatch(
+        id="megatron.dist-ckpt.local-async-pageable",
+        target="megatron.core.dist_checkpointing.tensor_aware_state_dict:MCoreTensorAwareStateDict.copy_tensors_to_cpu",
+        version_gates=_LOCAL_GATES,
+        replace=_local_pageable_shards,
+        rationale="On S5000 a nonblocking Tensor.to('cpu') selects pinned storage, which segfaults in torch.save in a forked checkpoint writer even after the copy synchronizes.",
+        strategy="Copy dense MUSA shards directly into ordinary CPU storage under the local async save scope. Retain the nonblocking copy request, the manager's synchronization and each shard's device restoration metadata.",
+        upstream="Core 0.20.1 dist_checkpointing/tensor_aware_state_dict.py and NVRx 0.7.0 TemporalAsyncCaller.",
+        remove_when="The ordinary Core local async checkpoint passes save, finalize and load in the temporal worker on the vendor stack.",
+    ),
+    AttrPatch(
+        id="megatron.dist-ckpt.nvrx-spawn-device",
+        target="nvidia_resiliency_ext.checkpointing.async_ckpt.core:PersistentAsyncCaller._start_worker",
+        version_gates=(
+            "megatron-core >=0.20,<0.21",
+            "nvidia-resiliency-ext >=0.7,<0.8",
+        ),
+        replace=_persistent_worker_device,
+        rationale="A spawned GPU checkpoint writer starts a fresh interpreter and sees zero CUDA devices before its first NVRx preload queue acknowledgement on MUSA.",
+        strategy="Wrap the worker target with a picklable initializer for the same MUSA compatibility layer as the parent. Preserve the native callbacks, GPU IPC protocol, daemon settings, queues, CPU-only worker path and original writer.",
+        upstream="Core 0.20.0/.1 dist_checkpointing/strategies/torch.py and NVRx 0.7.0 PersistentAsyncCaller._start_worker.",
+        remove_when="A freshly spawned NVRx writer can select the correct MUSA device and finish persistent async save/load without the initializer.",
+    ),
     HookPatch(
         id="megatron.dist-ckpt.musa-cpu-staging",
         trigger="megatron.core.parallel_state",

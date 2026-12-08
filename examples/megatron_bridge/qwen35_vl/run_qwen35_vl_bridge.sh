@@ -30,7 +30,7 @@ for required_file in "${MODEL_PATH}/config.json" "${DATASET_ROOT}/blip_laion_cc_
     [[ -f "${required_file}" ]] || { echo "[ERROR] required file not found: ${required_file}" >&2; exit 1; }
 done
 if [[ -n "${MBRIDGE_PATH}" ]]; then
-    [[ -d "${MBRIDGE_PATH}/src/megatron/bridge" ]] || { echo "[ERROR] not a Megatron-Bridge checkout: ${MBRIDGE_PATH}" >&2; exit 1; }
+    [[ -f "${MBRIDGE_PATH}/src/megatron/bridge/package_info.py" ]] || { echo "[ERROR] not a Megatron-Bridge checkout: ${MBRIDGE_PATH}" >&2; exit 1; }
 fi
 PKG_INFO="${MEGATRON_LM_PATH:+${MEGATRON_LM_PATH}/megatron/core/package_info.py}"
 if [[ -n "${PKG_INFO}" ]]; then
@@ -50,19 +50,12 @@ OUT="${OUT:-$(pwd)/qwen35_vl_bridge_${TAG}}"
 mkdir -p "${OUT}"
 
 SOURCE_PATHS="${MBRIDGE_PATH:+${MBRIDGE_PATH}/src}"
-if [[ -n "${MEGATRON_LM_PATH}" ]]; then
-    # A source Megatron-Core is unknown to pip. Build a tiny shim dir holding (1) a `megatron`
-    # link to the checkout's package -- putting the whole checkout on the path would expose its
-    # examples/ and tools/ and shadow Bridge's own -- and (2) a dist-info carrying the version,
-    # which the adaptor's version gates read.
-    pkg_field() { sed -nE "s/^$1[[:space:]]*=[[:space:]]*[\"']?([^\"']*)[\"']?.*/\1/p" "${PKG_INFO}" | head -n1; }
-    MCORE_VERSION="$(pkg_field MAJOR).$(pkg_field MINOR).$(pkg_field PATCH)$(pkg_field PRE_RELEASE)"
-    MCORE_SHIM="${OUT}/mcore_shim"
-    mkdir -p "${MCORE_SHIM}/megatron_core-${MCORE_VERSION}.dist-info"
-    ln -sfn "${MEGATRON_LM_PATH}/megatron" "${MCORE_SHIM}/megatron"
-    printf 'Metadata-Version: 2.1\nName: megatron-core\nVersion: %s\n' "${MCORE_VERSION}" \
-        > "${MCORE_SHIM}/megatron_core-${MCORE_VERSION}.dist-info/METADATA"
-    SOURCE_PATHS="${SOURCE_PATHS:+${SOURCE_PATHS}:}${MCORE_SHIM}"
+if [[ -n "${MBRIDGE_PATH}" || -n "${MEGATRON_LM_PATH}" ]]; then
+    source_args=(--out "${OUT}/mcore_shim")
+    [[ -z "${MBRIDGE_PATH}" ]] || source_args+=(--bridge "${MBRIDGE_PATH}")
+    [[ -z "${MEGATRON_LM_PATH}" ]] || source_args+=(--ml "${MEGATRON_LM_PATH}")
+    shim=$("${PYTHON_BIN}" -B "${REPO}/scripts/ut_sweep/mcore_shim.py" "${source_args[@]}")
+    SOURCE_PATHS="${SOURCE_PATHS:+${SOURCE_PATHS}:}${shim}"
 fi
 echo "Model: ${MODEL_PATH}"
 
@@ -78,7 +71,7 @@ for module, dist in (("megatron.bridge", "megatron-bridge"), ("megatron.core", "
     assert spec is not None, module
     try:
         version = md.version(dist)
-    except md.PackageNotFoundError:  # a Bridge checkout carries no dist-info
+    except md.PackageNotFoundError:
         version = "(source)"
     print(f"{dist} {version} from {spec.submodule_search_locations[0]}")
 PY

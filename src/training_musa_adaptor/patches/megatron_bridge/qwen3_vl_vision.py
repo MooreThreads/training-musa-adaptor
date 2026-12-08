@@ -36,8 +36,10 @@ BUILD_PACKED_SEQ_PARAMS_SHA = (
     "daa65c1d650a6d8796608912bb95abdae86ae2def8b09a522dc0c16c22ee6952"
 )
 FORWARD_SHA = "036f42779c47a9bf815a45e096e749999399a3c5d6330acda5976324a038f8f8"
-#: 0.6.2 ``forward``: the 0.4.2 body plus the vision CUDA-graph padding path.
+#: 0.6.2-0.7.0 ``forward``: the 0.4.2 body plus the vision CUDA-graph padding path.
 FORWARD_062_SHA = "aa4a6da519edfda2222eb373b760cc0b06174a5caad6301562fb2ea1e8defce9"
+#: 0.7.1 ``forward``: updates the CUDA-graph padding/merger branch; eager path unchanged.
+FORWARD_071_SHA = "68ca2afc51940d0f11844489758169dcf109f2f2e1591d724c05de81e49a70f5"
 
 _MAX_ENTRIES = 128
 _CACHE_ATTR = "_training_musa_adaptor_grid_caches"
@@ -310,13 +312,15 @@ def forward(
 
 
 def wrap_forward_062(original):
-    """0.6.2 ``forward``: CUDA-graph padding runs upstream, other calls share one host read.
+    """0.6.2-0.7.x ``forward``: CUDA-graph padding runs upstream, other calls share one host read.
 
-    0.6.2 differs from 0.4.2 only when ``_uses_vision_cuda_graph()`` (TE CUDA graphs
-    while training): it pads to a fixed length and uses full attention with an
-    additive mask instead of packed sequences. With that off, the 0.6.2 body is the
-    0.4.2 one, which :func:`forward` reproduces with ``grid_thw`` read once.
+    0.6.2-0.7.1 differ from 0.4.2 only when ``_uses_vision_cuda_graph()`` (TE CUDA
+    graphs while training: fixed-length padding and, in 0.7.1, zeroing/slicing padded
+    merger rows). With that off and all three cached helper methods still owned by
+    this patch (no subclass or instance override), the eager body matches 0.4.2,
+    which :func:`forward` reproduces with ``grid_thw`` read once.
     """
+    helpers = (fast_pos_embed_interpolate, rot_pos_emb, build_packed_seq_params)
 
     @functools.wraps(original)
     def wrapped(
@@ -326,7 +330,13 @@ def wrap_forward_062(original):
         inference_params=None,
         extra_block_kwargs: dict = None,
     ):
-        if self._uses_vision_cuda_graph():
+        # An instance or subclass can override any helper after installation.
+        # Only our three bound methods accept the private host-shape argument.
+        if self._uses_vision_cuda_graph() or any(
+            getattr(getattr(self, helper.__name__, None), "__func__", None)
+            is not helper
+            for helper in helpers
+        ):
             return original(
                 self, hidden_states, grid_thw, inference_params, extra_block_kwargs
             )
@@ -342,9 +352,10 @@ def wrap_forward_062(original):
 # ---------------------------------------------------------------------------
 
 _BRIDGE_042_VARIANT_GATES = ("megatron-bridge >=0.4.2,<0.4.3",)
-#: 0.6.2 forward variant: the FORWARD_062 digest matches upstream 0.5.0-0.7.0
-#: and drifts at 0.7.1, so <0.7.1 excludes the drifted release line.
-_BRIDGE_062_VARIANT_GATES = ("megatron-bridge >=0.6.2,<0.7.1",)
+#: 0.6.2-0.7.x forward variant: accepts reviewed FORWARD_062_SHA (0.6.2-0.7.0)
+#: and FORWARD_071_SHA (0.7.1, e5e4889); both delegate CUDA-graph padding to
+#: upstream and share the identical eager body. <0.8 is a conservative boundary.
+_BRIDGE_062_VARIANT_GATES = ("megatron-bridge >=0.6.2,<0.8",)
 #: Helper targets source-verified identical (or contract-compatible) across
 #: Megatron-Bridge 0.4.2-0.7.1; <0.8 is a conservative re-check bound
 #: (no 0.8 tag exists upstream).
@@ -380,7 +391,7 @@ def _vision_record(
     requires: tuple[str, ...] = (),
     *,
     gates: tuple[str, ...] = _BRIDGE_STABLE_GATES,
-    reviewed: str = "0.4.2/0.6.2",
+    reviewed: str = "0.4.2/0.6.2/0.7.1",
 ) -> AttrPatch:
     patch_id = _vision_id(method)
     return AttrPatch(
@@ -411,8 +422,11 @@ _FORWARD_062_ID = "megatron.bridge.qwen3-vl.vision.forward.shape-cache.bridge062
 
 
 def _forward_062(current):
-    if not source_digest_matches(current, FORWARD_062_SHA, _FORWARD_062_ID):
-        return None
+    from ..._engine.compat import source_sha256
+
+    if source_sha256(current) not in (FORWARD_062_SHA, FORWARD_071_SHA):
+        if not source_digest_matches(current, FORWARD_062_SHA, _FORWARD_062_ID):
+            return None
     return wrap_forward_062(current)
 
 
@@ -473,20 +487,65 @@ PATCHES = (
             "a device prod().tolist()"
         ),
         strategy=(
-            "0.6.2 variant of the forward patch: while the vision encoder uses TE CUDA "
-            "graphs in training (_uses_vision_cuda_graph) the upstream 0.6.2 forward "
-            "runs unchanged; otherwise the 0.6.2 body equals 0.4.2's and the shared "
-            "grid_thw host read of the 0.4.2 patch runs. Requires the three helper "
-            "patches. Declines when the upstream body digest differs from the reviewed "
-            "0.6.2 source."
+            "0.6.2-0.7.x variant of the forward patch: while the vision encoder uses TE "
+            "CUDA graphs in training (_uses_vision_cuda_graph) or an instance/subclass "
+            "overrides any of the three helper methods, the upstream forward runs "
+            "unchanged (preserving 0.7.1's padded merger zeroing/slicing); otherwise the "
+            "eager body matches 0.4.2 and runs with one shared grid_thw host read. "
+            "Requires the three helper patches. Declines when the upstream body digest "
+            "differs from the reviewed 0.6.2-0.7.0 or 0.7.1 source."
         ),
         upstream=(
-            "Megatron-Bridge 0.6.2 models/qwen_vl/modelling_qwen3_vl/vision_model.py:"
+            "Megatron-Bridge 0.6.2/0.7.0/0.7.1 (v0.7.1 e5e4889) "
+            "models/qwen_vl/modelling_qwen3_vl/vision_model.py:"
             "Qwen3VLVisionModel.forward, _vision_forward_packed_attention_setup"
         ),
         remove_when=(
             "Remove when upstream derives vision grid metadata without per-step device "
             "round trips and the vision parity test passes with this id disabled."
         ),
+    ),
+)
+
+
+def _vision_attention_backend(original):
+    import inspect
+
+    from ...backends import musa_available
+
+    if not musa_available() or tuple(inspect.signature(original).parameters) != (
+        "hf_config",
+        "megatron_config",
+    ):
+        return None
+
+    @functools.wraps(original)
+    def get_vision_model_config(hf_config, megatron_config=None):
+        vision = original(hf_config, megatron_config)
+        if megatron_config is not None:
+            vision.attention_backend = getattr(
+                megatron_config, "attention_backend", vision.attention_backend
+            )
+            vision.flash_attention_version = getattr(
+                megatron_config,
+                "flash_attention_version",
+                vision.flash_attention_version,
+            )
+        return vision
+
+    return get_vision_model_config
+
+
+PATCHES += (
+    AttrPatch(
+        id="megatron.bridge.qwen3-vl.vision.attention-backend",
+        target="megatron.bridge.models.qwen_vl.modelling_qwen3_vl.transformer_config:get_vision_model_config",
+        replace=_vision_attention_backend,
+        version_gates=("megatron-bridge >=0.7,<0.8", "megatron-core >=0.20,<0.21"),
+        rebind_prefixes=("megatron.bridge.models.qwen_vl",),
+        rationale="The vision config defaults to auto even when the language model explicitly uses flash. Core 0.20 enforces process-wide TE settings when constructing both models.",
+        strategy="Propagate the language model's attention backend and FlashAttention version to the vision config created by the shared Qwen3-VL and Qwen3.5-VL factory.",
+        upstream="Megatron-Bridge 0.7.1 get_vision_model_config and Megatron Core 0.20 VisionModule initialization.",
+        remove_when="Bridge propagates both process-wide choices in its vision config factory.",
     ),
 )
