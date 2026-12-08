@@ -19,7 +19,7 @@ training mode.
 
 | Need | Mechanism |
 |---|---|
-| Existing code uses CUDA-style device interfaces | torchada bridges MUSA with verified device contracts |
+| Existing code uses CUDA-style device interfaces | torchada bridges MUSA with verified device contracts (hard binding — activation fails loudly without it) |
 | A framework or operator has a specific MUSA gap | Scoped patches gated by version, device and input; other inputs keep the original path |
 | One call site has multiple compute implementations | Capability checks before execution, attention implementation chosen by configuration; execution errors propagate unchanged |
 | Investigating or verifying adaptations | Select by suite / patch ID; query status, reasons and the effective configuration |
@@ -83,9 +83,12 @@ when the channel is off) and has no environment override. The default
 
 Use Python **3.12+** (the maintained training image uses Python 3.12; the older Python
 3.10 image is no longer supported) and preinstall matching MUSA drivers, `torch`,
-`torch_musa`, `torchada` and your target framework. Optional accelerators depend on the
+`torch_musa`, `torchada` (**>= 0.1.112**, an environment-side prerequisite, not a
+pyproject dependency) and your target framework. Optional accelerators depend on the
 selected path. The only lightweight dependency is `packaging`; the adaptor intentionally
-does not install or upgrade the vendor stack.
+does not install or upgrade the vendor stack. The torchada binding is hard: when it is
+missing or too old, activation raises `MusaUnavailable` with install guidance — there is
+no native CUDA-compat fallback.
 
 From this repository, using the training interpreter:
 

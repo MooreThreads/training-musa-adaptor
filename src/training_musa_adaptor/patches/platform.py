@@ -70,18 +70,19 @@ from ..backends import torch_cuda
 __all__ = ["PATCHES"]
 
 _STRATEGY = (
-    "Use torchada's general CUDA-to-MUSA adaptation when installed, or the "
-    "native Python fallback otherwise, then apply "
-    "identity-tracked availability, tensor type, graph capture surface "
-    "(graph class, capture context, pool handle, capture-state query), "
-    "graph-safe RNG method restoration on the adapter's Generator "
-    "proxy, subclass transfer and allocator OOM-observer overrides, and "
-    "mirror PyTorch's standard fp32-matmul TF32 switch into torch_musa's "
-    "own flag; undo only project-owned "
-    "bindings, not external adapter side effects or another caller's "
-    "active layer. Declines (hook skipped) when the layer is already "
-    "active or when no MUSA device is visible, so CPU/CUDA processes "
-    "keep their original behavior and never import torchada."
+    "Always activate torchada's general CUDA-to-MUSA adaptation (activation "
+    "verifies the >=0.1.112 floor; a missing or outdated wheel fails loudly "
+    "with install/upgrade guidance), then apply identity-tracked tensor "
+    "type, the graph class on the routed graphs module, graph-safe RNG "
+    "method restoration on the adapter's Generator proxy, the "
+    "torch.backends.musa namespace when the torch_musa build lacks it, "
+    "torch's standard inductor device-op overrides, subclass transfer and "
+    "allocator OOM-observer overrides, and mirror PyTorch's standard "
+    "fp32-matmul TF32 switch into torch_musa's own flag; undo only "
+    "project-owned bindings, not external adapter side effects or another "
+    "caller's active layer. Declines (hook skipped) when the layer is "
+    "already active or when no MUSA device is visible, so CPU/CUDA "
+    "processes keep their original behavior and never import torchada."
 )
 
 _RATIONALE = (
@@ -101,15 +102,14 @@ _RATIONALE = (
 )
 
 _REMOVE_WHEN = (
-    "The supported torchada/torch_musa stack, or the native fallback with "
-    "torch_musa alone, provides the covered CUDA adaptation plus "
-    "MUSA availability, CUDA tensor type names, the routed graph capture "
-    "surface (graph class, capture context, pool handle, capture-state "
-    "query), graph-safe RNG methods visible on torch.Generator, "
-    "subclass-safe transfers with transfer options intact, the "
-    "torch._C._cuda_attach_out_of_memory_observer binding, and honours "
-    "PyTorch's standard TF32 switches with CUDA's default; verify the "
-    "contracts in tests/test_torch_cuda.py without these overrides."
+    "The supported torchada/torch_musa stack provides the covered CUDA "
+    "adaptation plus CUDA tensor type names, the graph class on the "
+    "routed graphs module, graph-safe RNG methods visible on "
+    "torch.Generator, subclass-safe transfers with transfer options "
+    "intact, the torch._C._cuda_attach_out_of_memory_observer binding, "
+    "and honours PyTorch's standard TF32 switches with CUDA's default; "
+    "verify the contracts in tests/test_torch_cuda.py without these "
+    "overrides."
 )
 
 PATCHES: tuple[HookPatch, ...] = (

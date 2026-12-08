@@ -10,7 +10,7 @@
 
 | 领域 | 主要能力 | 使用前需核实 |
 |---|---|---|
-| 设备与 Torch | torchada（若安装）或本库原生 Python fallback 的设备接口补偿；SDPA、FP64、UE8M0、SiLU、排序、checkpoint、FX 与分布式后端适配 | torchada 缺失时仅承诺已覆盖的 Python CUDA-style API；每项 dtype / 布局 / 设备条件仍需核实 |
+| 设备与 Torch | 与 torchada（**≥ 0.1.112**，环境侧前置依赖）硬绑定的设备接口适配；SDPA、FP64、UE8M0、SiLU、排序、checkpoint、FX 与分布式后端适配 | torchada 缺失或过旧时激活即报 `MusaUnavailable`（附安装指引），无原生 fallback；每项 dtype / 布局 / 设备条件仍需核实 |
 | NeMo AutoModel | 原生 recipe 的设备初始化、DeviceMesh 与通信、RNG、checkpoint 控制、梯度范数和 DP 计数归约 | MUSA 适配按[补丁版本范围](../src/training_musa_adaptor/backends/automodel_support.py)和实际目标绑定 TorchAda。Torch 2.13 的单卡和多 rank 设备验证见[台账](PATCH_LEDGER.md#nemo-automodel-原生训练入口)。训练恢复须按模型、配置和拓扑验证 |
 | Transformers | attention 探针及本地 FA3 接入，模型数值修复、设备映射、offload、ZeRO 初始化、量化和音频加载 | 模型类、框架版本、加载方式和所选 kernel |
 | Megatron-Core / TE | attention、norm、RoPE、MoE、GEMM、SSM，以及通信、checkpoint、图接口和训练系统适配 | Core / TE 版本组合、并行配置、dropout、重算和恢复语义 |
@@ -43,9 +43,9 @@ Transformers 各使用阶段的相关适配与应验证的行为：
 
 具体 build、源码、设备和运行条件以[台账](PATCH_LEDGER.md)及各示例 README 为准：
 这不是安装清单，也不是门控范围内全部版本的兼容承诺。RC5 范围只覆盖 eager 路径，
-不扩展为 TE 2.13 全量接口、原生 FA2 的全部形状或 compile 的验收。设备层在 torchada
-缺失时使用本库原生 Python fallback，该 fallback 不包含 torchada 的 C++ 扩展翻译和
-CUDA 扩展构建适配。
+不扩展为 TE 2.13 全量接口、原生 FA2 的全部形状或 compile 的验收。设备层与 torchada
+（≥ 0.1.112）硬绑定：缺失或过旧时激活报 `MusaUnavailable` 并附安装指引，本库不再
+维护无 torchada 的原生 Python fallback。
 
 RC5 旧版镜像（flash-attn 2.8.3.post1 / MATE 0.2.4 / tilelang-musa 0.1.12+musa.2，
 2026-10-16）不再支持：其上 D=256 THD 会进入 muDNN 报错，MATE 0.2.4 backward 会

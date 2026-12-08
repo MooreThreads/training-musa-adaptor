@@ -1,37 +1,43 @@
 """Lazy CUDA-to-MUSA adaptation shared by every supported framework.
 
-``torchada`` owns the general adapter when it is installed: CUDA namespaces,
-device strings, tensor factories, distributed backends, and more. When it is
-absent, this module provides a native Python fallback for the CUDA-style
-surface used by the supported training paths. This module also owns a few gaps:
-MUSA availability, the truthful CUDA build flag, CUDA tensor type names, the
-graph capture surface, the graph-safe RNG methods the adapter's ``Generator``
-proxy drops, the CUDA memory-stat family, the ``torch.backends.musa``
-namespace, torch's standard inductor device-op overrides, and tensor subclass
-transfers, the allocator OOM-observer binding, and the fp32 matmul TF32
-contract. No torch or accelerator package is imported at module load.
-Computational op repairs (SDPA bool masks, scatter index dtype, sampler
-generators) live as independently disableable AttrPatches in
-``patches/torch/ops.py``, not here.
+``torchada`` (>=0.1.112) is the hard prerequisite and owns the general
+adapter: its CUDA module wrapper routes every CUDA spelling to ``torch.musa``
+-- namespaces, device strings, tensor factories, streams, memory, distributed
+backends, C++ dispatch included. This module imports it (shielded from its
+import-time ``sgl_kernel`` pull), verifies the version floor, and owns only
+the gaps the adapter leaves open on this stack: CUDA tensor type names, the
+``torch.cuda.graphs.CUDAGraph`` module binding, the ``torch.backends.musa``
+namespace for torch_musa builds that lack it, torch's standard inductor
+device-op overrides, the graph-safe RNG methods the adapter's ``Generator``
+proxy drops, the allocator OOM-observer binding, the fp32 matmul TF32
+contract, and tensor subclass transfers. No torch or accelerator package is
+imported at module load. Computational op repairs (SDPA bool masks, scatter
+index dtype, sampler generators) live as independently disableable
+AttrPatches in ``patches/torch/ops.py``, not here.
 
 Idempotent shared helper
 ------------------------
 :func:`ensure_cuda_compat` is the single device-preparation entry point every
-framework hook calls at its own verified import boundary. It is idempotent, records ownership/cleanup/failure state in this
-module, and returns whether *this call* installed the layer (``True``) so the
-calling hook can own the undo. It declines (``False``) when the layer is
-already active -- undo ownership stays with whoever installed it -- and when
-no MUSA device is visible: CPU/CUDA processes keep their original behavior
-and ``torchada`` is never imported.
+framework hook calls at its own verified import boundary. It is idempotent,
+records cleanup/failure state in this module, and returns whether *this call*
+installed the layer (``True``) so the calling hook can own the undo. It
+declines (``False``) when the layer is already active -- undo ownership stays
+with whoever installed it -- and when no MUSA device is visible: CPU/CUDA
+processes keep their original behavior and ``torchada`` is never imported.
 
 Mutation boundary
 -----------------
 Importing ``torch_musa`` and ``torchada`` has process-wide side effects. In
 particular, torchada may replace ``torch.cuda`` and entries in ``sys.modules``;
-there is no supported general undo API for those changes. We do not copy or
-reverse torchada's implementation. :func:`unapply` restores only our attribute
-overrides to their *post-torchada* state, and failed activation rolls those same
-overrides back. Use a fresh process to remove the external adapters completely.
+there is no supported general undo API for those changes. The
+``TORCHADA_FORCE_CUDA_AVAILABLE`` default that reaches torchada before those
+patches apply is owned by :mod:`training_musa_adaptor._site_bootstrap`
+(interpreter startup, ahead of every import); this module does not mutate the
+environment. We do not copy or reverse torchada's
+implementation. :func:`unapply` restores only our attribute
+overrides to their *post-torchada* state, and failed activation rolls those
+same overrides back. Use a fresh process to remove the external adapters
+completely.
 
 Our overrides operate in place on the objects exposed by the adapter. Undo is
 identity-checked so a subsequent third-party replacement is not overwritten.
@@ -44,7 +50,7 @@ import functools
 import logging
 import sys
 from threading import RLock
-from typing import Any, cast
+from typing import Any
 
 from .._engine import compat as _compat
 
@@ -54,14 +60,11 @@ __all__ = [
     "is_applied",
     "ensure_cuda_compat",
     "torchada_version",
-    "availability_owner",
-    "ensure_cuda_compat_torchada",
 ]
 
 logger = logging.getLogger("training_musa_adaptor")
 
 _APPLIED = False
-_AVAILABILITY_OWNER = None
 _LOCK = RLock()
 _MISSING = object()
 # owner, attribute, previous direct binding, our replacement. Direct bindings
@@ -72,67 +75,8 @@ _OVERRIDES: list[tuple[Any, str, Any, Any]] = []
 _FLAGS: list[tuple[Any, Any, Any, Any]] = []
 
 
-def _translate_device(device: Any, torch: Any, original_device: Any) -> Any:
-    """Translate CUDA device specifications for the native fallback."""
-    if isinstance(device, str):
-        return (
-            device.replace("cuda", "musa", 1)
-            if device == "cuda" or device.startswith("cuda:")
-            else device
-        )
-    if isinstance(device, original_device) and device.type == "cuda":
-        return original_device("musa", device.index)
-    return device
-
-
-class _DeviceFactoryMeta(type):
-    def __instancecheck__(cls, instance):
-        original = getattr(cls, "_original", None)
-        return original is not None and isinstance(instance, original)
-
-
-class _DeviceFactory(metaclass=_DeviceFactoryMeta):
-    # Filled with the captured runtime constructor before publishing the proxy.
-    _original: Any = None
-
-    def __new__(cls, device=None, index=None, *, type=None):
-        original = cls._original
-        if type is not None:
-            device = type
-        if isinstance(device, original):
-            if device.type == "cuda":
-                index = device.index if index is None else index
-                device = "musa"
-            else:
-                return device
-        device = _translate_device(device, _DEVICE_TORCH, original)
-        if device is None and index is None:
-            return original()
-        return original(device, index) if index is not None else original(device)
-
-
-_DEVICE_TORCH: Any = None
-
-
-class _GeneratorFactoryMeta(type):
-    def __instancecheck__(cls, instance):
-        original = getattr(cls, "_original_c", None)
-        return original is not None and isinstance(instance, original)
-
-
-class _GeneratorFactory(metaclass=_GeneratorFactoryMeta):
-    _original: Any = None
-    _original_c: Any = None
-    _original_device: Any = None
-
-    def __new__(cls, device=None):
-        if device is not None:
-            device = _translate_device(device, _DEVICE_TORCH, cls._original_device)
-        return cls._original(device=device)
-
-
 def is_applied() -> bool:
-    """Whether this project's overrides (including the native fallback) are installed."""
+    """Whether this project's overrides are installed on top of torchada."""
     return _APPLIED
 
 
@@ -142,8 +86,30 @@ def torchada_version() -> str:
 
     try:
         return md.version("torchada")
-    except md.PackageNotFoundError:  # torchada is an optional host component
+    except md.PackageNotFoundError:  # the query must not import the package
         return "unknown"
+
+
+#: Minimum torchada release this layer is verified against (0.1.112 installed
+#: and probed on device; current master source-audited for the same surface).
+#: That release's CUDA module wrapper routes the memory/stream/graph families
+#: and its ``torch._C`` export aliases defend inductor imports; older
+#: adapters leave CUDA spellings silently unpatched underneath these
+#: overrides.
+_TORCHADA_MIN_VERSION = (0, 1, 112)
+
+
+def _version_tuple(version: str) -> tuple[int, ...]:
+    """Leading numeric segments of a dotted version string."""
+    parts: list[int] = []
+    for piece in version.split(".")[:3]:
+        digits = ""
+        for ch in piece:
+            if not ch.isdigit():
+                break
+            digits += ch
+        parts.append(int(digits or 0))
+    return tuple(parts)
 
 
 def _set_attr(owner: Any, name: str, replacement: Any) -> None:
@@ -160,28 +126,6 @@ def _set_flag(getter: Any, setter: Any, value: Any) -> None:
         return
     _FLAGS.append((getter, setter, previous, value))
     setter(value)
-
-
-def _register_native_empty_jit_alias(original: Any, replacement: Any) -> None:
-    """Keep the native empty wrapper visible as its existing TorchScript op."""
-    from torch.jit import _builtins
-
-    table = _builtins._get_builtin_table()
-    op = table.get(id(original))
-    if op != "aten::empty" or id(replacement) in table:
-        return
-
-    def get_alias():
-        return table.get(id(replacement), _MISSING)
-
-    def set_alias(value):
-        if value is _MISSING:
-            table.pop(id(replacement), None)
-        else:
-            table[id(replacement)] = value
-
-    # The undo callbacks keep this wrapper alive while its id is registered.
-    _set_flag(get_alias, set_alias, op)
 
 
 def _restore_overrides() -> None:
@@ -247,11 +191,6 @@ def _refresh_transformers_device_constants() -> None:
         )
 
 
-def _alias_availability(torch: Any, musa: Any) -> None:
-    """Framework CUDA assertions must query MUSA, not report a constant True."""
-    _set_attr(torch.cuda, "is_available", musa.is_available)
-
-
 def _import_torchada_without_sglang() -> Any:
     """Import torchada without letting it import the real ``sgl_kernel``.
 
@@ -267,6 +206,12 @@ def _import_torchada_without_sglang() -> Any:
     ``sgl_kernel.flash_attn`` entry is kept, so a later ``import sgl_kernel``
     (sglang inference in the same process) still loads the real package.
     Nothing is blocked once sgl_kernel or sglang is already loaded.
+
+    torchada reads ``TORCHADA_FORCE_CUDA_AVAILABLE`` once, at import time; its
+    ``1`` default (explicit user values, including ``"0"`` for torchada's
+    native opt-out, win) is set by :mod:`training_musa_adaptor._site_bootstrap`
+    at interpreter startup -- the only stage that precedes every possible
+    torchada import, TMA-driven or external.
     """
     import importlib.abc
 
@@ -299,400 +244,6 @@ def _import_torchada_without_sglang() -> Any:
         ):
             del sys.modules["sgl_kernel"]
     return torchada
-
-
-def _install_native_musa_fallback(torch: Any, musa: Any) -> None:
-    """Provide the small CUDA compatibility layer needed without torchada.
-
-    ``torch_musa`` exposes the real backend under ``torch.musa`` but leaves
-    CUDA spellings bound to PyTorch's CUDA extension.  The fallback translates
-    those spellings at the Python boundary.  It intentionally owns no C++
-    operator registry; operator-specific repairs remain ordinary TMA patches.
-    """
-    global _DEVICE_TORCH
-    _DEVICE_TORCH = torch
-
-    # DeviceContext sees the original C factory functions, not our Python
-    # wrappers. Populate its lazy cache before rebinding torch factories so
-    # with torch.device('meta') and set_default_device keep injecting devices.
-    # Keep PyTorch's membership unchanged: *_like must inherit the input device.
-    if hasattr(torch, "utils"):
-        from torch.utils._device import _device_constructors
-
-        _device_constructors()
-
-    # Public CUDA queries, streams, memory and RNG all have MUSA counterparts.
-    names = (
-        "device",
-        "device_of",
-        "device_count",
-        "current_device",
-        "set_device",
-        "get_device_name",
-        "get_device_capability",
-        "get_device_properties",
-        "empty_cache",
-        "synchronize",
-        "current_stream",
-        "default_stream",
-        "set_stream",
-        "stream",
-        "Stream",
-        "Event",
-        "is_bf16_supported",
-    )
-    for name in names:
-        value = getattr(musa, name, None)
-        if value is not None:
-            _set_attr(torch.cuda, name, value)
-
-    # torch.cuda imports these functions from torch.cuda.random by value.
-    # Rebinding only the root leaves the submodule's CUDA _lazy_init closure
-    # active: Megatron 0.16.1 calls random.get_rng_state inside tracker.fork.
-    # Patch both surfaces in place so previously imported module references
-    # see the repair, and the existing ownership journal can undo it.
-    cuda_random = getattr(torch.cuda, "random", None)
-    for name in (
-        "get_rng_state",
-        "get_rng_state_all",
-        "set_rng_state",
-        "set_rng_state_all",
-        "manual_seed",
-        "manual_seed_all",
-        "seed",
-        "seed_all",
-        "initial_seed",
-    ):
-        value = getattr(musa, name, None)
-        if value is not None:
-            _set_attr(torch.cuda, name, value)
-            if cuda_random is not None:
-                _set_attr(cuda_random, name, value)
-
-    # Modules imported through torch.cuda.* must resolve to the MUSA modules.
-    for suffix, value in (
-        ("amp", getattr(musa, "amp", None)),
-        ("graphs", getattr(musa, "graphs", None)),
-        ("profiler", getattr(musa, "profiler", None)),
-    ):
-        if value is not None:
-            _set_attr(torch.cuda, suffix, value)
-            sys.modules[f"torch.cuda.{suffix}"] = value
-
-    # Keep CUDA memory's compatibility-only classes (Megatron imports
-    # CUDAPluggableAllocator from this module), while routing allocator
-    # functions to torch_musa. Replacing the entire module loses those class
-    # definitions and breaks framework-first imports.
-    cuda_memory = getattr(torch.cuda, "memory", None)
-    musa_memory = getattr(musa, "memory", None)
-    if cuda_memory is not None and musa_memory is not None:
-        for name in (
-            "memory_allocated",
-            "max_memory_allocated",
-            "memory_reserved",
-            "max_memory_reserved",
-            "reset_peak_memory_stats",
-            "reset_accumulated_memory_stats",
-            "memory_stats",
-            "memory_summary",
-            "set_per_process_memory_fraction",
-            "empty_cache",
-            "_record_memory_history",
-            "_snapshot",
-        ):
-            value = getattr(musa_memory, name, None)
-            if value is not None:
-                _set_attr(cuda_memory, name, value)
-
-    if not hasattr(torch.cuda, "nvtx"):
-
-        class _Nvtx:
-            @staticmethod
-            def range_push(message):
-                return 0
-
-            @staticmethod
-            def range_pop():
-                return None
-
-            @staticmethod
-            def range_start(message):
-                return 0
-
-            @staticmethod
-            def range_end(range_id):
-                return None
-
-            @staticmethod
-            def range(message, *args, **kwargs):
-                from contextlib import nullcontext
-
-                return nullcontext()
-
-        _set_attr(torch.cuda, "nvtx", _Nvtx())
-
-    original_device = vars(torch).get("device")
-    if original_device is not None and original_device is not _DeviceFactory:
-        _DeviceFactory._original = original_device
-        _set_attr(torch, "device", _DeviceFactory)
-        try:
-            from torch.jit._builtins import _register_builtin
-
-            _register_builtin(_DeviceFactory, "aten::device")
-        except (AttributeError, ImportError, RuntimeError, TypeError):
-            logger.debug(
-                "native fallback could not register torch.device for TorchScript",
-                exc_info=True,
-            )
-        try:
-            from torch.fx.graph import _register_custom_builtin
-
-            _register_custom_builtin(
-                "device", "from torch import device", _DeviceFactory
-            )
-        except (AttributeError, ImportError, TypeError):
-            logger.debug(
-                "native fallback could not register torch.device for FX", exc_info=True
-            )
-
-    original_generator = vars(torch).get("Generator")
-    original_c_generator = getattr(getattr(torch, "_C", None), "Generator", None)
-    if original_generator is not None and original_generator is not _GeneratorFactory:
-        _GeneratorFactory._original = original_generator
-        _GeneratorFactory._original_c = original_c_generator
-        _GeneratorFactory._original_device = original_device
-        _set_attr(torch, "Generator", _GeneratorFactory)
-
-    # Tensor and module CUDA transfers are the most common torchada surface.
-    tensor = getattr(torch, "Tensor", None)
-    original_to = vars(tensor).get("to") if tensor is not None else None
-    if original_to is not None and not hasattr(original_to, "__tma_native_fallback__"):
-
-        @functools.wraps(original_to)
-        def to(self, *args, **kwargs):
-            translated_args = list(args)
-            if translated_args and isinstance(
-                translated_args[0], (str, original_device)
-            ):
-                translated_args[0] = _translate_device(
-                    translated_args[0], torch, original_device
-                )
-            elif len(translated_args) > 1 and isinstance(
-                translated_args[1], (str, original_device)
-            ):
-                translated_args[1] = _translate_device(
-                    translated_args[1], torch, original_device
-                )
-            if "device" in kwargs:
-                kwargs["device"] = _translate_device(
-                    kwargs["device"], torch, original_device
-                )
-            return original_to(self, *translated_args, **kwargs)
-
-        cast(Any, to).__tma_native_fallback__ = True
-        _set_attr(tensor, "to", to)
-
-    original_pin_memory = (
-        getattr(tensor, "pin_memory", None) if tensor is not None else None
-    )
-    if original_pin_memory is not None and not hasattr(
-        original_pin_memory, "__tma_native_fallback__"
-    ):
-
-        @functools.wraps(original_pin_memory)
-        def pin_memory(self, device=None):
-            if device is not None:
-                device = _translate_device(device, torch, original_device)
-            return original_pin_memory(self, device=device)
-
-        cast(Any, pin_memory).__tma_native_fallback__ = True
-        _set_attr(tensor, "pin_memory", pin_memory)
-
-    original_cuda = getattr(tensor, "cuda", None) if tensor is not None else None
-    if original_cuda is not None and not hasattr(
-        original_cuda, "__tma_native_fallback__"
-    ):
-
-        @functools.wraps(original_cuda)
-        def cuda(self, device=None, non_blocking=False, memory_format=None):
-            if hasattr(self, "musa"):
-                kwargs = {"non_blocking": non_blocking}
-                if memory_format is not None:
-                    kwargs["memory_format"] = memory_format
-                return self.musa(device=device, **kwargs)
-            target = "musa" if device is None else f"musa:{device}"
-            return self.to(target, non_blocking=non_blocking)
-
-        cast(Any, cuda).__tma_native_fallback__ = True
-        _set_attr(tensor, "cuda", cuda)
-
-    original_is_cuda = getattr(tensor, "is_cuda", None) if tensor is not None else None
-    if original_is_cuda is not None and not getattr(
-        original_is_cuda, "__tma_native_fallback__", False
-    ):
-
-        def is_cuda(self):
-            return self.device.type in ("cuda", "musa")
-
-        cast(Any, is_cuda).__tma_native_fallback__ = True
-        _set_attr(tensor, "is_cuda", property(is_cuda))
-
-    nn = getattr(torch, "nn", None)
-    module = getattr(nn, "Module", None)
-    original_module_cuda = vars(module).get("cuda") if module is not None else None
-    if original_module_cuda is not None and not hasattr(
-        original_module_cuda, "__tma_native_fallback__"
-    ):
-
-        @functools.wraps(original_module_cuda)
-        def module_cuda(self, device=None):
-            if hasattr(self, "musa"):
-                return self.musa(device=device)
-            return self.to("musa" if device is None else f"musa:{device}")
-
-        cast(Any, module_cuda).__tma_native_fallback__ = True
-        _set_attr(module, "cuda", module_cuda)
-
-    # Explicit factory device= arguments bypass Tensor.to(), so translate the
-    # standard top-level constructors as well.
-    factory_names = (
-        "tensor",
-        "as_tensor",
-        "asarray",
-        "empty",
-        "zeros",
-        "ones",
-        "full",
-        "rand",
-        "randn",
-        "randint",
-        "arange",
-        "linspace",
-        "eye",
-        "empty_like",
-        "zeros_like",
-        "ones_like",
-        "full_like",
-        "normal",
-    )
-
-    def make_factory(original):
-        @functools.wraps(original)
-        def factory(*args, **kwargs):
-            if "device" in kwargs:
-                kwargs["device"] = _translate_device(
-                    kwargs["device"], torch, original_device
-                )
-            return original(*args, **kwargs)
-
-        cast(Any, factory).__tma_native_fallback__ = True
-        return factory
-
-    for name in factory_names:
-        original = vars(torch).get(name)
-        if original is None or hasattr(original, "__tma_native_fallback__"):
-            continue
-        replacement = make_factory(original)
-        _set_attr(torch, name, replacement)
-        if name == "empty":
-            _register_native_empty_jit_alias(original, replacement)
-
-    original_set_default = vars(torch).get("set_default_device")
-    if original_set_default is not None and not hasattr(
-        original_set_default, "__tma_native_fallback__"
-    ):
-
-        @functools.wraps(original_set_default)
-        def set_default_device(device):
-            return original_set_default(
-                _translate_device(device, torch, original_device)
-            )
-
-        cast(Any, set_default_device).__tma_native_fallback__ = True
-        _set_attr(torch, "set_default_device", set_default_device)
-
-    # torch.amp.autocast is used by newer Transformers; its device_type is a
-    # string and therefore needs the same translation as tensor factories.
-    # Keep the replacement a subclass of the original when it is a class:
-    # torchada (imported at the root by the TE vendor build) subclasses
-    # torch.amp.autocast on import, and subclassing a plain function breaks
-    # that import. Arguments pass through except the translated first one,
-    # so the original signature still rejects illegal calls; the passthrough
-    # covers the two verified bases (torch's original class and torchada's
-    # subclass), reached only via super().__init__.
-    amp = getattr(torch, "amp", None)
-    autocast = vars(amp).get("autocast") if amp is not None else None
-    if autocast is not None and not hasattr(autocast, "__tma_native_fallback__"):
-        if isinstance(autocast, type):
-            # mypy cannot statically check a dynamic base class expression
-            # (mypy#1080); the isinstance branch guarantees a class at runtime.
-
-            class autocast_musa(cast(Any, autocast)):  # type: ignore[misc]
-                """torch.amp.autocast that maps a 'cuda' device_type to 'musa'."""
-
-                __tma_native_fallback__ = True
-
-                def __init__(self, device_type, *args, **kwargs):
-                    if device_type == "cuda":
-                        device_type = "musa"
-                    super().__init__(device_type, *args, **kwargs)
-
-            autocast_musa.__module__ = autocast.__module__
-            _set_attr(amp, "autocast", autocast_musa)
-
-        else:
-
-            @functools.wraps(autocast)
-            def autocast_wrapper(device_type, *args, **kwargs):
-                if device_type == "cuda":
-                    device_type = "musa"
-                return autocast(device_type, *args, **kwargs)
-
-            cast(Any, autocast_wrapper).__tma_native_fallback__ = True
-            _set_attr(amp, "autocast", autocast_wrapper)
-
-
-_MEMORY_FAMILY = (
-    "memory_allocated",
-    "max_memory_allocated",
-    "memory_reserved",
-    "max_memory_reserved",
-    "reset_peak_memory_stats",
-    "reset_accumulated_memory_stats",
-    "memory_stats",
-    "memory_summary",
-    "set_per_process_memory_fraction",
-    # stream entry points: the CUDA-spelled ones defer to missing
-    # torch._C._cuda* symbols (default_stream/current_stream/set_stream),
-    # transformers' offloaded-cache machinery calls default_stream directly.
-    "default_stream",
-    "current_stream",
-    "set_stream",
-    "synchronize",
-)
-
-
-def _alias_memory_stats(torch: Any, musa: Any) -> None:
-    """Route the CUDA memory/stream family to MUSA implementations.
-
-    The CUDA-spelled callables on this build defer to ``torch._C._cuda*``
-    symbols that do not exist (no ATen_cuda library), so a Trainer that asks
-    for ``torch.cuda.reset_peak_memory_stats`` dies with AttributeError
-    instead of reporting memory statistics, and offloaded-cache machinery
-    dies on ``default_stream``. The MUSA implementations expose the same
-    signatures; bindings already routed by another owner (torch_musa itself
-    or TransformerEngine's musa module) are left alone.
-    """
-    for name in _MEMORY_FAMILY:
-        musa_api = getattr(musa, name, None)
-        if musa_api is None:
-            continue
-        current = getattr(torch.cuda, name, None)
-        if current is musa_api or getattr(current, "__module__", "").startswith(
-            "torch_musa"
-        ):
-            continue
-        _set_attr(torch.cuda, name, musa_api)
 
 
 def _expose_backends_musa(torch: Any) -> None:
@@ -728,32 +279,6 @@ def _expose_backends_musa(torch: Any) -> None:
         matmul = _AllowTF32()
 
     _set_attr(backends, "musa", _MusaBackends())
-
-
-def _restore_truthful_cuda_build_flag(torch: Any) -> None:
-    """Report ``torch.backends.cuda.is_built`` by the real build flag again.
-
-    torchada's CUDA-compat layer overrides ``is_built`` to ``True`` on this
-    stack, but the CUDA C++ extension is not part of the MUSA build: the
-    symbols its consumers import (``torch._C._cuda_CUDAAllocator_AllocatorState``
-    and friends, read by ``torch._inductor.cudagraph_trees`` behind
-    ``if torch.backends.cuda.is_built():``) do not exist, so every inductor
-    import -- and with it every torch.compile -- dies with ImportError before
-    any compilation. Upstream's own definition is the build flag
-    ``torch._C._has_cuda``; mirror it so the flag reflects build reality while
-    MUSA availability stays expressed by ``torch.cuda.is_available``. The
-    override is identity-tracked and undoable like the other aliases.
-    """
-    backends = getattr(torch, "backends", None)
-    cuda_ns = getattr(backends, "cuda", None)
-    if cuda_ns is None or not callable(getattr(cuda_ns, "is_built", None)):
-        return
-
-    def is_built() -> bool:
-        """Upstream semantics: the build flag, not adapter-level optimism."""
-        return bool(getattr(torch._C, "_has_cuda", False))
-
-    _set_attr(cuda_ns, "is_built", is_built)
 
 
 def _register_standard_inductor_overrides(torch: Any) -> None:
@@ -823,40 +348,21 @@ def _alias_tensor_type_names(torch: Any) -> None:
     _set_attr(torch.Tensor, "type", _type)
 
 
-def _alias_graph_apis(torch: Any, musa: Any) -> None:
-    """Route the graph capture surface to the MUSA implementations.
+def _alias_graphs_cudagraph(musa: Any) -> None:
+    """Bind ``CUDAGraph`` on the ``torch.cuda.graphs`` module.
 
-    ``torch.cuda.CUDAGraph`` must be ``torch.musa.MUSAGraph``, and the capture
-    context, pool handle and capture-state query must follow: on MUSA builds
-    the stock CUDA spellings exist but have no capture bindings behind them
-    ("Cannot initialize CUDA without ATen_cuda library"), while Megatron's
-    CUDA-graph paths and TE's ``make_graphed_callables`` call the CUDA
-    spellings. Bindings another owner already routed to torch_musa are left
-    alone.
+    torchada routes ``torch.cuda.graphs`` to ``torch.musa.graphs`` and
+    aliases ``torch.musa.CUDAGraph`` to ``MUSAGraph``, but it does not add
+    the class to the routed graphs module itself, so ``from
+    torch.cuda.graphs import CUDAGraph`` dies with ImportError on the MUSA
+    stack. Bind it on whatever module object the CUDA graphs spelling
+    resolves to.
     """
-    replacements = (
-        ("CUDAGraph", getattr(musa, "MUSAGraph", None)),
-        ("graph", getattr(musa, "graph", None)),
-        ("graph_pool_handle", getattr(musa, "graph_pool_handle", None)),
-        (
-            "is_current_stream_capturing",
-            getattr(musa, "is_current_stream_capturing", None),
-        ),
-    )
-    for name, musa_api in replacements:
-        if musa_api is None:  # Some backend releases do not expose graph support.
-            continue
-        current = getattr(torch.cuda, name, None)
-        if current is musa_api or getattr(current, "__module__", "").startswith(
-            "torch_musa"
-        ):
-            continue
-        _set_attr(torch.cuda, name, musa_api)
     graphs = sys.modules.get("torch.cuda.graphs", getattr(musa, "graphs", None))
-    if graphs is not None:
-        graph_cls = getattr(musa, "MUSAGraph", None)
-        if graph_cls is not None:
-            _set_attr(graphs, "CUDAGraph", graph_cls)
+    graph_cls = getattr(musa, "MUSAGraph", None)
+    if graphs is None or graph_cls is None:
+        return  # No graph support to expose on this backend release.
+    _set_attr(graphs, "CUDAGraph", graph_cls)
 
 
 _GENERATOR_GRAPHS_SAFE_METHODS = (
@@ -1072,29 +578,28 @@ def _fix_tensor_musa_for_subclasses(torch: Any) -> None:
     _set_attr(torch.Tensor, "musa", _musa)
 
 
-def apply(*, availability: str = "tma") -> None:
-    """Install the adapter and our overrides, once per apply/unapply cycle.
+def apply() -> None:
+    """Install torchada and this project's overrides, once per apply/unapply cycle.
 
-    ``availability="torchada"`` retains the adapter's CUDA availability policy;
-    the default ``"tma"`` retains the existing TMA behavior. Conflicting owners
-    cannot reuse an already active layer.
+    torchada is a hard prerequisite: the compatibility layer is its module
+    wrapper plus the project-owned gap fillers listed in the module docstring;
+    the native Python fallback that used to cover a missing adapter was
+    removed. Activation is idempotent while the layer is active; undo
+    ownership stays with the first installer.
 
     A visible MUSA device is required. Check it before importing torchada to
     avoid installing that adapter in an unusable environment. Dependencies may
     mutate global state during import; only our own changes are transactional.
 
     This is the explicit, fail-loud entry point: on a machine where MUSA
-    should work it raises :class:`MusaUnavailable` with an actionable message.
-    Framework hooks normally use :func:`ensure_cuda_compat`, which quietly
-    declines on non-MUSA processes instead.
+    should work it raises :class:`MusaUnavailable` with an actionable message
+    -- including torch_musa/torchada not importable and torchada below the
+    verified floor. Framework hooks normally use :func:`ensure_cuda_compat`,
+    which quietly declines on non-MUSA processes instead.
     """
-    global _APPLIED, _AVAILABILITY_OWNER
-    if availability not in {"tma", "torchada"}:
-        raise ValueError("availability must be tma or torchada")
+    global _APPLIED
     with _LOCK:
         if _APPLIED:
-            if _AVAILABILITY_OWNER != availability:
-                raise RuntimeError("CUDA availability owner conflict")
             return
         # A prior failed activation may itself have encountered a failing undo.
         # Finish that cleanup before taking a new post-adapter baseline.
@@ -1125,36 +630,40 @@ def apply(*, availability: str = "tma") -> None:
         try:
             try:
                 torchada = _import_torchada_without_sglang()
-            except ImportError:
-                if availability == "torchada":
-                    raise
-                # torch_musa is sufficient for the local Python compatibility
-                # layer.  torchada remains preferred because it also owns C++
-                # dispatch and extension translation, but it is optional.
-                _install_native_musa_fallback(torch, musa)
-                adapter_name = "native fallback"
-            else:
-                # torchada considers its CPU/CUDA no-op branches 'patched' too.
-                is_musa_platform = getattr(torchada, "is_musa_platform", None)
-                if callable(is_musa_platform) and not is_musa_platform():
-                    raise MusaUnavailable(
-                        "torchada did not select MUSA. Check TORCHADA_PLATFORM and "
-                        "initialize the MUSA runtime before importing torchada."
-                    )
-                if not torchada.is_patched():
-                    torchada.apply_patches()
-                if not torchada.is_patched():
-                    raise MusaUnavailable(
-                        "torchada did not finish installing its MUSA adapter."
-                    )
-                adapter_name = f"torchada {getattr(torchada, '__version__', 'unknown')}"
+            except ImportError as exc:
+                raise MusaUnavailable(
+                    "training-musa-adaptor is bound to torchada, which is not "
+                    "importable. Install the MooreThreads torchada wheel "
+                    f"(>={'.'.join(map(str, _TORCHADA_MIN_VERSION))}) on this "
+                    "MUSA stack; there is no native fallback anymore."
+                ) from exc
+            found = getattr(torchada, "__version__", "")
+            if _version_tuple(found) < _TORCHADA_MIN_VERSION:
+                raise MusaUnavailable(
+                    "training-musa-adaptor requires torchada "
+                    f">={'.'.join(map(str, _TORCHADA_MIN_VERSION))} "
+                    f"(imported {found or 'an unversioned copy'}): the CUDA "
+                    "module-wrapper routing of that release is the base this "
+                    "project's overrides expect, and older adapters leave "
+                    "CUDA spellings silently unpatched. Upgrade the torchada "
+                    "wheel."
+                )
+            # torchada considers its CPU/CUDA no-op branches 'patched' too.
+            is_musa_platform = getattr(torchada, "is_musa_platform", None)
+            if callable(is_musa_platform) and not is_musa_platform():
+                raise MusaUnavailable(
+                    "torchada did not select MUSA. Check TORCHADA_PLATFORM and "
+                    "initialize the MUSA runtime before importing torchada."
+                )
+            if not torchada.is_patched():
+                torchada.apply_patches()
+            if not torchada.is_patched():
+                raise MusaUnavailable(
+                    "torchada did not finish installing its MUSA adapter."
+                )
 
-            if availability == "tma":
-                _alias_availability(torch, musa)
-            _restore_truthful_cuda_build_flag(torch)
             _alias_tensor_type_names(torch)
-            _alias_graph_apis(torch, musa)
-            _alias_memory_stats(torch, musa)
+            _alias_graphs_cudagraph(musa)
             _expose_backends_musa(torch)
             _register_standard_inductor_overrides(torch)
             _restore_generator_graphsafe_api(torch)
@@ -1168,14 +677,13 @@ def apply(*, availability: str = "tma") -> None:
             raise
 
         _APPLIED = True
-        _AVAILABILITY_OWNER = availability
         logger.debug(
-            "torch.cuda compatibility installed (%s + project overrides)",
-            adapter_name,
+            "torch.cuda compatibility installed (torchada %s + project overrides)",
+            found or "unknown",
         )
 
 
-def ensure_cuda_compat(*, availability: str = cast(str, _MISSING)) -> bool:
+def ensure_cuda_compat() -> bool:
     """Idempotent device preparation for framework hooks.
 
     Every framework hook calls this one helper at its own verified import
@@ -1189,20 +697,12 @@ def ensure_cuda_compat(*, availability: str = cast(str, _MISSING)) -> bool:
     - no MUSA device is visible: CPU/CUDA processes keep their original
       behavior and ``torchada`` is never imported.
 
-    An omitted availability reuses the active policy, or selects TMA on first
-    activation. An explicit policy must agree with the active owner.
-
-    A MUSA machine whose ``torch_musa`` stack is broken still raises the
-    actionable :class:`MusaUnavailable` from :func:`apply`; silently training
-    on the wrong device is worse. Missing torchada selects the native fallback.
+    A MUSA machine whose ``torch_musa``/``torchada`` stack is broken or below
+    the verified floor still raises the actionable :class:`MusaUnavailable`
+    from :func:`apply`; silently training on the wrong device is worse.
     """
-    explicit = availability is not _MISSING
-    if explicit and availability not in {"tma", "torchada"}:
-        raise ValueError("availability must be tma or torchada")
     with _LOCK:
         if _APPLIED:
-            if explicit:
-                apply(availability=availability)
             return False
         # Cheap probe first: imports torch (already imported at every hook
         # boundary) but never torch_musa-adjacent adapters just to look.
@@ -1210,18 +710,8 @@ def ensure_cuda_compat(*, availability: str = cast(str, _MISSING)) -> bool:
 
         if not musa_available():
             return False
-        apply(availability=availability if explicit else "tma")
+        apply()
         return True
-
-
-def availability_owner() -> str | None:
-    """Return the active explicit CUDA availability policy owner."""
-    return _AVAILABILITY_OWNER
-
-
-def ensure_cuda_compat_torchada() -> bool:
-    """Activate compatibility without overriding torchada availability policy."""
-    return ensure_cuda_compat(availability="torchada")
 
 
 def unapply() -> None:
@@ -1230,9 +720,8 @@ def unapply() -> None:
     Idempotent, and safe before apply() or after a failed apply(). Subsequent
     apply() wraps the restored baseline once, without stacking old wrappers.
     """
-    global _APPLIED, _AVAILABILITY_OWNER
+    global _APPLIED
     with _LOCK:
         _restore_overrides()
         _refresh_transformers_device_constants()
         _APPLIED = False
-        _AVAILABILITY_OWNER = None

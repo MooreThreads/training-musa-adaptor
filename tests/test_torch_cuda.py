@@ -26,7 +26,6 @@ import subprocess
 import sys
 import textwrap
 import types
-from unittest.mock import Mock
 
 import pytest
 
@@ -131,12 +130,20 @@ def fake_backend(monkeypatch):
     adapter = types.ModuleType("torchada")
     adapter.is_patched = lambda: state["patched"]
     adapter.is_musa_platform = lambda: True
-    adapter.__version__ = "test"
+    # Pin the verified floor: the fake wheel must pass apply()'s gate.
+    adapter.__version__ = "0.1.112"
 
     def apply_patches():
         state["patched"] = True
         state["adapter_calls"] += 1
         torch.external_adapter_marker = True
+        # Faithful to torchada 0.1.112 with TORCHADA_FORCE_CUDA_AVAILABLE=1:
+        # the adapter itself routes the availability probe and the graph
+        # class on torch.cuda; the graphs-module CUDAGraph binding is this
+        # project's gap filler on top.
+        torch.cuda.is_available = torch.musa.is_available
+        if hasattr(torch.musa, "MUSAGraph"):
+            torch.cuda.CUDAGraph = torch.musa.MUSAGraph
 
     adapter.apply_patches = apply_patches
     for name, module in {
@@ -151,7 +158,6 @@ def fake_backend(monkeypatch):
         monkeypatch.setitem(sys.modules, name, module)
     # Preserve any unrelated real-runtime backend state a caller already owns.
     monkeypatch.setattr(torch_cuda, "_APPLIED", False)
-    monkeypatch.setattr(torch_cuda, "_AVAILABILITY_OWNER", None)
     monkeypatch.setattr(torch_cuda, "_OVERRIDES", [])
     monkeypatch.setattr(torch_cuda, "_FLAGS", [])
     yield types.SimpleNamespace(
@@ -209,16 +215,13 @@ def test_patch_registration_is_lazy():
 
 def test_apply_unapply_reinstall_restores_exact_bindings(fake_backend):
     torch = fake_backend.torch
-    originals = (
-        dict(vars(torch.cuda)),
-        dict(vars(torch.Tensor)),
-        dict(vars(fake_backend.graphs)),
-    )
+    originals = (dict(vars(torch.Tensor)), dict(vars(fake_backend.graphs)))
     torch_cuda.unapply()  # Safe before activation.
     torch_cuda.apply()
     first_type = torch.Tensor.type
     first_musa = torch.Tensor.musa
     assert torch_cuda.is_applied()
+    # torchada owns these routings; our gap filler owns the graphs module.
     assert torch.cuda.is_available is torch.musa.is_available
     assert torch.cuda.CUDAGraph is torch.musa.MUSAGraph
     assert fake_backend.graphs.CUDAGraph is torch.musa.MUSAGraph
@@ -230,17 +233,20 @@ def test_apply_unapply_reinstall_restores_exact_bindings(fake_backend):
     torch_cuda.unapply()
     assert not torch_cuda.is_applied()
     assert not torch_cuda._OVERRIDES
-    assert dict(vars(torch.cuda)) == originals[0]
-    assert dict(vars(torch.Tensor)) == originals[1]
-    assert dict(vars(fake_backend.graphs)) == originals[2]
+    # The adapter's own routing is not ours to undo (fresh process removes
+    # it); only project-owned bindings are restored.
+    assert torch.cuda.is_available is torch.musa.is_available
+    assert torch.cuda.CUDAGraph is torch.musa.MUSAGraph
+    assert dict(vars(torch.Tensor)) == originals[0]
+    assert dict(vars(fake_backend.graphs)) == originals[1]
     assert torch.external_adapter_marker  # External adapter is not reversible.
     assert fake_backend.adapter.is_patched()
     torch_cuda.unapply()
 
     torch_cuda.apply()
     assert torch.Tensor.type is not first_type
-    assert torch.Tensor.type.__wrapped__ is originals[1]["type"]
-    assert torch.Tensor.musa.__wrapped__ is originals[1]["musa"]
+    assert torch.Tensor.type.__wrapped__ is originals[0]["type"]
+    assert torch.Tensor.musa.__wrapped__ is originals[0]["musa"]
     assert fake_backend.state["adapter_calls"] == 1
 
 
@@ -265,50 +271,6 @@ def test_ensure_cuda_compat_declines_without_musa_and_skips_torchada(fake_backen
     assert fake_backend.state["adapter_calls"] == 0
     assert not torch_cuda._OVERRIDES
     assert sys.modules["torchada"] is monkeypatched  # never even looked up
-
-
-def test_availability_is_live_musa_probe_not_constant(fake_backend):
-    torch_cuda.apply()
-    assert fake_backend.torch.cuda.is_available()
-    fake_backend.state["available"] = False
-    assert fake_backend.torch.cuda.is_available() is False
-
-
-def test_graph_capture_surface_is_routed_to_musa(fake_backend):
-    """The stock CUDA-spelled capture APIs cannot capture; route them to MUSA."""
-    torch = fake_backend.torch
-    stock = (
-        torch.cuda.graph,
-        torch.cuda.graph_pool_handle,
-        torch.cuda.is_current_stream_capturing,
-    )
-    torch_cuda.apply()
-    assert torch.cuda.graph is torch.musa.graph
-    assert torch.cuda.graph_pool_handle is torch.musa.graph_pool_handle
-    assert (
-        torch.cuda.is_current_stream_capturing is torch.musa.is_current_stream_capturing
-    )
-    torch_cuda.unapply()
-    assert (
-        torch.cuda.graph,
-        torch.cuda.graph_pool_handle,
-        torch.cuda.is_current_stream_capturing,
-    ) == stock
-
-
-def test_graph_routing_leaves_torch_musa_owned_bindings_alone(fake_backend):
-    """If another owner already routed a binding to MUSA, do not clobber it."""
-    torch_cuda.apply()
-    torch_cuda.unapply()
-
-    class MusaBacked:
-        __module__ = "torch_musa.musa_graph.graphs"
-
-    routed = MusaBacked()
-    fake_backend.torch.cuda.graph = routed
-    torch_cuda.apply()
-    assert fake_backend.torch.cuda.graph is routed
-    torch_cuda.unapply()
 
 
 def test_generator_graphsafe_methods_are_restored_from_real_class(fake_backend):
@@ -380,101 +342,60 @@ def test_missing_dependencies_are_actionable(fake_backend, monkeypatch, dependen
     assert not torch_cuda._OVERRIDES
 
 
-def test_missing_torchada_uses_native_musa_fallback(fake_backend, monkeypatch):
+def test_missing_torchada_fails_loud_without_native_fallback(fake_backend, monkeypatch):
+    """The native fallback is retired: no torchada, no layer."""
     monkeypatch.setitem(sys.modules, "torchada", None)
-    assert torch_cuda.apply() is None
-    assert torch_cuda.is_applied()
-    assert fake_backend.torch.cuda.is_available()
-    assert fake_backend.torch.cuda.CUDAGraph is fake_backend.torch.musa.MUSAGraph
-    torch_cuda.unapply()
+    with pytest.raises(MusaUnavailable, match="MooreThreads torchada wheel"):
+        torch_cuda.apply()
     assert not torch_cuda.is_applied()
+    assert fake_backend.state["adapter_calls"] == 0
+    assert not torch_cuda._OVERRIDES
 
 
-@pytest.mark.parametrize("foreign", [False, True])
-def test_native_rng_submodule_aliases_and_ownership(fake_backend, monkeypatch, foreign):
-    """Keep cached module references valid and restore only owned functions."""
-    runtime = fake_backend.torch
-    random_module = types.ModuleType("torch.cuda.random")
-    monkeypatch.setattr(runtime.cuda, "random", random_module, raising=False)
-    monkeypatch.setitem(sys.modules, "torch.cuda.random", random_module)
-    monkeypatch.setitem(sys.modules, "torchada", None)
-    names = (
-        "get_rng_state",
-        "get_rng_state_all",
-        "set_rng_state",
-        "set_rng_state_all",
-        "manual_seed",
-        "manual_seed_all",
-        "seed",
-        "seed_all",
-        "initial_seed",
-    )
-    originals = {}
-    for name in names:
-        originals[name] = Mock(name=f"cuda.{name}")
-        setattr(runtime.cuda, name, originals[name])
-        setattr(random_module, name, originals[name])
-        setattr(runtime.musa, name, Mock(name=f"musa.{name}"))
+def test_adapter_below_the_verified_floor_is_rejected(fake_backend):
+    """Older wheels silently leave CUDA spellings unpatched underneath."""
+    fake_backend.adapter.__version__ = "0.1.100"
+    with pytest.raises(MusaUnavailable, match="0.1.112"):
+        torch_cuda.apply()
+    assert not torch_cuda.is_applied()
+    assert fake_backend.state["adapter_calls"] == 0
+    assert not torch_cuda._OVERRIDES
 
-    torch_cuda.apply()
-    assert importlib.import_module("torch.cuda.random") is random_module
-    for name in names:
-        assert getattr(random_module, name) is getattr(runtime.musa, name)
-        assert getattr(runtime.cuda, name) is getattr(random_module, name)
-    replacement = Mock()
-    if foreign:
-        random_module.get_rng_state = replacement
-    torch_cuda.unapply()
-    for name in names:
-        assert getattr(runtime.cuda, name) is originals[name]
-        expected = (
-            replacement if foreign and name == "get_rng_state" else originals[name]
-        )
-        assert getattr(random_module, name) is expected
+
+def test_version_tuple_parses_leading_digit_segments():
+    assert torch_cuda._version_tuple("0.1.112") == (0, 1, 112)
+    assert torch_cuda._version_tuple("0.1.117.post1") == (0, 1, 117)
+    assert torch_cuda._version_tuple("0.1.113a1") == (0, 1, 113)
+    assert torch_cuda._version_tuple("1.2") == (1, 2)
+    assert torch_cuda._version_tuple("") == (0,)
 
 
 @pytest.mark.musa
-def test_native_fallback_real_cuda_spellings(monkeypatch):
-    """The installed torch_musa backend works without importing torchada."""
-    runtime = pytest.importorskip("torch")
-    pytest.importorskip("torch_musa")
-    if not runtime.musa.is_available():
-        pytest.skip("no visible MUSA device")
-    monkeypatch.setitem(sys.modules, "torchada", None)
-    from torch.jit._builtins import _find_builtin
+def test_cuda_spellings_resolve_to_musa_under_torchada(torch):
+    """Keep the cuda-spelling behaviors the retired native fallback covered.
 
-    original_empty = runtime.empty
-    torch_cuda.apply()
-    native_empty = runtime.empty
-    try:
-
-        def allocate(n: int):
-            return runtime.empty((n,), device="cpu")
-
-        scripted = runtime.jit.script(allocate)
-        assert "aten::empty" in str(scripted.graph)
-        assert scripted(2).shape == (2,)
-        assert _find_builtin(native_empty) == "aten::empty"
-        value = runtime.zeros(2, device="cuda")
-        assert value.device.type == "musa"
-        assert value.is_cuda
-        assert runtime.device("cuda:0").type == "musa"
-        assert runtime.Generator(device="cuda").device.type == "musa"
-        assert runtime.zeros(2).pin_memory(device="cuda").is_pinned()
-        assert runtime.cuda.is_available()
-    finally:
-        torch_cuda.unapply()
-    assert runtime.empty is original_empty
-    assert _find_builtin(native_empty) is None
-    assert _find_builtin(original_empty) == "aten::empty"
+    torchada routes them (probe 2026-12-07); ``pin_memory(device='cuda')``
+    is the retired translation's boundary: without it the call now fails
+    loudly with the ATen_cuda loader error instead of silently mis-pinning.
+    Availability itself is env-gated via ``TORCHADA_FORCE_CUDA_AVAILABLE``
+    (read once at torchada import, so an in-process probe cannot control it);
+    the subprocess probe test below owns that contract.
+    """
+    assert torch.zeros(2, device="cuda").device.type == "musa"
+    assert torch.zeros(2, device="cuda").is_cuda
+    assert torch.device("cuda:0").type == "musa"
+    assert torch.Generator(device="cuda").device.type == "musa"
+    with pytest.raises(RuntimeError, match="ATen_cuda"):
+        torch.zeros(2).pin_memory(device="cuda")
 
 
 @pytest.mark.musa
-def test_native_factory_device_contexts_subprocess(tmp_path):
+def test_factory_device_contexts_subprocess(tmp_path):
     """Cold constructor caches preserve meta models, nesting and like
-    semantics, with torchada absent and again under the torchada-requiring
-    vendor stack; torch.amp.autocast stays a class with a translated
-    device_type across the whole chain."""
+    semantics under the torchada-bound layer, and again under the vendor
+    stack that adds another factory wrapper (TE, as in swift.megatron);
+    torch.amp.autocast stays a class with a translated device_type across
+    the whole chain."""
     from tests.conftest import integration_env
 
     runtime = pytest.importorskip("torch")
@@ -482,8 +403,6 @@ def test_native_factory_device_contexts_subprocess(tmp_path):
     if not runtime.musa.is_available():
         pytest.skip("no visible MUSA device")
     code = """
-import sys
-sys.modules['torchada'] = None
 import torch
 from torch.utils._device import _device_constructors
 from training_musa_adaptor.backends import torch_cuda
@@ -513,18 +432,17 @@ def check():
     with torch.device('cuda:0'):
         assert torch.empty(2).device.type == 'musa'
 
-check()  # tma's own mapping, with torchada deliberately absent.
-del sys.modules['torchada']  # TE 2f2df9fb imports torchada at the root.
-import torchada
-assert isinstance(torch.amp.autocast, type)
-assert torch.amp.autocast('cuda', enabled=False).device == 'musa'
-check()
-import transformer_engine
-check()  # TE adds another factory wrapper layer, as in swift.megatron.
+check()  # torchada's factory translation under the active layer.
+try:
+    import transformer_engine
+except ImportError:
+    print('TE_MISSING')  # vendor-stack composition stays stack acceptance
+else:
+    check()  # TE adds another factory wrapper layer, as in swift.megatron.
 torch_cuda.unapply()
 with torch.device('meta'):
     assert torch.empty(2).device.type == 'meta'
-print('NATIVE_DEVICE_CONTEXT_OK')
+print('DEVICE_CONTEXT_OK')
 """
     result = subprocess.run(
         [sys.executable, "-c", code],
@@ -535,15 +453,34 @@ print('NATIVE_DEVICE_CONTEXT_OK')
         timeout=120,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "NATIVE_DEVICE_CONTEXT_OK" in result.stdout
+    assert "DEVICE_CONTEXT_OK" in result.stdout
+    if "TE_MISSING" in result.stdout:
+        pytest.skip(
+            "transformer_engine unavailable: torchada-layer factory checks passed; "
+            "TE composition is stack-machine acceptance"
+        )
+
+
+def _module_available(name: str) -> bool:
+    """find_spec that tolerates a missing parent package.
+
+    importlib.util.find_spec("megatron.core") imports the parent "megatron"
+    to resolve the dotted name and raises ModuleNotFoundError when that
+    parent is absent -- treat that as "not available".
+    """
+    try:
+        return importlib.util.find_spec(name) is not None
+    except ModuleNotFoundError:
+        return False
 
 
 @pytest.mark.musa
-def test_native_rng_megatron_tracker_and_te_initialization(tmp_path):
-    """torch.cuda.random mapping holds with torchada absent (explicit
-    backend apply; autoload alone does not map it); megatron RNG tracker and
-    TE initialization compose under the vendor stack that requires torchada
-    (TE 2f2df9fb imports it at the root)."""
+def test_rng_megatron_tracker_and_te_initialization(tmp_path):
+    """megatron's RNG tracker and TE initialization compose under the
+    torchada-bound layer (explicit backend apply; autoload alone does not
+    apply it). The retired fallback's torch.cuda.random module aliases are
+    gone: torchada leaves that module real, per-API routing runs through
+    the wrapper (test_torchada_streams_events_and_rng)."""
     from tests.conftest import integration_env
 
     runtime = pytest.importorskip("torch")
@@ -551,39 +488,17 @@ def test_native_rng_megatron_tracker_and_te_initialization(tmp_path):
     if not runtime.musa.is_available():
         pytest.skip("no visible MUSA device")
     for name in ("megatron.core", "transformer_engine"):
-        if importlib.util.find_spec(name) is None:
+        if not _module_available(name):
             pytest.skip(f"{name} unavailable")
     code = """
-import sys
-sys.modules['torchada'] = None
 import torch
-from torch.cuda import random as cuda_random
 from training_musa_adaptor.backends import torch_cuda
 
 torch_cuda.apply()  # autoload alone does not apply the backend mapping.
 
-assert torch.cuda.random is cuda_random
-assert sys.modules['torch.cuda.random'] is cuda_random
 device = min(1, torch.musa.device_count() - 1)
 torch.musa.set_device(device)
-cuda_random.manual_seed_all(731)
-states = cuda_random.get_rng_state_all()
-assert len(states) == torch.musa.device_count()
-for spec in (device, f'cuda:{device}', torch.device('cuda', device)):
-    state = cuda_random.get_rng_state(spec)
-    assert torch.equal(state, torch.musa.get_rng_state(device))
-    expected = torch.rand(16, device='musa')
-    cuda_random.set_rng_state(state, spec)
-    assert torch.equal(torch.rand(16, device='musa'), expected)
-cuda_random.set_rng_state_all(states)
-assert all(torch.equal(a, b) for a, b in zip(states, torch.musa.get_rng_state_all()))
-cuda_random.manual_seed(997)
-assert cuda_random.initial_seed() == torch.musa.initial_seed() == 997
 
-# Phase B: megatron's import chain needs TE, and TE 2f2df9fb imports
-# torchada at the root; unblock it for the vendor-supported stack.
-del sys.modules['torchada']
-import torchada
 from megatron.core.tensor_parallel.random import CudaRNGStatesTracker
 from transformer_engine.pytorch import LayerNormLinear
 
@@ -623,7 +538,7 @@ for name, param in first.named_parameters():
     assert torch.isfinite(param).all().item()
     assert torch.equal(param, dict(second.named_parameters())[name])
 assert torch.equal(outer_state, torch.musa.get_rng_state())
-print('NATIVE_RNG_TE_OK')
+print('RNG_TE_OK')
 """
     result = subprocess.run(
         [sys.executable, "-c", code],
@@ -634,7 +549,7 @@ print('NATIVE_RNG_TE_OK')
         timeout=180,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "NATIVE_RNG_TE_OK" in result.stdout
+    assert "RNG_TE_OK" in result.stdout
 
 
 def test_adapter_non_musa_noop_is_not_success(fake_backend):
@@ -670,20 +585,18 @@ def test_external_adapter_failure_does_not_claim_rollback(fake_backend):
     assert not torch_cuda._OVERRIDES
 
 
-def test_older_adapter_public_api_remains_supported(fake_backend):
-    del fake_backend.adapter.is_musa_platform
+def test_unversioned_adapter_is_rejected(fake_backend):
+    """A wheel without __version__ cannot be verified against the floor."""
     del fake_backend.adapter.__version__
-    torch_cuda.apply()
-    assert torch_cuda.is_applied()
+    with pytest.raises(MusaUnavailable, match="unversioned"):
+        torch_cuda.apply()
+    assert not torch_cuda.is_applied()
+    assert fake_backend.state["adapter_calls"] == 0
 
 
 def test_failed_override_rolls_back_and_can_retry(fake_backend, monkeypatch):
     torch = fake_backend.torch
-    originals = (
-        dict(vars(torch.cuda)),
-        dict(vars(torch.Tensor)),
-        dict(vars(fake_backend.graphs)),
-    )
+    originals = (dict(vars(torch.Tensor)), dict(vars(fake_backend.graphs)))
     fix = torch_cuda._fix_tensor_musa_for_subclasses
 
     def fail_after_mutation(torch):
@@ -697,59 +610,58 @@ def test_failed_override_rolls_back_and_can_retry(fake_backend, monkeypatch):
         torch_cuda.apply()
     assert not torch_cuda.is_applied()
     assert not torch_cuda._OVERRIDES
-    assert dict(vars(torch.cuda)) == originals[0]
-    assert dict(vars(torch.Tensor)) == originals[1]
-    assert dict(vars(fake_backend.graphs)) == originals[2]
+    # The external adapter's routings are not ours to undo.
+    assert torch.cuda.is_available is torch.musa.is_available
+    assert torch.cuda.CUDAGraph is torch.musa.MUSAGraph
+    assert dict(vars(torch.Tensor)) == originals[0]
+    assert dict(vars(fake_backend.graphs)) == originals[1]
     assert fake_backend.adapter.is_patched()
     monkeypatch.setattr(torch_cuda, "_fix_tensor_musa_for_subclasses", fix)
     torch_cuda.apply()
-    assert torch.Tensor.type.__wrapped__ is originals[1]["type"]
+    assert torch.Tensor.type.__wrapped__ is originals[0]["type"]
     assert torch_cuda.is_applied()
 
 
-def test_assignment_that_mutates_then_raises_is_rolled_back(fake_backend):
-    class FailingCuda(types.ModuleType):
+def test_assignment_that_mutates_then_raises_is_rolled_back(fake_backend, monkeypatch):
+    class FailingGraphs(types.ModuleType):
         def __setattr__(self, name, value):
             super().__setattr__(name, value)
             if name == "CUDAGraph":
                 raise RuntimeError("assignment failed after mutation")
 
-    cuda = FailingCuda("torch.cuda")
-    cuda.is_available = lambda: False
-    fake_backend.torch.cuda = cuda
-    original = dict(vars(cuda))
+    graphs = FailingGraphs("torch.cuda.graphs")
+    monkeypatch.setitem(sys.modules, "torch.cuda.graphs", graphs)
+    original = dict(vars(graphs))
     with pytest.raises(RuntimeError, match="assignment failed after mutation"):
         torch_cuda.apply()
-    assert dict(vars(cuda)) == original
+    assert dict(vars(graphs)) == original
     assert not torch_cuda._OVERRIDES
     assert not torch_cuda.is_applied()
 
 
 def test_failed_unapply_keeps_cleanup_retryable(fake_backend):
-    original_available = lambda: False
-    state = {"reject_undo": False}
+    class FailingUndoC(types.ModuleType):
+        def __init__(self):
+            super().__init__("torch._C")
+            self.reject_undo = False
 
-    class FailingUndoCuda(types.ModuleType):
         def __setattr__(self, name, value):
-            if (
-                name == "is_available"
-                and value is original_available
-                and state["reject_undo"]
-            ):
+            if name == "_set_cublas_allow_tf32" and self.reject_undo:
                 raise RuntimeError("temporary cleanup failure")
             super().__setattr__(name, value)
 
-    cuda = FailingUndoCuda("torch.cuda")
-    cuda.is_available = original_available
-    fake_backend.torch.cuda = cuda
+    torch_c = FailingUndoC()
+    fake_backend.torch._C = torch_c
+    _with_tf32_switches(fake_backend)
+    original_setter = torch_c._set_cublas_allow_tf32
     torch_cuda.apply()
-    state["reject_undo"] = True
+    torch_c.reject_undo = True
     with pytest.raises(RuntimeError, match="temporary cleanup failure"):
         torch_cuda.unapply()
-    assert len(torch_cuda._OVERRIDES) == 1
-    state["reject_undo"] = False
+    assert torch_cuda._OVERRIDES
+    torch_c.reject_undo = False
     torch_cuda.unapply()
-    assert cuda.is_available is original_available
+    assert torch_c._set_cublas_allow_tf32 is original_setter
     assert not torch_cuda._OVERRIDES
     assert not torch_cuda.is_applied()
 
@@ -779,32 +691,14 @@ def test_unapply_preserves_subsequent_third_party_replacement(fake_backend):
     torch_cuda.apply()
     later_type = lambda self: "later"
     torch.Tensor.type = later_type
-    del torch.cuda.CUDAGraph
+    replacement_graph = object()
+    fake_backend.graphs.CUDAGraph = replacement_graph
     torch_cuda.unapply()
     assert torch.Tensor.type is later_type
-    assert "CUDAGraph" not in vars(torch.cuda)
+    assert fake_backend.graphs.CUDAGraph is replacement_graph
     torch_cuda.apply()
     assert torch.Tensor.type.__wrapped__ is later_type
-
-
-def test_proxy_bookkeeping_does_not_resolve_or_cache_original(fake_backend):
-    original_available = lambda: False
-
-    class CudaProxy(types.ModuleType):
-        def __getattr__(self, name):
-            if name == "is_available":
-                self.is_available = original_available
-                return original_available
-            raise AttributeError(name)
-
-    proxy = CudaProxy("torch.cuda")
-    fake_backend.torch.cuda = proxy
-    torch_cuda.apply()
-    assert proxy.is_available is fake_backend.torch.musa.is_available
-    torch_cuda.unapply()
-    assert "is_available" not in vars(proxy)
-    assert "CUDAGraph" not in vars(proxy)
-    assert proxy.is_available is original_available
+    assert fake_backend.graphs.CUDAGraph is torch.musa.MUSAGraph
 
 
 def test_tensor_type_query_and_conversion_contract(fake_backend):
@@ -1058,6 +952,13 @@ def test_backend_without_graph_support_remains_supported(fake_backend):
 def test_transformers_device_cache_refresh_on_unapply(fake_backend, monkeypatch):
     from functools import lru_cache
 
+    # The lru_cache below models the transformers 5.x frozen-constant
+    # mechanism this refresh targets, so simulate that version locally and
+    # let the gate and the stub contract agree regardless of the installed
+    # transformers (per the stub-test version-simulation rule).
+    versions = {"transformers": "5.16.1"}
+    monkeypatch.setattr(torch_cuda._compat, "distribution_version", versions.get)
+
     module = types.ModuleType("transformers.utils.import_utils")
 
     @lru_cache(None)
@@ -1070,13 +971,22 @@ def test_transformers_device_cache_refresh_on_unapply(fake_backend, monkeypatch)
     torch_cuda.apply()
     assert is_torch_cuda_available()
     torch_cuda.unapply()
-    assert not is_torch_cuda_available()
+    # torchada's availability routing outlives our undo (only a fresh
+    # process removes the external adapter), so the refreshed cache reports
+    # the still-routed probe -- what must not happen is serving the stale
+    # pre-activation answer.
+    assert is_torch_cuda_available()
 
 
 def test_device_refresh_preserves_unrelated_transformers_cache(
     fake_backend, monkeypatch
 ):
     from functools import lru_cache
+
+    # Same 5.x simulation as the refresh test above: the selectivity this
+    # test asserts only means something when the refresh actually runs.
+    versions = {"transformers": "5.16.1"}
+    monkeypatch.setattr(torch_cuda._compat, "distribution_version", versions.get)
 
     module = types.ModuleType("transformers.utils.import_utils")
     calls = []
@@ -1297,6 +1207,11 @@ def _parse_output(result: subprocess.CompletedProcess) -> tuple[bool, bool, dict
 
 def test_megatron_torch_first_order_uses_megatron_core_boundary():
     pytest.importorskip("torch")
+    if not _module_available("megatron.core"):
+        pytest.skip(
+            "megatron.core unavailable: boundary ownership is stack "
+            "integration acceptance"
+        )
     result = _run_activation_script("""
         import json
         import torch  # watcher installs at the end of this import
@@ -1326,6 +1241,11 @@ def test_megatron_first_order_uses_parallel_state_boundary():
     tensor_parallel/cross_entropy.py; megatron.core's own boundary is gone
     before the watcher exists, so the parallel_state hook does the work."""
     pytest.importorskip("torch")
+    if not _module_available("megatron.core"):
+        pytest.skip(
+            "megatron.core unavailable: boundary ownership is stack "
+            "integration acceptance"
+        )
     result = _run_activation_script("""
         import json
         import megatron.core  # deliberately the first heavy import
@@ -1356,6 +1276,18 @@ def test_transformers_utils_first_order_uses_utils_boundary():
     transformers boundary that loads after torch. On MUSA it must carry the
     device layer; on CPU/CUDA it declines like every other hook."""
     pytest.importorskip("torch")
+    from packaging.version import Version
+
+    version = torch_cuda._compat.distribution_version("transformers")
+    # The platform suite gates its transformers hooks to '>=5.16,<5.20'
+    # (patches/platform.py); only in-gate transformers reaches the
+    # utils-boundary ownership this test asserts. Keep this range in sync
+    # with the platform gates.
+    if version is None or not Version("5.16") <= Version(version) < Version("5.20"):
+        pytest.skip(
+            f"transformers {version or 'missing'} outside the platform gate "
+            "'>=5.16,<5.20': in-gate boundary ownership is stack acceptance"
+        )
     result = _run_activation_script("""
         import json
         import transformers.testing_utils  # first heavy import (no modeling)
@@ -1384,6 +1316,11 @@ def test_transformers_utils_first_order_uses_utils_boundary():
 def test_transformers_modeling_first_order_uses_modeling_utils_boundary():
     """A modeling-first import completes both the device and AttrPatch paths."""
     pytest.importorskip("torch")
+    if not _module_available("transformers.models.qwen3_vl.modeling_qwen3_vl"):
+        pytest.skip(
+            "transformers lacks qwen3_vl modeling (5.x-era in-gate stack): "
+            "modeling-first boundary ownership is stack acceptance"
+        )
     result = _run_activation_script("""
         import json
         import transformers.models.qwen3_vl.modeling_qwen3_vl  # first heavy import
@@ -1423,65 +1360,10 @@ def test_transformers_modeling_first_order_uses_modeling_utils_boundary():
 
 
 # ---------------------------------------------------------------------------
-# torchada-gap helpers: memory stats, backends.musa, inductor overrides.
+# torchada-gap helpers: backends.musa, inductor overrides.
 # Synthetic objects where possible; the inductor helper runs against the real
 # torch install (CPU-safe: it never touches a device).
 # ---------------------------------------------------------------------------
-
-
-class _FakeMusaModule:
-    """Attribute source standing in for torch.musa."""
-
-    def __init__(self, **attrs):
-        self.__dict__.update(attrs)
-
-
-def test_memory_stats_family_is_routed(monkeypatch):
-    import types
-
-    fake_torch = types.SimpleNamespace(cuda=types.SimpleNamespace())
-    musa_funcs = {
-        name: Mock(__module__="torch.musa", name=name)
-        for name in (
-            "memory_allocated",
-            "reset_peak_memory_stats",
-            "memory_stats",
-        )
-    }
-    fake_musa = _FakeMusaModule(**musa_funcs)
-    # a stock CUDA-spelled binding exists and must be replaced
-    fake_torch.cuda.memory_allocated = Mock(__module__="torch.cuda")
-    torch_cuda._alias_memory_stats(fake_torch, fake_musa)
-    assert fake_torch.cuda.memory_allocated is musa_funcs["memory_allocated"]
-    assert (
-        fake_torch.cuda.reset_peak_memory_stats is musa_funcs["reset_peak_memory_stats"]
-    )
-    assert fake_torch.cuda.memory_stats is musa_funcs["memory_stats"]
-
-
-def test_memory_stats_leaves_musa_owned_bindings_alone():
-    import types
-
-    musa_funcs = {"memory_allocated": Mock(__module__="torch.musa")}
-    fake_musa = _FakeMusaModule(**musa_funcs)
-    already_musa = Mock(__module__="torch_musa.core.memory")
-    fake_torch = types.SimpleNamespace(
-        cuda=types.SimpleNamespace(memory_allocated=already_musa)
-    )
-    torch_cuda._alias_memory_stats(fake_torch, fake_musa)
-    assert fake_torch.cuda.memory_allocated is already_musa
-
-
-def test_memory_stats_skips_missing_musa_apis():
-    import types
-
-    fake_musa = _FakeMusaModule()  # no memory API at all
-    sentinel = Mock(__module__="torch.cuda")
-    fake_torch = types.SimpleNamespace(
-        cuda=types.SimpleNamespace(memory_allocated=sentinel)
-    )
-    torch_cuda._alias_memory_stats(fake_torch, fake_musa)
-    assert fake_torch.cuda.memory_allocated is sentinel
 
 
 def test_backends_musa_namespace_shims_mudnn(monkeypatch):
@@ -1553,22 +1435,6 @@ def test_inductor_broken_registration_propagates(
     assert caught.value is error
 
 
-@pytest.mark.parametrize("built", [False, True])
-def test_cuda_build_flag_tracks_build_and_restores(built):
-    original = lambda: not built
-    cuda = types.SimpleNamespace(is_built=original)
-    fake = types.SimpleNamespace(
-        backends=types.SimpleNamespace(cuda=cuda),
-        _C=types.SimpleNamespace(_has_cuda=built),
-    )
-    try:
-        torch_cuda._restore_truthful_cuda_build_flag(fake)
-        assert cuda.is_built() is built
-    finally:
-        torch_cuda._restore_overrides()
-    assert cuda.is_built is original
-
-
 def test_standard_inductor_overrides_skips_when_cpu_present():
     """A dict that already carries 'cpu' is left exactly as is."""
     inductor = pytest.importorskip("torch._inductor.codegen.common")
@@ -1612,12 +1478,6 @@ def test_torchada_is_the_alias_layer(torch):
 
 
 @pytest.mark.musa
-def test_is_available_uses_real_musa(torch):
-    assert torch.cuda.is_available is torch.musa.is_available
-    assert torch.cuda.is_available() is torch.musa.is_available()
-
-
-@pytest.mark.musa
 def test_tensor_type_reports_cuda_names(torch):
     """Megatron asserts ``param.grad.type() == 'torch.cuda.FloatTensor'``."""
     assert torch.zeros(3, device="musa").type() == "torch.cuda.FloatTensor"
@@ -1630,6 +1490,10 @@ def test_cuda_graph_class_is_bound(torch):
     assert (
         importlib.import_module("torch.cuda.graphs").CUDAGraph is torch.musa.MUSAGraph
     )
+    # torchada routes the rest of the graph family; retirement guards for
+    # the removed _alias_graph_apis (probe 2026-12-07).
+    assert torch.cuda.graph is torch.musa.graph
+    assert torch.cuda.graph_pool_handle is torch.musa.graph_pool_handle
 
 
 @pytest.mark.musa
@@ -1877,37 +1741,70 @@ def test_tensor_musa_subclass_accepts_cuda_spelling(torch):
     assert isinstance(moved, Subclass)
 
 
-def test_torchada_availability_owner_does_not_overwrite_cuda_probe(fake_backend):
-    """AutoModel mode leaves torchada's explicit availability policy intact."""
-    original = fake_backend.torch.cuda.is_available
-    assert torch_cuda.ensure_cuda_compat_torchada() is True
-    assert torch_cuda.ensure_cuda_compat() is False
-    assert torch_cuda.availability_owner() == "torchada"
-    assert fake_backend.torch.cuda.is_available is original
-    with pytest.raises(RuntimeError, match="availability owner"):
-        torch_cuda.apply(availability="tma")
-    torch_cuda.unapply()
-    assert torch_cuda.availability_owner() is None
+# ---------------------------------------------------------------------------
+# TORCHADA_FORCE_CUDA_AVAILABLE: torchada reads the switch once, while it
+# applies its patches at import time.  The ``1`` default now comes from the
+# interpreter-startup site bootstrap (``training_musa_adaptor.pth``; its gate
+# and translation matrix are covered in test_site_bootstrap.py).  These
+# subprocesses pin each value explicitly against the real stack: whatever
+# channel set it, the TMA-driven import boundary must honor it -- redirect
+# when ``1``, torchada's native opt-out when ``0`` -- and must not mutate the
+# environment itself.
+# ---------------------------------------------------------------------------
+
+_FORCE_AVAILABILITY_PROBE = """
+import os
+import torch
+import torch_musa  # noqa: F401  # the real stack, before the adapter
+from training_musa_adaptor.backends import torch_cuda
+assert torch_cuda.ensure_cuda_compat(), "apply declined"
+probe = torch.cuda.is_available
+print("ENV", os.environ.get("TORCHADA_FORCE_CUDA_AVAILABLE"))
+print("IDENT", torch.cuda.is_available is torch.musa.is_available)
+print("VALUE", torch.cuda.is_available())
+assert torch.cuda.is_available is probe, "late binding change"
+"""
 
 
-@pytest.mark.parametrize("owner,other", [("tma", "torchada"), ("torchada", "tma")])
-def test_ensure_rejects_owner_conflict_on_already_active_path(
-    fake_backend, owner, other
-):
-    assert torch_cuda.ensure_cuda_compat(availability=owner)
-    probe = fake_backend.torch.cuda.is_available
-    assert torch_cuda.ensure_cuda_compat(availability=owner) is False
-    with pytest.raises(RuntimeError, match="availability owner"):
-        torch_cuda.ensure_cuda_compat(availability=other)
-    assert torch_cuda.availability_owner() == owner
-    assert fake_backend.torch.cuda.is_available is probe
-    assert fake_backend.state["adapter_calls"] == 1
+@pytest.mark.musa
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("force_env", "redirected"),
+    [
+        pytest.param("1", True, id="set-value-redirects-availability"),
+        pytest.param("0", False, id="explicit-opt-out-wins"),
+    ],
+)
+def test_torchada_force_cuda_available_value(force_env, redirected):
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("torch_musa")
+    if not torch.musa.is_available():
+        pytest.skip("requires a visible MUSA device")
+    import importlib.util
 
-
-@pytest.mark.parametrize("available", [False, True])
-def test_invalid_availability_rejected_before_noop_paths(fake_backend, available):
-    fake_backend.state["available"] = available
-    if available:
-        torch_cuda.apply()
-    with pytest.raises(ValueError, match="availability must"):
-        torch_cuda.ensure_cuda_compat(availability="unknown")
+    if importlib.util.find_spec("torchada") is None:
+        pytest.skip("requires torchada")
+    env = {
+        k: v for k, v in os.environ.items() if not k.startswith("TRAINING_MUSA_ADAPTOR")
+    }
+    env["TORCHADA_FORCE_CUDA_AVAILABLE"] = force_env
+    env["TORCH_DEVICE_BACKEND_AUTOLOAD"] = "0"
+    env["TRAINING_MUSA_ADAPTOR_AUTOLOAD"] = "0"
+    script = textwrap.dedent(_FORCE_AVAILABILITY_PROBE)
+    result = subprocess.run(
+        [sys.executable, "-B", "-c", script],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    fields = {}
+    for line in result.stdout.splitlines():
+        if line.startswith(("ENV ", "IDENT ", "VALUE ")):
+            key, value = line.split(" ", 1)
+            fields[key] = value
+    assert set(fields) == {"ENV", "IDENT", "VALUE"}, result.stdout
+    assert fields["ENV"] == force_env
+    assert fields["IDENT"] == str(redirected)
+    assert fields["VALUE"] == str(redirected)

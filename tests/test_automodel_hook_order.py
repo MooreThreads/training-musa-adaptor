@@ -27,18 +27,18 @@ def check_hook_order(first, config_path):
     tma.install(config_path=config_path)
     try:
         importlib.import_module(first)
-        owner = torch_cuda.availability_owner()
+        assert torch_cuda.is_applied()
         probe = torch.cuda.is_available
         if first == "nemo_automodel":
-            assert owner == "torchada"
             importlib.import_module("transformers")
             expected = {AUTOMODEL: "applied", TRANSFORMERS: "skipped"}
         else:
-            assert owner == "tma"
-            with pytest.raises(RuntimeError, match="CUDA availability owner conflict"):
-                importlib.import_module("nemo_automodel")
-            expected = {TRANSFORMERS: "applied", AUTOMODEL: "failed"}
-        assert torch_cuda.availability_owner() == owner
+            # The AutoModel hook passes its import-order guard (torchada is
+            # imported here and the layer is already active), declines device
+            # ownership, and lets nemo_automodel finish importing.
+            importlib.import_module("nemo_automodel")
+            expected = {TRANSFORMERS: "applied", AUTOMODEL: "applied"}
+        assert torch_cuda.is_applied()
         assert torch.cuda.is_available is probe
         rows = {row["id"]: row for row in tma.report()["patches"]}
         for key, status in expected.items():
@@ -47,7 +47,6 @@ def check_hook_order(first, config_path):
             assert rows[TRANSFORMERS]["detail"] == "hook declined to run"
     finally:
         tma.uninstall()
-    assert torch_cuda.availability_owner() is None
     assert not torch_cuda.is_applied()
 
 

@@ -33,7 +33,7 @@ src/training_musa_adaptor/
 │   ├── megatron/        Megatron-Core 调用点
 │   ├── megatron_bridge/ Megatron-Bridge 调用点
 │   └── mcore_bridge/    mcore-bridge 调用点
-├── backends/            设备契约与 torchada 接入
+├── backends/            设备契约与 torchada 硬绑定（无原生回退）
 └── ops/                 共享 attention / GDN 计算与选择
 ```
 

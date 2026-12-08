@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import os
 import sys
 
@@ -14,7 +13,7 @@ _SAMPLER_GUARD = "TORCHADA_DISABLE_OP_OVERRIDE_multinomial"
 
 
 def prepare_device() -> bool:
-    """Leave CUDA availability under the explicit TorchAda policy.
+    """Activate the torchada-bound compatibility layer before AutoModel's lazy root.
 
     The caller must set the existing torchada sampler switch before import.
     Its legacy multinomial kernel uses a process-global device counter, which
@@ -28,22 +27,15 @@ def prepare_device() -> bool:
         raise RuntimeError(
             f"AutoModel requires {_SAMPLER_GUARD}=1 before torchada registration"
         )
-    owner = torch_cuda.availability_owner()
-    if owner not in (None, "torchada"):
+    if sys.modules.get("torchada") is not None and not torch_cuda.is_applied():
         raise RuntimeError(
-            f"CUDA availability owner conflict: AutoModel requires torchada, current owner is {owner}"
+            "torchada was imported before the AutoModel device hook; "
+            "start a new process with TMA as the device activation owner"
         )
-    if sys.modules.get("torchada") is not None:
-        if not torch_cuda.is_applied():
-            raise RuntimeError(
-                "torchada was imported before the AutoModel device hook; "
-                "start a new process with TMA as the device activation owner"
-            )
-    elif importlib.util.find_spec("torchada") is None:
-        raise RuntimeError(
-            "AutoModel source profile requires torchada; native fallback is not accepted"
-        )
-    ready = torch_cuda.ensure_cuda_compat_torchada()
+    # torchada is a hard prerequisite of the layer: a MUSA machine without
+    # the wheel (or below its verified floor) fails loudly from
+    # ensure_cuda_compat with install/upgrade guidance.
+    ready = torch_cuda.ensure_cuda_compat()
     _support.activate(source, owns_device=ready)
     return True
 
@@ -62,7 +54,7 @@ PATCHES = (
         undo=undo_device,
         version_gates=_support.VERSION_GATES,
         rationale="NeMo's lazy root precedes consumers that capture CUDA device APIs; the legacy torchada sampler counter is outside checkpoint RNG state.",
-        strategy="Probe native MUSA availability. With a visible device, verify the root import boundary and sampler guard before activating the TorchAda-owned compatibility layer. Undo restores only TMA bindings; torchada registrations remain process-wide.",
+        strategy="Probe native MUSA availability. With a visible device, verify the root import boundary and sampler guard before activating the torchada-bound compatibility layer. Undo restores only TMA bindings; torchada registrations remain process-wide.",
         upstream="NeMo Automodel 8f2b3517 __init__.py and components/training/utils.py; torchada 4e720797 csrc/musa_ops.mu multinomial counter; captured torch/torch-musa 2.13.0.post1 stack",
         remove_when="Remove when the native AutoModel stack covers the same device/import and checkpoint RNG contracts without these preparations, verified with fresh-process training and resume.",
     ),

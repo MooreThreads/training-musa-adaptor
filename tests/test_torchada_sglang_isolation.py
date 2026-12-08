@@ -149,9 +149,12 @@ def test_real_activation_does_not_import_sglang():
     )
     if probe.returncode != 0:
         pytest.skip("needs a live MUSA device with torchada and sgl_kernel installed")
+    # The deployed bootstrap guarantees TORCHADA_FORCE_CUDA_AVAILABLE=1 via
+    # setdefault; availability routing belongs to torchada's switch now, not
+    # to apply() itself, so make the deployed contract explicit here.
     run = subprocess.run(
         [sys.executable, "-c", _REAL],
-        env=env,
+        env=dict(env, TORCHADA_FORCE_CUDA_AVAILABLE="1"),
         capture_output=True,
         text=True,
         timeout=600,

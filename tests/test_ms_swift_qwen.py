@@ -34,31 +34,40 @@ def _musa_env() -> dict[str, str]:
 
 
 @pytest.mark.musa
-def test_ms_swift_megatron_qwen_import_without_torchada():
-    """Check native fallback or preserve an eager vendor dependency error."""
+def test_ms_swift_megatron_qwen_import_hard_binding():
+    """Without torchada activation fails loudly; with it the import path works."""
     if importlib.util.find_spec("torch_musa") is None:
         pytest.skip("torch_musa unavailable")
     script = """
 import sys
-import traceback
-sys.modules["torchada"] = None
 import torch
+import torch_musa
+if not torch.musa.is_available():
+    sys.exit(77)
+from training_musa_adaptor.backends import torch_cuda
+
+# No torchada: the hard binding fails loudly with install guidance and
+# leaves no half-patched state behind.
+sys.modules["torchada"] = None
 try:
-    import swift.megatron
-    from swift.model.models.qwen import Qwen3_5Loader, Qwen3VLLoader
-except ModuleNotFoundError as exc:
-    # Some PEFT builds import MUSA TE early and its root requires torchada.
-    frames = traceback.extract_tb(exc.__traceback__)
-    if exc.name != "torchada" or not frames[-1].filename.endswith("/transformer_engine/__init__.py"):
-        raise
-    assert not any("/training_musa_adaptor/patches/" in f.filename for f in frames)
-    print("MS_SWIFT_VENDOR_TORCHADA_REQUIRED")
+    torch_cuda.apply()
+except Exception as exc:
+    assert type(exc).__name__ == "MusaUnavailable", repr(exc)
+    assert "torchada" in str(exc), str(exc)
 else:
-    from swift.sequence_parallel.zigzag_ring_attn import get_half_lse
-    assert sys.modules["torchada"] is None
-    assert isinstance(get_half_lse, torch.jit.ScriptFunction)
-    assert "aten::empty" in str(get_half_lse.graph)
-    print("MS_SWIFT_QWEN_IMPORT_OK")
+    raise AssertionError("masked torchada must fail loudly, not fall back")
+assert not torch_cuda.is_applied()
+
+# With torchada the megatron qwen import path runs under the adapter.
+del sys.modules["torchada"]
+torch_cuda.apply()
+import swift.megatron  # noqa: F401
+from swift.model.models.qwen import Qwen3_5Loader, Qwen3VLLoader  # noqa: F401
+from swift.sequence_parallel.zigzag_ring_attn import get_half_lse
+assert torch_cuda.is_applied()
+assert isinstance(get_half_lse, torch.jit.ScriptFunction)
+assert "aten::empty" in str(get_half_lse.graph)
+print("MS_SWIFT_QWEN_IMPORT_OK")
 """
     result = subprocess.run(
         [sys.executable, "-c", script],
@@ -70,22 +79,20 @@ else:
     if result.returncode == 77:
         pytest.skip("no visible MUSA device")
     assert result.returncode == 0, result.stdout + result.stderr
-    assert set(result.stdout.splitlines()) & {
-        "MS_SWIFT_QWEN_IMPORT_OK",
-        "MS_SWIFT_VENDOR_TORCHADA_REQUIRED",
-    }
+    assert "MS_SWIFT_QWEN_IMPORT_OK" in result.stdout.splitlines()
 
 
 @pytest.mark.musa
-def test_qwen35_and_qwen3_vl_tiny_training_steps_without_torchada():
+def test_qwen35_and_qwen3_vl_tiny_training_steps():
     """Dense/MoE text and vision blocks complete a bf16 forward/backward."""
     if importlib.util.find_spec("torch_musa") is None:
         pytest.skip("torch_musa unavailable")
     script = """
 import sys
-sys.modules["torchada"] = None
 import torch
 import torch_musa
+if not torch.musa.is_available():
+    sys.exit(77)
 from training_musa_adaptor.backends import torch_cuda
 torch_cuda.apply()
 from transformers.models.qwen3_5.configuration_qwen3_5 import Qwen3_5TextConfig, Qwen3_5VisionConfig

@@ -92,18 +92,43 @@ def test_norm_factories_decline_without_musa(monkeypatch):
     assert norm.replace_combine_norms(original) is None
 
 
-def test_masked_torchada_and_conflicting_owner(monkeypatch):
+def test_early_torchada_import_is_rejected_before_device_work(monkeypatch):
     import sys
+    import types
 
     from training_musa_adaptor.patches.automodel import platform
 
+    monkeypatch.setitem(sys.modules, "torchada", types.ModuleType("torchada"))
+    monkeypatch.setattr(platform._support, "visible_musa", lambda: True)
+    monkeypatch.setattr(platform._support, "at_root_boundary", lambda: "/checkout")
+    monkeypatch.setenv("TORCHADA_DISABLE_OP_OVERRIDE_multinomial", "1")
+    monkeypatch.setattr(platform.torch_cuda, "is_applied", lambda: False)
+    calls = []
+    monkeypatch.setattr(
+        platform.torch_cuda, "ensure_cuda_compat", lambda: calls.append(1) or True
+    )
+    with pytest.raises(RuntimeError, match="torchada was imported before"):
+        platform.prepare_device()
+    assert calls == []
+
+
+def test_missing_torchada_fails_loudly_from_device_hook(monkeypatch):
+    import sys
+
+    from training_musa_adaptor._engine.errors import MusaUnavailable
+    from training_musa_adaptor.patches.automodel import platform
+
+    # A masked torchada import passes the early-import guard; the hard
+    # binding surfaces as MusaUnavailable and the hook lets it propagate
+    # instead of declining to run.
     monkeypatch.setitem(sys.modules, "torchada", None)
     monkeypatch.setattr(platform._support, "visible_musa", lambda: True)
     monkeypatch.setattr(platform._support, "at_root_boundary", lambda: "/checkout")
     monkeypatch.setenv("TORCHADA_DISABLE_OP_OVERRIDE_multinomial", "1")
-    monkeypatch.setattr(platform.torch_cuda, "availability_owner", lambda: None)
-    with pytest.raises(RuntimeError, match="requires torchada"):
-        platform.prepare_device()
-    monkeypatch.setattr(platform.torch_cuda, "availability_owner", lambda: "tma")
-    with pytest.raises(RuntimeError, match="owner conflict.*tma"):
+
+    def refuse():
+        raise MusaUnavailable("training-musa-adaptor is bound to torchada")
+
+    monkeypatch.setattr(platform.torch_cuda, "ensure_cuda_compat", refuse)
+    with pytest.raises(MusaUnavailable, match="bound to torchada"):
         platform.prepare_device()

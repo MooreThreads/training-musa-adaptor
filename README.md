@@ -15,7 +15,7 @@ DeepSpeed、PEFT，以及 NeMo AutoModel、Megatron-Bridge / mcore-bridge 的指
 
 | 需求 | 本库提供的机制 |
 |---|---|
-| 原有代码使用 CUDA 风格设备接口 | 通过 torchada 接入 MUSA，补齐经过验证的设备接口契约 |
+| 原有代码使用 CUDA 风格设备接口 | 通过 torchada 接入 MUSA（硬绑定，缺失即报错），补齐经过验证的设备接口契约 |
 | 框架或算子在 MUSA 上存在特定缺口 | 按版本、设备和输入条件应用局部补丁，保留其他输入的原路径 |
 | 同一调用点有多个计算实现 | 在执行前检查能力，按配置选择 attention 实现；执行错误原样传播 |
 | 排查或逐项验证适配行为 | 按 suite / 补丁 ID 选择，查询状态、原因和有效配置 |
@@ -66,8 +66,10 @@ adaptor 在 `import torch` 时布防该 provider 自己的启动开关。provide
 
 使用 Python **3.12+**（当前维护镜像为 Python 3.12；旧 Python 3.10 镜像不再支持），
 在训练所用解释器中预先安装相互匹配的 MUSA 驱动、`torch`、`torch_musa`、`torchada`
-和目标框架。可选加速库由实际路径决定。本库不代为安装或升级厂商软件栈；轻量依赖为
-`packaging`。
+（**≥ 0.1.112**，环境侧前置依赖，不写入 pyproject）和目标框架。可选加速库由实际路径
+决定。本库不代为安装或升级厂商软件栈；轻量依赖为 `packaging`。本库与 torchada 硬绑定：
+缺失或版本过旧时，激活报 `MusaUnavailable` 并附安装/升级指引，不提供无 torchada 的
+原生 CUDA 兼容回退。
 
 在本仓库根目录执行：
 

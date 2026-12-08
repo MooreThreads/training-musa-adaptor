@@ -113,7 +113,7 @@ export TRAINING_MUSA_ADAPTOR_DISABLE=megatron
 | Suite | 所有权范围 |
 |---|---|
 | `automodel` | 通过包版本与调用接口检查的 NeMo AutoModel 原生 recipe、设备与分布式补丁 |
-| `platform` | torchada（若安装）或原生 Python fallback 的设备兼容入口、早期 bool 排序 Hook |
+| `platform` | 与 torchada 硬绑定的设备兼容入口（缺失或过旧报 `MusaUnavailable`，无原生 fallback）、早期 bool 排序 Hook |
 | `torch_ops` | `patches/torch/` 中的算子、checkpoint、FX、分布式后端与 Triton 接入；排序 Hook 除外 |
 | `transformers` | Transformers 探针、模型、加载、初始化与量化调用点 |
 | `megatron` | Megatron 适配目录的调用点，包括其中的 TE / torch 目标 |
