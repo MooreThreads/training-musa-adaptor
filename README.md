@@ -34,6 +34,24 @@ ms-swift / Megatron-Bridge，任一真实导入即激活（等效强制开启）
 交付。仅 `import training_musa_adaptor` 不会安装补丁。完整机制见
 [架构与生命周期](docs/design.md)。
 
+wheel 安装还会把 `training_musa_adaptor.pth` 写入 site-packages：解释器启动时
+（早于任何 import）以 setdefault 语义引导环境变量——`CUDA_VISIBLE_DEVICES`
+翻译为 `MUSA_VISIBLE_DEVICES`（源未设或目标已设则不动；显式空串是有效值，
+表示无可见设备）；`CUDA_LAUNCH_BLOCKING`、`PYTORCH_CUDA_ALLOC_CONF` 翻译为
+`MUSA_LAUNCH_BLOCKING`、`PYTORCH_MUSA_ALLOC_CONF`（torch_musa 的孪生实现）；
+`NCCL_ALGO` / `NCCL_PROTO` / `NCCL_BUFFSIZE` / `NCCL_CHECK_POINTERS` 翻译为
+同名 `MCCL_*` 旋钮（MCCL 2.30.4 是 NCCL 2.30.4 的 fork，值原样透传、由消费者
+自行解析；注意是单数名，没有 `MCCL_ALGOS` / `MCCL_PROTOS` 消费者）；`MUSA_HOME`
+在未设置且默认前缀存在时补齐；`TORCHADA_FORCE_CUDA_AVAILABLE` 默认设为 `1`：
+`torch.cuda.is_available()` 报告 MUSA 可见性，CUDA-only 的可用性门控（框架
+accelerator 探测、`"cuda" if torch.cuda.is_available() else "cpu"` 式选路）得以
+落到 GPU 路径。翻译对只收录两侧消费者均已核实的名字（源码与二进制字符串表
+审计，2026-12-07）。显式设置优先：设为 `0` 恢复 torchada 原生行为。torch_musa
+与 torchada 都在导入时一次性读取环境，因此翻译必须在 `import torch` 之前生效。
+关闭自动通道（`TRAINING_MUSA_ADAPTOR_AUTOLOAD=0` 或 `autoload = "off"`）时
+什么都不设置，进程环境保持 stock；开启时写入的 MUSA 专用名在没有相应消费者的
+栈上只是无效名，bootstrap 不探测 torch_musa。
+
 **Megatron 补丁 provider：** 在配置文件 `[activation]` 中设
 `megatron_patches = "megatron-musa-titan"` 可把本库的 `megatron` 套件整体交给外部的
 megatron-musa-titan 适配：这些补丁保持 skipped（让渡优先于 only / disable），
@@ -59,8 +77,10 @@ python3 -m training_musa_adaptor list --suites
 python3 -m training_musa_adaptor config
 ```
 
-开发安装用 `--no-deps -e .`。单独设置 `PYTHONPATH` 不会安装自动加载 entry point。
-各 worker 应使用一致的软件栈和配置。
+开发安装用 `--no-deps -e .`。单独设置 `PYTHONPATH` 不会安装自动加载 entry point；
+editable 安装也不含上面的 `.pth` 环境引导（editable wheel 只装 finder），需要时手动
+复制 `src/training_musa_adaptor.pth` 到 site-packages。各 worker 应使用一致的软件
+栈和配置。
 
 ### 2. 在新进程中检查一个真实调用点
 

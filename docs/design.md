@@ -15,6 +15,7 @@ patches 描述具体框架的适配；ops / backends 承载有真实共享调用
 src/training_musa_adaptor/
 ├── __init__.py          公开 API 与补丁作者类型
 ├── activation.py        自动 / 显式入口和进程级引擎
+├── _site_bootstrap.py   .pth 阶段的 CUDA→MUSA 环境变量引导
 ├── __main__.py          只读诊断 CLI
 ├── _engine/
 │   ├── patch.py         AttrPatch、HookPatch、AppliedPatch 数据定义
@@ -76,6 +77,27 @@ flowchart TD
 ```
 
 ### 自动入口
+
+在 entry point 之前还有一个更早的启动阶段：wheel 安装在 site-packages 放置
+`training_musa_adaptor.pth`，解释器启动的 site 阶段（早于任何 import）执行
+[`_site_bootstrap.bootstrap()`](../src/training_musa_adaptor/_site_bootstrap.py)，
+以 setdefault 语义引导环境变量——`CUDA_VISIBLE_DEVICES` 翻译为
+`MUSA_VISIBLE_DEVICES`（显式空串是有效值），`CUDA_LAUNCH_BLOCKING` 与
+`PYTORCH_CUDA_ALLOC_CONF` 翻译为 `MUSA_LAUNCH_BLOCKING` 与
+`PYTORCH_MUSA_ALLOC_CONF`（torch_musa 的孪生实现），`NCCL_ALGO` /
+`NCCL_PROTO` / `NCCL_BUFFSIZE` / `NCCL_CHECK_POINTERS` 翻译为同名 `MCCL_*`
+旋钮（值原样透传、由消费者自行解析；MCCL 2.30.4 是 NCCL 2.30.4 的 fork，
+读取单数名，没有 `MCCL_ALGOS` / `MCCL_PROTOS` 消费者），`MUSA_HOME` 未设置且
+默认前缀存在时补齐，`TORCHADA_FORCE_CUDA_AVAILABLE` 默认设为 `1`，已有显式值
+一律优先。翻译对仅收录两侧消费者均已核实的名字（torch_musa / libmccl /
+NCCL 源码与字符串表审计，2026-12-07）；`MUSA_EXECUTION_TIMEOUT` 与
+`MUSA_BLOCK_*` 调优旋钮无 CUDA 对应、本栈亦未找到消费者，不翻译。这一步
+必须早于 `import torch`：torch_musa 的 C 扩展在加载时快照 `MUSA_VISIBLE_DEVICES`，
+torchada 在导入时一次性读取可用性开关，import 边界的 setdefault 已经来不及。门控
+与自动通道共用（AUTOLOAD 非 off；bootstrap 不探测 torch_musa——写下的 MUSA 专用名
+在无相应消费者的栈上只是无效名）；门控关闭或配置错误时什么都不写、进程环境保持
+stock，配置错误由自动通道在 import 边界统一报告。editable
+安装不装这一行（手动启用见 README），引擎与补丁不读写这些变量。
 
 安装后的 `torch.backends` entry point 在 `import torch` 的末尾调用
 `torch_backend_autoload()`。该回调只读取启动开关：`[activation] autoload` 三值

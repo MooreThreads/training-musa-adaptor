@@ -41,6 +41,32 @@ complete when a standard framework module first imports PyTorch from its own mod
 body. Importing `training_musa_adaptor` alone patches nothing. See the
 [lifecycle guide](docs/design.md).
 
+A wheel install also drops a `training_musa_adaptor.pth` line into site-packages:
+at interpreter startup -- before any import -- it applies setdefault-semantics
+environment rules: `CUDA_VISIBLE_DEVICES` translates to `MUSA_VISIBLE_DEVICES`
+(no-op when the source or the target is unset; an explicit empty string stays a
+real value meaning no visible device); `CUDA_LAUNCH_BLOCKING` and
+`PYTORCH_CUDA_ALLOC_CONF` translate to `MUSA_LAUNCH_BLOCKING` and
+`PYTORCH_MUSA_ALLOC_CONF` (torch_musa twin implementations); `NCCL_ALGO` /
+`NCCL_PROTO` / `NCCL_BUFFSIZE` / `NCCL_CHECK_POINTERS` translate to the
+same-name `MCCL_*` knobs (MCCL 2.30.4 is a fork of NCCL 2.30.4; values pass
+through verbatim and each consumer parses its own -- the knob names are
+singular, no `MCCL_ALGOS` / `MCCL_PROTOS` consumer exists); `MUSA_HOME` is
+completed with the canonical prefix when unset; and
+`TORCHADA_FORCE_CUDA_AVAILABLE` defaults to `1` so
+`torch.cuda.is_available()` reports MUSA visibility and CUDA-only
+availability gates (framework accelerator probes, `"cuda" if
+torch.cuda.is_available() else "cpu"` device picks) reach the GPU path.
+Only names with a verified consumer on both sides are translated (source and
+binary string-table audit, 2026-12-07). An explicit value wins -- `0`
+restores torchada's native behavior. torch_musa and torchada both read the
+environment once, at import time, which is why the translation has to run
+before `import torch`. With the automatic channel off
+(`TRAINING_MUSA_ADAPTOR_AUTOLOAD=0` or `autoload = "off"`) nothing is set:
+the process environment stays stock; when it is on, the MUSA-specific names
+written are inert on stacks without a matching consumer -- bootstrap does not
+probe for torch_musa.
+
 **Megatron patch provider:** set `megatron_patches = "megatron-musa-titan"` under
 `[activation]` in the config file to hand this package's `megatron` suite to the external
 megatron-musa-titan adaptor: those patches stay skipped (delegation wins over
@@ -70,8 +96,10 @@ python3 -m training_musa_adaptor config
 ```
 
 Development installation uses `--no-deps -e .`. Setting `PYTHONPATH` alone does not
-install the autoload entry point. Use identical software and configuration across
-workers.
+install the autoload entry point, and an editable install does not ship the `.pth`
+environment bootstrap above (editable wheels only install a finder); copy
+`src/training_musa_adaptor.pth` into site-packages by hand when needed. Use
+identical software and configuration across workers.
 
 ### 2. Check a real call site in a fresh process
 

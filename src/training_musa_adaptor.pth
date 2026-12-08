@@ -1,0 +1,4 @@
+# Executed by site.addsitedir at interpreter startup: translates
+# CUDA-style environment knobs for the MUSA stack before import torch.
+# No-op when torch_musa is absent or TRAINING_MUSA_ADAPTOR_AUTOLOAD is off.
+import training_musa_adaptor._site_bootstrap as _tma_site; _tma_site.bootstrap()

@@ -1,0 +1,3 @@
+# The site-bootstrap .pth line (logic: src/training_musa_adaptor/_site_bootstrap.py).
+# setup.py's build_py copies it into build_lib root; sdists need the source itself.
+include src/training_musa_adaptor.pth

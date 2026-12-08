@@ -252,8 +252,14 @@ python3 -m pip wheel --no-deps --no-build-isolation --no-cache-dir \
   --wheel-dir "$release_root/dist" "$release_root"
 ```
 
-验收要点：wheel 内容与源码一致（含 `_engine/`、`patches/torch/`、`py.typed` 和
-发行元数据，不含已删除的旧模块）；`torch.backends` 与诊断 CLI entry point 存在；
+验收要点：wheel 内容与源码一致（含 `_engine/`、`patches/torch/`、`py.typed`、
+`_site_bootstrap.py` 和发行元数据，不含已删除的旧模块），wheel 根还必须包含
+`training_musa_adaptor.pth`：pyproject 的 data-files 只能落到 `.data/data/`
+子目录、进不了 wheel 根，仓库根 [`setup.py`](setup.py) 的 build_py 子类把它从
+`src/` 复制到构建产物根，源文件缺失时构建直接报错。`.pth` 引导行为本身由
+[`tests/test_site_bootstrap.py`](tests/test_site_bootstrap.py) 的 `-S` 子进程矩阵
+覆盖（临时 site 根执行真实 `.pth` 行），发布验收只需确认该行随 wheel 进入安装根。
+`torch.backends` 与诊断 CLI entry point 存在；
 在临时环境安装 wheel 后，于仓库外新进程确认 `training_musa_adaptor.__file__` 不是
 editable checkout，仅 import 本包无副作用、显式 install / uninstall 可用，并在
 具备 torch 的环境验证真实 `import torch` 自动入口、白名单自动侦测与 AUTOLOAD 的
