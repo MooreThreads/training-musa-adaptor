@@ -284,7 +284,11 @@ _EXPECTED_GATES: dict[str, tuple[str, ...]] = {
     "torch.distributed.all_gather_single.mccl-single-stream": (
         "torch_musa >=2.13,<2.14",
     ),
+    "torch.distributed.all_reduce.mccl-onerank-avg": ("torch_musa >=2.13,<2.14",),
     "torch.distributed.all_reduce.mccl-single-stream": ("torch_musa >=2.13,<2.14",),
+    "torch.distributed.all_reduce_coalesced.mccl-onerank-avg": (
+        "torch_musa >=2.13,<2.14",
+    ),
     "torch.distributed.all_reduce_coalesced.mccl-single-stream": (
         "torch_musa >=2.13,<2.14",
     ),
@@ -299,6 +303,7 @@ _EXPECTED_GATES: dict[str, tuple[str, ...]] = {
     ),
     "torch.distributed.gather.mccl-single-stream": ("torch_musa >=2.13,<2.14",),
     "torch.distributed.mccl.process-group-options": ("torch_musa >=2.9,<2.14",),
+    "torch.distributed.reduce.mccl-onerank-avg": ("torch_musa >=2.13,<2.14",),
     "torch.distributed.reduce.mccl-single-stream": ("torch_musa >=2.13,<2.14",),
     "torch.distributed.reduce_scatter.mccl-single-stream": ("torch_musa >=2.13,<2.14",),
     "torch.distributed.reduce_scatter_single.mccl-single-stream": (

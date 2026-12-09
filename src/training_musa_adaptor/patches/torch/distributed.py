@@ -200,6 +200,109 @@ def _has_musa_tensor(value: Any, tensor_type: type[Any]) -> bool:
     return False
 
 
+def _has_float_or_complex_musa_tensor(value: Any, tensor_type: type[Any]) -> bool:
+    if isinstance(value, tensor_type):
+        if getattr(getattr(value, "device", None), "type", None) != "musa":
+            return False
+        is_fp = getattr(value, "is_floating_point", None)
+        is_cx = getattr(value, "is_complex", None)
+        return bool((callable(is_fp) and is_fp()) or (callable(is_cx) and is_cx()))
+    if isinstance(value, (list, tuple)):
+        return any(
+            _has_float_or_complex_musa_tensor(item, tensor_type) for item in value
+        )
+    return False
+
+
+def _is_single_rank_group(c10d: Any, group: Any) -> bool:
+    get_world_size = getattr(c10d, "get_world_size", None)
+    if not callable(get_world_size):
+        return False
+    try:
+        return bool(get_world_size(group) == 1)
+    except Exception:  # noqa: BLE001 - delegate invalid group errors to native c10d
+        return False
+
+
+def _is_reduce_op_avg(c10d: Any, op: Any) -> bool:
+    reduce_op = getattr(c10d, "ReduceOp", None)
+    avg = getattr(reduce_op, "AVG", None)
+    if avg is None or op is None:
+        return False
+    try:
+        return bool(op == avg)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _mccl_version_is_2_30_4(torch_mod: Any) -> bool:
+    musa = getattr(torch_mod, "musa", None)
+    mccl = getattr(musa, "mccl", None)
+    version_fn = getattr(mccl, "version", None)
+    if not callable(version_fn):
+        return True
+    try:
+        ver = version_fn()
+    except Exception:  # noqa: BLE001
+        return True
+    return isinstance(ver, tuple) and ver[:3] == (2, 30, 4)
+
+
+def replace_mccl_onerank_avg(original: Any) -> Any:
+    """Rewrite 1-rank MCCL floating/complex ``ReduceOp.AVG`` to ``ReduceOp.SUM``.
+
+    MCCL 2.30.4dev (bundled with torch_musa 2.13) fails in ``onerank.cu:44``
+    with ``Musa failure 'invalid device function'`` (err 98, leaving a sticky
+    MUSA error) when running ``all_reduce``, ``all_reduce_coalesced``, or
+    ``reduce`` with ``ReduceOp.AVG`` on a single-rank communicator for floating
+    and complex tensors (including inside ``_coalescing_manager`` and with
+    ``async_op=True``). Integer dtypes, multi-rank groups, and ``SUM`` work;
+    bool tensors raise ``TypeError`` on ``AVG`` and remain untouched. For a
+    1-rank group, ``AVG`` and ``SUM`` are identical (verified bit-exact for
+    fp16/bf16/fp32/fp64 including ``-0.0``, ``inf``, ``nan``).
+    """
+    if _cuda_build():
+        return None
+    signature = inspect.signature(original)
+    if "op" not in signature.parameters:
+        return None
+
+    import torch
+
+    if not _mccl_version_is_2_30_4(torch):
+        return None
+
+    c10d = _load_c10d()
+    tensor_type = torch.Tensor
+    reduce_op = getattr(c10d, "ReduceOp", None)
+    sum_op = getattr(reduce_op, "SUM", None)
+    if sum_op is None:
+        return None
+
+    # Covers all_reduce / all_reduce_coalesced / reduce (3 distinct signatures);
+    # bind the exact captured signature before inspecting arguments.
+    @functools.wraps(original)
+    def collective_onerank_avg(*args, **kwargs):
+        bound = signature.bind(*args, **kwargs)
+        if not _is_reduce_op_avg(c10d, bound.arguments.get("op")):
+            return original(*args, **kwargs)
+        group = bound.arguments.get("group")
+        if not _is_mccl_group(c10d, group, torch) or not _is_single_rank_group(
+            c10d, group
+        ):
+            return original(*args, **kwargs)
+        if not any(
+            _has_float_or_complex_musa_tensor(val, tensor_type)
+            for key, val in bound.arguments.items()
+            if key not in _NON_TENSOR_COLLECTIVE_ARGS
+        ):
+            return original(*args, **kwargs)
+        bound.arguments["op"] = sum_op
+        return original(*bound.args, **bound.kwargs)
+
+    return collective_onerank_avg
+
+
 _NON_TENSOR_COLLECTIVE_ARGS = frozenset(
     {
         "group",
@@ -319,6 +422,11 @@ def replace_mccl_coalescing_manager(original: Any) -> Any:
 
 
 _MCCL_SINGLE_STREAM_GATES = ("torch_musa >=2.13,<2.14",)
+_MCCL_ONERANK_AVG_COLLECTIVES = (
+    "all_reduce",
+    "all_reduce_coalesced",
+    "reduce",
+)
 _MCCL_SYNC_COLLECTIVES = (
     "barrier",
     "broadcast",
@@ -413,6 +521,26 @@ PATCHES = (
             remove_when="Remove once MCCL provides safe cross-stream implicit launch ordering (or torch_musa serializes same-comm launches across streams) and the 8-rank broadcast_async, mfsdp_v2/*, and test_fully_parallel tests pass with these patches disabled.",
         )
         for name in _MCCL_SYNC_COLLECTIVES
+    )
+    + tuple(
+        AttrPatch(
+            id=f"torch.distributed.{name}.mccl-onerank-avg",
+            target=f"torch.distributed.distributed_c10d:{name}",
+            replace=replace_mccl_onerank_avg,
+            rebind_prefixes=("torch.distributed",),
+            # Audited on torch_musa 2.13.0.post1+ea6d1ac (MCCL 2.30.4dev) and
+            # PyTorch v2.13.0 (cf30153) distributed_c10d.py. MCCL 2.30.4dev
+            # onerank.cu:44 fails with Musa failure 'invalid device function'
+            # (err 98, sticky) on 1-rank AVG for fp16/bf16/fp32/fp64/cfloat.
+            # Factory also probes torch.musa.mccl.version()[:3] == (2, 30, 4)
+            # when available. <2.14 is a conservative re-check boundary.
+            version_gates=_MCCL_SINGLE_STREAM_GATES,
+            rationale="MCCL 2.30.4dev bundled with torch_musa 2.13 fails in onerank.cu:44 with 'invalid device function' (err 98, sticky) when all_reduce, all_reduce_coalesced, or reduce runs with ReduceOp.AVG on a 1-rank MCCL group for floating or complex MUSA tensors (e.g. DP=1 MTP metric all_reduce in Qwen3.8-27B PP=8 training).",
+            strategy="Bind the exact c10d signature; when op is ReduceOp.AVG, the target group is a 1-rank MCCL (or composite MUSA/MCCL) group, and at least one input is a floating-point or complex MUSA tensor, rewrite op to ReduceOp.SUM before calling original (preserving async_op, coalescing, bool TypeError, integer dtypes, multi-rank AVG, and non-MUSA paths). Factory checks torch.musa.mccl.version()[:3] == (2, 30, 4) when callable.",
+            upstream=f"pytorch v2.13.0 (cf30153) torch/distributed/distributed_c10d.py:{name}; torch_musa 2.13 (ea6d1acc) ProcessGroupMCCL.cpp:3618; MCCL 2.30.4dev onerank.cu:44",
+            remove_when="Remove once MCCL ships a valid S5000 device kernel in onerank.cu for 1-rank floating/complex ReduceOp.AVG and 1-rank all_reduce/all_reduce_coalesced/reduce + Qwen3.8-27B TP1/PP8 pass with these patches disabled.",
+        )
+        for name in _MCCL_ONERANK_AVG_COLLECTIVES
     )
     + (
         AttrPatch(

@@ -983,6 +983,10 @@ AUDITED_VARIADIC = {
         "replace_mccl_sync_collective.collective",
     ): "14 distinct distributed_c10d collective signatures share async_op promotion; exact signature.bind precedes rewriting",
     (
+        "torch/distributed.py",
+        "replace_mccl_onerank_avg.collective_onerank_avg",
+    ): "3 distinct distributed_c10d reduction signatures (all_reduce/all_reduce_coalesced/reduce) share 1-rank AVG->SUM rewrite; exact signature.bind precedes rewriting",
+    (
         "megatron/control_collectives.py",
         "_DistributedProxy.all_reduce",
     ): "native distributed namespace proxy; bind before control side effects",

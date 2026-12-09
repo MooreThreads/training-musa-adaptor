@@ -390,6 +390,14 @@ def _subgroups_env(musa_available=True):
     return proxy, recorded, torch, original_musa
 
 
+def _restore_musa(torch_mod, original_musa):
+    if original_musa is None:
+        if hasattr(torch_mod, "musa"):
+            delattr(torch_mod, "musa")
+    else:
+        torch_mod.musa = original_musa
+
+
 def test_subgroups_keyword_nccl_is_translated():
     proxy, seen, torch, original_musa = _subgroups_env()
     try:
@@ -400,8 +408,7 @@ def test_subgroups_keyword_nccl_is_translated():
         assert seen["kwargs"]["backend"] == "mccl"
         assert seen["kwargs"]["group_desc"] == "bridge"
     finally:
-        if original_musa is not None:
-            torch.musa = original_musa
+        _restore_musa(torch, original_musa)
 
 
 def test_subgroups_positional_nccl_is_translated():
@@ -411,8 +418,7 @@ def test_subgroups_positional_nccl_is_translated():
         assert seen["args"] == ([[0, 1]], None, "mccl")
         assert "backend" not in seen["kwargs"]
     finally:
-        if original_musa is not None:
-            torch.musa = original_musa
+        _restore_musa(torch, original_musa)
 
 
 def test_subgroups_backend_enum_and_passthrough():
@@ -433,8 +439,7 @@ def test_subgroups_backend_enum_and_passthrough():
         proxy.new_subgroups_by_enumeration([[0, 1]])
         assert "backend" not in seen["kwargs"]
     finally:
-        if original_musa is not None:
-            torch.musa = original_musa
+        _restore_musa(torch, original_musa)
 
 
 def test_subgroups_untouched_without_musa_runtime():
@@ -443,8 +448,7 @@ def test_subgroups_untouched_without_musa_runtime():
         proxy.new_subgroups_by_enumeration([[0, 1]], backend="nccl")
         assert seen["kwargs"]["backend"] == "nccl"
     finally:
-        if original_musa is not None:
-            torch.musa = original_musa
+        _restore_musa(torch, original_musa)
 
 
 def test_subgroups_proxy_forwards_everything_else():

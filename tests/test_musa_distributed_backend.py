@@ -415,3 +415,151 @@ def test_mccl_single_stream_detects_composite_undefined_group(
     # Composite "undefined" group with CPU tensor stays untouched sync Gloo.
     assert wrapped(FakeTensor("cpu"), FakeTensor("cpu"), group=composite) is None
     assert seen[-1] == (composite, False)
+
+
+def test_mccl_onerank_avg_rewrites_float_and_complex_only(
+    musa, monkeypatch, stub_module
+):
+    mccl_1, mccl_2, gloo_1 = object(), object(), object()
+    backends = {mccl_1: "mccl", mccl_2: "mccl", gloo_1: "gloo"}
+    sizes = {mccl_1: 1, mccl_2: 2, gloo_1: 1}
+    fake_reduce_op = SimpleNamespace(SUM="SUM", AVG="AVG", MAX="MAX")
+    stub_module(
+        "torch.distributed.distributed_c10d",
+        is_initialized=lambda: True,
+        _get_default_group=lambda: mccl_1,
+        get_backend=lambda g: backends[g],
+        get_world_size=lambda g=None: sizes[mccl_1 if g is None else g],
+        ReduceOp=fake_reduce_op,
+    )
+    monkeypatch.setattr(
+        torch,
+        "musa",
+        SimpleNamespace(
+            is_available=lambda: True,
+            mccl=SimpleNamespace(version=lambda: (2, 30, 4, "dev")),
+        ),
+        raising=False,
+    )
+
+    class FakeTensor:
+        def __init__(self, device_type, *, floating=False, complex_=False):
+            self.device = SimpleNamespace(type=device_type)
+            self._floating = floating
+            self._complex = complex_
+
+        def is_floating_point(self):
+            return self._floating
+
+        def is_complex(self):
+            return self._complex
+
+    monkeypatch.setattr(torch, "Tensor", FakeTensor)
+    calls = []
+
+    def all_reduce(tensor, op="SUM", group=None, async_op=False):
+        calls.append((tensor, op, group, async_op))
+        return "work" if async_op else None
+
+    wrapped = patch.replace_mccl_onerank_avg(all_reduce)
+    assert wrapped is not None
+
+    fp_musa = FakeTensor("musa", floating=True)
+    cx_musa = FakeTensor("musa", complex_=True)
+    int_musa = FakeTensor("musa")
+    fp_cpu = FakeTensor("cpu", floating=True)
+
+    # 1-rank MCCL float & complex AVG (sync & async, default & explicit group) -> SUM.
+    assert wrapped(fp_musa, op="AVG") is None
+    assert calls[-1] == (fp_musa, "SUM", None, False)
+    assert wrapped(cx_musa, "AVG", mccl_1, True) == "work"
+    assert calls[-1] == (cx_musa, "SUM", mccl_1, True)
+
+    # Multi-rank MCCL, Gloo, CPU, int/bool, non-AVG stay untouched.
+    wrapped(fp_musa, op="AVG", group=mccl_2)
+    assert calls[-1][1] == "AVG"
+    wrapped(fp_musa, op="AVG", group=gloo_1)
+    assert calls[-1][1] == "AVG"
+    wrapped(fp_cpu, op="AVG", group=mccl_1)
+    assert calls[-1][1] == "AVG"
+    wrapped(int_musa, op="AVG", group=mccl_1)
+    assert calls[-1][1] == "AVG"
+    wrapped(fp_musa, op="MAX", group=mccl_1)
+    assert calls[-1][1] == "MAX"
+
+    # Coalesced list input rewrites when containing float MUSA tensor.
+    coal_calls = []
+
+    def all_reduce_coalesced(tensors, op="SUM", group=None, async_op=False):
+        coal_calls.append((tensors, op, group, async_op))
+
+    wrapped_coal = patch.replace_mccl_onerank_avg(all_reduce_coalesced)
+    wrapped_coal([fp_musa], op="AVG", group=mccl_1)
+    assert coal_calls[-1][1] == "SUM"
+
+    # Invalid arguments are rejected before backend/group lookup.
+    with pytest.raises(TypeError):
+        wrapped(fp_musa, unknown=True)
+
+
+def test_mccl_onerank_avg_factory_guards(monkeypatch, stub_module):
+    stub_module(
+        "torch.distributed.distributed_c10d",
+        ReduceOp=SimpleNamespace(SUM="SUM", AVG="AVG"),
+    )
+
+    def reduce(tensor, dst=None, op="SUM", group=None, async_op=False, group_dst=None):
+        return None
+
+    # Declines on CUDA build.
+    monkeypatch.setattr(torch._C, "_has_cuda", True)
+    assert patch.replace_mccl_onerank_avg(reduce) is None
+
+    # Declines on non-2.30.4 MCCL.
+    monkeypatch.setattr(torch._C, "_has_cuda", False)
+    monkeypatch.setattr(
+        torch,
+        "musa",
+        SimpleNamespace(mccl=SimpleNamespace(version=lambda: (2, 31, 0))),
+        raising=False,
+    )
+    assert patch.replace_mccl_onerank_avg(reduce) is None
+
+    # Applies on MCCL 2.30.4 and when torch.musa is not yet exported (early import).
+    monkeypatch.setattr(
+        torch,
+        "musa",
+        SimpleNamespace(mccl=SimpleNamespace(version=lambda: (2, 30, 4, "dev"))),
+        raising=False,
+    )
+    assert patch.replace_mccl_onerank_avg(reduce) is not None
+    monkeypatch.delattr(torch, "musa", raising=False)
+    assert patch.replace_mccl_onerank_avg(reduce) is not None
+
+
+@pytest.mark.parametrize(
+    "version,allowed",
+    [
+        ("2.9.0.post1", False),
+        ("2.12.9", False),
+        ("2.13.0", True),
+        ("2.13.0.post1+ea6d1ac", True),
+        ("2.14.0rc0", False),
+        ("2.14.0", False),
+    ],
+)
+def test_mccl_onerank_avg_version_gate(monkeypatch, version, allowed):
+    from training_musa_adaptor._engine import compat
+
+    monkeypatch.setattr(
+        compat,
+        "distribution_version",
+        lambda name: version if name == "torch-musa" else None,
+    )
+    specs = [p for p in patch.PATCHES if p.id.endswith(".mccl-onerank-avg")]
+    assert len(specs) == 3
+    for spec in specs:
+        blocked, detail = compat.check_version_gate(spec.version_gates[0])
+        assert (not blocked) is allowed, f"{spec.id} at torch_musa={version}: {detail}"
+        if not allowed:
+            assert "does not match" in detail
