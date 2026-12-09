@@ -2,6 +2,10 @@
 
 Group constructors cover the audited 2.9/2.13 builds. Unknown backend strings
 are delegated unchanged.
+
+Factories probe only the import-stage-stable stack form (torch.musa bound,
+no real CUDA); device availability is a call-time question, so wrappers on
+a MUSA-form stack without usable devices delegate each call unchanged.
 """
 
 from __future__ import annotations

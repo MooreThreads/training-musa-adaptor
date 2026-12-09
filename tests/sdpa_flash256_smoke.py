@@ -68,6 +68,36 @@ def main():
             records.append(
                 {"dtype": str(dtype), "autocast": autocast, "causal": causal}
             )
+    torch.manual_seed(913)
+    for enable_gqa in (True, False):
+        dq = torch.randn(
+            1, 8, 16, 256, dtype=torch.bfloat16, device="musa", requires_grad=True
+        )
+        dk = torch.randn(
+            1, 2, 16, 256, dtype=torch.bfloat16, device="musa", requires_grad=True
+        )
+        dv = torch.randn_like(dk, requires_grad=True)
+        refs = [t.detach().cpu().double().requires_grad_() for t in (dq, dk, dv)]
+        cq, ck, cv = refs
+        score = cq @ ck.repeat_interleave(4, 1).transpose(-1, -2) * 0.125
+        score = score.masked_fill(
+            ~torch.ones(16, 16, dtype=torch.bool).tril(), float("-inf")
+        )
+        ref = score.softmax(-1) @ cv.repeat_interleave(4, 1)
+        out = torch.nn.functional.scaled_dot_product_attention(
+            dq, dk, dv, is_causal=True, scale=0.125, enable_gqa=enable_gqa
+        )
+        torch.testing.assert_close(out.cpu().float(), ref.float(), rtol=0.02, atol=0.02)
+        dy = torch.randn_like(out)
+        out.backward(dy)
+        ref.backward(dy.cpu().double())
+        for t, r in zip((dq, dk, dv), refs, strict=True):
+            torch.testing.assert_close(
+                t.grad.cpu().float(),
+                r.grad.float(),
+                rtol=0.03,
+                atol=0.03,
+            )
     q, k, v = (t.detach().to(torch.float16) for t in (q, k, v))
     stream = torch.musa.Stream()
     stream.wait_stream(torch.musa.current_stream())
@@ -93,7 +123,12 @@ def main():
         )
     print(
         json.dumps(
-            {"cases": len(records), "forward_backward": True, "graph_exact": True}
+            {
+                "cases": len(records),
+                "forward_backward": True,
+                "graph_exact": True,
+                "default_context_rescue": True,
+            }
         )
     )
 

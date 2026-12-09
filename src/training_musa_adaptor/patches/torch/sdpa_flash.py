@@ -1,18 +1,40 @@
-"""Serve the missing 256-wide MUSA Flash-only SDPA path with local FA3."""
+"""Serve 256-wide MUSA SDPA from the local FA3 provider.
+
+Coverage: the exclusive Flash backend context, where native MUSA SDPA
+rejects 256-wide GQA although the local provider executes it; and, on
+torch_musa release lines >= 2.13, default-context width-256 calls that
+need gradients, whose native muDNN flash backward SIGFPEs.
+"""
 
 from __future__ import annotations
 
 import functools
 import inspect
 import math
+import re
 from typing import Any
 
 from ..._engine import AttrPatch
 from ..._engine.compat import module_source_contains
 
-# 2.7.1 and 2.9.0.post1 targets/callers audited; no torch_musa 2.8 line.
-# <2.9.1 is an unaudited-release boundary, not a known incompatibility.
-# Evidence: docs/PATCH_LEDGER.md, image version-gate audit round.
+_RELEASE_LINE_RE = re.compile(r"(\d+)\.(\d+)")
+
+
+def _torch_musa_release_line():
+    """Installed torch_musa release line as a (major, minor) tuple, or None.
+
+    A lazy capability probe for the default-context rescue in
+    ``replace_sdpa``: an absent or unparseable torch_musa means the line is
+    unknown and the rescue stays off (native behavior is kept).
+    """
+    try:
+        import torch_musa
+    except Exception:
+        return None
+    match = _RELEASE_LINE_RE.match(str(getattr(torch_musa, "__version__", "")))
+    if match is None:
+        return None
+    return (int(match.group(1)), int(match.group(2)))
 
 
 def replace_sdpa(original: Any) -> Any:
@@ -30,6 +52,14 @@ def replace_sdpa(original: Any) -> Any:
     provider = None
     provider_module = None
     varlen_provider = None
+    broken_line = None
+
+    def broken_release_line():
+        nonlocal broken_line
+        if broken_line is None:
+            line = _torch_musa_release_line()
+            broken_line = line is not None and line >= (2, 13)
+        return broken_line
 
     @functools.wraps(original)
     def sdpa(
@@ -63,11 +93,7 @@ def replace_sdpa(original: Any) -> Any:
             and query.shape[0] == key.shape[0] == value.shape[0]
             and key.shape[1:3] == value.shape[1:3]
             and type(enable_gqa) is bool
-            and (
-                query.shape[1] % key.shape[1] == 0
-                if enable_gqa
-                else query.shape[1] == key.shape[1]
-            )
+            and query.shape[1] % key.shape[1] == 0
             and attn_mask is None
             and type(dropout_p) in (int, float)
             and dropout_p == 0
@@ -78,9 +104,18 @@ def replace_sdpa(original: Any) -> Any:
                 or (type(scale) in (int, float) and math.isfinite(scale) and scale > 0)
             )
             and torch.backends.cuda.flash_sdp_enabled()
-            and not torch.backends.cuda.math_sdp_enabled()
-            and not torch.backends.cuda.mem_efficient_sdp_enabled()
-            and not torch.backends.cuda.cudnn_sdp_enabled()
+            and (
+                not torch.backends.cuda.math_sdp_enabled()
+                and not torch.backends.cuda.mem_efficient_sdp_enabled()
+                and not torch.backends.cuda.cudnn_sdp_enabled()
+                or (
+                    torch.is_grad_enabled()
+                    and (
+                        query.requires_grad or key.requires_grad or value.requires_grad
+                    )
+                    and broken_release_line()
+                )
+            )
             and not torch.are_deterministic_algorithms_enabled()
         )
         dtype = (
@@ -173,12 +208,12 @@ PATCHES = (
         replace=replace_sdpa,
         version_gates=(
             "torch_musa >=2.7.1,<2.14",
-            "flash-attn-3 >=0.2.4,<0.2.9,!=0.2.7",
-            "mate >=0.2.4,<0.2.9,!=0.2.7",
+            "flash-attn-3 >=0.2.4,<0.2.9",
+            "mate >=0.2.4,<0.2.9",
         ),
-        rationale="Native MUSA Flash-only SDPA rejects 256-wide GQA although the installed local FA3 provider can execute its forward and backward.",
-        strategy="Preflight plain same-device 4D tensors, width256, FP16/BF16 effective autocast dtype, integral GQA, no mask/dropout, noncausal or square causal, and exclusively enabled Flash backend. Convert BHLD to BLHD and call the lazily imported native FA3 provider; preserve scale, gradients and autocast output dtype. Unsupported requests, deterministic mode and preexisting/replaced provider functions delegate. Verify provider identity before reusing its cached handle. No math fallback or retry; graph capture requires prior provider/kernel warmup.",
-        upstream="PyTorch v2.6.0/v2.7.1/v2.8.0 SDPA schemas are identical; flash_attn_3 0.2.3-0.2.6+musa and MATE 0.2.3-0.2.6 source/independent FP64 forward-backward probes audited (installed 0.2.3 exposes flash_attn_func(q,k,v,softmax_scale=,causal=)). flash_attn_3 0.2.8+musa / MATE 0.2.8 re-audited on Torch/MUSA 2.9.0.post1: interface markers unchanged, independent FP64 256-wide GQA forward/backward correct, native Flash-only SDPA still rejects width 256. 0.2.7 was never audited and stays excluded. Torch/MUSA 2.13.0.post1: the unpatched Flash-only head256 SDPA path hard-crashes (SIGFPE, exit 136, before any case output; recorded in the full-suite baseline), so the patch remains required on 2.13; <2.14 is the audited conservative upper boundary of the torch_musa window.",
-        remove_when="Remove when native MUSA Flash-only head256 SDPA passes original GQA, independent forward/backward, autocast, layout and graph regressions without local FA3 dispatch.",
+        rationale="Native MUSA Flash-only SDPA rejects 256-wide GQA although the installed local FA3 provider can execute its forward and backward; on torch_musa >= 2.13 the native muDNN flash backward SIGFPEs for width-256 gradient-bearing calls in the default backend context, so those are served locally as well.",
+        strategy="Preflight plain same-device 4D tensors, width256, FP16/BF16 effective autocast dtype, integral head ratio (with or without enable_gqa), no mask/dropout, noncausal or square causal, deterministic off, and either an exclusively enabled Flash backend or, on torch_musa >= 2.13, a default context where the call needs a backward (native muDNN flash backward SIGFPEs there; grad enabled plus any input requiring grad, release line lazily probed once and cached per factory). Convert BHLD to BLHD and call the lazily imported native FA3 provider; preserve scale, gradients and autocast output dtype. Unsupported requests, masked width-256 calls (no arbitrary-mask provider support), no-grad and pre-2.13 default-context calls, deterministic mode and preexisting/replaced provider functions delegate. Verify provider identity before reusing its cached handle. No math fallback or retry; graph capture requires prior provider/kernel warmup.",
+        upstream="PyTorch v2.6.0/v2.7.1/v2.8.0 SDPA schemas are identical; flash_attn_3 0.2.3-0.2.6+musa and MATE 0.2.3-0.2.6 source/independent FP64 forward-backward probes audited (installed 0.2.3 exposes flash_attn_func(q,k,v,softmax_scale=,causal=)). flash_attn_3 0.2.8+musa / MATE 0.2.8 re-audited on Torch/MUSA 2.9.0.post1: interface markers unchanged, independent FP64 256-wide GQA forward/backward correct, native Flash-only SDPA still rejects width 256. 0.2.7 was never audited and stays excluded. Torch/MUSA 2.13.0.post1: the unpatched Flash-only head256 SDPA path hard-crashes (SIGFPE, exit 136, before any case output; recorded in the full-suite baseline), so the patch remains required on 2.13; <2.14 is the audited conservative upper boundary of the torch_musa window. 2026-12-09 default-context probes (torch_musa 2.13.0.post1): width-256 bf16 backward SIGFPEs without an exclusive flash context too (transformers 5.17 sdpa_attention calls F.sdpa in the default backend context); masked width-256 calls crash natively in all four forms (none/4D-bool/2D-bool/float-additive) but stay delegated because the local provider has no arbitrary-mask support; native SDPA auto-repeats integral GQA without enable_gqa, so the preflight accepts integral ratios regardless of the flag.",
+        remove_when="Remove when native MUSA Flash-only head256 SDPA passes original GQA, independent forward/backward, autocast, layout and graph regressions without local FA3 dispatch, and default-context gradient-required calls on the >= 2.13 release line pass natively.",
     ),
 )

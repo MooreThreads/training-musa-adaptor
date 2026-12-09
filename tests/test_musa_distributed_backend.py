@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -53,6 +53,72 @@ def test_positional_and_keyword_preserve_remaining_arguments(musa):
 def test_non_musa_factory_declines(monkeypatch):
     monkeypatch.delattr(torch, "musa", raising=False)
     assert patch.replace_group_creation(Mock()) is None
+
+
+def _partial_torch_musa(monkeypatch):
+    """``torch.musa`` as torch_musa binds it mid-``__init__``: the module
+    object exists, but ``is_available`` is defined in ``_full.py``, which
+    runs later, so the partial module's ``__getattr__`` raises for it
+    (torch_musa/__init__.py).  Probes that swallow ``AttributeError``
+    answer "not available yet" instead of crashing."""
+    partial = ModuleType("torch_musa_partial")
+
+    def _missing(name):
+        raise AttributeError(f"partial torch_musa has no attribute {name!r}")
+
+    partial.__getattr__ = _missing
+    monkeypatch.setattr(torch, "musa", partial, raising=False)
+    monkeypatch.setattr(torch._C, "_has_cuda", False)
+    return partial
+
+
+def test_half_initialized_musa_factory_installs_wrapper(monkeypatch):
+    """Regression (2026-12-07): with a ``src`` egg-info flipping the backend
+    entry order, the automatic entry's already-imported sweep runs while
+    torch_musa is mid-initialization; the old apply-time
+    ``torch.musa.is_available()`` probe raised through the partial module's
+    ``__getattr__`` and failed the whole ``torch_musa`` backend entry.  The
+    factory must install the wrapper -- device availability is a call-time
+    question, never an apply-time one."""
+    _partial_torch_musa(monkeypatch)
+    original = Mock()
+    wrapped = patch.replace_group_creation(original)
+    assert wrapped is not None
+    # Called while torch_musa is still partial: delegate, nothing mapped.
+    wrapped(backend="nccl")
+    original.assert_called_with(backend="nccl")
+
+
+def test_half_initialized_musa_wrapper_maps_once_complete(monkeypatch):
+    _partial_torch_musa(monkeypatch)
+    calls = []
+
+    def original(backend=None):
+        calls.append(backend)
+        return "group"
+
+    wrapped = patch.replace_group_creation(original)
+    # torch_musa finished initializing: torch.musa now answers is_available.
+    monkeypatch.setattr(
+        torch, "musa", SimpleNamespace(is_available=lambda: True), raising=False
+    )
+    assert wrapped(backend="nccl") == "group"
+    assert calls == ["mccl"]
+
+
+def test_musa_form_without_devices_delegates_at_call(monkeypatch):
+    """The apply-time gate checks the stack form only; a MUSA-form stack
+    with no usable devices delegates each call to the original instead of
+    translating backends the accelerator cannot serve."""
+    monkeypatch.setattr(
+        torch, "musa", SimpleNamespace(is_available=lambda: False), raising=False
+    )
+    monkeypatch.setattr(torch._C, "_has_cuda", False)
+    original = Mock()
+    wrapped = patch.replace_group_creation(original)
+    assert wrapped is not None
+    wrapped(backend="nccl")
+    original.assert_called_with(backend="nccl")
 
 
 def test_mccl_extended_factory_preserves_public_options_and_legacy_defaults():

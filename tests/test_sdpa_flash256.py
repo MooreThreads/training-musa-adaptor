@@ -1,5 +1,6 @@
 """Dispatch must reject unsupported requests before importing FA3."""
 
+import sys
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -56,6 +57,7 @@ def test_rejected_calls_delegate(stub_module, monkeypatch, case):
             )
         ),
         are_deterministic_algorithms_enabled=lambda: case == "deterministic",
+        is_grad_enabled=lambda: False,
         is_autocast_enabled=lambda device: False,
     )
     monkeypatch.setattr(patch, "module_source_contains", lambda *args: True)
@@ -129,15 +131,13 @@ def test_real_flash256(tmp_path):
         pytest.skip("no MUSA device")
     assert result.returncode == 0, result.stdout + result.stderr
     assert '"graph_exact": true' in result.stdout
+    assert '"default_context_rescue": true' in result.stdout
 
 
 @pytest.mark.parametrize(
     "package,version",
     [
         ("torch-musa", "2.7.0"),
-        # The torch_musa window extends to <2.14, so
-        # 2.10.0 now admits; the 2.14 boundary and its same-base prerelease
-        # stay out.
         ("torch-musa", "2.14"),
         ("torch-musa", "2.14.0rc1"),
         ("flash-attn-3", "0.2.3+musa"),
@@ -180,9 +180,6 @@ def test_gate_rejection(engine, stub_module, monkeypatch, package, version):
         ("2.7.1", "0.2.4+musa", "0.2.4"),
         ("2.7.1", "0.2.6+musa", "0.2.6"),
         ("2.9.0.post1", "0.2.8+musa", "0.2.8"),
-        # The torch_musa window extends to <2.14;
-        # 2.13.0.post1 and its local vendor build both admit (post and
-        # local suffixes stay inside range checks).
         ("2.13.0.post1", "0.2.8+musa", "0.2.8"),
         ("2.13.0.post1+ea6d1ac", "0.2.8+musa", "0.2.8"),
     ],
@@ -225,6 +222,7 @@ def provider_runtime(stub_module, monkeypatch):
         device = SimpleNamespace(type="musa")
         dtype = "half"
         shape = (1, 8, 16, 256)
+        requires_grad = False
 
         def stride(self, dim):
             return 1
@@ -239,6 +237,8 @@ def provider_runtime(stub_module, monkeypatch):
             return self
 
     capture = {"active": False}
+    flags = {"flash": True, "math": False, "efficient": False, "cudnn": False}
+    grad = {"enabled": False}
     stub_module(
         "torch",
         Tensor=Tensor,
@@ -249,13 +249,14 @@ def provider_runtime(stub_module, monkeypatch):
         float32="float",
         backends=SimpleNamespace(
             cuda=SimpleNamespace(
-                flash_sdp_enabled=lambda: True,
-                math_sdp_enabled=lambda: False,
-                mem_efficient_sdp_enabled=lambda: False,
-                cudnn_sdp_enabled=lambda: False,
+                flash_sdp_enabled=lambda: flags["flash"],
+                math_sdp_enabled=lambda: flags["math"],
+                mem_efficient_sdp_enabled=lambda: flags["efficient"],
+                cudnn_sdp_enabled=lambda: flags["cudnn"],
             )
         ),
         are_deterministic_algorithms_enabled=lambda: False,
+        is_grad_enabled=lambda: grad["enabled"],
         is_autocast_enabled=lambda device: False,
         autocast=lambda *args, **kwargs: nullcontext(),
         musa=SimpleNamespace(is_current_stream_capturing=lambda: capture["active"]),
@@ -271,11 +272,20 @@ def provider_runtime(stub_module, monkeypatch):
     stub_module("flash_attn_3", interface=module)
     monkeypatch.setattr(patch, "module_source_contains", lambda *args: True)
     original = Mock(return_value=object())
-    return patch.replace_sdpa(original), original, module, calls, Tensor(), capture
+    return (
+        patch.replace_sdpa(original),
+        original,
+        module,
+        calls,
+        Tensor(),
+        capture,
+        flags,
+        grad,
+    )
 
 
 def test_provider_replacement_before_and_after_first_call(provider_runtime):
-    wrapped, original, module, calls, tensor, _ = provider_runtime
+    wrapped, original, module, calls, tensor, _, _, _ = provider_runtime
     native = module.flash_attn_func
     module.flash_attn_func = Mock()
     assert wrapped(tensor, tensor, tensor) is original.return_value
@@ -290,7 +300,7 @@ def test_provider_replacement_before_and_after_first_call(provider_runtime):
 
 
 def test_provider_error_is_not_retried(provider_runtime):
-    wrapped, original, module, _, tensor, _ = provider_runtime
+    wrapped, original, module, _, tensor, _, _, _ = provider_runtime
     error = RuntimeError("vendor JIT failure")
     calls = []
 
@@ -307,9 +317,112 @@ def test_provider_error_is_not_retried(provider_runtime):
 
 
 def test_first_capture_refuses_before_import(provider_runtime):
-    wrapped, original, _, calls, tensor, capture = provider_runtime
+    wrapped, original, _, calls, tensor, capture, _, _ = provider_runtime
     capture["active"] = True
     with pytest.raises(RuntimeError, match="warmup"):
         wrapped(tensor, tensor, tensor)
     assert not calls
     original.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "version,expected",
+    [
+        ("2.13.0.post1+ea6d1ac", (2, 13)),
+        ("2.13.0.post1", (2, 13)),
+        ("2.9.0.post1", (2, 9)),
+        ("2.7.1", (2, 7)),
+        ("", None),
+        ("unknown-release", None),
+    ],
+)
+def test_release_line_parses_vendor_versions(stub_module, version, expected):
+    stub_module("torch_musa", __version__=version)
+    assert patch._torch_musa_release_line() == expected
+
+
+def test_release_line_returns_none_without_torch_musa(monkeypatch):
+    monkeypatch.setitem(sys.modules, "torch_musa", None)
+    assert patch._torch_musa_release_line() is None
+
+
+def test_release_line_returns_none_when_import_fails(fake_package):
+    fake_package("torch_musa", "raise RuntimeError('broken vendor build')")
+    assert patch._torch_musa_release_line() is None
+
+
+def test_default_context_rescue_dispatches_provider(provider_runtime, monkeypatch):
+    wrapped, original, module, calls, tensor, _, flags, grad = provider_runtime
+    flags.update(math=True, efficient=True, cudnn=True)
+    grad["enabled"] = True
+    tensor.requires_grad = True
+    monkeypatch.setattr(patch, "_torch_musa_release_line", lambda: (2, 13))
+    monkeypatch.setattr(
+        "training_musa_adaptor.ops.attention._mate_024_requires_varlen",
+        lambda: False,
+    )
+    assert wrapped(tensor, tensor, tensor, scale=0.125) is tensor
+    assert calls == [(0.125, False)]
+    original.assert_not_called()
+
+
+@pytest.mark.parametrize("no_grad_mode", ["autograd_off", "leaf_off"])
+def test_default_context_rescue_without_grad_delegates(
+    provider_runtime, monkeypatch, no_grad_mode
+):
+    wrapped, original, module, calls, tensor, _, flags, grad = provider_runtime
+    flags.update(math=True, efficient=True, cudnn=True)
+    if no_grad_mode == "autograd_off":
+        tensor.requires_grad = True
+    else:
+        grad["enabled"] = True
+    monkeypatch.setattr(patch, "_torch_musa_release_line", lambda: (2, 13))
+    assert wrapped(tensor, tensor, tensor) is original.return_value
+    assert calls == []
+    original.assert_called_once_with(
+        tensor, tensor, tensor, None, 0.0, False, scale=None, enable_gqa=False
+    )
+
+
+def test_default_context_rescue_old_release_line_delegates(
+    provider_runtime, monkeypatch
+):
+    wrapped, original, module, calls, tensor, _, flags, grad = provider_runtime
+    flags.update(math=True, efficient=True, cudnn=True)
+    grad["enabled"] = True
+    tensor.requires_grad = True
+    monkeypatch.setattr(patch, "_torch_musa_release_line", lambda: (2, 9))
+    assert wrapped(tensor, tensor, tensor) is original.return_value
+    assert calls == []
+
+
+def test_default_context_rescue_with_flash_disabled_delegates(
+    provider_runtime, monkeypatch
+):
+    wrapped, original, module, calls, tensor, _, flags, grad = provider_runtime
+    flags.update(math=True, efficient=True, cudnn=True, flash=False)
+    grad["enabled"] = True
+    tensor.requires_grad = True
+    monkeypatch.setattr(patch, "_torch_musa_release_line", lambda: (2, 13))
+    assert wrapped(tensor, tensor, tensor) is original.return_value
+    assert calls == []
+
+
+def test_integral_gqa_without_flag_dispatches(provider_runtime):
+    wrapped, original, module, calls, tensor, _, _, _ = provider_runtime
+    kv = type(tensor)()
+    kv.shape = (1, 2, 16, 256)
+    assert wrapped(tensor, kv, kv, scale=0.125) is tensor
+    assert calls == [(0.125, False)]
+    original.assert_not_called()
+
+
+def test_nonintegral_gqa_delegates(provider_runtime):
+    wrapped, original, module, calls, tensor, _, _, _ = provider_runtime
+    kv = type(tensor)()
+    kv.shape = (1, 3, 16, 256)
+    assert wrapped(tensor, kv, kv) is original.return_value
+    assert calls == []
+    original.assert_called_once_with(
+        tensor, kv, kv, None, 0.0, False, scale=None, enable_gqa=False
+    )

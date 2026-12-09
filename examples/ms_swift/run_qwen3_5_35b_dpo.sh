@@ -73,6 +73,7 @@ mkdir -p -- "$RUN_DIR"
 export TORCH_DEVICE_BACKEND_AUTOLOAD=1
 export TRAINING_MUSA_ADAPTOR_AUTOLOAD=1
 export OMP_NUM_THREADS="${OMP_NUM_THREADS:-1}"
+export TORCHINDUCTOR_COMPILE_THREADS="${TORCHINDUCTOR_COMPILE_THREADS:-1}"
 export TOKENIZERS_PARALLELISM=false
 export PYTHONUNBUFFERED=1
 # Policy and reference weights are both resident; the transient 248k-vocab CE
