@@ -82,7 +82,6 @@ def replace_projector(original: Any) -> Any:
     return forward
 
 
-_GATES = ("transformers >=5.16.1,<5.20", "torch_musa >=2.7.1,<2.7.2")
 PATCHES = (
     AttrPatch(
         id="transformers.inkling.scale-plan.cpu-context",
@@ -147,158 +146,6 @@ PATCHES += (
         strategy="Only for explicit plain MUSA fp64 noise, transfer that ranking input to CPU and delegate the entire original masking function; upstream moves integer indices back to the feature device. Preserve feature dtype, RNG and gather gradients; reject capture.",
         upstream="ViTMAEEmbeddings.random_masking and forward are identical across v5.15.1/v5.16.0/v5.16.1/v5.17.0; gate remains the device-tested 5.16.1/musa2.7.1 combination, source hashes in the local-kernel audit.",
         remove_when="Remove when MUSA fp64 argsort preserves exact double ordering; validate near ties, mask and restore indices, feature gradients and original ViTMAE nodes without the patch.",
-    ),
-)
-
-
-def replace_topk_mask_indices(original: Any) -> Any:
-    import torch
-
-    @functools.wraps(original)
-    def build_mask(self, topk_indices, query_states, kv_length):
-        if (
-            type(topk_indices) is torch.Tensor
-            and topk_indices.device.type in ("musa", "cpu")
-            and topk_indices.dtype == torch.int32
-        ):
-            topk_indices = topk_indices.to(dtype=torch.int64)
-        return original(self, topk_indices, query_states, kv_length)
-
-    return build_mask
-
-
-PATCHES += (
-    AttrPatch(
-        id="transformers.glm5-next.topk-mask.int64-indices",
-        target="transformers.models.glm5_next.modeling_glm5_next:Glm5NextTextAttention.build_attention_mask_from_topk",
-        replace=replace_topk_mask_indices,
-        version_gates=_GATES,
-        rationale="After eager KDA JIT succeeds, GLM5 Next's int32 indexer output reaches a scatter_add_ implementation that requires int64 indices on both CPU and MUSA in this vendor stack.",
-        strategy="Promote only the plain CPU/MUSA int32 top-k index tensor before delegating the original mask builder; preserve invalid sentinel filtering, duplicate counts, eager versus SDPA masks and query dtype/device. No global scatter_add_ replacement.",
-        upstream="GLM5 Next absent in v5.15.1/v5.16.0; build_attention_mask_from_topk and its forward caller identical in v5.16.1/v5.17.0, source audit recorded in local-kernel assessment.",
-        remove_when="Remove when the original mask builder accepts its indexer output on MUSA; verify invalid/duplicate indices, eager/additive and SDPA/bool masks, and original GLM5 Next nodes without this patch.",
-    ),
-)
-
-
-def replace_zaya_qk_norm(original: Any) -> Any:
-    """Contiguous norm operands avoid MUSA NormBackward1 mask layout errors."""
-    import torch
-    from torch.overrides import TorchFunctionMode
-
-    musa = getattr(torch, "musa", None)
-    if musa is None or not musa.is_available():
-        return None
-    tensor_norm = torch.Tensor.norm
-
-    class ContiguousNormInput(TorchFunctionMode):
-        def __torch_function__(self, func, types, args=(), kwargs=None):
-            kwargs = kwargs or {}
-            value: Any = args[0] if args else None
-            if (
-                func is tensor_norm
-                and type(value) is torch.Tensor
-                and value.device.type == "musa"
-                and value.dtype in (torch.float16, torch.bfloat16, torch.float32)
-                and value.ndim == 4
-                and not value.is_contiguous()
-                and len(args) == 1
-                and kwargs.get("p") == 2
-                and kwargs.get("dim") == -1
-                and kwargs.get("keepdim") is True
-            ):
-                # Only the norm operand is copied. The original q/k tensors
-                # still feed the normalization multiply, preserving layout,
-                # clamp/zero behavior, learned key temperature and autograd.
-                args = (value.contiguous(),)
-            return func(*args, **kwargs)
-
-    @functools.wraps(original)
-    def forward(self, query_states, key_states):
-        with ContiguousNormInput():
-            return original(self, query_states, key_states)
-
-    return forward
-
-
-PATCHES += (
-    AttrPatch(
-        id="transformers.zaya.qk-norm.contiguous-operand",
-        target="transformers.models.zaya.modeling_zaya:ZayaQKNorm.forward",
-        replace=replace_zaya_qk_norm,
-        version_gates=_GATES,
-        rationale="Zaya CCA emits noncontiguous BLHD q/k; MUSA NormBackward1 applies an incompatible broadcast mask for this layout and fails with FillOp RunMask (ref 16, src 2). Contiguous norm operands use the native supported backward.",
-        strategy="Only within captured ZayaQKNorm.forward, copy noncontiguous plain 4D MUSA fp32/fp16/bf16 Tensor.norm(p=2, dim=-1, keepdim=True) operands to contiguous device storage. Keep original norm kernel, dtype, epsilon/clamp, q/k multiply layout, learned temperature and gradients. No host copies, new reduction formula or global norm patch; extra q/k-sized temporary storage.",
-        upstream="ZayaQKNorm.__init__/forward and ZayaAttention.forward identical v5.15.1/v5.16.0/v5.16.1/v5.17.0; anomaly and noncontiguous norm diagnostics identify NormBackward1 rather than router where/masked_fill.",
-        remove_when="Remove when MUSA norm backward accepts the original CCA strides; verify zero/small norms, per-head temperature gradients and all six original training/checkpoint nodes without the patch.",
-    ),
-)
-
-
-def replace_qwen4_cpu_scatter(original: Any) -> Any:
-    """QSA's int32 token table must use int64 at its CPU scatter boundary."""
-    import torch
-    from torch.overrides import TorchFunctionMode
-
-    musa = getattr(torch, "musa", None)
-    if musa is None or not musa.is_available():
-        return None
-    # TorchFunctionMode receives the current public method, including the
-    # existing MUSA scatter wrapper, rather than its unwrapped descriptor.
-    scatter = torch.Tensor.scatter
-
-    class CpuScatterIndices(TorchFunctionMode):
-        def __torch_function__(self, func, types, args=(), kwargs=None):
-            kwargs = kwargs or {}
-            if (
-                func is scatter
-                and len(args) >= 3
-                and type(args[0]) is torch.Tensor
-                and args[0].device.type == "cpu"
-                and type(args[2]) is torch.Tensor
-                and args[2].device.type == "cpu"
-                and args[2].dtype == torch.int32
-            ):
-                args = (*args[:2], args[2].to(torch.int64), *args[3:])
-            return func(*args, **kwargs)
-
-    @functools.wraps(original)
-    def forward(
-        self, hidden_states, position_embeddings, attention_mask, past_key_values
-    ):
-        if (
-            type(hidden_states) is not torch.Tensor
-            or hidden_states.device.type != "cpu"
-        ):
-            return original(
-                self,
-                hidden_states,
-                position_embeddings,
-                attention_mask,
-                past_key_values,
-            )
-        with CpuScatterIndices():
-            return original(
-                self,
-                hidden_states,
-                position_embeddings,
-                attention_mask,
-                past_key_values,
-            )
-
-    return forward
-
-
-PATCHES += (
-    AttrPatch(
-        id="transformers.qwen4-exp.qsa.cpu-scatter-indices",
-        target="transformers.models.qwen4_exp.modeling_qwen4_exp:Qwen4ExpTextQSAIndexer.forward",
-        replace=replace_qwen4_cpu_scatter,
-        version_gates=_GATES,
-        rationale="Qwen4 QSA stores selected token indices as int32; after CPU GDN routing is repaired, checkpoint/CPU training reaches Tensor.scatter, whose torch 2.7.1 CPU kernel requires int64 indices too.",
-        strategy="Within the captured QSA indexer only, convert plain CPU int32 scatter indices to int64 at the native operator boundary. Preserve values, sentinel-column dropping, masks, original CPU tables and all other operators; existing MUSA scatter adaptation remains independent.",
-        upstream="Qwen4ExpTextQSAIndexer.forward and its caller Qwen4ExpTextAttention.forward audited across locally available HF release tags; current verified 5.16.1/MUSA2.7.1 stack only, see the baseline audit evidence.",
-        remove_when="Remove when upstream emits CPU-compatible scatter indices; rerun CPU training/composite and sharded checkpoint nodes without the patch.",
     ),
 )
 
@@ -427,16 +274,6 @@ def replace_patchtst_batchnorm_layout(original: Any) -> Any:
 
 PATCHES += (
     AttrPatch(
-        id="transformers.patchtst.batchnorm.contiguous-input",
-        target="transformers.models.patchtst.modeling_patchtst:PatchTSTBatchNorm.forward",
-        replace=replace_patchtst_batchnorm_layout,
-        version_gates=_GATES,
-        rationale="PatchTST transposes BLD inputs to noncontiguous BDL before BatchNorm1d; the MUSA 2.7.1 native backward explicitly rejects noncontiguous tensors.",
-        strategy="Only inside captured PatchTSTBatchNorm.forward, materialize noncontiguous plain 3D MUSA fp32 functional batch_norm inputs on the same device. Preserve the original BN module, hooks, affine parameters, running statistics, momentum/epsilon, mode and autograd. CPU/subclass paths delegate; adds one input-sized device copy.",
-        upstream="PatchTSTBatchNorm class identical across v5.15.1/v5.16.0/v5.16.1/v5.17.0; actual vendor error says BatchNormRunBwd only support contiguous tensor. See the PatchTST BN audit evidence.",
-        remove_when="Remove when native MUSA BatchNorm backward accepts the original transposed layout; compare output, input/affine gradients, train/eval statistics and original training nodes without the patch.",
-    ),
-    AttrPatch(
         id="transformers.patchtst.batchnorm.contiguous-input.torch29",
         target="transformers.models.patchtst.modeling_patchtst:PatchTSTBatchNorm.forward",
         replace=replace_patchtst_batchnorm_layout,
@@ -510,20 +347,6 @@ def replace_deepseek_router_topk(original: Any) -> Any:
 
 PATCHES += (
     AttrPatch(
-        id="transformers.deepseek-v3.router.valid-topk-indices",
-        target="transformers.models.deepseek_v3.modeling_deepseek_v3:DeepseekV3TopkRouter.forward",
-        replace=replace_deepseek_router_topk,
-        version_gates=_GATES,
-        rationale="MUSA small-row topk returns index 255 for selected -inf entries in group-masked expert scores; subsequent gather reads invalid weights, causing unstable DeepSeek/Kimi continuation logits.",
-        strategy="Within the captured router only, replace its final plain MUSA fp32 topk over up to 256 experts by descending device sort and contiguous slicing. Keep original logits, group mask, gather, normalization and scaling; preserve CPU/subclass/other calls and do not retry errors.",
-        upstream="DeepseekV3TopkRouter and MoE caller audited at v5.15.1/v5.16.0/v5.16.1/v5.17.0; runtime pins tested 5.16.1. See TRANSFORMERS_MUSA_ROUTER_TOPK_2026-10-08.md for the primitive reproducer and source boundary.",
-        remove_when="Remove when native MUSA topk yields in-range unique indices for partially/all masked rows; rerun independent router gradient and original DeepSeek/Kimi generation checks without this patch.",
-    ),
-)
-
-
-PATCHES += (
-    AttrPatch(
         id="transformers.deepseek-v3.router.valid-topk-indices.torch29",
         target="transformers.models.deepseek_v3.modeling_deepseek_v3:DeepseekV3TopkRouter.forward",
         replace=replace_deepseek_router_topk,
@@ -532,89 +355,6 @@ PATCHES += (
         strategy="Reuse the independently validated bounded router-only descending sort/slice repair. Keep the old 2.7 gate, original scores/group selection/normalization/scaling and autograd, and preserve CPU/subclass/large-expert/other calls.",
         upstream="DeepseekV3TopkRouter and DeepseekV3MoE match in HF v5.15.1/v5.16.1/v5.19.0 after ignoring argument annotations. Native 2.9.0.post1 probes reproduce invalid/duplicate indices for 8 and 64 experts; fixed 8/64/256 expert FP32/FP16/BF16 weights and gradients pass. torch-musa 2.13.0.post1 (ea6d1ac, MTT S5000) probes reproduce the duplicate sentinel-row index across n=8/64/256 x fp32/fp16/bf16 with finite=k-2 while gathers, finite ordering and index range stay valid and torch.return_types.topk exists; the audited range covers the verified 2.13 line, 2.14 is an unaudited conservative bound, not a known break.",
         remove_when="Native masked topk returns valid unique indices and corresponding values, and DeepSeek/Kimi determinism, continuation, save/load and gradients pass without the 2.9 variant.",
-    ),
-)
-
-
-def replace_kimi_position_embedding_bag(original: Any) -> Any:
-    """Compute Kimi's fixed-size half-precision interpolation bags on device."""
-    import torch
-    import torch.nn.functional as F
-    from torch.overrides import TorchFunctionMode
-
-    musa = getattr(torch, "musa", None)
-    if musa is None or not musa.is_available():
-        return None
-    embedding_bag = F.embedding_bag
-
-    class InterpolationBags(TorchFunctionMode):
-        def __torch_function__(self, func, types, args=(), kwargs=None):
-            kwargs = kwargs or {}
-            if (
-                func is embedding_bag
-                and len(args) == 2
-                # F.embedding_bag supplies its normalized defaults to the mode.
-                and {k: v for k, v in kwargs.items() if k != "per_sample_weights"}
-                == {
-                    "offsets": None,
-                    "max_norm": None,
-                    "norm_type": 2,
-                    "scale_grad_by_freq": False,
-                    "mode": "sum",
-                    "sparse": False,
-                    "include_last_offset": False,
-                    "padding_idx": None,
-                }
-            ):
-                indices, table = args
-                weights = kwargs.get("per_sample_weights")
-                if (
-                    all(type(t) is torch.Tensor for t in (indices, table, weights))
-                    and table.device.type == "musa"
-                    and indices.device == weights.device == table.device
-                    and table.dtype in (torch.float16, torch.bfloat16)
-                    and weights.dtype == table.dtype
-                    and indices.dtype == torch.int64
-                    and indices.ndim == table.ndim == 2
-                    and weights.shape == indices.shape
-                    and indices.shape[1] in (4, 16)
-                ):
-                    # Preserve the quantized interpolation weights supplied by
-                    # upstream. Accumulate products/duplicate-index gradients
-                    # in fp32, rounding once back to the table dtype.
-                    values = (
-                        table.float()
-                        .index_select(0, indices.reshape(-1))
-                        .reshape(*indices.shape, table.shape[1])
-                    )
-                    return (
-                        (values * weights.float().unsqueeze(-1)).sum(1).to(table.dtype)
-                    )
-            return func(*args, **kwargs)
-
-    @functools.wraps(original)
-    def forward(self, hidden_states, grid_thw, **kwargs):
-        if (
-            type(hidden_states) is not torch.Tensor
-            or hidden_states.device.type != "musa"
-        ):
-            return original(self, hidden_states, grid_thw, **kwargs)
-        with InterpolationBags():
-            return original(self, hidden_states, grid_thw, **kwargs)
-
-    return forward
-
-
-PATCHES += (
-    AttrPatch(
-        id="transformers.kimi-k25.position.weighted-bags",
-        target="transformers.models.kimi_k25.modeling_kimi_k25:Kimi_K25VisionPositionEmbeddings.forward",
-        replace=replace_kimi_position_embedding_bag,
-        version_gates=_GATES,
-        rationale="Kimi vision bicubic positional interpolation calls weighted embedding_bag, whose half-precision output is unsupported by torch_musa 2.7.1.",
-        strategy="Only inside the captured vision position forward, replace plain MUSA fp16/bf16 two-dimensional 4/16-neighbor weighted sum bags with device gather and fp32 accumulation cast back to the table dtype. Keep upstream interpolation indices/quantized coefficients, temporal embedding, parameters, gradients and all other calls.",
-        upstream="Kimi_K25VisionPositionEmbeddings class identical at v5.15.1/v5.16.0/v5.16.1/v5.17.0; runtime pins tested vendor stack. See TRANSFORMERS_MUSA_KIMI_POSITION_2026-10-08.md.",
-        remove_when="Remove once native half embedding_bag supports weighted fixed-size bags with independent output/table/coefficient gradient equivalence and Kimi static-cache generation passes without the patch.",
     ),
 )
 
@@ -684,20 +424,6 @@ def replace_eomt_sdpa_mask_dtype(original: Any) -> Any:
             )
 
     return forward
-
-
-PATCHES += (
-    AttrPatch(
-        id="transformers.eomt.sdpa.fp32-additive-mask",
-        target="transformers.models.eomt.modeling_eomt:EomtAttention.forward",
-        replace=replace_eomt_sdpa_mask_dtype,
-        version_gates=_GATES,
-        rationale="EOMT creates a finite FP32 additive mask (1/-1e9), but MUSA math SDPA rejects that mask alongside fp16/bf16 Q/K/V.",
-        strategy="Only inside EomtAttention, promote matching half self-attention Q/K/V to FP32 when math SDPA is enabled and the no-dropout noncausal FP32 mask contract matches, then restore output dtype. Preserve mask values, scale, gradients, layout and explicit Flash-only requests; no execution retry or global backend changes.",
-        upstream="EomtAttention and finite additive-mask producer audited across v5.15.1/v5.16.0/v5.16.1/v5.17.0; runtime pins tested vendor stack. See TRANSFORMERS_MUSA_EOMT_MASK_2026-10-08.md.",
-        remove_when="Remove when native half math SDPA supports EOMT's original FP32 mask with independent value/gradient equivalence; rerun original fp16/bf16 math inference nodes without the patch.",
-    ),
-)
 
 
 PATCHES += (
@@ -983,35 +709,6 @@ def replace_keypoint_matching_max_layout(original: Any) -> Any:
             return original(*args, **kwargs)
 
     return matching
-
-
-# The matching functions are identical in HF 5.15.1/5.16.0/5.16.1/5.17.0.
-# Device acceptance remains pinned to 5.16.1 with the audited MUSA 2.7.1 stack.
-PATCHES += tuple(
-    AttrPatch(
-        id=f"transformers.{model}.matching.max-layout",
-        target=target,
-        replace=replace_keypoint_matching_max_layout,
-        version_gates=(
-            "transformers >=5.16.1,<5.20",
-            "torch_musa >=2.7.1,<2.7.2",
-        ),
-        rationale="MUSA max(dim) reads incorrect values and indices from dustbin-trimmed singleton-batch assignment matrices, breaking single versus batched keypoint matching.",
-        strategy="Scope a TorchFunctionMode to the original matching function. Materialize plain MUSA fp32/fp16/bf16 rank-three singleton-batch row-gapped inputs only for Tensor.max on the matching dimensions; delegate all other operations and keep native autograd and return types.",
-        upstream="HF LightGlue get_matches_from_scores and SuperGlue _match_image_pair are source-identical across 5.15.1-5.17.0; vendor MaxDim/ReduceIndicesCall receives the strided slice. See the keypoint audit evidence.",
-        remove_when="Remove when native max values, first indices and gradients match CPU for singleton-batch sliced matrices, and both original model batching tests pass without the patch.",
-    )
-    for model, target in (
-        (
-            "lightglue",
-            "transformers.models.lightglue.modeling_lightglue:get_matches_from_scores",
-        ),
-        (
-            "superglue",
-            "transformers.models.superglue.modeling_superglue:SuperGlueForKeypointMatching._match_image_pair",
-        ),
-    )
-)
 
 
 PATCHES += tuple(

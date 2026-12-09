@@ -5,40 +5,12 @@ from __future__ import annotations
 import functools
 
 from ..._engine import AttrPatch
-from ...backends import musa_available
 
-_NAMESPACE_GATES = ("megatron-bridge >=0.7,<0.8", "torch_musa >=2.9,<2.10")
-# Audited on torch_musa 2.9.0.post1 and 2.13.0.post1+ea6d1ac: PyTorch 2.13
-# exposes nn.functional.grouped_mm natively (so grouped-mm-namespace stays
-# <2.10), while Bridge 0.7.1 _can_use_grouped_mm still checks sm >= (8, 0).
-_ELIGIBILITY_GATES = ("megatron-bridge >=0.7,<0.8", "torch_musa >=2.9,<2.14")
+# Audited on torch_musa 2.13.0.post1+ea6d1ac: PyTorch 2.13 exposes
+# nn.functional.grouped_mm natively while Bridge 0.7.1 _can_use_grouped_mm
+# still checks sm >= (8, 0).
+_ELIGIBILITY_GATES = ("megatron-bridge >=0.7,<0.8", "torch_musa >=2.13,<2.14")
 _MODULE = "megatron.bridge.peft.utils"
-_SCHEMA = "aten::_grouped_mm(Tensor self, Tensor mat2, Tensor? offs=None, Tensor? bias=None, ScalarType? out_dtype=None) -> Tensor"
-
-
-class _ModuleView:
-    def __init__(self, original, name, value):
-        self._original = original
-        setattr(self, name, value)
-
-    def __getattr__(self, name):
-        return getattr(self._original, name)
-
-
-def _grouped_mm_nn(original):
-    import torch
-
-    if (
-        original is not torch.nn
-        or hasattr(original.functional, "grouped_mm")
-        or not musa_available()
-        or torch.musa.get_device_capability() != (3, 1)
-        or not callable(getattr(torch, "_grouped_mm", None))
-        or str(torch.ops.aten._grouped_mm.default._schema) != _SCHEMA
-    ):
-        return None
-    functional = _ModuleView(original.functional, "grouped_mm", torch._grouped_mm)
-    return _ModuleView(original, "functional", functional)
 
 
 def _grouped_mm_eligible(original):
@@ -78,22 +50,12 @@ def _grouped_mm_eligible(original):
 
 PATCHES = (
     AttrPatch(
-        id="megatron.bridge.peft.grouped-mm-namespace",
-        target=_MODULE + ":nn",
-        replace=_grouped_mm_nn,
-        version_gates=_NAMESPACE_GATES,
-        rationale="The vendor PyTorch build supplies ATen's grouped matmul but omits the functional name used by Bridge.",
-        strategy="Expose the verified ATen callable through Bridge PEFT's module-local nn.functional binding.",
-        upstream="Megatron Bridge 0.7.1 peft/utils.py GroupedExpertLinearAdapter._forward_grouped_projection and PyTorch 2.9 aten::_grouped_mm.",
-        remove_when="The public PyTorch grouped_mm entry supports the original Bridge expert-adapter forward and backward on S5000.",
-    ),
-    AttrPatch(
         id="megatron.bridge.peft.grouped-mm-eligibility",
         target=_MODULE + ":GroupedExpertLinearAdapter._can_use_grouped_mm",
         replace=_grouped_mm_eligible,
         version_gates=_ELIGIBILITY_GATES,
         rationale="Bridge's BF16 grouped GEMM capability test assumes a CUDA architecture number of at least 8.0.",
-        strategy="Select the vendor operation for contiguous co-located BF16 tensors with the matrix dimensions aligned to 16 bytes, after verifying module nn.functional.grouped_mm is present (either native on 2.13+ or shimmed by grouped-mm-namespace on 2.9).",
+        strategy="Select the vendor operation for contiguous co-located BF16 tensors with the matrix dimensions aligned to 16 bytes, after verifying module nn.functional.grouped_mm is present.",
         upstream="Megatron Bridge 0.7.1 peft/utils.py GroupedExpertLinearAdapter._can_use_grouped_mm.",
         remove_when="Bridge directly recognizes the S5000's grouped matmul and its autograd implementation.",
     ),

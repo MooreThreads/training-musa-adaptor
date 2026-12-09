@@ -84,9 +84,9 @@ PATCHES = (
         id="megatron.tensor-parallel.embedding.deterministic-weight-gradient",
         target="megatron.core.tensor_parallel.layers:VocabParallelEmbedding.forward",
         replace=_replace_forward,
-        # Audited on torch_musa 2.9.0.post1 and 2.13.0.post1+ea6d1ac: skewed
-        # BF16 index_select backward still shows >13.0 max error vs FP64.
-        version_gates=("megatron-core >=0.20,<0.21", "torch_musa >=2.9,<2.14"),
+        # Audited on torch_musa 2.13.0.post1+ea6d1ac (Core 0.20 + torch_musa 2.13 stack):
+        # skewed BF16 index_select backward still shows >13.0 max error vs FP64.
+        version_gates=("megatron-core >=0.20,<0.21", "torch_musa >=2.13,<2.14"),
         rationale="On S5000 repeated token gradients vary under BF16 indexing when deterministic_mode is enabled.",
         strategy="Only when deterministic_mode is True, keep indexing and TP collectives while summing observed rows in a stable order in FP32. Non-deterministic training retains upstream unaltered.",
         upstream="NVIDIA/Megatron-LM core_v0.20 VocabParallelEmbedding.forward.",

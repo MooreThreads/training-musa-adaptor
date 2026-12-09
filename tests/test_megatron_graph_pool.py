@@ -28,11 +28,14 @@ def pool_backend(monkeypatch):
     monkeypatch.setitem(original.__globals__, "ArgMetadata", Arg)
     monkeypatch.setattr(patch, "musa_available", lambda: True)
     begin = Mock()
-    monkeypatch.setattr(patch, "_load_begin", lambda: begin)
-    native = NS(_musa_endAllocateCurrentStreamToPool=Mock(), _musa_releasePool=Mock())
+    native = NS(
+        _musa_beginAllocateCurrentThreadToPool=begin,
+        _musa_endAllocateCurrentStreamToPool=Mock(),
+        _musa_releasePool=Mock(),
+    )
     graph = type("Graph", (), {})
     torch = NS(
-        version=NS(git_version="2.9.0"),
+        version=NS(git_version="2.13.0"),
         cuda=NS(CUDAGraph=graph),
         musa=NS(
             MUSAGraph=graph,
@@ -45,7 +48,7 @@ def pool_backend(monkeypatch):
             )
         ),
     )
-    vendor = NS(version=NS(git_version="2.9.0"), _MUSAC=native)
+    vendor = NS(version=NS(git_version="2.13.0"), _MUSAC=native)
     monkeypatch.setitem(sys.modules, "torch", torch)
     monkeypatch.setitem(sys.modules, "torch_musa", vendor)
     return Manager, Arg, original, torch, native, begin
@@ -86,27 +89,14 @@ def test_declines_foreign_device_or_metadata(pool_backend):
     begin.assert_not_called()
 
 
-@pytest.mark.parametrize("change", ["cuda", "globals"])
+@pytest.mark.parametrize("change", ["cuda", "globals", "missing_begin"])
 def test_preserves_existing_binding(pool_backend, monkeypatch, change):
-    _, _, original, torch, _, begin = pool_backend
+    _, _, original, torch, native, begin = pool_backend
     if change == "cuda":
         torch._C._cuda_beginAllocateCurrentThreadToPool = Mock()
-    else:
+    elif change == "globals":
         monkeypatch.delitem(original.__globals__, "CudaGraphManager")
+    else:
+        native._musa_beginAllocateCurrentThreadToPool = None
     assert patch._allocator(original) is None
     begin.assert_not_called()
-
-
-def test_prefers_native_musac_begin_when_exported(pool_backend):
-    manager, arg, original, _, native, jit_begin = pool_backend
-    native._musa_beginAllocateCurrentThreadToPool = Mock()
-    allocate = patch._allocator(original)
-    meta = arg()
-    buf = Mock()
-    meta.zeros_like = lambda: buf
-    allocate(meta)
-    native._musa_beginAllocateCurrentThreadToPool.assert_called_once_with(0, (0, 71))
-    jit_begin.assert_not_called()
-    assert buf.is_from_global_mempool is True
-    manager.global_mempool = None
-    gc.collect()

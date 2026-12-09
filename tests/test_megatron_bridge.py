@@ -22,12 +22,9 @@ torch = pytest.importorskip("torch")
 
 from training_musa_adaptor._engine import compat as _compat  # noqa: E402
 from training_musa_adaptor.patches.megatron_bridge import (  # noqa: E402
-    qwen3_vl_model,
     qwen3_vl_patch_embed,
     qwen3_vl_vision,
 )
-
-BLOCK = "megatron.bridge.models.qwen_vl.modelling_qwen3_vl.transformer_block"
 
 
 def test_sft_reopens_bridge_checkpoint_config_and_saved_tokenizer(
@@ -89,88 +86,6 @@ def _no_leaked_megatron_modules():
     yield
     for name in names() - before:
         sys.modules.pop(name, None)
-
-
-# ---------------------------------------------------------------------------
-# vision recompute chunks
-# ---------------------------------------------------------------------------
-class _Layer:
-    def __init__(self, number, calls):
-        self.layer_number = number + 1
-        self.calls = calls
-
-    def __call__(self, hidden_states, context, **_):
-        self.calls.append(self.layer_number - 1)
-        return hidden_states + 1, context
-
-
-def _vision_block(num_layers, recompute_num_layers, method="uniform"):
-    calls = []
-    layers = [_Layer(i, calls) for i in range(num_layers)]
-    config = types.SimpleNamespace(
-        recompute_method=method,
-        recompute_num_layers=recompute_num_layers,
-        fp8=False,
-        distribute_saved_activations=False,
-    )
-    block = types.SimpleNamespace(
-        config=config,
-        num_layers_per_pipeline_rank=num_layers,
-        deepstack_visual_indexes=[num_layers - 1],
-        deepstack_merger_list=[lambda h: h * 10],
-        tp_group=None,
-        _get_layer=lambda i: layers[i],
-    )
-    return block, calls
-
-
-@pytest.fixture
-def stub_block_module(monkeypatch):
-    stub = types.ModuleType(BLOCK)
-    stub.tensor_parallel = types.SimpleNamespace(
-        checkpoint=lambda fn, _distribute, *args: fn(*args)
-    )
-    stub.get_fp8_context = lambda *_: None
-    monkeypatch.setitem(sys.modules, BLOCK, stub)
-    return stub
-
-
-@pytest.mark.parametrize(
-    "num_layers,chunk", [(27, 2), (27, 4), (27, 1), (27, 27), (8, 3)]
-)
-def test_uniform_recompute_visits_every_layer_once(
-    stub_block_module, num_layers, chunk
-):
-    from training_musa_adaptor.patches.megatron_bridge.qwen3_vl_model import (
-        vision_checkpointed_forward,
-    )
-
-    block, calls = _vision_block(num_layers, chunk)
-    hidden, deepstack = vision_checkpointed_forward(
-        block, torch.zeros(2), None, None, None, None, None, None, False
-    )
-    assert calls == list(range(num_layers))
-    assert torch.equal(hidden, torch.full((2,), float(num_layers)))
-    assert len(deepstack) == 1 and torch.equal(deepstack[0], hidden * 10)
-
-
-def test_block_recompute_is_unchanged(stub_block_module):
-    from training_musa_adaptor.patches.megatron_bridge.qwen3_vl_model import (
-        vision_checkpointed_forward,
-    )
-
-    block, calls = _vision_block(5, 2, method="block")
-    vision_checkpointed_forward(
-        block, torch.zeros(1), None, None, None, None, None, None, False
-    )
-    assert calls == list(range(5))
-
-
-def test_checkpointed_forward_declines_on_upstream_drift():
-    def not_upstream(self):
-        return None
-
-    assert qwen3_vl_model._vision_checkpointed_forward(not_upstream) is None
 
 
 # ---------------------------------------------------------------------------
@@ -502,16 +417,6 @@ def _require_applied(bridge_result, *patch_ids):
         assert bridge_result["status"][patch_id][0] == "applied", patch_id
 
 
-def test_energon_provider_keeps_upstream_identity(bridge_result):
-    _require_applied(
-        bridge_result, "megatron.bridge.energon.provider.optional-test-loader"
-    )
-    assert "do_test" in bridge_result["energon_fields"]
-    assert bridge_result["energon_target"] == (
-        "megatron.bridge.data.energon.energon_provider.EnergonProvider"
-    )
-
-
 # ---------------------------------------------------------------------------
 # vision shape caches: parity with the upstream methods on real Bridge
 # ---------------------------------------------------------------------------
@@ -641,7 +546,6 @@ ROPE_SCRIPT = textwrap.dedent("""
 def test_cpu_mrope_ids_match_get_rope_index(bridge_result):
     _require_applied(
         bridge_result,
-        "megatron.bridge.qwen3-vl.task-encoder.mrope-batch",
         "megatron.bridge.qwen3-vl.task-encoder.mrope-batch.bridge062",
     )
     run = subprocess.run(
@@ -677,35 +581,6 @@ def test_pad_3d_continues_from_each_sample_maximum():
     assert len(upstream_calls) == 2
 
 
-def test_batch_wrapper_builds_mrope_ids_or_keeps_upstream():
-    from training_musa_adaptor.patches.megatron_bridge import qwen3_vl_data as data
-
-    encoder = types.SimpleNamespace(
-        hf_tokenizer=types.SimpleNamespace(convert_tokens_to_ids=lambda t: 151652),
-        merge_size=2,
-        image_token_id=151655,
-        video_token_id=151656,
-    )
-
-    def upstream(ids, grid):
-        result = types.SimpleNamespace(
-            input_ids=torch.tensor(ids),
-            image_grid_thw=grid,
-            video_grid_thw=None,
-            position_ids="2d",
-        )
-        return lambda self, samples: result
-
-    good = upstream([[7, 151652, 151655, 151653, 8, 0]], torch.tensor([[1, 2, 2]]))
-    out = data.wrap_batch(good)(encoder, [None])
-    assert out.position_ids.tolist() == [[[0, 1, 2, 3, 4, 5]]] * 3
-    # more placeholder runs than grid rows: get_rope_index would fail; keep 2D ids
-    bad = upstream(
-        [[151652, 151655, 151653, 151652, 151655, 151653]], torch.tensor([[1, 2, 2]])
-    )
-    assert data.wrap_batch(bad)(encoder, [None]).position_ids == "2d"
-
-
 def test_vision_start_id_resolution_matches_upstream_style():
     from training_musa_adaptor.patches.megatron_bridge.qwen3_vl_data import (
         _vision_start_token_id,
@@ -717,146 +592,6 @@ def test_vision_start_id_resolution_matches_upstream_style():
         == 9
     )
     assert _vision_start_token_id(object()) == 151652
-
-
-VISUAL_SCRIPT = textwrap.dedent("""
-    import pickle, types
-    import torch
-    import training_musa_adaptor  # noqa: F401
-    from megatron.bridge.recipes.qwen_vl.data.energon.task_encoder import QwenVLTaskEncoder
-    from megatron.bridge.training.utils.visual_inputs import Qwen2_5_VLVisualInputs
-
-    image = torch.tensor([[False, True, False, True], [True, False, False, False]])
-    video = torch.tensor([[False, False, True, False], [False, False, False, True]])
-    batch = types.SimpleNamespace(
-        pixel_values=torch.ones(3, 4), image_grid_thw=torch.tensor([[1, 2, 2]]),
-        pixel_values_videos=torch.ones(2, 4), video_grid_thw=torch.tensor([[2, 2, 2]]),
-        image_input_mask=image, video_input_mask=video,
-    )
-    def upstream(self, b):
-        return {"visual_inputs": Qwen2_5_VLVisualInputs(pixel_values=b.pixel_values, image_grid_thw=b.image_grid_thw)}
-    from training_musa_adaptor.patches.megatron_bridge.qwen3_vl_data import wrap_encode_batch
-    vi = wrap_encode_batch(upstream)(None, batch)["visual_inputs"]
-    assert isinstance(vi, Qwen2_5_VLVisualInputs)
-    kw = pickle.loads(pickle.dumps(vi)).normalized_for_model()
-    assert kw["vision_token_positions"].tolist() == [[0, 1], [0, 2], [0, 3], [1, 0], [1, 3]]
-    assert kw["pixel_values_videos"].shape == (2, 4) and kw["video_grid_thw"].tolist() == [[2, 2, 2]]
-    float_batch = types.SimpleNamespace(**{**vars(batch), "image_input_mask": image.float()})
-    assert wrap_encode_batch(upstream)(None, float_batch)["visual_inputs"].vision_token_positions is None
-    assert hasattr(QwenVLTaskEncoder.encode_batch, "__wrapped__")
-    print("VISUAL_OK")
-""")
-
-
-def test_visual_inputs_carry_videos_and_positions_and_pickle(bridge_result):
-    _require_applied(
-        bridge_result, "megatron.bridge.qwen3-vl.task-encoder.visual-inputs"
-    )
-    run = subprocess.run(
-        [sys.executable, "-c", VISUAL_SCRIPT],
-        env=_bridge_env(),
-        capture_output=True,
-        text=True,
-        timeout=600,
-    )
-    assert run.returncode == 0, run.stderr[-4000:]
-    assert "VISUAL_OK" in run.stdout
-
-
-# ---------------------------------------------------------------------------
-# step helpers
-# ---------------------------------------------------------------------------
-class _Tensor:
-    """Records .cuda() calls without a device."""
-
-    def __init__(self, name):
-        self.name, self.moved = name, False
-
-    def cuda(self, non_blocking=False):
-        self.moved = True
-        return self
-
-
-@pytest.mark.parametrize("first", [True, False])
-def test_get_batch_moves_pixels_only_on_the_first_stage(first):
-    from training_musa_adaptor.patches.megatron_bridge.qwen3_vl_step import (
-        get_batch_from_iterator,
-    )
-
-    visual = types.SimpleNamespace(
-        pixel_values=_Tensor("px"),
-        image_grid_thw=_Tensor("grid"),
-        vision_token_positions=_Tensor("pos"),
-    )
-    batch = {
-        "visual_inputs": visual,
-        "input_ids": _Tensor("ids"),
-        "labels": _Tensor("labels"),
-    }
-    out = get_batch_from_iterator(
-        iter([batch]), is_first_pp_stage=first, is_last_pp_stage=False
-    )
-    kept = {k: v is not None for k, v in vars(out["visual_inputs"]).items()}
-    assert kept == {
-        "pixel_values": first,
-        "image_grid_thw": True,
-        "vision_token_positions": first,
-    }
-    assert out["labels"] is None and out["input_ids"].moved
-
-
-@pytest.fixture
-def stub_step_module(monkeypatch):
-    import torch.nn.functional as F
-
-    step = types.ModuleType("megatron.bridge.models.qwen_vl.qwen3_vl_step")
-
-    def pad2d(x, target_len, max_cap, pad_value):
-        return (
-            None
-            if x is None
-            else F.pad(x, (0, target_len - x.size(1)), value=pad_value)
-        )
-
-    step.pad_or_truncate_2d_to_len = pad2d
-    step.pad_or_truncate_attn_to_len = lambda m, target_len, max_cap: m
-    step.pad_or_truncate_pos_to_len = lambda p, target_len, max_cap: p
-    step.PackedSeqParams = lambda **kw: types.SimpleNamespace(**kw)
-    monkeypatch.setitem(sys.modules, step.__name__, step)
-    return step
-
-
-def _pg(tp=1, cp=1):
-    size = lambda n: types.SimpleNamespace(size=lambda: n)  # noqa: E731
-    return types.SimpleNamespace(tp=size(tp), cp=size(cp))
-
-
-def test_pack_or_pad_skips_params_and_matches_upstream_values(stub_step_module):
-    from training_musa_adaptor.patches.megatron_bridge.qwen3_vl_step import (
-        pack_or_pad_batch_sequences,
-    )
-
-    tokens = torch.ones(3, 21, dtype=torch.long)
-    out = pack_or_pad_batch_sequences(
-        tokens,
-        tokens,
-        tokens,
-        None,
-        None,
-        _pg(),
-        use_fp8_padding=True,
-        build_packed_seq_params=False,
-    )
-    assert out[0].shape == (3, 32) and out[-1] is None
-    params = pack_or_pad_batch_sequences(
-        tokens, tokens, tokens, None, None, _pg(), use_fp8_padding=True
-    )[-1]
-    # upstream: cumsum of target_len per sample, max_seqlen = seqlens.max().item()
-    assert params.cu_seqlens_q.tolist() == [0, 32, 64, 96] and params.max_seqlen_q == 32
-    assert (
-        params.cu_seqlens_q_padded.tolist() == [0, 32, 64, 96]
-        and params.max_seqlen_kv == 32
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -1431,48 +1166,6 @@ def test_attention_positional_options_do_not_bypass_padding(attn_mask_type):
     assert layer.attn_mask_type == attn_mask_type.causal
 
 
-def test_model_extension_preserves_upstream_positional_slots():
-    import inspect
-
-    from training_musa_adaptor.patches.megatron_bridge.qwen3_vl_model import (
-        qwen3_vl_forward,
-    )
-
-    names = [
-        "self",
-        "input_ids",
-        "position_ids",
-        "attention_mask",
-        "labels",
-        "loss_mask",
-        "inference_params",
-        "packed_seq_params",
-        "extra_block_kwargs",
-        "pixel_values",
-        "pixel_values_videos",
-        "image_grid_thw",
-        "video_grid_thw",
-        "image_input_mask",
-        "video_input_mask",
-        "cp_img_num",
-        "images_padded",
-        "inference_context",
-        "runtime_gather_output",
-        "mm_token_type_ids",
-    ]
-    markers = [object() for _ in names]
-    signature = inspect.signature(qwen3_vl_forward, follow_wrapped=False)
-    bound = signature.bind(*markers)
-    assert all(
-        bound.arguments[name] is value
-        for name, value in zip(names, markers, strict=True)
-    )
-    assert (
-        signature.parameters["vision_token_positions"].kind
-        is inspect.Parameter.KEYWORD_ONLY
-    )
-
-
 def test_attention_rejects_unknown_keywords_before_mask_access(attn_mask_type):
     from training_musa_adaptor.patches.megatron_bridge.qwen3_vl_model import (
         wrap_attention_forward,
@@ -1512,13 +1205,10 @@ def test_chatml_keeps_upstream_keyword_only_options(monkeypatch):
     assert len(seen) == 1
 
 
-def test_bridge_cache_and_packing_extensions_are_keyword_only():
+def test_bridge_cache_extensions_are_keyword_only():
     import inspect
 
-    from training_musa_adaptor.patches.megatron_bridge import (
-        qwen3_vl_step,
-        qwen3_vl_vision,
-    )
+    from training_musa_adaptor.patches.megatron_bridge import qwen3_vl_vision
 
     for name in (
         "rot_pos_emb",
@@ -1530,11 +1220,6 @@ def test_bridge_cache_and_packing_extensions_are_keyword_only():
             signature.parameters["grid_thw_shape"].kind
             is inspect.Parameter.KEYWORD_ONLY
         )
-    signature = inspect.signature(qwen3_vl_step.pack_or_pad_batch_sequences)
-    assert (
-        signature.parameters["build_packed_seq_params"].kind
-        is inspect.Parameter.KEYWORD_ONLY
-    )
 
 
 def test_bridge071_vision_inherits_process_wide_backend(monkeypatch):
@@ -1738,6 +1423,23 @@ def test_bridge071_deepep_missing_vs_broken_import(stub_module, monkeypatch):
     )
     with pytest.raises(ModuleNotFoundError, match="missing subdep"):
         wrapped(config)
+
+
+def test_qwen3_sft_launchers_do_not_disable_retired_patch_ids():
+    import re
+    from pathlib import Path
+
+    from training_musa_adaptor.patches import PATCHES
+
+    known = {patch.id for patch in PATCHES}
+    root = Path(__file__).resolve().parents[1] / "examples/megatron_bridge/qwen3_sft"
+    for script in ("run_sft_multinodes.sh", "run_verify_roundtrip.sh"):
+        text = (root / script).read_text()
+        for match in re.finditer(r"TRAINING_MUSA_ADAPTOR_DISABLE=([^\n]+)", text):
+            for candidate in re.findall(
+                r"[a-z0-9_]+(?:\.[a-z0-9_-]+)+", match.group(1)
+            ):
+                assert candidate in known, f"{script} disables retired ID {candidate}"
 
 
 def test_verify_roundtrip_async_strategy_and_sync_option(monkeypatch):

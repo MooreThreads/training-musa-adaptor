@@ -13,11 +13,7 @@ if not torch.musa.is_available():
     raise SystemExit(77)
 
 torch.backends.mudnn.allow_tf32 = False
-# Include the existing bool-mask repair when exercising its composition.
-original = torch_ops.replace_half_sdpa(
-    torch_ops.replace_sdpa(F.scaled_dot_product_attention)
-)
-wrapped = torch_ops.replace_sdpa_broadcast_mask(original)
+wrapped = torch_ops.replace_sdpa_broadcast_mask(F.scaled_dot_product_attention)
 
 
 def check(dtype, axes, binary=False):

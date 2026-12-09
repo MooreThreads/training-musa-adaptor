@@ -233,9 +233,9 @@ PATCHES += (
         id="megatron.bridge.qwen3-vl.rope.inv-freq",
         target=f"{_ROPE}:Qwen3VLMultimodalRotaryEmbedding.__init__",
         replace=_qwen_mrope_frequencies,
-        # Audited on torch_musa 2.9.0.post1 and 2.13.0.post1+ea6d1ac: FP32
-        # power/reciprocal on S5000 still shows 5.96e-8 max diff vs CPU FP32.
-        version_gates=("megatron-bridge >=0.7,<0.8", "torch_musa >=2.9,<2.14"),
+        # Audited on torch_musa 2.13.0.post1+ea6d1ac (Bridge 0.7 + torch_musa 2.13 stack):
+        # FP32 power/reciprocal on S5000 still shows 5.96e-8 max diff vs CPU FP32.
+        version_gates=("megatron-bridge >=0.7,<0.8", "torch_musa >=2.13,<2.14"),
         rationale="The FP32 S5000 frequency table differs from the HF initialization, exceeding the original Bridge phase tolerance at 1024 positions.",
         strategy="Construct the small inverse-frequency table once using CPU FP32 and copy it to the original MUSA ordinal. Keep Bridge forward, MRoPE sections, interpolation, packing and context parallelism.",
         upstream="Megatron-Bridge 0.7.1 Qwen3VLMultimodalRotaryEmbedding.__init__.",

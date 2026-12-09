@@ -20,15 +20,7 @@ from __future__ import annotations
 
 __all__ = ["PATCHES", "MODULES", "SUITES", "PATCH_SUITES"]
 
-from . import (
-    deepspeed,
-    flash_attn,
-    mate,
-    peft,
-    platform,
-    transformer_engine,
-    transformer_engine_fp8,
-)
+from . import deepspeed, flash_attn, mate, peft, platform, transformer_engine
 from .accelerate import data_loader as accelerate_data_loader
 from .accelerate import ddp as accelerate_ddp
 from .automodel import checkpoint as automodel_checkpoint
@@ -49,15 +41,11 @@ from .megatron import (
     context_parallel,
     control_collectives,
     cuda_graphs,
-    delayed_wgrad,
     deterministic_embedding,
     device_arch,
     distributed,
     dsa,
-    frozen_linear,
     graph_pool,
-    graph_rng,
-    grouped_gemm,
     inference,
     layer_norm,
     moe,
@@ -69,7 +57,6 @@ from .megatron import (
     training,
 )
 from .megatron_bridge import energon as megatron_bridge_energon
-from .megatron_bridge import mapping as megatron_bridge_mapping
 from .megatron_bridge import modelopt_optional as megatron_bridge_modelopt_optional
 from .megatron_bridge import muon_checkpointing as megatron_bridge_muon_checkpointing
 from .megatron_bridge import muon_comm_overlap as megatron_bridge_muon_comm_overlap
@@ -101,7 +88,6 @@ from .torch import device as torch_device
 from .torch import distributed as distributed_backend
 from .torch import double as torch_double
 from .torch import dynamo as torch_dynamo
-from .torch import export as torch_export
 from .torch import flex_attention as torch_flex_attention
 from .torch import fx as torch_fx
 from .torch import graph_capture as torch_graph_capture
@@ -120,7 +106,6 @@ from .torch import ue8m0 as torch_ue8m0
 from .transformers import (
     asr_inputs,
     audio_decode,
-    audio_quantization,
     buffer_planning,
     cache_offload,
     diffusion_rope,
@@ -183,14 +168,10 @@ _REGISTRATION = (
     ("ms_swift", swift_attention_backend),
     ("ms_swift", swift_galore_svd),
     ("platform", torch_sort),
-    ("megatron", delayed_wgrad),
     ("megatron", deterministic_embedding),
     ("megatron", device_arch),
     ("megatron", distributed),
-    ("megatron", frozen_linear),
     ("transformer_engine", transformer_engine),
-    ("transformer_engine", transformer_engine_fp8),
-    ("megatron", graph_rng),
     ("megatron", graph_pool),
     ("megatron", cuda_graphs),
     ("megatron", attention),
@@ -199,7 +180,6 @@ _REGISTRATION = (
     ("megatron", layer_norm),
     ("megatron", moe),
     ("megatron", offloading),
-    ("megatron", grouped_gemm),
     ("megatron", inference),
     ("megatron", batch_invariant),
     ("megatron", rope),
@@ -228,7 +208,6 @@ _REGISTRATION = (
     ("megatron_bridge", megatron_bridge_muon_comm_overlap),
     ("megatron_bridge", megatron_bridge_muon_setup),
     ("megatron_bridge", megatron_bridge_muon_train),
-    ("megatron_bridge", megatron_bridge_mapping),
     ("megatron_bridge", megatron_bridge_modelopt_optional),
     ("megatron_bridge", megatron_bridge_peft),
     ("torch_ops", torch_checkpoint),
@@ -241,7 +220,6 @@ _REGISTRATION = (
     ("torch_ops", torch_dynamo),
     ("torch_ops", torch_streams),
     ("torch_ops", torch_graph_markers),
-    ("torch_ops", torch_export),
     ("torch_ops", torch_ue8m0),
     ("torch_ops", torch_silu),
     ("torch_ops", torch_fx),
@@ -288,7 +266,6 @@ _REGISTRATION = (
     ("transformers", static_cache),
     ("transformers", trainer_optimizer),
     ("transformers", timm_meta),
-    ("transformers", audio_quantization),
     ("transformers", buffer_planning),
     ("transformers", cache_offload),
     ("transformers", rms_norm),

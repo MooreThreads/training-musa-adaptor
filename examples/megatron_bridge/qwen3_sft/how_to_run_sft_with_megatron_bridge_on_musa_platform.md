@@ -76,7 +76,6 @@ bash "$EXAMPLE_DIR/run_sft_multinodes.sh"
 | 环境变量 | 作用 |
 |---|---|
 | `NVTE_FRAMEWORK=musa` | TransformerEngine 走 MUSA 后端 |
-| `TRAINING_MUSA_ADAPTOR_DISABLE=megatron.moe.permutation.unfused-musa` | 关闭 adaptor 里过期的 MoE permute 补丁，否则 MoE 前向报 `permute() got an unexpected keyword argument 'tokens_per_expert'`（见[历史问题记录](training_musa_adaptor_moe_permute_issue.md)） |
 | `USE_DEEPEP_ACE=1` / `SYNC_DEEPEP_A2AV=1` | musa_titan 的 DeepEP ACE 通信路径 |
 
 换配置：

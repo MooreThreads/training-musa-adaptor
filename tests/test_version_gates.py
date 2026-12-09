@@ -280,37 +280,20 @@ def test_hook_metadata_failure_is_reported(engine, fake_package, monkeypatch):
     assert "metadata unreadable" in engine.report()["patches"][0]["detail"]
 
 
-#: Release versions the variant gates were source-checked against, plus the
-#: 0.17 boundary cases: the core_v0.17.0 tag reports 0.17.0rc0 (same commit as
-#: core_v0.17.0rc0) and nightly builds before it report 0.17.0rc0.devN.
+#: Supported megatron-core release lines that variant families must tile
+#: without gaps or overlaps (Env A Core 0.19 and Env B Core 0.20).
 _CHECKED_CORE_VERSIONS = (
-    "0.16.1",
-    "0.17.0rc0.dev5",
-    "0.17.0rc0",
-    "0.17.0",
-    "0.17.1",
-    "0.18.0",
     "0.19.1",
-    # core_v0.20.1, the newest source-checked release line; <0.21 is the
-    # check boundary.
     "0.20.1",
 )
 
 #: Families whose (family-base, version) tiles deliberately have no owner.
-#: All three previously unowned 0.20.1 families now have audited .core20
-#: variants (megatron.moe.permutation.unfused-musa.core20,
-#: megatron.moe.unpermutation.unfused-musa.core20, and
-#: megatron.embeddings.rope-fusion.unfused-fallback.core20).
 _CONFIRMED_BREAK_NO_OWNER: dict[str, tuple[str, ...]] = {}
 
 
 def test_registered_variant_families_tile_the_checked_core_versions():
     """A patch id and its ``.coreNN`` variants form one family; exactly one
-    member applies per checked megatron-core version (no gap, no overlap),
-    except tiles listed in ``_CONFIRMED_BREAK_NO_OWNER`` where the newest
-    member's contract was source-confirmed broken and no successor variant
-    exists yet (expected zero owners). A ``<0.17``/``>=0.17`` pair would
-    leave 0.17.0rc0 with no member."""
+    member applies per supported megatron-core version (no gap, no overlap)."""
     import re
     from collections import defaultdict
 
@@ -322,7 +305,7 @@ def test_registered_variant_families_tile_the_checked_core_versions():
     for patch in PATCHES:
         families[re.sub(r"\.core\d+$", "", patch.id)].append(patch)
     families = {base: members for base, members in families.items() if len(members) > 1}
-    assert len(families) >= 7
+    assert len(families) >= 5
     for base, members in families.items():
         for version in _CHECKED_CORE_VERSIONS:
             owners = [
@@ -371,36 +354,38 @@ def test_core20_selects_the_audited_contract_for_each_variant(version):
 @pytest.mark.parametrize(
     "version,allowed",
     [
-        ("0.12.9", False),
-        ("0.13.0", True),
+        ("0.15.9", False),
         ("0.16.1", True),
-        ("0.17.0rc0", False),
-        ("0.19.1+5be962670", False),
+        ("0.19.1", True),
+        ("0.20.0rc0", False),
+        ("0.20.1+5be962670", False),
     ],
 )
-def test_checkout_version_gates_real_checkpoint_patch(
+def test_checkout_version_gates_real_megatron_patch(
     engine, stub_module, monkeypatch, version, allowed
 ):
     from dataclasses import replace
     from unittest.mock import Mock
 
-    from training_musa_adaptor.patches.megatron.checkpointing import PATCHES
+    from training_musa_adaptor.patches.megatron.attention import PATCHES
 
     monkeypatch.setattr(_compat, "distribution_version", lambda name: None)
     stub_module("megatron.core", __version__=version)
     original, replacement = object(), object()
-    # Newer Core really has no such method: the gate must run before resolution.
-    writer = type("FileSystemWriterAsync", (), {})
+    # Out-of-range Core versions must skip before target attribute resolution.
+    target_cls = type("TEDotProductAttention", (), {})
     if allowed:
-        writer.write_preloaded_data_multiproc = original
-    stub_module("checkout_writer", FileSystemWriterAsync=writer)
+        target_cls.forward = original
+    stub_module("checkout_attention", TEDotProductAttention=target_cls)
     factory = Mock(return_value=replacement)
-    spec = next(p for p in PATCHES if p.id == "megatron.dist-ckpt.no-fork-writer")
+    spec = next(
+        p for p in PATCHES if p.id == "megatron.te.attention.capability-dispatch"
+    )
     engine.register(
         [
             replace(
                 spec,
-                target="checkout_writer:FileSystemWriterAsync.write_preloaded_data_multiproc",
+                target="checkout_attention:TEDotProductAttention.forward",
                 replace=factory,
             )
         ]
@@ -410,14 +395,14 @@ def test_checkout_version_gates_real_checkpoint_patch(
     if allowed:
         assert record["status"] == "applied"
         factory.assert_called_once_with(original)
-        assert writer.write_preloaded_data_multiproc is replacement
+        assert target_cls.forward is replacement
     else:
         assert record["status"] == "skipped"
         assert "does not match" in record["detail"]
         assert "megatron.core.__version__" in record["detail"]
         assert version in record["detail"]
         factory.assert_not_called()
-        assert not hasattr(writer, "write_preloaded_data_multiproc")
+        assert not hasattr(target_cls, "forward")
 
 
 def test_checkout_fallback_preserves_missing_target_error(

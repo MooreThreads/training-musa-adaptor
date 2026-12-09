@@ -107,122 +107,14 @@ def test_fp64_musa_input_uses_reference_path(monkeypatch):
 
 
 def test_topk_patch_targets_moe_utils_namespace():
-    patch = next(p for p in _moe.PATCHES if p.id == "megatron.moe.topk.fp64-reference")
+    patch = next(
+        p for p in _moe.PATCHES if p.id == "megatron.moe.topk.fp64-reference.torch29"
+    )
     assert patch.target == "megatron.core.transformer.moe.moe_utils:torch"
     assert "TopkOut" in patch.rationale
 
 
 # --- P05: fused permute/unpermute demotion -------------------------------
-
-
-def _permute_env(stub_module, dtype_marker="fp32"):
-    calls = []
-
-    def original(
-        tokens,
-        routing_map,
-        probs=None,
-        num_out_tokens=None,
-        fused=False,
-        drop_and_pad=False,
-    ):
-        calls.append(
-            {
-                "fused": fused,
-                "probs": probs,
-                "num_out_tokens": num_out_tokens,
-                "drop_and_pad": drop_and_pad,
-            }
-        )
-        return "permuted", None, "indices"
-
-    reduce_op = SimpleNamespace(SUM="SUM")
-    stub_module(
-        "torch",
-        float32="fp32",
-        float64="fp64",
-        float16="fp16",
-        bfloat16="bf16",
-        distributed=SimpleNamespace(ReduceOp=reduce_op),
-        musa=SimpleNamespace(is_available=lambda: True),
-    )
-    stub_module("torch.distributed", ReduceOp=reduce_op)
-    patch = next(
-        p for p in _moe.PATCHES if p.id == "megatron.moe.permutation.unfused-musa"
-    )
-    wrapped = patch.replace(original)
-
-    class Tensor:
-        device = SimpleNamespace(type="musa")
-        shape = (4, 2)
-
-        def __init__(self, dtype):
-            self.dtype = dtype
-
-    return wrapped, calls, Tensor
-
-
-def test_permute_demotes_fused_for_broken_dtypes(stub_module):
-    wrapped, calls, Tensor = _permute_env(stub_module)
-    routing_map = "map"
-    assert wrapped(Tensor("fp32"), routing_map, fused=True, num_out_tokens=8) == (
-        "permuted",
-        None,
-        "indices",
-    )
-    assert calls[-1] == {
-        "fused": False,
-        "probs": None,
-        "num_out_tokens": 8,
-        "drop_and_pad": False,
-    }
-    # float64 is broken as well
-    wrapped(Tensor("fp64"), routing_map, fused=True)
-    assert calls[-1]["fused"] is False
-    # float16/bfloat16 keep the fused kernel
-    wrapped(Tensor("fp16"), routing_map, fused=True)
-    assert calls[-1]["fused"] is True
-    wrapped(Tensor("bf16"), routing_map, fused=True)
-    assert calls[-1]["fused"] is True
-    # an explicit fused=False never gets upgraded
-    wrapped(Tensor("fp32"), routing_map, fused=False)
-    assert calls[-1]["fused"] is False
-
-
-def test_unpermute_requires_its_permute_companion(stub_module):
-    calls = []
-
-    def original(
-        tokens,
-        sorted_indices,
-        restore_shape,
-        probs=None,
-        routing_map=None,
-        fused=False,
-        drop_and_pad=False,
-    ):
-        calls.append(fused)
-        return "restored"
-
-    reduce_op = SimpleNamespace(SUM="SUM")
-    stub_module(
-        "torch",
-        float32="fp32",
-        float64="fp64",
-        float16="fp16",
-        bfloat16="bf16",
-        distributed=SimpleNamespace(ReduceOp=reduce_op),
-        musa=SimpleNamespace(is_available=lambda: True),
-    )
-    stub_module("torch.distributed", ReduceOp=reduce_op)
-    patches = {p.id: p for p in _moe.PATCHES}
-    unpermute = patches["megatron.moe.unpermutation.unfused-musa"]
-    assert unpermute.requires == ("megatron.moe.permutation.unfused-musa",)
-
-    tensor = SimpleNamespace(dtype="fp32", device=SimpleNamespace(type="musa"))
-    wrapped = unpermute.replace(original)
-    assert wrapped(tensor, "idx", torch.Size([4, 2]), fused=True) == "restored"
-    assert calls[-1] is False
 
 
 def _permute_core17_env(stub_module, default_alignment=-1):
@@ -399,7 +291,7 @@ def test_moe_core17_unpermute_pairs_with_its_permute_companion(stub_module):
 
 
 def test_moe_permutation_gates_tile_checked_releases():
-    """Exactly one variant owns each audited release."""
+    """Exactly one variant owns each supported release."""
     from packaging.specifiers import SpecifierSet
     from packaging.version import Version
 
@@ -409,15 +301,10 @@ def test_moe_permutation_gates_tile_checked_releases():
         if p.id.startswith("megatron.moe.permutation.unfused-musa")
     }
     assert set(gates) == {
-        "megatron.moe.permutation.unfused-musa",
         "megatron.moe.permutation.unfused-musa.core17",
         "megatron.moe.permutation.unfused-musa.core20",
     }
     for version in (
-        "0.11.0",
-        "0.13.0",
-        "0.16.1",
-        "0.17.0rc0.dev5",
         "0.17.0rc0",
         "0.17.0",
         "0.18.0",
@@ -436,12 +323,7 @@ def test_moe_permutation_gates_tile_checked_releases():
             )
         ]
         assert len(hits) == 1, (version, hits)
-    # core_v0.20.0 breaks the core17 permute contract: permute gains
-    # return_batch_invariant_inverse_map, which core_v0.20.1's a2a
-    # dispatcher passes explicitly and the fixed-signature wrapper cannot
-    # accept. <0.20 is a confirmed boundary; 0.20.x has no owner until a
-    # core20 variant exists (known gap, tracked in the ledger).
-    for version in ("0.20.0", "0.20.1"):
+    for version in ("0.16.1", "0.21.0"):
         hits = [
             pid
             for pid, specs in gates.items()
@@ -550,8 +432,8 @@ def test_topk_factory_does_not_probe_device_or_consume_rng(monkeypatch):
     [
         (None, []),
         ("2.7.0", []),
-        ("2.7.1", ["megatron.moe.topk.fp64-reference"]),
-        ("2.7.1.post1", ["megatron.moe.topk.fp64-reference"]),
+        ("2.7.1", []),
+        ("2.7.1.post1", []),
         ("2.8.0", []),
         ("2.9.0rc1", []),
         ("2.9.0.post1", ["megatron.moe.topk.fp64-reference.torch29"]),

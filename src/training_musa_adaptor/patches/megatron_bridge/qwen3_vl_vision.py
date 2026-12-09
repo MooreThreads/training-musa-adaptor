@@ -35,7 +35,6 @@ FAST_POS_EMBED_INTERPOLATE_SHA = (
 BUILD_PACKED_SEQ_PARAMS_SHA = (
     "daa65c1d650a6d8796608912bb95abdae86ae2def8b09a522dc0c16c22ee6952"
 )
-FORWARD_SHA = "036f42779c47a9bf815a45e096e749999399a3c5d6330acda5976324a038f8f8"
 #: 0.6.2-0.7.0 ``forward``: the 0.4.2 body plus the vision CUDA-graph padding path.
 FORWARD_062_SHA = "aa4a6da519edfda2222eb373b760cc0b06174a5caad6301562fb2ea1e8defce9"
 #: 0.7.1 ``forward``: updates the CUDA-graph padding/merger branch; eager path unchanged.
@@ -351,7 +350,6 @@ def wrap_forward_062(original):
 # Registration
 # ---------------------------------------------------------------------------
 
-_BRIDGE_042_VARIANT_GATES = ("megatron-bridge >=0.4.2,<0.4.3",)
 #: 0.6.2-0.7.x forward variant: accepts reviewed FORWARD_062_SHA (0.6.2-0.7.0)
 #: and FORWARD_071_SHA (0.7.1, e5e4889); both delegate CUDA-graph padding to
 #: upstream and share the identical eager body. <0.8 is a conservative boundary.
@@ -461,20 +459,6 @@ PATCHES = (
         "Build cu_seqlens on the host once per grid shape tuple and reuse the int32 "
         "device tensor (never mutated); max_seqlen becomes a Python int, the value the "
         "attention backends convert the 0-d tensor to.",
-    ),
-    _vision_record(
-        "forward",
-        "FORWARD_SHA",
-        _VISION_RATIONALE.format(
-            what="grid_thw is read by each helper separately and split sizes come from "
-            "a device prod().tolist()"
-        ),
-        "The 0.4.2 body with grid_thw copied to the host once and the (t, h, w) tuple "
-        "passed to the three helpers; split sizes are computed from it. Requires the "
-        "three helper patches, whose replacements accept that extra argument.",
-        requires=_HELPER_IDS,
-        gates=_BRIDGE_042_VARIANT_GATES,
-        reviewed="0.4.2",
     ),
     AttrPatch(
         id=_FORWARD_062_ID,

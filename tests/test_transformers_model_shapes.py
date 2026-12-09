@@ -114,114 +114,6 @@ def test_mae_only_moves_explicit_double_noise(stub_module):
     assert noise.transfers == 1
 
 
-def test_topk_index_promotion_is_local(stub_module):
-    class Tensor:
-        def __init__(self, dtype="int32", device="musa"):
-            self.dtype = dtype
-            self.device = SimpleNamespace(type=device)
-
-        def to(self, *, dtype):
-            return ("promoted", self, dtype)
-
-    stub_module("torch", Tensor=Tensor, int32="int32", int64="int64")
-    query = object()
-    owner = object()
-    wrapped = patch.replace_topk_mask_indices(lambda *args: args)
-    indices = Tensor()
-    assert wrapped(owner, indices, query, 9) == (
-        owner,
-        ("promoted", indices, "int64"),
-        query,
-        9,
-    )
-    cpu = Tensor(device="cpu")
-    assert wrapped(owner, cpu, query, 9)[1] == ("promoted", cpu, "int64")
-    for untouched in [Tensor("int64"), Tensor(device="cuda")]:
-        assert wrapped(owner, untouched, query, 9) == (owner, untouched, query, 9)
-
-
-def test_zaya_norm_preserves_cpu_inputs_arguments_and_failure(monkeypatch):
-    from torch.overrides import _get_current_function_mode_stack
-
-    monkeypatch.setattr(
-        torch, "musa", SimpleNamespace(is_available=lambda: True), raising=False
-    )
-    q = torch.arange(48, dtype=torch.float32).reshape(2, 2, 4, 3).permute(0, 3, 1, 2)
-    k = q + 1
-
-    def original(owner, query_states, key_states):
-        assert query_states is q and key_states is k
-        return query_states.norm(p=2, dim=-1, keepdim=True), key_states.norm(
-            p=2, dim=-1, keepdim=True
-        )
-
-    wrapped = patch.replace_zaya_qk_norm(original)
-    before = _get_current_function_mode_stack()
-    actual = wrapped(None, query_states=q, key_states=k)
-    for a, b in zip(actual, original(None, q, k), strict=True):
-        torch.testing.assert_close(a, b, rtol=0, atol=0)
-
-    def fail(*args, **kwargs):
-        raise ValueError("norm failed")
-
-    with pytest.raises(ValueError, match="norm failed"):
-        patch.replace_zaya_qk_norm(fail)(None, q, k)
-    assert _get_current_function_mode_stack() == before
-    monkeypatch.setattr(torch.musa, "is_available", lambda: False)
-    assert patch.replace_zaya_qk_norm(original) is None
-
-
-@pytest.mark.parametrize("wrapped_public_method", [False, True])
-def test_qwen_cpu_scatter_scope_preserves_indices_and_global_error(
-    monkeypatch, wrapped_public_method
-):
-    import functools
-
-    monkeypatch.setattr(
-        torch, "musa", SimpleNamespace(is_available=lambda: True), raising=False
-    )
-    native = torch.Tensor.scatter
-    if wrapped_public_method:
-
-        @functools.wraps(native)
-        def existing(self, *args, **kwargs):
-            return native(self, *args, **kwargs)
-
-        monkeypatch.setattr(torch.Tensor, "scatter", existing)
-    indices = torch.tensor([[[0, 2, 3], [1, 1, 3]]], dtype=torch.int32)
-    mask = torch.zeros(1, 2, 4, dtype=torch.bool)
-
-    def original(
-        owner, hidden_states, position_embeddings, attention_mask, past_key_values
-    ):
-        assert hidden_states is mask
-        return mask.scatter(-1, indices, True)[..., :3]
-
-    from torch.overrides import TorchFunctionMode
-
-    class LegacyScatter(TorchFunctionMode):
-        def __torch_function__(self, func, types, args=(), kwargs=None):
-            if (
-                func in (native, torch.Tensor.scatter)
-                and len(args) >= 3
-                and args[2].dtype == torch.int32
-            ):
-                raise RuntimeError("scatter(): Expected dtype int64 for index")
-            return func(*args, **(kwargs or {}))
-
-    with LegacyScatter():
-        expected = torch.tensor([[[True, False, True], [False, True, False]]])
-        with pytest.raises(RuntimeError, match="int64"):
-            original(None, mask, None, None, None)
-        actual = patch.replace_qwen4_cpu_scatter(original)(None, mask, None, None, None)
-        torch.testing.assert_close(actual, expected, rtol=0, atol=0)
-        assert indices.dtype == torch.int32 and not mask.any()
-        with pytest.raises(RuntimeError, match="int64"):
-            original(None, mask, None, None, None)
-        monkeypatch.setattr(torch.musa, "is_available", lambda: False)
-        assert patch.replace_qwen4_cpu_scatter(original) is None
-
-
 def test_qwen_eager_cpu_passthrough_and_factory_decline(monkeypatch):
     from unittest.mock import Mock
 
@@ -290,7 +182,7 @@ def test_patchtst_bn_cpu_delegates_and_factory_declines(monkeypatch):
 @pytest.mark.parametrize(
     "version,expected",
     [
-        ("2.7.1", "transformers.patchtst.batchnorm.contiguous-input"),
+        ("2.7.1", None),
         ("2.7.2", None),
         ("2.8.0", None),
         ("2.9.0.post1", "transformers.patchtst.batchnorm.contiguous-input.torch29"),
@@ -388,52 +280,6 @@ def test_deepseek_router_device_weights_and_gradients():
         pytest.skip("no visible MUSA device")
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout.count('"status": "passed"') == 18
-
-
-def test_kimi_position_cpu_delegates_and_factory_declines(monkeypatch):
-    from unittest.mock import Mock
-
-    monkeypatch.setattr(
-        torch, "musa", SimpleNamespace(is_available=lambda: True), raising=False
-    )
-    original = Mock(return_value=object())
-    owner, value, grid = object(), torch.ones(2, 8), torch.tensor([[1, 1, 2]])
-    assert (
-        patch.replace_kimi_position_embedding_bag(original)(owner, value, grid)
-        is original.return_value
-    )
-    original.assert_called_once_with(owner, value, grid)
-    monkeypatch.setattr(torch.musa, "is_available", lambda: False)
-    assert patch.replace_kimi_position_embedding_bag(original) is None
-
-
-@pytest.mark.musa
-def test_kimi_position_device_values_and_gradients():
-    import importlib.util
-    import os
-    import subprocess
-    import sys
-    from pathlib import Path
-
-    if importlib.util.find_spec("torch_musa") is None:
-        pytest.skip("torch_musa unavailable")
-    script = Path(__file__).with_name("kimi_position_smoke.py")
-    env = dict(os.environ, TORCH_DEVICE_BACKEND_AUTOLOAD="0")
-    env["PYTHONPATH"] = (
-        str(script.parents[1] / "src") + os.pathsep + env.get("PYTHONPATH", "")
-    )
-    result = subprocess.run(
-        [sys.executable, str(script)],
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=180,
-    )
-    if result.returncode == 77:
-        pytest.skip("no visible MUSA device")
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert result.stdout.count('"status": "passed"') == 8
-    assert result.stdout.count("image/video position outputs and gradients passed") == 2
 
 
 def test_eomt_sdpa_cpu_delegates_and_factory_declines(monkeypatch):
@@ -536,7 +382,7 @@ def test_bark_cache_real_layout_and_gradients():
 @pytest.mark.parametrize(
     "version,expected",
     [
-        ("2.7.1", "transformers.deepseek-v3.router.valid-topk-indices"),
+        ("2.7.1", None),
         ("2.7.2", None),
         ("2.8.0", None),
         ("2.9.0.post1", "transformers.deepseek-v3.router.valid-topk-indices.torch29"),
@@ -601,7 +447,7 @@ def test_model_shape_torch29_hf_gate(
 @pytest.mark.parametrize(
     "version,expected",
     [
-        ("2.7.1", "transformers.eomt.sdpa.fp32-additive-mask"),
+        ("2.7.1", None),
         ("2.7.2", None),
         ("2.8.0", None),
         ("2.9.0.post1", "transformers.eomt.sdpa.fp32-additive-mask.torch29"),

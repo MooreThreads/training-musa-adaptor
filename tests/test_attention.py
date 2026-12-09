@@ -298,54 +298,6 @@ def test_core20_packed_dispatch_runs_inside_public_cp_binding(monkeypatch):
     original.assert_not_called()
 
 
-# --- TransformerEngine's own DotProductAttention (direct te.pytorch models) ---
-
-
-def _te_native_forward(calls):
-    """TE DotProductAttention.forward's signature (MT-TE 2.0.0)."""
-
-    def forward(
-        self,
-        query_layer,
-        key_layer,
-        value_layer,
-        attention_mask=None,
-        qkv_format=None,
-        cu_seqlens_q=None,
-        cu_seqlens_kv=None,
-        cu_seqlens_q_padded=None,
-        cu_seqlens_kv_padded=None,
-        max_seqlen_q=None,
-        max_seqlen_kv=None,
-        attn_mask_type=None,
-        window_size=None,
-        checkpoint_core_attention=False,
-        core_attention_bias_type="no_bias",
-        core_attention_bias=None,
-        alibi_slopes=None,
-        fast_zero_fill=True,
-        inference_params=None,
-    ):
-        calls.append(
-            dict(
-                q=query_layer, mask=attention_mask, fmt=qkv_format, inf=inference_params
-            )
-        )
-        return "te-native"
-
-    return forward
-
-
-@pytest.fixture
-def native(monkeypatch):
-    monkeypatch.setattr(attn, "_musa_live", lambda: True)
-    monkeypatch.setattr(attn, "module_source_contains", lambda *a: True)
-    calls = []
-    wrapper = attn._native_dpa_dispatch(_te_native_forward(calls))
-    assert wrapper is not None
-    return wrapper, calls
-
-
 def _musa_tensor():
     return SimpleNamespace(device=SimpleNamespace(type="musa"))
 
@@ -353,78 +305,6 @@ def _musa_tensor():
 def _te_module(**attrs):
     base = {"qkv_format": "sbhd", "attn_mask_type": "causal", "training": False}
     return SimpleNamespace(**{**base, **attrs})
-
-
-def test_native_dispatch_declines_without_musa_or_hardcoded_flash(monkeypatch):
-    monkeypatch.setattr(attn, "_musa_live", lambda: False)
-    assert attn._native_dpa_dispatch(_te_native_forward([])) is None
-    monkeypatch.setattr(attn, "_musa_live", lambda: True)
-    monkeypatch.setattr(attn, "module_source_contains", lambda *a: False)
-    assert attn._native_dpa_dispatch(_te_native_forward([])) is None
-
-
-def test_native_dispatch_leaves_megatron_subclasses_to_their_own_patch(
-    native, monkeypatch
-):
-    wrapper, calls = native
-    monkeypatch.setattr(
-        attn, "_frozen_selection", lambda: pytest.fail("selected twice")
-    )
-    MegatronWrapper = type(
-        "TEDotProductAttention",
-        (),
-        {"__module__": "megatron.core.extensions.transformer_engine"},
-    )
-    q = _musa_tensor()
-    assert wrapper(MegatronWrapper(), q, q, q, None) == "te-native"
-    assert calls[0]["q"] is q
-
-
-def test_native_dispatch_passes_non_default_extras_through(native, monkeypatch):
-    wrapper, calls = native
-    monkeypatch.setattr(
-        attn, "_frozen_selection", lambda: pytest.fail("extras must stay upstream")
-    )
-    q, marker = _musa_tensor(), object()
-    assert wrapper(_te_module(), q, q, q, inference_params=marker) == "te-native"
-    assert calls[0]["inf"] is marker
-    # Packed calls and non-MUSA inputs are TE's as well.
-    assert wrapper(_te_module(), q, q, q, qkv_format="thd") == "te-native"
-    cpu = SimpleNamespace(device=SimpleNamespace(type="cpu"))
-    assert wrapper(_te_module(), cpu, cpu, cpu) == "te-native"
-
-
-def test_native_dense_call_uses_the_shared_selection(native, monkeypatch):
-    wrapper, calls = native
-    seen = {}
-    monkeypatch.setattr(attn, "_eligible", lambda *a: True)
-    monkeypatch.setattr(attn, "_build_meta", lambda *a: "meta")
-    monkeypatch.setattr(
-        attn,
-        "_frozen_selection",
-        lambda: (SimpleNamespace(policy="auto"), ("cands",), ("pre",)),
-    )
-
-    def select_and_run(
-        site, candidates, pre, meta, call, *, original_supports, call_original
-    ):
-        seen.update(site=site, meta=meta, call=call)
-        return call_original(call)
-
-    monkeypatch.setattr(attn._ops, "select_and_run", select_and_run)
-    q, mask = _musa_tensor(), object()
-    module = _te_module()
-
-    assert (
-        wrapper(module, q, q, q, mask, "bshd", attn_mask_type="padding") == "te-native"
-    )
-    assert (
-        seen["site"] == "transformer_engine.dot-product-attention.capability-dispatch"
-    )
-    assert seen["meta"] == "meta"
-    assert seen["call"].module is module and seen["call"].attention_mask is mask
-    # The native (MuDNN flash) route is TE's forward with the caller's exact arguments.
-    assert calls == [dict(q=q, mask=mask, fmt="bshd", inf=None)]
 
 
 @pytest.mark.parametrize("have_te", [False, True])
@@ -447,20 +327,6 @@ def test_megatron_attention_resolves_forward_only_with_te(
         row = engine.report()["patches"][0]
         assert row["status"] == "skipped"
         assert row["detail"] == "Megatron-Core reports HAVE_TE=False"
-
-
-def test_native_patch_is_registered_with_checked_gates():
-    patch = {p.id: p for p in attn.PATCHES}[
-        "transformer_engine.dot-product-attention.capability-dispatch"
-    ]
-    assert (
-        patch.target
-        == "transformer_engine.pytorch.attention:DotProductAttention.forward"
-    )
-    assert patch.version_gates == (
-        "megatron-core >=0.16,<0.20",
-        "transformer_engine >=2.0,<2.1",
-    )
 
 
 def _te213_native_forward(calls):
@@ -651,27 +517,9 @@ def test_native213_signature_and_registration(native213):
         "dot_product_attention:DotProductAttention.forward"
     )
     assert patch.version_gates == (
-        "megatron-core >=0.16,<0.21",
+        "megatron-core >=0.16,<0.20",
         "transformer_engine >=2.13,<2.14",
     )
-
-
-def test_native_actual_signature_and_invalid_call_precede_dispatch(native, monkeypatch):
-    import inspect
-
-    wrapped, calls = native
-    assert inspect.signature(wrapped, follow_wrapped=False) == inspect.signature(
-        wrapped.__wrapped__
-    )
-    monkeypatch.setattr(
-        attn,
-        "_is_megatron_wrapper",
-        lambda module: pytest.fail("invalid binding entered dispatch"),
-    )
-    q = _musa_tensor()
-    with pytest.raises(TypeError):
-        wrapped(_te_module(), q, q, q, unknown=True)
-    assert not calls
 
 
 @pytest.mark.parametrize(
@@ -1055,8 +903,23 @@ def test_packed_ring_converts_only_the_selected_lse_tile(monkeypatch, section):
         return out, native_lse, rng
 
     monkeypatch.setitem(forward.__globals__, "is_graph_capturing", lambda: False)
-    result = cp._forward(forward)(
-        False, "thd", {}, None, 64, 64, q, q, q, offsets[1], None, section
+    result = cp._forward_te220(forward)(
+        False,
+        False,
+        "thd",
+        {},
+        None,
+        64,
+        64,
+        False,
+        None,
+        None,
+        q,
+        q,
+        q,
+        offsets[1],
+        None,
+        section,
     )
     assert result[0] is out and result[1] is compact_lse and result[2] is rng
     limit = 32 if section == "upper-triangle" else 64
@@ -1065,10 +928,11 @@ def test_packed_ring_converts_only_the_selected_lse_tile(monkeypatch, section):
     )
 
     def backward(*args):
-        return args[11], args[12]
+        return args[12], args[13]
 
-    bwd = cp._backward(backward)
+    bwd = cp._backward_te220(backward)
     args = (
+        False,
         False,
         "thd",
         64,
@@ -1082,6 +946,9 @@ def test_packed_ring_converts_only_the_selected_lse_tile(monkeypatch, section):
         [torch.empty(0)] * 2,
         full_lse,
         half_lse,
+        False,
+        None,
+        None,
         q,
         q,
         q,
@@ -1104,91 +971,6 @@ def test_packed_ring_converts_only_the_selected_lse_tile(monkeypatch, section):
     full, half = bwd(*args)
     assert full is full_lse and half is half_lse
     assert provider._expand_varlen_lse.call_count == 1
-
-
-@pytest.mark.parametrize("mask", ["padding", "padding_causal"])
-def test_direct_te_fp32_packed_segments_keep_sequence_boundaries(monkeypatch, mask):
-    from contextlib import nullcontext
-    from unittest.mock import Mock
-
-    import torch.nn.functional as F
-
-    gen = torch.Generator().manual_seed(85)
-    q, k, v = [
-        torch.randn(5, 2, 4, generator=gen, requires_grad=True) for _ in range(3)
-    ]
-    cu = torch.tensor([0, 2, 2, 5], dtype=torch.int32)
-    args = dict(cu_seqlens_q=cu, cu_seqlens_kv=cu, max_seqlen_q=3, max_seqlen_kv=3)
-    monkeypatch.setattr(
-        torch,
-        "musa",
-        SimpleNamespace(
-            device=lambda _: nullcontext(),
-            get_device_capability=lambda _: (3, 1),
-            is_current_stream_capturing=lambda: False,
-        ),
-        raising=False,
-    )
-    _policy(monkeypatch, "auto")
-    monkeypatch.setattr(
-        attn, "_attn_mask_type_value", lambda name: SimpleNamespace(name=name)
-    )
-    module = _module(attn_mask_type=mask)
-    original = Mock()
-
-    def select(site, candidates, rejections, meta, call, **callbacks):
-        assert site == attn._NATIVE_TE213_PATCH_ID
-        assert meta.layout == "sbhd" and call.module is module
-        qq, kk, vv = (t.permute(1, 2, 0, 3) for t in (call.query, call.key, call.value))
-        return F.scaled_dot_product_attention(
-            qq, kk, vv, is_causal=meta.mask_kind == "causal"
-        ).permute(2, 0, 1, 3)
-
-    monkeypatch.setattr(attn._ops, "select_and_run", select)
-    pred = attn._native_packed_fp32(
-        original, module, args, q, k, v, mask, attn._NATIVE_TE213_PATCH_ID
-    )
-    ids = torch.tensor([0, 0, 2, 2, 2])
-    allowed = ids[:, None] == ids[None, :]
-    if mask == "padding_causal":
-        allowed = allowed.tril()
-    ref = (
-        F.scaled_dot_product_attention(
-            q.transpose(0, 1), k.transpose(0, 1), v.transpose(0, 1), attn_mask=allowed
-        )
-        .transpose(0, 1)
-        .reshape(5, 8)
-    )
-    torch.testing.assert_close(pred, ref)
-    grad = torch.randn(ref.shape, generator=gen)
-    for got, want in zip(
-        torch.autograd.grad(pred, (q, k, v), grad),
-        torch.autograd.grad(ref, (q, k, v), grad),
-        strict=True,
-    ):
-        torch.testing.assert_close(got, want)
-    original.assert_not_called()
-    with pytest.raises(ValueError, match="max_seqlen"):
-        attn._native_packed_fp32(
-            original,
-            module,
-            dict(args, max_seqlen_q=1, max_seqlen_kv=1),
-            q,
-            k,
-            v,
-            mask,
-            "test",
-        )
-    separate = dict(args, cu_seqlens_kv=cu.clone())
-    assert (
-        attn._native_packed_fp32(original, module, separate, q, k, v, mask, "test")
-        is NotImplemented
-    )
-    _policy(monkeypatch, "upstream")
-    assert (
-        attn._native_packed_fp32(original, module, args, q, k, v, mask, "test")
-        is NotImplemented
-    )
 
 
 @pytest.mark.parametrize("width", [16, 32, 64, 128, 256])
@@ -1314,50 +1096,6 @@ def test_dsa_sparse_target_delegates_cpu_and_checks_both_source_bodies(monkeypat
     )
 
 
-def test_rope_audio_mixed_masks_preserve_order_and_gradients():
-    import torch.nn.functional as F
-
-    g = torch.Generator().manual_seed(91)
-    qkv = [torch.randn(8, 2, 4, generator=g, requires_grad=True) for _ in range(3)]
-    cu = torch.tensor([0, 2, 2, 7, 8], dtype=torch.int32)
-    groups = [
-        {
-            "mask_type": "padding_causal",
-            "window_size": (1, 0),
-            "sequence_ids": torch.tensor([2, 0]),
-        },
-        {
-            "mask_type": "padding",
-            "window_size": (-1, -1),
-            "sequence_ids": torch.tensor([3, 1]),
-        },
-    ]
-    windows = attn._rope_audio_windows(groups, 4, cu.device)
-    assert windows == [1, None, 1, None]
-    assert attn._rope_audio_windows(groups[:1], 4, cu.device) is None
-    assert attn._rope_audio_windows(groups + groups[:1], 4, cu.device) is None
-    spans = attn._packed_spans(cu, None, 8)
-    actual = attn._rope_audio_attention(*qkv, spans, windows)
-    cpu = [v.detach().double().requires_grad_() for v in qkv]
-    outputs = []
-    for (start, length, _), left in zip(spans, windows, strict=True):
-        if not length:
-            continue
-        ar = torch.arange(length)
-        distance = ar[:, None] - ar
-        mask = None if left is None else ((distance >= 0) & (distance <= left))
-        qs = [x[start : start + length].transpose(0, 1) for x in cpu]
-        outputs.append(
-            F.scaled_dot_product_attention(*qs, attn_mask=mask).transpose(0, 1)
-        )
-    expected = torch.cat(outputs).flatten(1)
-    go = torch.randn(actual.shape, generator=g)
-    grad = torch.autograd.grad(actual, qkv, go)
-    refs = torch.autograd.grad(expected, cpu, go.double())
-    for a, b in zip([actual, *grad], [expected, *refs], strict=True):
-        torch.testing.assert_close(a.double(), b, rtol=3e-5, atol=2e-6)
-
-
 @pytest.mark.parametrize("heads,rows,widths", [(128, 65, [32, 32, 1]), (16, 37, [37])])
 def test_sparse_target_preserves_row_order_and_zero_columns(heads, rows, widths):
     query = torch.arange(rows).bfloat16()[:, None, None].expand(rows, heads, 576)
@@ -1451,14 +1189,29 @@ def test_narrow_packed_ring_preserves_scale_and_gradient_columns(monkeypatch, wi
         assert torch.count_nonzero(t[..., width:]) == 0
 
     def forward(*args):
-        assert args[2]["softmax_scale"] == scale
-        for padded, original in zip(args[6:9], (q, k, v), strict=True):
+        assert args[3]["softmax_scale"] == scale
+        for padded, original in zip(args[10:13], (q, k, v), strict=True):
             check(padded, original)
-        return args[6], lse, rng
+        return args[10], lse, rng
 
     monkeypatch.setitem(forward.__globals__, "is_graph_capturing", lambda: False)
-    y, saved_lse, saved_rng = cp._forward(forward)(
-        False, "thd", opts, None, 7, 7, q, k, v, offsets, offsets, "diagonal"
+    y, saved_lse, saved_rng = cp._forward_te220(forward)(
+        False,
+        False,
+        "thd",
+        opts,
+        None,
+        7,
+        7,
+        False,
+        None,
+        None,
+        q,
+        k,
+        v,
+        offsets,
+        offsets,
+        "diagonal",
     )
     assert (
         torch.equal(y, q)
@@ -1468,12 +1221,13 @@ def test_narrow_packed_ring_preserves_scale_and_gradient_columns(monkeypatch, wi
     )
 
     def backward(*args):
-        assert args[8]["softmax_scale"] == scale and args[11] is lse
-        for padded, original in zip(args[13:18], (q, k, v, out, dy), strict=True):
+        assert args[9]["softmax_scale"] == scale and args[12] is lse
+        for padded, original in zip(args[17:22], (q, k, v, out, dy), strict=True):
             check(padded, original)
-        return args[13:16]
+        return args[17:20]
 
-    grads = cp._backward(backward)(
+    grads = cp._backward_te220(backward)(
+        False,
         False,
         "thd",
         7,
@@ -1487,6 +1241,9 @@ def test_narrow_packed_ring_preserves_scale_and_gradient_columns(monkeypatch, wi
         [rng] * 2,
         lse,
         lse,
+        False,
+        None,
+        None,
         q,
         k,
         v,
@@ -1902,15 +1659,6 @@ def test_te220_cp_ring_gates(monkeypatch, patch_id, te_ver, musa_ver, allowed):
     spec = next(p for p in cp.PATCHES if p.id == patch_id)
     blocked = any(compat.check_version_gate(g)[0] for g in spec.version_gates)
     assert (not blocked) is allowed
-
-
-def test_te_selected_local_sink_declines_on_unreadable_source(monkeypatch):
-    import inspect
-
-    monkeypatch.setattr(
-        inspect, "getsourcelines", lambda fn: (_ for _ in ()).throw(OSError("no src"))
-    )
-    assert attn._te_selected_local_sink(lambda self: None) is None
 
 
 def test_tedpa_forward_core20_force_error_reports_core20_patch_id(monkeypatch):

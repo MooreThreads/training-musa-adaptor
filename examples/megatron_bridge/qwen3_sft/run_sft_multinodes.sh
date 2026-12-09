@@ -77,8 +77,6 @@ export HF_DATASETS_CACHE=${DATASETS_CACHE:-"$OUTPUT_DIR/datasets_cache"}
 export TOKENIZERS_PARALLELISM=false
 if [[ "$ACCELERATOR_BACKEND" == musa ]]; then
     export NVTE_FRAMEWORK=musa
-    # Drop the stale <0.17 MoE permute patch; see training_musa_adaptor_moe_permute_issue.md.
-    export TRAINING_MUSA_ADAPTOR_DISABLE="${TRAINING_MUSA_ADAPTOR_DISABLE:-megatron.moe.permutation.unfused-musa}"
     export USE_DEEPEP_ACE="${USE_DEEPEP_ACE:-1}"
     export SYNC_DEEPEP_A2AV="${SYNC_DEEPEP_A2AV:-1}"
 fi

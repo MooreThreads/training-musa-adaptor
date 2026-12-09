@@ -279,9 +279,9 @@ PATCHES += (
         id="megatron.bridge.peft.mccl-cpu-broadcast",
         target="megatron.bridge.peft.utils:_broadcast_shared_expert_weights",
         replace=_shared_expert_mccl_broadcast,
-        # Audited on torch_musa 2.9.0.post1 and 2.13.0.post1+ea6d1ac:
+        # Audited on torch_musa 2.13.0.post1+ea6d1ac (Bridge 0.7 + torch_musa 2.13 stack):
         # Bridge 0.7.1 still only stages CPU weights for backend == "nccl".
-        version_gates=("megatron-bridge >=0.7,<0.8", "torch_musa >=2.9,<2.14"),
+        version_gates=("megatron-bridge >=0.7,<0.8", "torch_musa >=2.13,<2.14"),
         rationale="Bridge stages shared expert LoRA parameters initialized on CPU only for NCCL. MCCL also requires device tensors.",
         strategy="Delegate custom groups and device-resident requests before backend lookup. Stage each native CPU weight on the current MUSA device, broadcast on its real EP group through the original Bridge helper, then copy back into the same CPU storage. Preserve parameter order, group source rank and backend errors.",
         upstream="Megatron-Bridge 0.7.1 peft/utils.py _broadcast_shared_expert_weights.",

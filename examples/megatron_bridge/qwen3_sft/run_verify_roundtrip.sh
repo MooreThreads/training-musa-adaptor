@@ -48,7 +48,6 @@ export TRANSFORMERS_OFFLINE=${TRANSFORMERS_OFFLINE:-1}
 export TOKENIZERS_PARALLELISM=false
 if [[ "$ACCELERATOR_BACKEND" == musa ]]; then
     export NVTE_FRAMEWORK=musa
-    export TRAINING_MUSA_ADAPTOR_DISABLE="${TRAINING_MUSA_ADAPTOR_DISABLE:-megatron.moe.permutation.unfused-musa}"
 fi
 
 mkdir -p -- "$ROUNDTRIP_ROOT"

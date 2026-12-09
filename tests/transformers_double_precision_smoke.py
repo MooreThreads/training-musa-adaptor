@@ -11,7 +11,6 @@ import torch
 import torch_musa  # noqa: F401
 
 from training_musa_adaptor.patches.transformers import model_initialization as patch
-from training_musa_adaptor.patches.transformers import model_shapes
 
 
 def check_residual_training(original_forward, original_backward, device):
@@ -73,50 +72,6 @@ def check_residual_training(original_forward, original_backward, device):
             rtol=0,
             atol=0,
         )
-
-
-def check_zaya_norm(device):
-    from transformers import ZayaConfig
-    from transformers.models.zaya.modeling_zaya import ZayaQKNorm
-
-    original = inspect.unwrap(ZayaQKNorm.forward)
-    wrapped = model_shapes.replace_zaya_qk_norm(original)
-    torch.manual_seed(173)
-    for dtype in (torch.float32, torch.float16, torch.bfloat16):
-        # Real CCA strides: (224, 1, 112, 7), with zero and clamped tiny rows.
-        query = torch.randn(13, 2, 16, 7, device="cpu", dtype=dtype).permute(0, 3, 1, 2)
-        key = torch.randn_like(query)
-        for value in (query, key):
-            value[0, 0] = 0
-            value[0, 1] = torch.finfo(dtype).eps / 16
-        results = []
-        for target, fn in (("cpu", original), (device, wrapped)):
-            q = query.to(target).detach().requires_grad_()
-            k = key.to(target).detach().requires_grad_()
-            module = ZayaQKNorm(ZayaConfig(head_dim=16, num_key_value_heads=2)).to(
-                device=target, dtype=dtype
-            )
-            with torch.no_grad():
-                module.temp.copy_(torch.tensor([0.5, 1.5], device=target, dtype=dtype))
-            output = fn(module, q, k)
-            assert q.stride() == query.stride() and k.stride() == key.stride()
-            assert (
-                output[0].stride() == query.stride()
-                and output[1].stride() == key.stride()
-            )
-            # Scale incoming gradients to avoid half overflow at epsilon clamp.
-            incoming = torch.full_like(q, 1 / 32)
-            torch.autograd.backward(output, (incoming, incoming))
-            results.append(
-                [
-                    *(x.detach().cpu() for x in output),
-                    q.grad.cpu(),
-                    k.grad.cpu(),
-                    module.temp.grad.cpu(),
-                ]
-            )
-        for actual, expected in zip(results[1], results[0], strict=True):
-            torch.testing.assert_close(actual, expected)
 
 
 def main():
@@ -255,9 +210,7 @@ def main():
     # The production patch does not alter the user's precision settings.
     torch.backends.mudnn.allow_tf32 = False
     loss_original = inspect.unwrap(OneFormerLoss.loss_contrastive)
-    loss_wrapper = patch.replace_contrastive_cross_entropy_scope(
-        patch.replace_double_exp_scope(loss_original)
-    )
+    loss_wrapper = patch.replace_double_exp_scope(loss_original)
     torch.manual_seed(17)
     queries = torch.randn(3, 2, 4, device=cpu)
     texts = torch.randn(3, 2, 4, device=cpu)
@@ -281,8 +234,6 @@ def main():
         )
     for actual, expected in zip(results[1], results[0], strict=True):
         torch.testing.assert_close(actual, expected, rtol=1e-5, atol=1e-6)
-
-    check_zaya_norm(device)
 
     # Host transfer must fail explicitly before capture, without poisoning modes.
     native_capture = torch.musa.is_current_stream_capturing

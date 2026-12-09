@@ -97,7 +97,7 @@ def test_cpu_delegates_and_preserves_signature(monkeypatch):
         ("megatron-core", "0.20.2", True),
         ("megatron-core", "0.19.1", False),
         ("megatron-core", "0.21.0", False),
-        ("torch-musa", "2.9.0.post1", True),
+        ("torch-musa", "2.9.0.post1", False),
         ("torch-musa", "2.13.0.post1", True),
         ("torch-musa", "2.14.0", False),
     ],
@@ -109,7 +109,7 @@ def test_gate(engine, stub_module, monkeypatch, package, version, expected):
 
     versions = {
         "megatron-core": "0.20.1",
-        "torch-musa": "2.9.0.post1",
+        "torch-musa": "2.13.0.post1",
     }
     versions[package] = version
     monkeypatch.setattr(engine_compat, "distribution_version", versions.get)

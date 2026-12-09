@@ -13,7 +13,6 @@ Byte payloads decode exactly as upstream.
 
 from __future__ import annotations
 
-import dataclasses
 import functools
 import re
 import sys
@@ -21,62 +20,6 @@ import zipfile
 from pathlib import Path
 
 from ..._engine import AttrPatch
-from ..._engine.compat import source_digest_matches
-
-PROVIDER = "megatron.bridge.data.energon.energon_provider"
-
-#: sha256 of the reviewed 0.4.2 EnergonProvider.build_datasets body.
-BUILD_DATASETS_SHA = "43e3329b6b6eeb13bb27988313c61fa0d1907b082bddca200fa3a7896dbd14c3"
-
-
-def provider_with_optional_test(original):
-    """``EnergonProvider`` plus ``do_test`` (8956c74e).
-
-    Energon has no test split, so upstream builds a second validation
-    dataloader iterator for the test slot, starting another set of loader
-    workers that most runs never read. ``do_test=False`` leaves that slot None,
-    which Bridge's training loop already accepts. The default keeps upstream.
-
-    The subclass keeps the upstream module and name so config serialisation
-    (``_target_``) and isinstance checks against the original class still work.
-    """
-
-    @dataclasses.dataclass(kw_only=True)
-    class EnergonProvider(original):
-        # Energon has no native test split; optionally reuse validation for test.
-        do_test: bool = True
-
-        def build_datasets(self, context):
-            up = module(PROVIDER)
-            assert (
-                self.path
-            ), "EnergonProvider.path must be set. Use CLI override: dataset.path=<path>"
-            dataset = up.EnergonMultiModalDataModule(
-                path=self.path,
-                tokenizer=(
-                    context.tokenizer
-                    if context.tokenizer is not None
-                    else self.tokenizer
-                ),
-                image_processor=self.image_processor,
-                seq_length=self.seq_length,
-                task_encoder=self.task_encoder,
-                micro_batch_size=self.micro_batch_size,
-                global_batch_size=self.global_batch_size,
-                num_workers=self.num_workers,
-                pg_collection=context.pg_collection,
-            )
-            return (
-                iter(dataset.train_dataloader()),
-                iter(dataset.val_dataloader()),
-                iter(dataset.val_dataloader()) if self.do_test else None,
-            )
-
-    EnergonProvider.__module__ = original.__module__
-    EnergonProvider.__qualname__ = original.__qualname__
-    EnergonProvider.__doc__ = original.__doc__
-    return EnergonProvider
-
 
 UTILS = "megatron.bridge.data.energon.task_encoder_utils"
 
@@ -200,21 +143,12 @@ def module(name: str):
 # Registration
 # ---------------------------------------------------------------------------
 
-_BRIDGE_042_VARIANT_GATES = ("megatron-bridge >=0.4.2,<0.4.3",)
 #: chatml.webdataset helpers are source-verified byte-identical across
 #: Megatron-Bridge 0.4.2-0.7.1; <0.8 is a conservative re-check bound
 #: (no 0.8 release exists yet).
 _BRIDGE_STABLE_GATES = ("megatron-bridge >=0.4.2,<0.8",)
-_ENERGON = PROVIDER
 _UTILS = UTILS
 _VIDEO_HANDLER_ID = "megatron.bridge.energon.chatml.path-payloads"
-
-
-def _energon_provider(current):
-    patch_id = "megatron.bridge.energon.provider.optional-test-loader"
-    if not source_digest_matches(current.build_datasets, BUILD_DATASETS_SHA, patch_id):
-        return None
-    return provider_with_optional_test(current)
 
 
 def _video_handler(current):
@@ -226,29 +160,6 @@ def _chatml_init(current):
 
 
 PATCHES = (
-    AttrPatch(
-        rebind_prefixes=("megatron.bridge",),
-        id="megatron.bridge.energon.provider.optional-test-loader",
-        target=f"{_ENERGON}:EnergonProvider",
-        replace=_energon_provider,
-        version_gates=_BRIDGE_042_VARIANT_GATES,
-        rationale=(
-            "Energon has no test split, so EnergonProvider builds a second "
-            "validation dataloader iterator for the test slot and starts another "
-            "set of loader workers most runs never read (8956c74e)."
-        ),
-        strategy=(
-            "Replace the dataclass with a subclass adding do_test: bool = True; "
-            "do_test=False leaves the test iterator None. The subclass keeps the "
-            "upstream module and qualname so config _target_ and isinstance "
-            "checks still resolve; build_datasets is otherwise the 0.4.2 body."
-        ),
-        upstream="Megatron-Bridge 0.4.2 data/energon/energon_provider.py:EnergonProvider",
-        remove_when=(
-            "Remove when upstream EnergonProvider exposes an equivalent switch. "
-            "Saved run configs with do_test need the patch or that upstream field."
-        ),
-    ),
     AttrPatch(
         id=_VIDEO_HANDLER_ID,
         target=f"{_UTILS}:videohandler",

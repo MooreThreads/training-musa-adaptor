@@ -161,126 +161,6 @@ class TeFork:
         self.target = target
 
 
-def _cpu_offload_patch():
-    return next(
-        p
-        for p in _transformer_engine.PATCHES
-        if p.id == "megatron.te.cpu-offload-context.signature-dispatch"
-    )
-
-
-def _upstream_wrapper(target):
-    """Megatron's own six-argument wrapper as it behaves for a TE >= 2.5 report.
-
-    Upstream picks this branch from ``is_te_min_version("2.5.0")``; the adapter
-    keeps the call correct when the fork's real signature lags its version.
-    """
-
-    def get_cpu_offload_context(
-        enabled,
-        num_layers,
-        model_layers,
-        activation_offloading,
-        weight_offloading,
-        double_buffering,
-    ):
-        return target(
-            enabled,
-            num_layers,
-            model_layers,
-            activation_offloading,
-            weight_offloading,
-            double_buffering,
-        )
-
-    return get_cpu_offload_context
-
-
-@pytest.fixture
-def core16_contract_version(monkeypatch):
-    native_version = _compat.distribution_version
-    monkeypatch.setattr(
-        _compat,
-        "distribution_version",
-        lambda name: (
-            "0.16.1"
-            if name.replace("_", "-") == "megatron-core"
-            else native_version(name)
-        ),
-    )
-
-
-def test_cpu_offload_context_uses_the_fork_signature(
-    engine, stub_module, core16_contract_version
-):
-    fork = TeFork(arity=5)
-    upstream = _upstream_wrapper(fork.target)
-    module = stub_module(
-        "megatron.core.extensions.transformer_engine",
-        _get_cpu_offload_context=fork.target,
-        get_cpu_offload_context=upstream,
-    )
-    engine.register([_cpu_offload_patch()])
-    engine.install()
-
-    assert engine.report()["patches"][0]["status"] == "applied"
-    assert module.get_cpu_offload_context(True, 4, 4, True, False, True) == "five"
-    assert fork.calls == [(True, 4, 4, True, False)]
-
-
-def test_cpu_offload_context_leaves_a_six_argument_fork_alone(
-    engine, stub_module, core16_contract_version
-):
-    fork = TeFork(arity=6)
-    upstream = _upstream_wrapper(fork.target)
-    module = stub_module(
-        "megatron.core.extensions.transformer_engine",
-        _get_cpu_offload_context=fork.target,
-        get_cpu_offload_context=upstream,
-    )
-    engine.register([_cpu_offload_patch()])
-    engine.install()
-
-    record = engine.report()["patches"][0]
-    assert record["status"] == "skipped"
-    assert record["detail"] == "patch declined to run"
-    assert module.get_cpu_offload_context(True, 4, 4, True, False, True) == "six"
-
-
-def test_cpu_offload_context_declines_on_an_unknown_signature(
-    engine, stub_module, core16_contract_version
-):
-    fork = TeFork(variadic=True)
-    upstream = _upstream_wrapper(fork.target)
-    module = stub_module(
-        "megatron.core.extensions.transformer_engine",
-        _get_cpu_offload_context=fork.target,
-        get_cpu_offload_context=upstream,
-    )
-    engine.register([_cpu_offload_patch()])
-    engine.install()
-
-    record = engine.report()["patches"][0]
-    assert record["status"] == "skipped"
-    assert record["detail"] == "patch declined to run"
-    assert module.get_cpu_offload_context is upstream
-
-
-def test_cpu_offload_context_declines_without_transformer_engine(
-    engine, stub_module, core16_contract_version
-):
-    module = stub_module(
-        "megatron.core.extensions.transformer_engine", get_cpu_offload_context=None
-    )
-    engine.register([_cpu_offload_patch()])
-    engine.install()
-
-    record = engine.report()["patches"][0]
-    assert record["status"] == "skipped"
-    assert record["detail"] == "patch declined to run"
-    assert module.get_cpu_offload_context is None
-
-
 def _cpu_offload_patch_core17():
     return next(
         p
@@ -372,9 +252,8 @@ def test_cpu_offload_context_core17_leaves_a_six_argument_fork_alone(
     assert module.get_cpu_offload_context is upstream
 
 
-def test_cpu_offload_context_gates_split_at_core_0_17():
-    """Exactly one CPU-offload variant applies on each checked release line;
-    the six-argument wrapper never meets the seven-argument caller."""
+def test_cpu_offload_context_core17_gate_boundaries():
+    """The core17 CPU-offload variant covers Core 0.17 through 0.20 and excludes 0.16 and 0.21."""
     from packaging.specifiers import SpecifierSet
     from packaging.version import Version
 
@@ -384,45 +263,20 @@ def test_cpu_offload_context_gates_split_at_core_0_17():
         if p.id.startswith("megatron.te.cpu-offload-context")
     }
     assert gates == {
-        "megatron.te.cpu-offload-context.signature-dispatch": (
-            "megatron-core <0.17.0rc0",
-        ),
         "megatron.te.cpu-offload-context.signature-dispatch.core17": (
             "megatron-core >=0.17.0rc0,<0.21",
         ),
     }
-    expected = {
-        "0.16.1": "megatron.te.cpu-offload-context.signature-dispatch",
-        "0.17.0rc0.dev5": "megatron.te.cpu-offload-context.signature-dispatch",
-        "0.17.0rc0": "megatron.te.cpu-offload-context.signature-dispatch.core17",
-        "0.17.0": "megatron.te.cpu-offload-context.signature-dispatch.core17",
-        "0.18.0": "megatron.te.cpu-offload-context.signature-dispatch.core17",
-        "0.19.1": "megatron.te.cpu-offload-context.signature-dispatch.core17",
-        # core_v0.20.0 and core_v0.20.1 keep the seven-argument wrapper and
-        # the positional seven-argument TransformerBlock call (verified in
-        # /home/Megatron-LM-v0.20.1: extensions transformer_engine.py:3764
-        # and transformer_block.py:307); <0.21 is the check boundary.
-        "0.20.0": "megatron.te.cpu-offload-context.signature-dispatch.core17",
-        "0.20.1": "megatron.te.cpu-offload-context.signature-dispatch.core17",
-    }
-    for version, owner in expected.items():
-        hits = [
-            pid
-            for pid, specs in gates.items()
-            if all(
-                SpecifierSet(spec.split(" ", 1)[1], prereleases=True).contains(
-                    Version(version)
-                )
-                for spec in specs
-            )
-        ]
-        assert hits == [owner], (version, hits)
-    assert not any(
-        SpecifierSet(spec.split(" ", 1)[1], prereleases=True).contains(
-            Version("0.21.0")
-        )
-        for spec in gates["megatron.te.cpu-offload-context.signature-dispatch.core17"]
+    spec = SpecifierSet(
+        gates["megatron.te.cpu-offload-context.signature-dispatch.core17"][0].split(
+            " ", 1
+        )[1],
+        prereleases=True,
     )
+    for version in ("0.17.0rc0", "0.17.0", "0.18.0", "0.19.1", "0.20.0", "0.20.1"):
+        assert spec.contains(Version(version)), version
+    for version in ("0.16.1", "0.21.0"):
+        assert not spec.contains(Version(version)), version
 
 
 def test_quantized_init_context_and_ownership(monkeypatch):
@@ -1019,118 +873,6 @@ def test_prepare_qkv_for_flash_attention_probes_te220_custom_op(monkeypatch):
     assert _transformer_engine._prepare_qkv_for_flash_attention(Native220) is None
 
 
-def test_s5000_mask_permutation_keeps_one_row_map_layout(monkeypatch):
-    from types import FunctionType, SimpleNamespace
-
-    def vendor_forward(inp, fp8, num_experts):
-        global use_musa_kernel
-        if not inp.numel():
-            return None
-        if use_musa_kernel is None:
-            use_musa_kernel = not fp8 and num_experts % 4 == 0
-        return use_musa_kernel
-
-    caps = Mock(return_value=(3, 1))
-    namespace = {
-        "torch": SimpleNamespace(musa=SimpleNamespace(get_device_capability=caps)),
-        "use_musa_kernel": None,
-    }
-    raw = FunctionType(vendor_forward.__code__, namespace)
-    forward = _transformer_engine._s5000_mask_permutation(raw)
-    target = SimpleNamespace(device=SimpleNamespace(type="musa"), numel=lambda: 4)
-    assert forward(SimpleNamespace(numel=lambda: 0), False, 16) is None
-    assert namespace["use_musa_kernel"] is None
-    assert forward(target, False, 16) is False
-    caps.return_value = (3, 5)
-    assert forward(target, False, 16) is False
-    caps.assert_called_once_with(target.device)
-    namespace["use_musa_kernel"] = None
-    assert forward(target, False, 16) is True
-    caps.return_value = (3, 1)
-    assert forward(target, False, 16) is True
-    namespace["use_musa_kernel"] = None
-    assert forward(target, True, 16) is False
-    namespace["use_musa_kernel"] = None
-    assert forward(target, False, 3) is False
-    namespace["use_musa_kernel"] = None
-    target.device.type = "cuda"
-    assert forward(target, False, 16) is True
-
-
-def test_musa_mask_permutation_fills_the_optional_buffer(monkeypatch):
-    from types import FunctionType, SimpleNamespace
-
-    def original(
-        inp, routing_map, num_out_tokens=-1, max_token_num=-1, map_type="mask"
-    ):
-        return inp, routing_map, num_out_tokens, max_token_num, map_type
-
-    mask = SimpleNamespace(
-        forward=lambda ctx, inp, route, count, probs, offsets: None,
-        apply=Mock(return_value=("out", "map", None)),
-    )
-    raw = FunctionType(
-        original.__code__,
-        {"_moe_permute_mask_map": mask},
-        argdefs=original.__defaults__,
-    )
-    assert _transformer_engine._mask_permute_without_probabilities(raw) is None
-    mask.forward = lambda ctx, inp, route, count, probs, offsets, buf=None: None
-    call = _transformer_engine._mask_permute_without_probabilities(raw)
-    x = SimpleNamespace(device=SimpleNamespace(type="musa"))
-    route = object()
-    assert call(x, route, 9) == ("out", "map")
-    mask.apply.assert_called_once_with(x, route, 9, None, None, None)
-    assert call(x, route, 9, 16, "index") == (x, route, 9, 16, "index")
-    x.device.type = "cpu"
-    assert call(x, route) == (x, route, -1, -1, "mask")
-
-
-def test_s5000_inverse_delegates_activation_and_restores_only_routed_probs(monkeypatch):
-    from contextlib import nullcontext
-    from types import FunctionType, SimpleNamespace
-
-    def unpermute(inp, rows, merge, probs, padding, n, e, h, buffer=None):
-        return native(inp, rows, merge, probs, padding, n, e, h, buffer)
-
-    native = Mock(return_value=("native-activations", None))
-    musa = SimpleNamespace(
-        get_device_capability=Mock(return_value=(3, 1)),
-        device=lambda device: nullcontext(),
-    )
-    raw = FunctionType(
-        unpermute.__code__,
-        {"torch": SimpleNamespace(musa=musa)},
-        argdefs=unpermute.__defaults__,
-        closure=unpermute.__closure__,
-    )
-    restore = Mock(return_value="dense-probabilities")
-    monkeypatch.setattr(_transformer_engine, "_restore_probabilities", restore)
-    call = _transformer_engine._s5000_inverse_probabilities(raw)
-    dev = SimpleNamespace(type="musa")
-    x = SimpleNamespace(device=dev)
-    rows = SimpleNamespace(device=dev, shape=(9, 17))
-    probs = SimpleNamespace(device=dev, ndim=1)
-    merge, padding, buffer = object(), object(), object()
-    assert call(x, rows, merge, probs, padding, 9, 8, 64, buffer) == (
-        "native-activations",
-        "dense-probabilities",
-    )
-    native.assert_called_once_with(x, rows, merge, None, padding, 9, 8, 64, buffer)
-    restore.assert_called_once_with(rows, probs, padding, 9, 8)
-    assert call(x, rows, merge, None, padding, 9, 8, 64, buffer) == (
-        "native-activations",
-        None,
-    )
-    musa.get_device_capability.return_value = (3, 5)
-    assert call(x, rows, merge, probs, padding, 9, 8, 64, buffer) == (
-        "native-activations",
-        None,
-    )
-    native.assert_called_with(x, rows, merge, probs, padding, 9, 8, 64, buffer)
-    assert restore.call_count == 1
-
-
 def test_graph_pool_uses_native_allocator_for_the_cuda_placeholder(
     monkeypatch, stub_module
 ):
@@ -1213,37 +955,6 @@ def test_graph_weak_ref_declines_unverified_source_and_version(monkeypatch):
     monkeypatch.setattr(suite._compat, "distribution_version", lambda _: "0.20.1")
     monkeypatch.setattr(suite._compat, "source_digest_matches", lambda *_: False)
     assert suite._graph_weak_ref(object()) is None
-
-
-def test_padded_mask_keeps_metadata_and_completes_autograd_call(monkeypatch):
-    from types import FunctionType, SimpleNamespace
-
-    def original(inp, probs, routing_map, tokens_per_expert, align_size):
-        a, indices, p = globals()["_moe_permute_mask_map"].apply(
-            inp, routing_map, align_size, probs, tokens_per_expert
-        )
-        return a, p, indices, tokens_per_expert, align_size
-
-    mask = SimpleNamespace(
-        forward=lambda ctx, inp, route, count, probs, offsets: None,
-        apply=Mock(return_value=("out", "map", "probs")),
-    )
-    raw = FunctionType(original.__code__, {"_moe_permute_mask_map": mask})
-    assert _transformer_engine._padded_mask_permute_buffer(raw) is None
-    mask.forward = lambda ctx, inp, route, count, probs, offsets, buf=None: None
-    wrapped = _transformer_engine._padded_mask_permute_buffer(raw)
-    counts, route, probs = object(), object(), object()
-    for device in ("cpu", "musa"):
-        x = SimpleNamespace(device=SimpleNamespace(type=device))
-        assert wrapped(x, probs, route, counts, 16) == (
-            "out",
-            "probs",
-            "map",
-            counts,
-            16,
-        )
-        expected = (x, route, 16, probs, counts) + ((None,) if device == "musa" else ())
-        mask.apply.assert_called_with(*expected)
 
 
 def test_bf16_gelu_boundary_preserves_native_quantizer_and_host_calls(
@@ -1480,15 +1191,3 @@ def test_layernorm_musa_uninstall_preserves_third_party_wrapper(
         assert cpp_ext.layernorm_bwd is orig_bwd
     finally:
         _transformer_engine._uninstall_layernorm_musa()
-
-
-def test_s5000_mask_permutation_declines_on_unreadable_source(monkeypatch):
-    import inspect
-
-    def dummy_forward():
-        return None
-
-    monkeypatch.setattr(
-        inspect, "getsourcelines", lambda fn: (_ for _ in ()).throw(OSError("no src"))
-    )
-    assert _transformer_engine._s5000_mask_permutation(dummy_forward) is None

@@ -79,27 +79,39 @@ def _stub_apex(stub_module):
 
 
 def _rope_utils(stub_module, *, bshd=None, thd=None, dispatch=None):
+    if dispatch is None:
+
+        def dispatch(
+            t,
+            freqs,
+            config,
+            cu_seqlens=None,
+            mscale=1.0,
+            cp_group=None,
+            mla_rotary_interleaved=False,
+        ):
+            return "dispatch-result"
+
     return stub_module(
         ROPE_UTILS,
         fused_apply_rotary_pos_emb=bshd,
         fused_apply_rotary_pos_emb_thd=thd,
-        apply_rotary_pos_emb=dispatch or Recorder("dispatch-result"),
+        apply_rotary_pos_emb=dispatch,
     )
 
 
 @pytest.fixture(autouse=True)
 def _no_stale_warnings(monkeypatch):
-    """Keep synthetic pre-0.19 contracts independent of installed metadata.
+    """Keep synthetic Core 0.19 contracts independent of installed metadata.
 
-    The core19 helper overrides this local default for its distinct signature;
-    hardware workers run in fresh processes and retain their real versions.
+    Hardware workers run in fresh processes and retain their real versions.
     """
     distribution_version = _compat.distribution_version
     monkeypatch.setattr(
         _compat,
         "distribution_version",
         lambda name: (
-            "0.16.1"
+            "0.19.1"
             if name.replace("_", "-") == "megatron-core"
             else distribution_version(name)
         ),
@@ -122,18 +134,12 @@ def test_apex_pair_is_installed_when_the_torch_op_is_unavailable(
     engine.register(_rope.PATCHES)
     engine.install()
 
-    # The aten binding skips (op unavailable) and the core17 thd variant
-    # declines here: within one chain the 0.13-0.16 binding already replaced
-    # the symbol, and a kernel-provided value (the variant's own
-    # "original is not None" rule) always wins.
     assert [record["status"] for record in engine.report()["patches"]] == [
         "skipped",
         "applied",
         "applied",
-        "skipped",
-        "applied",  # the <0.19 dispatcher fallback
-        "skipped",  # its core19 variant (stub dispatcher has no mla keyword)
-        "skipped",  # the core20 variant also needs the packed max_seqlen contract
+        "applied",  # the core19 dispatcher fallback
+        "skipped",  # the core20 variant requires megatron-core >=0.20
     ]
     assert _rope._is_apex_kernel(module.fused_apply_rotary_pos_emb)
     assert _rope._is_apex_kernel(module.fused_apply_rotary_pos_emb_thd)
@@ -172,10 +178,8 @@ def test_aten_binding_is_preferred_over_apex(engine, stub_module, monkeypatch):
         "applied",
         "skipped",
         "applied",
-        "skipped",
-        "applied",  # the <0.19 dispatcher fallback
-        "skipped",  # its core19 variant (stub dispatcher has no mla keyword)
-        "skipped",  # the core20 variant also needs the packed max_seqlen contract
+        "applied",  # the core19 dispatcher fallback
+        "skipped",  # the core20 variant requires megatron-core >=0.20
     ]
     bound = module.fused_apply_rotary_pos_emb
     assert getattr(bound, "_tma_aten_rope", False)
@@ -292,7 +296,15 @@ def test_dispatcher_keeps_interleaved_on_the_aten_fused_path(
     _stub_apex(stub_module)
     calls = []
 
-    def dispatch(t, freqs, config, cu_seqlens=None, mscale=1.0, cp_group=None):
+    def dispatch(
+        t,
+        freqs,
+        config,
+        cu_seqlens=None,
+        mscale=1.0,
+        cp_group=None,
+        mla_rotary_interleaved=False,
+    ):
         calls.append(config.apply_rope_fusion)
         return "unfused-result"
 
@@ -315,7 +327,15 @@ def test_dispatcher_demotes_non_musa_inputs_when_aten_bound(
     _stub_apex(stub_module)
     calls = []
 
-    def dispatch(t, freqs, config, cu_seqlens=None, mscale=1.0, cp_group=None):
+    def dispatch(
+        t,
+        freqs,
+        config,
+        cu_seqlens=None,
+        mscale=1.0,
+        cp_group=None,
+        mla_rotary_interleaved=False,
+    ):
         calls.append(config.apply_rope_fusion)
         return "unfused-result"
 
@@ -375,11 +395,8 @@ def test_thd_core17_variant_keeps_the_0_17_call_contract(stub_module):
         wrapper(sentinel_t, cu, freqs, cp_size=2)
 
 
-def test_thd_gates_tile_core_0_13_through_0_20_without_gaps_or_overlap():
-    """The 0.13-0.16 binding and the core17 variant must tile the release
-    lines: exactly one of them applies for any core in 0.13..0.20 (the
-    six-argument fused call is unchanged through core_v0.20.1; see the
-    version_gates comment)."""
+def test_thd_gates_cover_core_0_17_through_0_20():
+    """The core17 THD variant covers Core 0.17 through 0.20 and excludes 0.16 and 0.21."""
     from packaging.specifiers import SpecifierSet
     from packaging.version import Version
 
@@ -388,37 +405,15 @@ def test_thd_gates_tile_core_0_13_through_0_20_without_gaps_or_overlap():
         for p in _rope.PATCHES
         if p.id.startswith("megatron.embeddings.fused-rope-thd")
     }
-    assert set(gates) == {
-        "megatron.embeddings.fused-rope-thd.apex",
-        "megatron.embeddings.fused-rope-thd.apex.core17",
-    }
-    for version in (
-        "0.13.0",
-        "0.14.0",
-        "0.15.0",
-        "0.16.1",
-        "0.17.0rc0.dev5",
-        "0.17.0rc0",
-        "0.17.0",
-        "0.18.0",
-        "0.19.0",
-        # core_v0.20.0 and core_v0.20.1 keep the try-import binding and the
-        # six-argument fused call identical (verified in
-        # /home/Megatron-LM-v0.20.1 rope_utils.py:396-403).
-        "0.20.0",
-        "0.20.1",
-    ):
-        hits = [
-            pid
-            for pid, specs in gates.items()
-            if any(
-                SpecifierSet(spec.split(" ", 1)[1], prereleases=True).contains(
-                    Version(version)
-                )
-                for spec in specs
-            )
-        ]
-        assert len(hits) == 1, (version, hits)
+    assert set(gates) == {"megatron.embeddings.fused-rope-thd.apex.core17"}
+    spec = SpecifierSet(
+        gates["megatron.embeddings.fused-rope-thd.apex.core17"][0].split(" ", 1)[1],
+        prereleases=True,
+    )
+    for version in ("0.17.0rc0", "0.17.0", "0.18.0", "0.19.0", "0.20.0", "0.20.1"):
+        assert spec.contains(Version(version)), version
+    for version in ("0.16.1", "0.21.0"):
+        assert not spec.contains(Version(version)), version
 
 
 def test_transformer_engine_kernels_are_never_replaced(engine, stub_module):
@@ -435,10 +430,8 @@ def test_transformer_engine_kernels_are_never_replaced(engine, stub_module):
         "skipped",
         "skipped",
         "skipped",
-        "skipped",
-        "applied",  # the <0.19 dispatcher fallback
-        "skipped",  # its core19 variant (stub dispatcher has no mla keyword)
-        "skipped",  # the core20 variant also needs the packed max_seqlen contract
+        "applied",  # the core19 dispatcher fallback
+        "skipped",  # the core20 variant requires megatron-core >=0.20
     ]
     assert module.fused_apply_rotary_pos_emb is te_bshd
     assert module.fused_apply_rotary_pos_emb_thd is te_thd
@@ -458,10 +451,8 @@ def test_kernel_patches_decline_when_no_apex_kernels_are_available(
         "skipped",
         "skipped",
         "skipped",
-        "skipped",
-        "applied",  # the <0.19 dispatcher fallback
-        "skipped",  # its core19 variant (stub dispatcher has no mla keyword)
-        "skipped",  # the core20 variant also needs the packed max_seqlen contract
+        "applied",  # the core19 dispatcher fallback
+        "skipped",  # the core20 variant requires megatron-core >=0.20
     ]
     assert module.fused_apply_rotary_pos_emb is None
     assert module.fused_apply_rotary_pos_emb_thd is None
@@ -484,7 +475,15 @@ def _dispatcher(engine, stub_module, monkeypatch, *, calls, bshd=None, thd=None)
     _no_aten(monkeypatch)
     _stub_apex(stub_module)
 
-    def dispatch(t, freqs, config, cu_seqlens=None, mscale=1.0, cp_group=None):
+    def dispatch(
+        t,
+        freqs,
+        config,
+        cu_seqlens=None,
+        mscale=1.0,
+        cp_group=None,
+        mla_rotary_interleaved=False,
+    ):
         calls.append(config.apply_rope_fusion)
         return "unfused-result"
 
@@ -523,7 +522,15 @@ def test_fusible_calls_stay_on_the_fused_path(engine, stub_module, monkeypatch):
 def test_flag_is_restored_when_the_unfused_call_raises(engine, stub_module):
     _stub_apex(stub_module)
 
-    def dispatch(t, freqs, config, cu_seqlens=None, mscale=1.0, cp_group=None):
+    def dispatch(
+        t,
+        freqs,
+        config,
+        cu_seqlens=None,
+        mscale=1.0,
+        cp_group=None,
+        mla_rotary_interleaved=False,
+    ):
         assert config.apply_rope_fusion is False
         raise RuntimeError("boom")
 
@@ -625,7 +632,9 @@ def test_core19_dispatcher_forwards_mla_rotary_interleaved(
     assert (
         statuses["megatron.embeddings.rope-fusion.unfused-fallback.core19"] == "applied"
     )
-    assert statuses["megatron.embeddings.rope-fusion.unfused-fallback"] == "skipped"
+    assert (
+        statuses["megatron.embeddings.rope-fusion.unfused-fallback.core20"] == "skipped"
+    )
 
     demoted = SimpleNamespace(apply_rope_fusion=True, rotary_interleaved=True)
     assert (
@@ -643,16 +652,6 @@ def test_core19_dispatcher_forwards_mla_rotary_interleaved(
     assert demoted.apply_rope_fusion is True
 
 
-def test_pre_core19_dispatcher_keeps_the_base_wrapper(engine, stub_module, monkeypatch):
-    calls = []
-    _dispatcher(engine, stub_module, monkeypatch, calls=calls)
-    statuses = {r["id"]: r["status"] for r in engine.report()["patches"]}
-    assert statuses["megatron.embeddings.rope-fusion.unfused-fallback"] == "applied"
-    assert (
-        statuses["megatron.embeddings.rope-fusion.unfused-fallback.core19"] == "skipped"
-    )
-
-
 def test_dispatcher_gates_tile_releases():
     from packaging.specifiers import SpecifierSet
     from packaging.version import Version
@@ -663,9 +662,6 @@ def test_dispatcher_gates_tile_releases():
         if p.id.startswith("megatron.embeddings.rope-fusion.unfused-fallback")
     }
     assert gates == {
-        "megatron.embeddings.rope-fusion.unfused-fallback": (
-            "megatron-core >=0.13,<0.19",
-        ),
         "megatron.embeddings.rope-fusion.unfused-fallback.core19": (
             "megatron-core >=0.19,<0.20",
         ),
@@ -674,10 +670,6 @@ def test_dispatcher_gates_tile_releases():
         ),
     }
     for version in (
-        "0.13.0",
-        "0.16.1",
-        "0.17.0",
-        "0.18.0",
         "0.19.1",
         "0.20.0",
         "0.20.1",
@@ -690,9 +682,7 @@ def test_dispatcher_gates_tile_releases():
             )
         ]
         assert len(hits) == 1, (version, hits)
-    # core_v0.20.0+ is owned by megatron.embeddings.rope-fusion.unfused-fallback.core20;
-    # <0.21 is the conservative unaudited-release boundary.
-    for version in ("0.21.0",):
+    for version in ("0.18.0", "0.21.0"):
         hits = [
             pid
             for pid, specs in gates.items()

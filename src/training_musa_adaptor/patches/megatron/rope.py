@@ -250,40 +250,6 @@ def _aten_fused_bshd(original: Any) -> Any:
     return fused_apply_rotary_pos_emb
 
 
-def _apex_fused_thd(original: Any) -> Any:
-    """Upstream-shaped ``thd`` fused RoPE backed by apex's kernel."""
-    if original is not None:
-        return None
-    kernels = _apex_kernels()
-    if kernels is None:
-        return None
-    _, apex_fused_thd = kernels
-
-    @functools.wraps(apex_fused_thd)
-    def fused_apply_rotary_pos_emb_thd(
-        t, cu_seqlens, freqs, cp_size: int = 1, cp_rank: int = 0
-    ):
-        """Apply rotary positional embedding to ``t`` in ``thd`` format.
-
-        Like the Transformer Engine kernel Megatron calls on NVIDIA, apex expects
-        the padded layout (``cu_seqlens`` = ``cu_seqlens_*_padded``); Megatron
-        passes exactly that when the packed sequence is padded.  There is no
-        context-parallel variant, so ``cp_size > 1`` is refused here and routed
-        to the unfused path by ``apply_rotary_pos_emb``.
-        """
-        if cp_size != 1:
-            raise NotImplementedError(
-                "apex's fused RoPE has no context-parallel variant on MUSA "
-                f"(cp_size={cp_size}); use apply_rotary_pos_emb (which falls "
-                "back to the unfused kernel for context parallel) or disable "
-                "--rope-fusion"
-            )
-        return apex_fused_thd(t, cu_seqlens, freqs)
-
-    setattr(fused_apply_rotary_pos_emb_thd, _MARKER, True)
-    return fused_apply_rotary_pos_emb_thd
-
-
 def _apex_fused_thd_core17(original: Any) -> Any:
     """core>=0.17 ``thd`` variant: the dispatcher passes ``interleaved=``
     (added in core_v0.17.0). Apex has no interleaved thd kernel and the
@@ -462,34 +428,6 @@ def _dispatch_rope(original, t, freqs, config, cu_seqlens, mscale, cp_group, **e
     )
 
 
-def _unfused_where_apex_cannot_fuse(original: Any) -> Any:
-    """Send the combinations apex cannot fuse to upstream's unfused branch.
-
-    Two configurations reach the fused call without a kernel that can serve
-    them: ``rotary_interleaved`` models (apex has no interleaved variant) and
-    packed sequences under context parallelism (apex has no CP variant).  Rather
-    than aborting a validated configuration in the middle of a step, the request
-    is demoted to the unfused implementation Megatron already ships -- which is
-    what this patch set recommends as the conservative MUSA path anyway.
-
-    Inspect the actual kernels at call time, so selection/reload and registration
-    order cannot leave stale assumptions. A shallow config copy selects upstream's
-    unfused branch without mutating the shared model configuration. Native kernels
-    and calls without fusion pass through unchanged. Declines a core_v0.19.0+
-    dispatcher (the core19 variant's contract).
-    """
-    if _dispatcher_takes_mla_interleaved(original):
-        return None
-
-    @functools.wraps(original)
-    def apply_rotary_pos_emb(
-        t, freqs, config, cu_seqlens=None, mscale: float = 1.0, cp_group=None
-    ):
-        return _dispatch_rope(original, t, freqs, config, cu_seqlens, mscale, cp_group)
-
-    return apply_rotary_pos_emb
-
-
 def _unfused_where_apex_cannot_fuse_core19(original: Any) -> Any:
     """core>=0.19 dispatcher variant: ``apply_rotary_pos_emb`` gains
     ``mla_rotary_interleaved`` and MLA/DSA/absorbed-MLA and the dynamic
@@ -654,38 +592,6 @@ PATCHES = (
         ),
     ),
     AttrPatch(
-        id="megatron.embeddings.fused-rope-thd.apex",
-        rebind_prefixes=("megatron",),
-        target=f"{_ROPE_UTILS}:fused_apply_rotary_pos_emb_thd",
-        # Same TE >= 2.3 gated import seam as the sbhd kernel; the thd symbol
-        # gates Megatron's whole fused-RoPE availability check from
-        # core_v0.13.0. Capped at <0.17: core_v0.17.0's dispatcher passes
-        # interleaved= to the thd kernel, which the simple 0.13-0.16 wrapper
-        # does not accept -- that contract is carried by the separate core17
-        # variant below.
-        version_gates=("megatron-core >=0.13,<0.17.0rc0",),
-        replace=_apex_fused_thd,
-        rationale=(
-            "The packed (thd) half of the same missing Transformer Engine import. "
-            "Megatron also gates the whole fused-RoPE availability check on this "
-            "symbol, so without it both the sbhd and the thd configurations are "
-            "rejected even though apex provides kernels for both."
-        ),
-        strategy=(
-            "Bind apex's padded-thd kernel (cu_seqlens = cu_seqlens_*_padded, exactly "
-            "what Megatron passes and what the TE kernel expects) when Transformer "
-            "Engine left the symbol None. cp_size=1 only: apex has no "
-            "context-parallel variant, and apply_rotary_pos_emb demotes cp_size > 1 "
-            "to the unfused CP-aware kernel. Disable this patch ID to leave upstream untouched."
-        ),
-        upstream="NVIDIA/Megatron-LM megatron/core/models/common/embeddings/rope_utils.py",
-        remove_when=(
-            "Remove together with the sbhd fallback, after MUSA TE supplies the fused "
-            "thd kernel and padded-layout packed-sequence parity has been re-validated "
-            "on MUSA."
-        ),
-    ),
-    AttrPatch(
         id="megatron.embeddings.fused-rope-thd.apex.core17",
         rebind_prefixes=("megatron",),
         target=f"{_ROPE_UTILS}:fused_apply_rotary_pos_emb_thd",
@@ -723,43 +629,6 @@ PATCHES = (
             "Remove together with the sbhd fallback and its core17 variant, "
             "after MUSA TE supplies the fused thd kernel and padded-layout "
             "packed-sequence parity has been re-validated on MUSA."
-        ),
-    ),
-    AttrPatch(
-        id="megatron.embeddings.rope-fusion.unfused-fallback",
-        rebind_prefixes=("megatron",),
-        target=f"{_ROPE_UTILS}:apply_rotary_pos_emb",
-        # The dispatcher signature this wrapper mirrors (config, cu_seqlens,
-        # mscale, cp_group) is complete from core_v0.13.0 and unchanged
-        # through core_v0.18.0. Capped at <0.19: core_v0.19.0 adds
-        # mla_rotary_interleaved and multi_latent_attention.py, dsa.py,
-        # absorbed_mla.py and inference dynamic_context.py pass it by
-        # keyword; that contract is the core19 variant.
-        version_gates=("megatron-core >=0.13,<0.19",),
-        replace=_unfused_where_apex_cannot_fuse,
-        rationale=(
-            "With the apex kernels installed, apply_rope_fusion becomes the default "
-            "path again, but two valid configurations ask for a fused kernel that does "
-            "not exist on MUSA: rotary_interleaved (apex has no interleaved variant) and "
-            "packed sequences under context parallelism (apex has no CP variant). "
-            "Without this seam they abort in the first attention layer of a run whose "
-            "arguments already passed validation."
-        ),
-        strategy=(
-            "Wrap the dispatcher: keep upstream's fused selection whenever apex can "
-            "serve it, inspecting currently bound kernels at call time. For unsupported "
-            "combinations pass a shallow config copy with apply_rope_fusion=False to "
-            "upstream, warning once per reason without mutating shared config. "
-            "Core native TE wrappers that reject interleaved RoPE before TE 2.3 "
-            "also select the unfused route. Other native or missing kernels pass "
-            "through, preserving upstream errors; "
-            "the dispatcher neither imports apex nor requires kernel patch ordering."
-        ),
-        upstream="NVIDIA/Megatron-LM megatron/core/models/common/embeddings/rope_utils.py",
-        remove_when=(
-            "Remove when the MUSA fused kernels cover interleaved and "
-            "context-parallel packed sequences, or when upstream Megatron selects the "
-            "unfused kernel for those combinations itself."
         ),
     ),
     AttrPatch(

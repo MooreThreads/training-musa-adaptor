@@ -1061,9 +1061,9 @@ PATCHES: tuple[AttrPatch, ...] = (
     AttrPatch(
         id="megatron.dsa.hadamard-rotation",
         target="megatron.core.transformer.experimental_attention_variant.dsa:rotate_activation",
-        # Audited on torch_musa 2.9.0.post1 and 2.13.0.post1+ea6d1ac:
+        # Audited on torch_musa 2.13.0.post1+ea6d1ac (Core 0.20 + torch_musa 2.13 stack):
         # fast_hadamard_transform remains absent on the MUSA stack.
-        version_gates=("megatron-core >=0.20,<0.21", "torch_musa >=2.9,<2.14"),
+        version_gates=("megatron-core >=0.20,<0.21", "torch_musa >=2.13,<2.14"),
         replace=_dsa_hadamard_rotation,
         rationale="Core's BF16 DSA indexer requires a normalized Hadamard rotation. The optional accelerator extension is missing in the S5000 environment.",
         strategy="Compute the Sylvester butterflies in FP32 on the input device and cast the normalized result back to BF16. Preserve native autograd and retain an installed upstream transform.",

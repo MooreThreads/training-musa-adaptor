@@ -18,7 +18,6 @@ end-to-end async save safety. Review those paths separately on stack upgrades.
 
 from __future__ import annotations
 
-from collections import deque
 from contextvars import ContextVar
 from functools import wraps
 from types import FunctionType, SimpleNamespace
@@ -39,7 +38,7 @@ _LOCAL_ASYNC_SAVE = ContextVar("mcore_local_async_save", default=False)
 _LOCAL_GATES = (
     "megatron-core >=0.20,<0.21",
     "nvidia-resiliency-ext >=0.4,<0.8",
-    "torch_musa >=2.9,<2.14",
+    "torch_musa >=2.13,<2.14",
 )
 
 
@@ -218,119 +217,6 @@ def _uninstall_dcp_device() -> None:
         _dcp_device_owned = None
 
 
-class _ImmediateQueue:
-    """Minimal stand-in for ``mp.SimpleQueue`` (put once, get once)."""
-
-    def __init__(self) -> None:
-        self._items: deque[Any] = deque()
-
-    def put(self, item: Any) -> None:
-        self._items.append(item)
-
-    def get(self) -> Any:
-        if not self._items:
-            raise RuntimeError("training-musa-adaptor: result queue is empty")
-        return self._items.popleft()
-
-
-class _Counter:
-    """Minimal stand-in for ``mp.JoinableQueue``'s get/task_done handshake."""
-
-    def __init__(self) -> None:
-        self._count = 0
-
-    def put(self, _item: Any = None) -> None:
-        self._count += 1
-
-    def get(self) -> bool:
-        if self._count <= 0:
-            raise RuntimeError("training-musa-adaptor: count queue underflow")
-        self._count -= 1
-        return True
-
-    def task_done(self) -> None:
-        return None
-
-
-def _serial_writer(original: Any) -> Any:
-    """Sequential replacement for ``write_preloaded_data_multiproc``."""
-    if not musa_available():
-        return None
-
-    @wraps(original)
-    def write_preloaded_data_serial(
-        transform_list, use_msc, rank, write_buckets, global_results_queue
-    ):
-        # Local import: this module must stay importable without torch.
-        import logging
-
-        from megatron.core.dist_checkpointing.strategies.filesystem_async import (
-            FileSystemWriterAsync,
-        )
-
-        logger = logging.getLogger(__name__)
-        logger.debug(
-            "training-musa-adaptor: writing %d checkpoint bucket(s) without forking",
-            len(write_buckets),
-        )
-
-        # Resolve at call time to preserve any wrapper installed on the worker.
-        # A rename/signature change requires review; this adapter deliberately
-        # relies on upstream's CPU staging and per-bucket result protocol.
-        write_one_bucket = FileSystemWriterAsync.write_preloaded_data
-
-        results_queue = _ImmediateQueue()
-        count_queue = _Counter()
-        # Same payload contract as upstream's forked writer: a dict of
-        # per-bucket results, or a single Exception.  Upstream's
-        # ``retrieve_write_results`` raises "Worker failure" only when the
-        # payload *is* an Exception, so a failed bucket must replace the
-        # payload -- putting it into the dict would sail through both of the
-        # consumer's checks (isinstance / length) and explode later.
-        write_results_or_exc: dict | Exception = {}
-
-        for local_proc_idx, write_bucket in enumerate(write_buckets):
-            count_queue.put(local_proc_idx)
-            try:
-                write_one_bucket(
-                    transform_list,
-                    local_proc_idx,
-                    write_bucket,
-                    results_queue,
-                    count_queue,
-                    use_fsync=True,
-                    use_msc=use_msc,
-                )
-                # Missing/malformed output is also a worker failure. Publish an
-                # Exception instead of letting a protocol error escape before
-                # the caller receives anything on its global result queue.
-                idx, result = results_queue.get()
-                if idx != local_proc_idx:
-                    raise RuntimeError(
-                        f"checkpoint bucket {local_proc_idx} returned unexpected index {idx!r}"
-                    )
-                if isinstance(result, Exception):
-                    raise result
-                if not isinstance(result, list):
-                    raise TypeError(
-                        f"checkpoint bucket {idx} returned {type(result).__name__}, not list"
-                    )
-                write_results_or_exc[idx] = result  # type: ignore[index]
-            except Exception as exc:  # noqa: BLE001 - report upstream's failure payload
-                logger.error(
-                    "training-musa-adaptor: bucket %d failed: %s", local_proc_idx, exc
-                )
-                write_results_or_exc = exc
-                break
-
-        global_results_queue.put(write_results_or_exc)
-
-    # Upstream declares this as a ``staticmethod``; keep that so that
-    # ``self.write_preloaded_data_multiproc`` does not bind ``self`` and shift
-    # the argument list (upstream builds a ``functools.partial`` from it).
-    return staticmethod(write_preloaded_data_serial)
-
-
 PATCHES = (
     AttrPatch(
         id="megatron.dist-ckpt.replica-device",
@@ -402,46 +288,6 @@ PATCHES = (
             "Remove when disabling this hook passes tiny multi-rank DTensor model/optimizer "
             "save/load and original FSDP checkpoint tests under CUDA API emulation. "
             "Review the private filesystem selector on PyTorch upgrades."
-        ),
-    ),
-    AttrPatch(
-        id="megatron.dist-ckpt.no-fork-writer",
-        rebind_prefixes=("megatron",),
-        target=(
-            "megatron.core.dist_checkpointing.strategies.filesystem_async:"
-            "FileSystemWriterAsync.write_preloaded_data_multiproc"
-        ),
-        # The symbol exists from core_v0.6.0, but the (transform_list, use_msc,
-        # rank, ...) signature this serial writer mirrors only from
-        # core_v0.13.0. core_v0.17.0 replaces it with
-        # write_preloaded_data_multithread (threads, not processes), which
-        # removes the fork hazard this patch works around -- nothing to adapt
-        # beyond that line.
-        version_gates=("megatron-core >=0.13,<0.17",),
-        replace=_serial_writer,
-        rationale=(
-            "The affected MUSA stack showed torch.save segfaulting in a forked "
-            "bucket worker, leaving the parent in count_queue.join(). Upstream "
-            "forks those workers after device initialization despite already "
-            "staging their tensor data on CPU."
-        ),
-        strategy=(
-            "Run upstream's per-bucket writer sequentially in the calling "
-            "process, preserving its dict-or-Exception result protocol and "
-            "staticmethod binding. This sacrifices bucket I/O parallelism, "
-            "not checkpoint sharding, and does not remove external async forks. "
-            "Disable this patch ID to restore the original worker launcher."
-        ),
-        upstream=(
-            "NVIDIA/Megatron-LM megatron/core/dist_checkpointing/strategies/"
-            "filesystem_async.py"
-        ),
-        remove_when=(
-            "Review worker signatures/result protocol and async_utils on every "
-            "Megatron/PyTorch/torch_musa upgrade. Remove after upstream uses a "
-            "validated safe launcher or the unpatched path passes multi-rank post-init "
-            "save/load and worker-failure tests without hangs; benchmark writer "
-            "throughput separately. Spawn alone is not a sufficient safety test."
         ),
     ),
 )

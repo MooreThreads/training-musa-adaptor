@@ -13,7 +13,7 @@ import logging
 from collections.abc import Callable
 from types import FunctionType, SimpleNamespace
 from typing import Any
-from weakref import WeakKeyDictionary, ref
+from weakref import WeakKeyDictionary
 
 from ..._engine import AttrPatch, HookPatch
 from ...backends import musa_available as _musa_live
@@ -57,121 +57,6 @@ def _uninstall_clean_teardown() -> None:
 
     atexit.unregister(_teardown_callback)
     _teardown_callback = None
-
-
-class _FsdpShardGrad:
-    """Backport grad_dtype on Core-managed optimizer DTensors with a distinct gradient dtype."""
-
-    _slot = "_tma_fsdp_optimizer_grad"
-
-    def __init__(self, tensor_class, inherited, owns):
-        self.tensor_class = tensor_class
-        self.inherited = inherited
-        self.owns = owns
-        self.enabled = True
-        self.live = {}
-
-    def __get__(self, parameter, owner=None):
-        if parameter is None:
-            return self.inherited
-        grad = parameter.__dict__.get(self._slot)
-        if grad is None:
-            return self.inherited.__get__(parameter, owner)
-        return grad
-
-    def _release(self, key):
-        self.live.pop(key, None)
-        if (
-            not self.enabled
-            and not self.live
-            and vars(self.tensor_class).get("grad") is self
-        ):
-            del self.tensor_class.grad
-
-    def __set__(self, parameter, value):
-        key = id(parameter)
-        if (
-            (self.enabled or key in self.live)
-            and isinstance(value, self.tensor_class)
-            and self.owns(parameter)
-        ):
-            if value.dtype != parameter.grad_dtype:
-                raise RuntimeError(
-                    f"Expected sharded gradient dtype {parameter.grad_dtype}, got {value.dtype}"
-                )
-            if value.dtype != parameter.dtype:
-                if (
-                    value.shape != parameter.shape
-                    or value.device != parameter.device
-                    or value.layout != parameter.layout
-                ):
-                    raise RuntimeError(
-                        "Incompatible sharded gradient shape, device or layout"
-                    )
-                # Core's post-backward reducer assigns this view explicitly. Preserve
-                # the BF16 buffer identity so that zero_grad and accumulation share it.
-                self.inherited.__set__(parameter, None)
-                parameter.__dict__[self._slot] = value
-                if key not in self.live:
-                    self.live[key] = ref(parameter, lambda unused: self._release(key))
-                return
-        self.inherited.__set__(parameter, value)
-        if parameter.__dict__.pop(self._slot, None) is not None:
-            self._release(key)
-
-    def __delete__(self, parameter):
-        self.__set__(parameter, None)
-
-    def disable(self):
-        # Existing optimizer views must remain readable until zero_grad or object
-        # destruction releases them. New parameters immediately use native PyTorch.
-        self.enabled = False
-        if not self.live and vars(self.tensor_class).get("grad") is self:
-            del self.tensor_class.grad
-
-
-_FSDP_PARAMETER_GROUP = (
-    "megatron.core.distributed.fsdp.src.megatron_fsdp.experimental.parameter_group"
-)
-
-
-def _install_fsdp_shard_grad():
-    if not _musa_live():
-        return False
-    import torch
-    from torch.distributed.tensor import DTensor
-
-    current = vars(DTensor).get("grad")
-    if isinstance(current, _FsdpShardGrad):
-        was_disabled = not current.enabled
-        current.enabled = True
-        return was_disabled
-    if (
-        current is not None
-        or hasattr(torch.Tensor, "grad_dtype")
-        or DTensor.grad is not torch.Tensor.grad
-    ):
-        return False
-
-    def owns(parameter):
-        owner = getattr(parameter, "_mfsdp_parameter_group", None)
-        return (
-            parameter.device.type == "musa"
-            and hasattr(parameter, "grad_dtype")
-            and isinstance(owner, ref)
-            and owner() is not None
-        )
-
-    DTensor.grad = _FsdpShardGrad(DTensor, torch.Tensor.grad, owns)
-    return True
-
-
-def _uninstall_fsdp_shard_grad():
-    from torch.distributed.tensor import DTensor
-
-    descriptor = vars(DTensor).get("grad")
-    if isinstance(descriptor, _FsdpShardGrad):
-        descriptor.disable()
 
 
 def _new_reduction_needs_wait(original):
@@ -557,10 +442,10 @@ PATCHES = (
     AttrPatch(
         id="megatron.resharding.mccl-group-connect",
         target="megatron.core.resharding.copy_services.nccl_copy_service:NCCLCopyService._ensure_nccl_connected",
-        # Audited on torch_musa 2.9.0.post1 and 2.13.0.post1+ea6d1ac:
+        # Audited on torch_musa 2.13.0.post1+ea6d1ac (Core 0.20 + torch_musa 2.13 stack):
         # ProcessGroupMCCL::eagerConnectSingleDevice still unconditionally
         # calls initMCCLComm.
-        version_gates=("megatron-core >=0.20,<0.21", "torch_musa >=2.9,<2.14"),
+        version_gates=("megatron-core >=0.20,<0.21", "torch_musa >=2.13,<2.14"),
         replace=_connect_resharding_group,
         rationale="MCCL eager connection can create an extra communicator for an already connected device. The extra communicator can abort during process exit after a successful model swap.",
         strategy="Initialize the group's device communicator with an MCCL barrier before processing P2P queues. Empty ranks participate and each service connects once.",
@@ -571,9 +456,9 @@ PATCHES = (
         id="megatron.distributed.initialize-reduce-scatter-sum",
         target="megatron.core.parallel_state:initialize_model_parallel",
         rebind_prefixes=("megatron",),
-        # Audited on torch_musa 2.9.0.post1 and 2.13.0.post1+ea6d1ac:
+        # Audited on torch_musa 2.13.0.post1+ea6d1ac (Core 0.20 + torch_musa 2.13 stack):
         # ReduceScatterOptions().reduceOp = ReduceOp.SUM stays identical.
-        version_gates=("megatron-core >=0.20,<0.21", "torch_musa >=2.9,<2.14"),
+        version_gates=("megatron-core >=0.20,<0.21", "torch_musa >=2.13,<2.14"),
         replace=_prepare_reduce_scatter_sum,
         rationale="After many Triton module loads the S5000 driver's live pthread keys can prevent the first c10d reduce-scatter SUM conversion.",
         strategy="Construct the native options and assign SUM at the first Core parallel initialization on S5000. All collective operations continue through c10d.",
@@ -673,17 +558,6 @@ PATCHES = (
         strategy="Invalidate the old completion flag only after Core issues a new reduction in the audited post-warmup multi-instance overlap path on MUSA.",
         upstream="Core 0.20.1 param_and_grad_buffer.py:_ParamAndGradBucketGroup.start_grad_sync and finish_grad_sync.",
         remove_when="Core distinguishes each new reduction from a previous empty-stream wait and the eight-rank multi-optimizer synchronization test passes with the patch disabled.",
-    ),
-    HookPatch(
-        id="megatron.fsdp.v2-sharded-grad-dtype",
-        trigger=_FSDP_PARAMETER_GROUP,
-        run=_install_fsdp_shard_grad,
-        undo=_uninstall_fsdp_shard_grad,
-        version_gates=("megatron-core >=0.20,<0.21", "torch_musa >=2.9,<2.10"),
-        rationale="Core MFSDP v2 gives FP32 optimizer shards persistent BF16 gradient views. PyTorch 2.9 rejects that assignment even after Core sets the shard's grad_dtype.",
-        strategy="Keep Core-owned MUSA DTensors and their exact reduced gradient views in Python for mixed-dtype assignments. Native tensor gradients, ordinary DTensors, same-dtype storage and optimizer dtype changes retain their original handlers.",
-        upstream="Megatron-Core 0.20.1 experimental/parameter_group.py and experimental/optimizer.py grad_dtype protocol.",
-        remove_when="The installed torch supports an independent native Tensor.grad_dtype and the original MFSDP mixed-precision optimizer and hybrid accumulation tests pass.",
     ),
     AttrPatch(
         id="megatron.fsdp.v2-context.musa",

@@ -27,43 +27,22 @@ _EXPECTED_GATES: dict[str, tuple[str, ...]] = {
         "flash-attn >=2.8,<2.9",
         "torch_musa >=2.13,<2.14",
     ),
-    "megatron.attention.cp-ring-dropout.backward": (
-        "transformer_engine >=2.13,<2.14",
-        "flash-attn >=2.8,<2.9",
-    ),
     "megatron.attention.cp-ring-dropout.backward.te220": (
         "transformer_engine >=2.20,<2.21",
-        "flash-attn >=2.8,<2.9",
-    ),
-    "megatron.attention.cp-ring-dropout.forward": (
-        "transformer_engine >=2.13,<2.14",
         "flash-attn >=2.8,<2.9",
     ),
     "megatron.attention.cp-ring-dropout.forward.te220": (
         "transformer_engine >=2.20,<2.21",
         "flash-attn >=2.8,<2.9",
     ),
-    "megatron.attention.cp-ring-padded-offsets": (
-        "transformer_engine >=2.13,<2.14",
-        "flash-attn >=2.8,<2.9",
-        "torch_musa >=2.9,<2.10",
-    ),
     "megatron.attention.cp-ring-padded-offsets.te220": (
         "transformer_engine >=2.20,<2.21",
         "flash-attn >=2.8,<2.9",
         "torch_musa >=2.13,<2.14",
     ),
-    "megatron.audio.rope-packed-policies": (
-        "megatron-core >=0.20,<0.21",
-        "transformer_engine >=2.13,<2.14",
-    ),
     "megatron.batch-invariant.persistent-matmul": (
         "megatron-core >=0.20,<0.21",
         "triton_musa >=3.2,<3.3",
-    ),
-    "megatron.bridge.mapping.mxfp8-qkv-bytes": (
-        "megatron-bridge >=0.7,<0.8",
-        "torch_musa >=2.9,<2.10",
     ),
     "megatron.bridge.modelopt-optional.models.qwen_vl.qwen3_vl_step": (
         "megatron-bridge >=0.7,<0.8",
@@ -73,19 +52,15 @@ _EXPECTED_GATES: dict[str, tuple[str, ...]] = {
     ),
     "megatron.bridge.peft.grouped-mm-eligibility": (
         "megatron-bridge >=0.7,<0.8",
-        "torch_musa >=2.9,<2.14",
-    ),
-    "megatron.bridge.peft.grouped-mm-namespace": (
-        "megatron-bridge >=0.7,<0.8",
-        "torch_musa >=2.9,<2.10",
+        "torch_musa >=2.13,<2.14",
     ),
     "megatron.bridge.peft.mccl-cpu-broadcast": (
         "megatron-bridge >=0.7,<0.8",
-        "torch_musa >=2.9,<2.14",
+        "torch_musa >=2.13,<2.14",
     ),
     "megatron.bridge.qwen3-vl.rope.inv-freq": (
         "megatron-bridge >=0.7,<0.8",
-        "torch_musa >=2.9,<2.14",
+        "torch_musa >=2.13,<2.14",
     ),
     "megatron.bridge.qwen3-vl.rope.musa-fused": ("megatron-bridge >=0.4.2,<0.8",),
     "megatron.bridge.qwen3-vl.vision.attention-backend": (
@@ -101,18 +76,18 @@ _EXPECTED_GATES: dict[str, tuple[str, ...]] = {
     ),
     "megatron.csa.repeated-kv-gradient": (
         "megatron-core >=0.20,<0.21",
-        "torch_musa >=2.9,<2.14",
+        "torch_musa >=2.13,<2.14",
     ),
     "megatron.ddp.multiple-optimizer-reduction-wait": ("megatron-core >=0.20,<0.21",),
     "megatron.dist-ckpt.local-async-pageable": (
         "megatron-core >=0.20,<0.21",
         "nvidia-resiliency-ext >=0.4,<0.8",
-        "torch_musa >=2.9,<2.14",
+        "torch_musa >=2.13,<2.14",
     ),
     "megatron.dist-ckpt.local-async-scope": (
         "megatron-core >=0.20,<0.21",
         "nvidia-resiliency-ext >=0.4,<0.8",
-        "torch_musa >=2.9,<2.14",
+        "torch_musa >=2.13,<2.14",
     ),
     "megatron.dist-ckpt.nvrx-spawn-device": (
         "megatron-core >=0.20,<0.21",
@@ -121,15 +96,15 @@ _EXPECTED_GATES: dict[str, tuple[str, ...]] = {
     "megatron.dist-ckpt.replica-device": (
         "megatron-core >=0.20,<0.21",
         "nvidia-resiliency-ext >=0.4,<0.8",
-        "torch_musa >=2.9,<2.14",
+        "torch_musa >=2.13,<2.14",
     ),
     "megatron.distributed.initialize-reduce-scatter-sum": (
         "megatron-core >=0.20,<0.21",
-        "torch_musa >=2.9,<2.14",
+        "torch_musa >=2.13,<2.14",
     ),
     "megatron.dsa.hadamard-rotation": (
         "megatron-core >=0.20,<0.21",
-        "torch_musa >=2.9,<2.14",
+        "torch_musa >=2.13,<2.14",
     ),
     "megatron.dsa.tilelang-indexer-backward": (
         "megatron-core >=0.20,<0.21",
@@ -153,10 +128,6 @@ _EXPECTED_GATES: dict[str, tuple[str, ...]] = {
     ),
     "megatron.fsdp.premul-sum.device-prescale.core20": ("megatron-core >=0.20,<0.21",),
     "megatron.fsdp.v2-context.musa": ("megatron-core >=0.20,<0.21",),
-    "megatron.fsdp.v2-sharded-grad-dtype": (
-        "megatron-core >=0.20,<0.21",
-        "torch_musa >=2.9,<2.10",
-    ),
     "megatron.fusions.gated-norm-bwd.triton32": (
         "megatron-core >=0.20,<0.21",
         "triton_musa >=3.2,<3.3",
@@ -186,31 +157,19 @@ _EXPECTED_GATES: dict[str, tuple[str, ...]] = {
     ),
     "megatron.local-graph.current-thread-pool": (
         "megatron-core >=0.20,<0.21",
-        "torch_musa >=2.9,<2.14",
-    ),
-    "megatron.local-graph.default-generator": (
-        "megatron-core >=0.20,<0.21",
-        "torch_musa >=2.9,<2.10",
-    ),
-    "megatron.moe.grouped-precision-override": (
-        "megatron-core >=0.20,<0.21",
-        "transformer_engine >=2.13,<2.14",
+        "torch_musa >=2.13,<2.14",
     ),
     "megatron.moe.permutation.unfused-musa.core20": ("megatron-core >=0.20,<0.21",),
     "megatron.moe.unpermutation.unfused-musa.core20": ("megatron-core >=0.20,<0.21",),
     "megatron.multimodal.cp-gather-gradient": (
         "megatron-core >=0.20,<0.21",
-        "torch_musa >=2.9,<2.14",
-    ),
-    "megatron.offloading.external-musa-event": (
-        "megatron-core >=0.20,<0.21",
-        "torch_musa >=2.9,<2.10",
+        "torch_musa >=2.13,<2.14",
     ),
     "megatron.offloading.musa-activation-device": ("megatron-core >=0.20,<0.21",),
     "megatron.optimizer.tensor-clip-coefficient": ("megatron-core >=0.20,<0.21",),
     "megatron.resharding.mccl-group-connect": (
         "megatron-core >=0.20,<0.21",
-        "torch_musa >=2.9,<2.14",
+        "torch_musa >=2.13,<2.14",
     ),
     "megatron.ssm.causal-conv1d-availability": ("megatron-core >=0.20,<0.21",),
     "megatron.ssm.fla-dense-dqkwg-tile": (
@@ -262,19 +221,15 @@ _EXPECTED_GATES: dict[str, tuple[str, ...]] = {
     "megatron.te.attention.capability-dispatch.core20": ("megatron-core >=0.20,<0.21",),
     "megatron.tensor-parallel.embedding.deterministic-weight-gradient": (
         "megatron-core >=0.20,<0.21",
-        "torch_musa >=2.9,<2.14",
-    ),
-    "megatron.tensor-parallel.graph-rng.native-registration": (
-        "megatron-core >=0.20,<0.21",
-        "torch_musa >=2.9,<2.10",
+        "torch_musa >=2.13,<2.14",
     ),
     "megatron.training.packed-stats.fp64-median": (
         "megatron-core >=0.20,<0.21",
-        "torch_musa >=2.9,<2.14",
+        "torch_musa >=2.13,<2.14",
     ),
     "megatron.training.tensor-metric.fused-l2": (
         "megatron-core >=0.20,<0.21",
-        "transformer_engine >=2.13,<2.21",
+        "transformer_engine >=2.20,<2.21",
     ),
     "te.flash-attention.sbh3d-prepare": ("transformer_engine >=2.13,<2.21",),
     "torch.distributed.all_gather.mccl-single-stream": ("torch_musa >=2.13,<2.14",),
@@ -324,38 +279,6 @@ _EXPECTED_GATES: dict[str, tuple[str, ...]] = {
     "transformer_engine.attention.fa2-capability.s5000": (
         "transformer_engine >=2.20,<2.21",
     ),
-    "transformer_engine.fp8.delayed-bgrad-quantize": (
-        "transformer_engine >=2.13,<2.14",
-        "torch_musa >=2.9,<2.10",
-    ),
-    "transformer_engine.fp8.dequantize-row": (
-        "transformer_engine >=2.13,<2.14",
-        "torch_musa >=2.9,<2.10",
-    ),
-    "transformer_engine.fp8.grouped-split-quantize": (
-        "transformer_engine >=2.13,<2.14",
-        "torch_musa >=2.9,<2.10",
-    ),
-    "transformer_engine.fp8.grouped-wgrad": (
-        "transformer_engine >=2.13,<2.14",
-        "torch_musa >=2.9,<2.10",
-    ),
-    "transformer_engine.fp8.normalized-row": (
-        "transformer_engine >=2.13,<2.14",
-        "torch_musa >=2.9,<2.10",
-    ),
-    "transformer_engine.fp8.quantize-row.current": (
-        "transformer_engine >=2.13,<2.14",
-        "torch_musa >=2.9,<2.10",
-    ),
-    "transformer_engine.fp8.quantize-row.delayed": (
-        "transformer_engine >=2.13,<2.14",
-        "torch_musa >=2.9,<2.10",
-    ),
-    "transformer_engine.fp8.wgrad-tn": (
-        "transformer_engine >=2.13,<2.14",
-        "torch_musa >=2.9,<2.10",
-    ),
     "transformer_engine.graph.musa-pool-handle": (
         "transformer_engine >=2.13,<2.21",
         "torch_musa >=2.9,<2.14",
@@ -364,28 +287,8 @@ _EXPECTED_GATES: dict[str, tuple[str, ...]] = {
         "transformer_engine >=2.13,<2.21",
         "torch_musa >=2.9,<2.14",
     ),
-    "transformer_engine.grouped-gemm.deterministic-bf16": (
-        "transformer_engine >=2.13,<2.14",
-        "torch_musa >=2.9,<2.10",
-    ),
     "transformer_engine.layernorm.functional.musa": (
         "transformer_engine >=2.20,<2.21",
-    ),
-    "transformer_engine.moe.mask-permutation.probability-gradient": (
-        "transformer_engine >=2.13,<2.14",
-        "torch_musa >=2.9,<2.10",
-    ),
-    "transformer_engine.moe.mask-permutation.s5000": (
-        "transformer_engine >=2.13,<2.14",
-        "torch_musa >=2.9,<2.10",
-    ),
-    "transformer_engine.moe.mask-permute.buffer-argument": (
-        "transformer_engine >=2.13,<2.14",
-        "torch_musa >=2.9,<2.10",
-    ),
-    "transformer_engine.moe.padded-permute.buffer-argument": (
-        "transformer_engine >=2.13,<2.14",
-        "torch_musa >=2.9,<2.10",
     ),
     "transformer_engine.ops.gelu.bf16": (
         "transformer_engine >=2.13,<2.21",
@@ -481,23 +384,11 @@ _CLAUSE_SAMPLES: dict[str, tuple[str, str, tuple[str, ...], tuple[str, ...]]] = 
         ("2.12.9", "2.13.0rc1", "2.14.0"),
         ("2.13.0", "2.13.0.post1"),
     ),
-    "torch_musa >=2.9,<2.10": (
-        "torch-musa",
-        "2.9.0",
-        ("2.8.9", "2.9.0rc1", "2.10.0"),
-        ("2.9.0", "2.9.0.post1"),
-    ),
     "torch_musa >=2.9,<2.14": (
         "torch-musa",
         "2.13.0",
         ("2.8.9", "2.9.0rc1", "2.14.0"),
         ("2.9.0.post1", "2.13.0.post1"),
-    ),
-    "transformer_engine >=2.13,<2.14": (
-        "transformer-engine",
-        "2.13.0",
-        ("2.12.9", "2.13.0rc1", "2.14.0"),
-        ("2.13.0", "2.13.0+496599c8"),
     ),
     "transformer_engine >=2.13,<2.21": (
         "transformer-engine",
@@ -549,12 +440,8 @@ _FAMILY_REPRESENTATIVES: tuple[tuple[str, tuple[str, ...]], ...] = (
         ("megatron-bridge >=0.7,<0.8", "megatron-core >=0.20,<0.21"),
     ),
     (
-        "megatron.bridge.mapping.mxfp8-qkv-bytes",
-        ("megatron-bridge >=0.7,<0.8", "torch_musa >=2.9,<2.10"),
-    ),
-    (
         "megatron.bridge.peft.grouped-mm-eligibility",
-        ("megatron-bridge >=0.7,<0.8", "torch_musa >=2.9,<2.14"),
+        ("megatron-bridge >=0.7,<0.8", "torch_musa >=2.13,<2.14"),
     ),
     ("megatron.ddp.multiple-optimizer-reduction-wait", ("megatron-core >=0.20,<0.21",)),
     (
@@ -578,7 +465,7 @@ _FAMILY_REPRESENTATIVES: tuple[tuple[str, tuple[str, ...]], ...] = (
         (
             "megatron-core >=0.20,<0.21",
             "nvidia-resiliency-ext >=0.4,<0.8",
-            "torch_musa >=2.9,<2.14",
+            "torch_musa >=2.13,<2.14",
         ),
     ),
     (
@@ -590,20 +477,12 @@ _FAMILY_REPRESENTATIVES: tuple[tuple[str, tuple[str, ...]], ...] = (
         ("megatron-core >=0.20,<0.21", "tilelang-musa >=0.1.12,<0.2"),
     ),
     (
-        "megatron.fsdp.v2-sharded-grad-dtype",
-        ("megatron-core >=0.20,<0.21", "torch_musa >=2.9,<2.10"),
-    ),
-    (
-        "megatron.csa.repeated-kv-gradient",
-        ("megatron-core >=0.20,<0.21", "torch_musa >=2.9,<2.14"),
-    ),
-    (
-        "megatron.audio.rope-packed-policies",
-        ("megatron-core >=0.20,<0.21", "transformer_engine >=2.13,<2.14"),
+        "megatron.local-graph.current-thread-pool",
+        ("megatron-core >=0.20,<0.21", "torch_musa >=2.13,<2.14"),
     ),
     (
         "megatron.training.tensor-metric.fused-l2",
-        ("megatron-core >=0.20,<0.21", "transformer_engine >=2.13,<2.21"),
+        ("megatron-core >=0.20,<0.21", "transformer_engine >=2.20,<2.21"),
     ),
     (
         "megatron.batch-invariant.persistent-matmul",
@@ -611,22 +490,6 @@ _FAMILY_REPRESENTATIVES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
     ("torch.distributed.all_gather.mccl-single-stream", ("torch_musa >=2.13,<2.14",)),
     ("torch.distributed.mccl.process-group-options", ("torch_musa >=2.9,<2.14",)),
-    (
-        "megatron.attention.cp-ring-dropout.backward",
-        ("transformer_engine >=2.13,<2.14", "flash-attn >=2.8,<2.9"),
-    ),
-    (
-        "megatron.attention.cp-ring-padded-offsets",
-        (
-            "transformer_engine >=2.13,<2.14",
-            "flash-attn >=2.8,<2.9",
-            "torch_musa >=2.9,<2.10",
-        ),
-    ),
-    (
-        "transformer_engine.fp8.delayed-bgrad-quantize",
-        ("transformer_engine >=2.13,<2.14", "torch_musa >=2.9,<2.10"),
-    ),
     ("te.flash-attention.sbh3d-prepare", ("transformer_engine >=2.13,<2.21",)),
     (
         "transformer_engine.graph.musa-pool-handle",
@@ -799,11 +662,38 @@ def test_gate_family_boundaries_via_engine(
 @pytest.mark.parametrize(
     "patch_id,pkg,version,allowed",
     [
-        # Fixed: audio rope packed policies uses megatron-core >=0.20,<0.21 (not 0.20.1 point range)
-        ("megatron.audio.rope-packed-policies", "megatron-core", "0.19.2", False),
-        ("megatron.audio.rope-packed-policies", "megatron-core", "0.20.0", True),
-        ("megatron.audio.rope-packed-policies", "megatron-core", "0.20.1", True),
-        ("megatron.audio.rope-packed-policies", "megatron-core", "0.21.0", False),
+        # Narrowed to torch_musa 2.13 after dropping torch_musa 2.9 + Core 0.20 support
+        (
+            "megatron.local-graph.current-thread-pool",
+            "torch-musa",
+            "2.9.0.post1",
+            False,
+        ),
+        ("megatron.local-graph.current-thread-pool", "torch-musa", "2.13.0", True),
+        ("megatron.local-graph.current-thread-pool", "torch-musa", "2.14.0", False),
+        (
+            "megatron.bridge.peft.grouped-mm-eligibility",
+            "torch-musa",
+            "2.9.0.post1",
+            False,
+        ),
+        ("megatron.bridge.peft.grouped-mm-eligibility", "torch-musa", "2.13.0", True),
+        ("megatron.bridge.peft.grouped-mm-eligibility", "torch-musa", "2.14.0", False),
+        # Tightened to Env B (TE 2.20 + torch_musa 2.13 + Core 0.20)
+        ("megatron.csa.repeated-kv-gradient", "torch-musa", "2.9.0.post1", False),
+        ("megatron.csa.repeated-kv-gradient", "torch-musa", "2.13.0", True),
+        (
+            "megatron.training.tensor-metric.fused-l2",
+            "transformer-engine",
+            "2.13.0",
+            False,
+        ),
+        (
+            "megatron.training.tensor-metric.fused-l2",
+            "transformer-engine",
+            "2.20.2",
+            True,
+        ),
         # Fixed: mamba packed sequences now enforces megatron-core >=0.20,<0.21
         (
             "megatron.ssm.mamba-training.packed-sequences",
@@ -897,7 +787,7 @@ def test_fixed_and_merged_patch_gates_via_engine(
 ):
     spec = _BY_ID[patch_id]
     versions = _in_range_versions(spec.version_gates)
-    versions[pkg] = version
+    versions[_norm(pkg)] = version
     monkeypatch.setattr(
         _compat,
         "distribution_version",

@@ -200,45 +200,6 @@ def replace_double_exp_scope(original: Any) -> Any:
     return forward
 
 
-def replace_contrastive_cross_entropy_scope(original: Any) -> Any:
-    """Materialize only OneFormer's transposed float32 contrastive logits."""
-
-    import torch
-    from torch.overrides import TorchFunctionMode
-
-    musa: Any = getattr(torch, "musa", None)
-    if musa is None or not musa.is_available():
-        return None
-    cross_entropy = torch.nn.functional.cross_entropy
-
-    class ContiguousContrastiveLogits(TorchFunctionMode):
-        def __torch_function__(self, func, types, args=(), kwargs=None):
-            kwargs = kwargs or {}
-            value = args[0] if args else kwargs.get("input")
-            if (
-                func is cross_entropy
-                and type(value) is torch.Tensor
-                and value.device.type == "musa"
-                and value.dtype == torch.float32
-                and value.ndim == 2
-                and not value.is_contiguous()
-            ):
-                # MUSA's fused CE has incorrect gradients for this layout.
-                # A differentiable device copy preserves values and arguments.
-                if args:
-                    args = (value.contiguous(), *args[1:])
-                else:
-                    kwargs = {**kwargs, "input": value.contiguous()}
-            return func(*args, **kwargs)
-
-    @functools.wraps(original)
-    def forward(self, contrastive_queries_logits, text_queries):
-        with ContiguousContrastiveLogits():
-            return original(self, contrastive_queries_logits, text_queries)
-
-    return forward
-
-
 def replace_silog_target(original: Any) -> Any:
     import torch
 
@@ -291,16 +252,6 @@ PATCHES = (
             remove_when="Remove when upstream returns the identity gradient in the correct input slot; verify actual apply, broadcast residuals, scale gradients, accumulation and optimizer updates with the patch disabled.",
         ),
         AttrPatch(
-            id="transformers.oneformer.loss.contiguous-cross-entropy",
-            target="transformers.models.oneformer.modeling_oneformer:OneFormerLoss.loss_contrastive",
-            replace=replace_contrastive_cross_entropy_scope,
-            version_gates=("transformers >=5.16.1,<5.20", "torch_musa >=2.7.1,<2.7.2"),
-            rationale="MUSA 2.7.1 fused cross_entropy returns incorrect input gradients for the transposed float32 contrastive logits despite matching the CPU forward loss.",
-            strategy="Within loss_contrastive only, materialize noncontiguous plain 2D MUSA float32 cross_entropy input on the same device. Preserve all other arguments, gradient flow, original logits storage, CPU and other dtypes. Adds one batch-by-batch float32 copy for the image loss.",
-            upstream="OneFormerLoss.loss_contrastive uses logits_per_text.t() for image CE; identical v5.15.1, v5.16.0, v5.16.1, v5.17.0. CPU/MUSA contiguous and transposed gradient diagnostics recorded in the 2026-10-08 precision report.",
-            remove_when="Remove when native MUSA fused CE backward matches CPU for transposed logits; verify both contrastive branches and feature/logit-scale gradients without the patch.",
-        ),
-        AttrPatch(
             id="transformers.oneformer.loss.double-exp",
             target="transformers.models.oneformer.modeling_oneformer:OneFormerLoss.loss_contrastive",
             replace=replace_double_exp_scope,
@@ -350,95 +301,6 @@ PATCHES = (
             strategy="Promote only plain MUSA integral labels to the current default floating dtype, then delegate the original valid-depth mask and loss. Preserve prediction gradients, invalid-depth filtering and all floating/CPU/subclass inputs.",
             upstream="SiLogLoss.forward and GLPNForDepthEstimation.forward identical v5.15.1-v5.19.0; tested release pinned in model-zero source audit.",
             remove_when="Remove when MUSA log accepts integer targets with native promotion; verify masked labels, default dtypes, autocast and prediction gradients against CPU.",
-        ),
-    )
-)
-
-
-def replace_half_constant_buffers(original: Any, *, names: tuple[str, ...]) -> Any:
-    """Match FP32 initialization followed by half cast for named scalar buffers."""
-    import inspect
-    import math
-
-    import torch
-    from torch.overrides import TorchFunctionMode
-
-    musa = getattr(torch, "musa", None)
-    if musa is None or not musa.is_available():
-        return None
-    fill: Any = torch.Tensor.fill_
-    constant: Any = torch.nn.init.constant_
-    initializer = getattr(inspect.unwrap(original), "__globals__", {}).get("init")
-    hf_constant: Any = getattr(initializer, "constant_", None)
-
-    @functools.wraps(original)
-    def initialize(self, module):
-        buffers = tuple(
-            tensor
-            for name in names
-            if name in module._non_persistent_buffers_set
-            and (tensor := module._buffers.get(name)) is not None
-            and type(tensor) is torch.Tensor
-            and tensor.dtype == torch.float16
-            and tensor.ndim == 0
-            and tensor.device.type in ("cpu", "musa")
-        )
-        if not buffers:
-            return original(self, module)
-
-        class CastConstant(TorchFunctionMode):
-            def __torch_function__(self, func, types, args=(), kwargs=None):
-                options = kwargs or {}
-                tensor: Any = args[0] if args else options.get("tensor")
-                value: Any = args[1] if len(args) == 2 else options.get("val")
-                if (
-                    (func is fill or func is constant or func is hf_constant)
-                    and (
-                        len(args) == 2
-                        and not options
-                        or len(args) == 1
-                        and set(options) == {"val"}
-                        or not args
-                        and set(options) == {"tensor", "val"}
-                    )
-                    and any(tensor is buffer for buffer in buffers)
-                    and type(value) in (int, float)
-                    and math.isfinite(value)
-                    and abs(value) > torch.finfo(torch.float16).max
-                ):
-                    # constant_ participates in __torch_function__ itself;
-                    # nested fill_ runs with this mode disabled. Pass a typed
-                    # scalar to that original call to retain its no-grad scope.
-                    scalar = torch.tensor(
-                        value, dtype=torch.float32, device=tensor.device
-                    )
-                    operator: Any = func
-                    return operator(tensor, scalar.to(dtype=torch.float16))
-                return func(*args, **(kwargs or {}))
-
-        with CastConstant():
-            return original(self, module)
-
-    return initialize
-
-
-PATCHES += tuple(
-    AttrPatch(
-        id=f"transformers.{model}.initialize.half-constant-buffers",
-        target=f"transformers.models.{model}.modeling_{model}:{owner}._init_weights",
-        replace=functools.partial(replace_half_constant_buffers, names=names),
-        version_gates=("transformers >=5.16.1,<5.20", "torch_musa >=2.7.1,<2.7.2"),
-        rationale="Half checkpoint loading initializes nonpersistent scalar constants through fill_, which rejects values outside Half even though FP32 initialization followed by model.half() legitimately casts them to infinity.",
-        strategy="Only inside the captured model initializer, intercept overflowing finite scalar fills of the named plain CPU/MUSA Half nonpersistent buffers. Copy a FP32-to-Half scalar cast in place, preserving buffer identity/dtype/device, original initialization and RNG. Leave other tensors, representable constants, BF16/FP32, public fill_ and exceptions untouched.",
-        upstream="Gemma3n gradient_clipping and Reformer float32 mask buffers and _init_weights audited unchanged across HF v5.15.1/v5.16.0/v5.16.1/v5.17.0; runtime gate restricted to the tested stack.",
-        remove_when="Remove when native model initialization supports Half loads with the same constants as FP32-then-Half, and original dtype-loading plus mask/clip gradient tests pass without the scope.",
-    )
-    for model, owner, names in (
-        ("gemma3n", "Gemma3nPreTrainedModel", ("gradient_clipping",)),
-        (
-            "reformer",
-            "ReformerPreTrainedModel",
-            ("self_mask_value_float32", "mask_value_float32"),
         ),
     )
 )

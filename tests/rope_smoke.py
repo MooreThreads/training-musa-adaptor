@@ -31,9 +31,12 @@ te_has_kernels = bool(te) and all(
 )
 if not te_has_kernels:
     assert statuses["megatron.embeddings.fused-rope.apex"] == "applied", statuses
-    assert statuses["megatron.embeddings.fused-rope-thd.apex"] == "applied", statuses
     assert (
-        statuses["megatron.embeddings.rope-fusion.unfused-fallback"] == "applied"
+        statuses["megatron.embeddings.fused-rope-thd.apex.core17"] == "applied"
+    ), statuses
+    assert "applied" in (
+        statuses.get("megatron.embeddings.rope-fusion.unfused-fallback.core19"),
+        statuses.get("megatron.embeddings.rope-fusion.unfused-fallback.core20"),
     ), statuses
 assert rope_utils.fused_apply_rotary_pos_emb is not None
 assert rope_utils.fused_apply_rotary_pos_emb_thd is not None

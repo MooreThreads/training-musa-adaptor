@@ -24,47 +24,22 @@ NEW_ZERO_IDS = {
     "transformers.patchtst.zero3.initialize-nested-gather",
 }
 
-# Gate families: the wide-window ids declare no torch_musa clause, the rest
-# keep the direct vendor pin.  The model_initialization members are pinned
-# inside test_declared_pins_match_audited_deployment; the model_shapes
-# members are listed here so the same test can pin them, too.
+# Gate families: the surviving wide-window ids declare no torch_musa clause.
 _WIDE_GATES = ("transformers >=5.16.1,<5.20",)
-_PINNED_GATES = ("transformers >=5.16.1,<5.20", "torch_musa >=2.7.1,<2.7.2")
 _SHAPES_WIDE = {
     "transformers.gemma4.ple.scalar-opmath",
     "transformers.bark.flash.cache-head-layout",
     "transformers.qwen4-exp.eager.masked-rows",
 }
-_SHAPES_PINNED = {
-    "transformers.zaya.qk-norm.contiguous-operand",
-    "transformers.qwen4-exp.qsa.cpu-scatter-indices",
-    "transformers.patchtst.batchnorm.contiguous-input",
-    "transformers.deepseek-v3.router.valid-topk-indices",
-    "transformers.kimi-k25.position.weighted-bags",
-    "transformers.eomt.sdpa.fp32-additive-mask",
-}
 
 
 def test_declared_pins_match_audited_deployment():
-    # The wide-window ids declare no torch_musa clause (pure-Python fixes
-    # with no vendor-stack contract); only the three narrow-window ids keep
-    # the direct musa pin.
-    musa_pinned = {
-        "transformers.gemma3n.initialize.half-constant-buffers",
-        "transformers.reformer.initialize.half-constant-buffers",
-        "transformers.oneformer.loss.contiguous-cross-entropy",
-    }
     for item in model_initialization.PATCHES + moe_counts.PATCHES:
-        expected = _PINNED_GATES if item.id in musa_pinned else _WIDE_GATES
-        assert item.version_gates == expected
-    # The model_shapes members of the same double-fallback round split across
-    # the same two audited families.
-    shapes = _SHAPES_WIDE | _SHAPES_PINNED
-    selected_shapes = [item for item in model_shapes.PATCHES if item.id in shapes]
-    assert len(selected_shapes) == 9
+        assert item.version_gates == _WIDE_GATES
+    selected_shapes = [item for item in model_shapes.PATCHES if item.id in _SHAPES_WIDE]
+    assert len(selected_shapes) == 3
     for item in selected_shapes:
-        expected = _WIDE_GATES if item.id in _SHAPES_WIDE else _PINNED_GATES
-        assert item.version_gates == expected
+        assert item.version_gates == _WIDE_GATES
     selected = [item for item in zero_init.PATCHES if item.id in NEW_ZERO_IDS]
     assert len(selected) == 8
     for item in selected:
@@ -143,19 +118,10 @@ def test_moe_registry_dependency_is_explicit_and_not_implicitly_enabled(
         # 5.18.0 builds the Moshi mask itself; its own boundary test lives in
         # tests/test_moshi_mask.py.
         "transformers.bark.flash.cache-head-layout",
-        "transformers.gemma3n.initialize.half-constant-buffers",
-        "transformers.reformer.initialize.half-constant-buffers",
         "transformers.ibert.quant.fixed-point-double-round",
         "transformers.ibert.quant.residual-gradient-slot",
-        "transformers.zaya.qk-norm.contiguous-operand",
-        "transformers.qwen4-exp.qsa.cpu-scatter-indices",
         "transformers.qwen4-exp.eager.masked-rows",
-        "transformers.patchtst.batchnorm.contiguous-input",
-        "transformers.deepseek-v3.router.valid-topk-indices",
-        "transformers.kimi-k25.position.weighted-bags",
-        "transformers.eomt.sdpa.fp32-additive-mask",
         "transformers.oneformer.loss.double-exp",
-        "transformers.oneformer.loss.contiguous-cross-entropy",
     ],
 )
 def test_double_fallback_applies_at_supported_versions(
@@ -164,7 +130,7 @@ def test_double_fallback_applies_at_supported_versions(
     # Family membership and gate declarations are pinned per id by
     # test_declared_pins_match_audited_deployment; this test proves each id
     # still resolves, registers and applies through the real engine.
-    versions = {"transformers": "5.16.1", "torch-musa": "2.7.1"}
+    versions = {"transformers": "5.16.1", "torch-musa": "2.9.0"}
     monkeypatch.setattr(_compat, "distribution_version", lambda name: versions[name])
     original, replacement = object(), object()
     target = stub_module("double_fallback_target", value=original)
@@ -185,50 +151,25 @@ def test_double_fallback_applies_at_supported_versions(
 
 
 @pytest.mark.parametrize(
-    "patch_id,wide_window",
+    "transformers_version,musa_version,allowed",
     [
-        # One representative per audited family: every id's declaration is
-        # pinned per id (test_declared_pins_match_audited_deployment) and its
-        # apply path proven above, so the version matrix runs once per family
-        # instead of once per patch.
-        ("transformers.bark.flash.cache-head-layout", True),
-        ("transformers.gemma3n.initialize.half-constant-buffers", False),
-    ],
-)
-@pytest.mark.parametrize(
-    "transformers_version,musa_version,allowed_pinned,allowed_wide",
-    [
-        ("5.16.0", "2.7.1", False, False),
-        ("5.16.1rc1", "2.7.1", False, False),
-        ("5.16.1", "2.7.1", True, True),
-        ("5.16.1+vendor", "2.7.1+vendor", True, True),
-        ("5.17.0", "2.7.1", True, True),
-        ("5.19.0", "2.7.1", True, True),
-        ("5.20.0", "2.7.1", False, False),
-        ("5.16.1", "2.7.0", False, True),
-        ("5.16.1", "2.7.2", False, True),
-        ("5.16.1", "2.8.0", False, True),
-        ("5.16.1", "2.9.0.post1", False, True),
-        ("5.16.1", "2.9.1", False, True),
-        ("5.16.1", "2.10.0", False, True),
+        ("5.16.0", "2.9.0", False),
+        ("5.16.1rc1", "2.9.0", False),
+        ("5.16.1", "2.9.0", True),
+        ("5.16.1+vendor", "2.9.0+vendor", True),
+        ("5.17.0", "2.9.0", True),
+        ("5.19.0", "2.13.0", True),
+        ("5.20.0", "2.13.0", False),
     ],
 )
 def test_double_fallback_gate_boundaries(
     engine,
     stub_module,
     monkeypatch,
-    patch_id,
-    wide_window,
     transformers_version,
     musa_version,
-    allowed_pinned,
-    allowed_wide,
+    allowed,
 ):
-    # The wide-window representative declares no torch_musa clause, so every
-    # musa version is accepted and only the transformers window decides; the
-    # pinned representative keeps
-    # its direct ">=2.7.1,<2.7.2" vendor contract.
-    allowed = allowed_wide if wide_window else allowed_pinned
     versions = {"transformers": transformers_version, "torch-musa": musa_version}
     monkeypatch.setattr(_compat, "distribution_version", lambda name: versions[name])
     original, replacement = object(), object()
@@ -236,8 +177,8 @@ def test_double_fallback_gate_boundaries(
     factory = Mock(return_value=replacement)
     item = next(
         p
-        for p in model_initialization.PATCHES + model_shapes.PATCHES
-        if p.id == patch_id
+        for p in model_shapes.PATCHES
+        if p.id == "transformers.bark.flash.cache-head-layout"
     )
     engine.register(
         [replace(item, target="double_fallback_target:value", replace=factory)]

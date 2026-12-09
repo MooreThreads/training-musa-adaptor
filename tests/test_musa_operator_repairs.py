@@ -12,9 +12,7 @@ from training_musa_adaptor.patches.torch import ops as patch
 @pytest.mark.parametrize(
     "factory",
     [
-        patch.replace_half_sdpa,
         patch.replace_sdpa_value_padding,
-        patch.replace_flash_small_head,
     ],
 )
 def test_sdpa_cpu_signature_and_error_transparency(factory):
@@ -45,21 +43,4 @@ def test_pad_cpu_transparency(pad, mode, value):
         F.pad(x, pad, mode, value),
         rtol=0,
         atol=0,
-    )
-
-
-def test_half_mask_tensor_subclass_delegates():
-    class Subclass(torch.Tensor):
-        @property
-        def device(self):
-            from types import SimpleNamespace
-
-            return SimpleNamespace(type="musa")
-
-    q = torch.zeros(1, dtype=torch.float16).as_subclass(Subclass)
-    mask = torch.ones(1, dtype=torch.bool)
-    original = Mock(return_value="subclass")
-    assert patch.replace_half_sdpa(original)(q, q, q, mask) == "subclass"
-    original.assert_called_once_with(
-        q, q, q, mask, 0.0, False, scale=None, enable_gqa=False
     )

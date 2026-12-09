@@ -52,23 +52,8 @@ def test_live_argument_patch_chain_never_rewrites_checkpoint_format(
     )
 
 
-def test_legacy_loader_noop_does_not_call_original():
-    original = Mock()
-    args = SimpleNamespace(rank=0)
-    wrapped = _training._noop_fused_kernels_load(original)
-    assert wrapped(args) is None
-    assert wrapped.__wrapped__ is original
-    original.assert_not_called()
-
-
-def test_jit_warmup_policy_default_noops(monkeypatch):
-    original = Mock()
-    assert _training._noop_set_jit_fusion_options(original)() is None
-    original.assert_not_called()
-
-
 def test_jit_warmup_policy_core19_accepts_tp_size(monkeypatch):
-    """core_v0.19.0's training.py calls set_jit_fusion_options(tp_size=...)."""
+    """core_v0.19.0+'s training.py calls set_jit_fusion_options(tp_size=...)."""
     monkeypatch.setattr(_training, "musa_available", lambda: True)
     original = Mock()
     wrapped = _training._noop_set_jit_fusion_options_core19(original)
@@ -78,43 +63,23 @@ def test_jit_warmup_policy_core19_accepts_tp_size(monkeypatch):
     original.assert_not_called()
 
 
-def test_jit_warmup_gates_split_at_core_0_19():
+def test_jit_warmup_gates_cover_core_0_19_and_0_20():
     from packaging.specifiers import SpecifierSet
     from packaging.version import Version
 
     for target in ("training", "initialize"):
-        base = f"megatron.training.{'initialize.' if target == 'initialize' else ''}set-jit-fusion-options.noop"
-        gates = {
-            p.id: p.version_gates
-            for p in _training.PATCHES
-            if p.id in (base, base + ".core19")
-        }
-        assert len(gates) == 2, gates
-        for version, owner in (
-            ("0.16.1", base),
-            ("0.17.0", base),
-            ("0.18.0", base),
-            ("0.19.1", base + ".core19"),
-            ("0.20.1", base + ".core19"),
+        patch_id = f"megatron.training.{'initialize.' if target == 'initialize' else ''}set-jit-fusion-options.noop.core19"
+        spec = next(p for p in _training.PATCHES if p.id == patch_id)
+        for version, expected in (
+            ("0.18.0", False),
+            ("0.19.1", True),
+            ("0.20.1", True),
+            ("0.21.0", False),
         ):
-            hits = [
-                pid
-                for pid, specs in gates.items()
-                if all(
-                    SpecifierSet(spec.split(" ", 1)[1], prereleases=True).contains(
-                        Version(version)
-                    )
-                    for spec in specs
+            matched = all(
+                SpecifierSet(clause.split(" ", 1)[1], prereleases=True).contains(
+                    Version(version)
                 )
-            ]
-            assert hits == [owner], (version, hits)
-
-
-def test_legacy_loader_requires_the_upstream_args_parameter():
-    def original(args):
-        raise AssertionError("legacy loader must remain disabled")
-
-    wrapped = _training._noop_fused_kernels_load(original)
-    with pytest.raises(TypeError):
-        wrapped()
-    assert wrapped(args=None) is None
+                for clause in spec.version_gates
+            )
+            assert matched is expected, (patch_id, version, matched)

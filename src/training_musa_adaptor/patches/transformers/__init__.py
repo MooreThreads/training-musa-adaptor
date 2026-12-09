@@ -1,7 +1,6 @@
 from . import (
     asr_inputs,
     audio_decode,
-    audio_quantization,
     buffer_planning,
     cache_offload,
     diffusion_rope,
@@ -44,7 +43,6 @@ from . import (
 __all__ = [
     "asr_inputs",
     "audio_decode",
-    "audio_quantization",
     "buffer_planning",
     "cache_offload",
     "diffusion_rope",

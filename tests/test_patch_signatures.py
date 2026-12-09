@@ -95,7 +95,6 @@ CONTRACTS = [
         'fn, warmup=25, rep=100, grad_to_none=None, quantiles=None, return_mode="mean", device_type=None',
     ),
     ("accelerate.data_loader", "replace_seedable_random_sampler_iter.__iter__", "self"),
-    ("megatron.frozen_linear", "replace_backward.backward", "ctx, grad_output"),
     ("ms_swift.cli_cleanup", "replace_cli_main.main", "args=None"),
     (
         "ms_swift.galore_svd",
@@ -279,7 +278,6 @@ CONTRACTS = [
         "self, module",
     ),
     ("transformers.zero_init_shapes", "replace_oneformer_clones.clones", "module, N"),
-    ("megatron.delayed_wgrad", "_delayed_forward.forward", "self, x"),
     (
         "megatron.moe",
         "_moe_permute_unfused_core17.permute",
@@ -329,11 +327,6 @@ CONTRACTS = [
     ),
     (
         "transformers.model_initialization",
-        "replace_contrastive_cross_entropy_scope.forward",
-        "self, contrastive_queries_logits, text_queries",
-    ),
-    (
-        "transformers.model_initialization",
         "replace_double_exp_scope.forward",
         "self, contrastive_queries_logits, text_queries",
     ),
@@ -341,11 +334,6 @@ CONTRACTS = [
         "transformers.model_initialization",
         "replace_silog_target.forward",
         "self, pred, target",
-    ),
-    (
-        "transformers.model_initialization",
-        "replace_half_constant_buffers.initialize",
-        "self, module",
     ),
     (
         "transformers.model_loading",
@@ -370,16 +358,6 @@ CONTRACTS = [
     ("transformers.model_shapes", "replace_projector.forward", "self, hidden_states"),
     (
         "transformers.model_shapes",
-        "replace_zaya_qk_norm.forward",
-        "self, query_states, key_states",
-    ),
-    (
-        "transformers.model_shapes",
-        "replace_qwen4_cpu_scatter.forward",
-        "self, hidden_states, position_embeddings, attention_mask, past_key_values",
-    ),
-    (
-        "transformers.model_shapes",
         "replace_qwen4_eager_masked_rows.forward",
         "module, query, key, value, attention_mask, scaling, dropout=0.0, **kwargs",
     ),
@@ -387,11 +365,6 @@ CONTRACTS = [
         "transformers.model_shapes",
         "replace_deepseek_router_topk.forward",
         "self, hidden_states",
-    ),
-    (
-        "transformers.model_shapes",
-        "replace_kimi_position_embedding_bag.forward",
-        "self, hidden_states, grid_thw, **kwargs",
     ),
     (
         "transformers.model_shapes",
@@ -509,17 +482,7 @@ CONTRACTS = [
     ),
     (
         "torch.ops",
-        "_make_sdpa.scaled_dot_product_attention",
-        "query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, *, scale=None, enable_gqa=False",
-    ),
-    (
-        "torch.ops",
         "replace_sdpa_value_padding.sdpa",
-        "query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, *, scale=None, enable_gqa=False",
-    ),
-    (
-        "torch.ops",
-        "replace_flash_small_head.sdpa",
         "query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, *, scale=None, enable_gqa=False",
     ),
     (
@@ -603,16 +566,10 @@ CONTRACTS = [
         "grad_data, scaling_factor, ddp_config, group_size=None",
     ),
     ("megatron.offloading", "_offloadable_device_core20.can_manage", "tensor"),
-    ("megatron.training", "_noop_fused_kernels_load.load", "args"),
     (
         "megatron.attention",
         "_tedpa_forward_core20.forward",
         "self, query, key, value, attention_mask, attn_mask_type, attention_bias=None, packed_seq_params=None, num_splits=None, bf16_backward=None",
-    ),
-    (
-        "megatron.attention",
-        "_native_dpa_dispatch.forward",
-        'self, query_layer, key_layer, value_layer, attention_mask=None, qkv_format=None, cu_seqlens_q=None, cu_seqlens_kv=None, cu_seqlens_q_padded=None, cu_seqlens_kv_padded=None, max_seqlen_q=None, max_seqlen_kv=None, attn_mask_type=None, window_size=None, checkpoint_core_attention=False, core_attention_bias_type="no_bias", core_attention_bias=None, alibi_slopes=None, fast_zero_fill=True, inference_params=None',
     ),
     (
         "megatron_bridge.qwen3_vl_patch_embed",
@@ -757,10 +714,7 @@ def test_actual_parameter_declaration(module, qualname, expected):
 @pytest.mark.parametrize(
     "factory",
     [
-        torch_ops.replace_sdpa,
-        torch_ops.replace_half_sdpa,
         torch_ops.replace_sdpa_value_padding,
-        torch_ops.replace_flash_small_head,
         torch_ops.replace_sdpa_broadcast_mask,
         torch_ops.replace_sdpa_last_dim_layout,
         torch_ops.replace_sdpa_odd_half_head,
@@ -960,10 +914,6 @@ AUDITED_VARIADIC = {
     ): "Bridge qwen2_5_collate_fn forwards processor and batching arguments after normalizing JSON null media fields",
     (
         "megatron_bridge/qwen3_vl_model.py",
-        "qwen3_vl_forward",
-    ): "source-digest-gated Bridge 0.4.2 model forwards extra kwargs to the language model",
-    (
-        "megatron_bridge/qwen3_vl_model.py",
         "qwen3_vl_forward_062",
     ): "source-digest-gated Bridge 0.6.2 model forwards extra kwargs to the language model",
     (
@@ -999,10 +949,6 @@ AUDITED_VARIADIC = {
         "_checkpoint_save.save_checkpoint",
     ): "checkpoint signatures vary across audited core releases; bind before groups",
     (
-        "megatron/delayed_wgrad.py",
-        "_delayed_init.init",
-    ): "TELinear/TEGroupedLinear constructors and core release options differ; bind first",
-    (
         "megatron/distributed.py",
         "_SubgroupsDistributedProxy.new_subgroups_by_enumeration",
     ): "transparent c10d namespace proxy with release-specific options",
@@ -1010,30 +956,6 @@ AUDITED_VARIADIC = {
         "megatron/distributed.py",
         "_prepare_reduce_scatter_sum.initialize",
     ): "forward Core parallel initialization arguments after binding the original signature before first use",
-    (
-        "megatron/grouped_gemm.py",
-        "_te_grouped_wgrad.grouped",
-    ): "TE grouped GEMM release-specific quantization/workspace options; bind first",
-    (
-        "megatron/layer_norm.py",
-        "_unfused_te_layer_norm_linear.TELayerNormColumnParallelLinear.__new__",
-    ): "subclass/deepcopy construction and stride/name version variants; init binds",
-    (
-        "megatron/layer_norm.py",
-        "_unfused_te_layer_norm_linear.TELayerNormColumnParallelLinear.__init__",
-    ): "subclass/deepcopy construction and stride/name version variants; init binds",
-    (
-        "megatron/layer_norm.py",
-        "_unfused_te_fused_mlp.TEFusedMLPUnfused.forward",
-    ): "upstream forward adds kwargs across core versions; target bind first",
-    (
-        "megatron/offloading.py",
-        "_preserve_offload_markers.prepare",
-    ): "upstream prepare_for_saving is variadic",
-    (
-        "megatron/offloading.py",
-        "_OffloadCuda.Event",
-    ): "forward native Event arguments outside the single external offload request",
     ("megatron/rope.py", "_warn_once"): "internal logging format arguments",
     (
         "transformers/image_numeric.py",
@@ -1093,10 +1015,6 @@ AUDITED_VARIADIC = {
     ): "native scalar/tensor/unary where overload resolution",
     (
         "torch/ops.py",
-        "_make_scatter.scatter",
-    ): "native scalar value/tensor src/reduce overload resolution",
-    (
-        "torch/ops.py",
         "_make_double_multinomial.multinomial",
     ): "shared native function/method adapter with different out/input contracts",
     (
@@ -1138,10 +1056,6 @@ AUDITED_VARIADIC = {
     (
         "transformers/model_shapes.py",
         "replace_qwen4_eager_masked_rows.forward",
-    ): "upstream declares kwargs",
-    (
-        "transformers/model_shapes.py",
-        "replace_kimi_position_embedding_bag.forward",
     ): "upstream declares kwargs",
     (
         "transformers/model_shapes.py",
@@ -1214,24 +1128,6 @@ def test_no_unreviewed_variadic_patch_interfaces():
     assert found == set(AUDITED_VARIADIC)
 
 
-def test_delayed_init_rejects_before_config_policy(monkeypatch):
-    from types import SimpleNamespace
-
-    from training_musa_adaptor.patches.megatron import delayed_wgrad
-
-    monkeypatch.setattr(delayed_wgrad, "musa_available", lambda: True)
-    calls = []
-
-    def original(self, input_size, output_size, *, config):
-        calls.append(config)
-
-    wrapped = delayed_wgrad._delayed_init(original)
-    config = SimpleNamespace(delay_wgrad_compute=True, fp8=True)
-    with pytest.raises(TypeError):
-        wrapped(None, 4, 8, config=config, unknown=True)
-    assert not calls and config.delay_wgrad_compute is True
-
-
 def test_jit_lookup_keeps_fn_keyword():
     from training_musa_adaptor.patches.torch import double as torch_double
 
@@ -1248,17 +1144,3 @@ def test_jit_lookup_keeps_fn_keyword():
     assert inspect.signature(wrapped, follow_wrapped=False) == inspect.signature(
         original
     )
-
-
-@pytest.mark.parametrize(
-    "factory,name",
-    [(torch_ops.replace_scatter, "scatter"), (torch_ops.replace_scatter_, "scatter_")],
-)
-def test_scatter_keeps_native_positional_receiver(factory, name):
-    wrapped = factory(getattr(torch.Tensor, name))
-    value = torch.zeros(2)
-    indices = torch.tensor([1], dtype=torch.long)
-    with pytest.raises(TypeError):
-        wrapped(self=value, dim=0, index=indices, value=1.0)
-    result = wrapped(value, dim=0, index=indices, value=1.0)
-    torch.testing.assert_close(result, torch.tensor([0.0, 1.0]))

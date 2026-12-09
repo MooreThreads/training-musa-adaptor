@@ -352,32 +352,28 @@ def test_torchada_loader_gate_precedes_factory(
 
 
 @pytest.mark.parametrize(
-    "version,expected",
+    "version,musa,expected",
     [
-        ("0.5.6.post2", ["triton.sglang.next-power-of-two.constexpr"]),
+        ("0.5.6.post2", "2.7.1", []),
         (
             "0.0.0.dev13011+gfba6600cd.d20261017",
+            "2.9.0.post1",
             ["triton.sglang.next-power-of-two.constexpr.vendor-20261017"],
         ),
         (
             "0.0.0.dev13012+gunknown.d20261018",
+            "2.9.0.post1",
             ["triton.sglang.next-power-of-two.constexpr.vendor-20261017"],
         ),
         (
             "0.5.12.post1",
+            "2.9.0.post1",
             ["triton.sglang.next-power-of-two.constexpr.vendor-20261017"],
         ),
     ],
 )
-def test_sglang_variants_are_disjoint(monkeypatch, version, expected):
-    versions = {"sglang": version, "triton-musa": "3.2.0", "torch-musa": "2.9.0.post1"}
-    # The original released variant retains its old MUSA stack. The vendor
-    # variant's gate carries only the vendor window; the exact build
-    # fingerprint is probed by its factory
-    # (which declines non-matching builds), so out-of-window sglang builds
-    # stay gate-eligible for the vendor variant but never get patched.
-    if version == "0.5.6.post2":
-        versions["torch-musa"] = "2.7.1"
+def test_sglang_vendor_variant_gate(monkeypatch, version, musa, expected):
+    versions = {"sglang": version, "triton-musa": "3.2.0", "torch-musa": musa}
     monkeypatch.setattr(compat, "distribution_version", versions.get)
     eligible = [
         p.id
@@ -388,13 +384,7 @@ def test_sglang_variants_are_disjoint(monkeypatch, version, expected):
     assert eligible == expected
 
 
-def test_retired_or_changed_contracts_remain_excluded(monkeypatch):
-    versions = {
-        "torch": "2.9.0.post1",
-        "torch-musa": "2.9.0.post1",
-        "transformer-engine": "2.13.0+213a232e",
-    }
-    monkeypatch.setattr(compat, "distribution_version", versions.get)
+def test_retired_legacy_contracts_are_absent_from_registry():
     ids = (
         "torch.export.dynamic-dim-hint",
         "torch.distributed.device-mesh.cpu-gloo",
@@ -404,6 +394,4 @@ def test_retired_or_changed_contracts_remain_excluded(monkeypatch):
     )
     specs = {p.id: p for p in PATCHES}
     for name in ids:
-        assert any(
-            compat.check_version_gate(g)[0] for g in specs[name].version_gates
-        ), name
+        assert name not in specs, name

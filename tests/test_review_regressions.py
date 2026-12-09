@@ -317,21 +317,15 @@ def test_packed_attention_all_empty_keeps_output_shape_and_gradients():
             (
                 "_enable_pytorch_profile_validate_args",
                 "_ignore_overlap_flags_validate_args",
-                "_noop_fused_kernels_load",
-                "_noop_set_jit_fusion_options",
                 "_noop_set_jit_fusion_options_core19",
             ),
         ),
         (
             "layer_norm",
             "_musa_live",
-            (
-                "_pure_torch_layer_norm",
-                "_block_layer_norm_impl",
-                "_unfused_te_layer_norm_linear",
-            ),
+            ("_pure_torch_layer_norm",),
         ),
-        ("checkpointing", "musa_available", ("_serial_writer",)),
+        ("checkpointing", "musa_available", ("_persistent_worker_device",)),
     ],
 )
 def test_non_musa_factories_leave_original_behavior(

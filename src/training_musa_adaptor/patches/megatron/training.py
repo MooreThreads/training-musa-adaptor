@@ -102,43 +102,6 @@ def _ignore_overlap_flags_validate_args(original: Any) -> Any:
     return validate_args
 
 
-def _noop_fused_kernels_load(original: Any) -> Any:
-    """Skip the legacy nvcc probe/build entry point, not all fused kernels.
-
-    Local Megatron's ``load`` probes ``nvcc -V`` and defines an extension-build
-    helper without invoking it. Older releases may also build kernels here;
-    consumers such as fused softmax still need a working backend or explicit
-    upstream fallback. The dataset index builder is left untouched.
-    """
-    if not musa_available():
-        return None
-
-    @functools.wraps(original)
-    def load(args):
-        return None
-
-    return load
-
-
-def _noop_set_jit_fusion_options(original: Any) -> Any:
-    """Skip startup fusion configuration/warmup, retaining runtime fusion code.
-
-    Upstream allocates CUDA tensors and warms bias/GELU, SwiGLU and dropout/add.
-    On recent PyTorch it uses torch.compile, not only the old NVIDIA JIT fuser.
-    Keep this bring-up policy until the configured MUSA compiler paths have
-    passed warmup and training checks; it can affect compilation latency and
-    performance. Disable both set-jit-fusion-options patches to restore upstream behavior.
-    """
-    if not musa_available():
-        return None
-
-    @functools.wraps(original)
-    def set_jit_fusion_options():
-        return None
-
-    return set_jit_fusion_options
-
-
 def _noop_set_jit_fusion_options_core19(original: Any) -> Any:
     """core>=0.19 variant: the helper gains ``tp_size`` and training.py passes
     ``tp_size=args.tensor_model_parallel_size``; same skip policy."""
@@ -223,9 +186,9 @@ PATCHES = (
         id="megatron.training.tensor-metric.fused-l2",
         target="megatron.training.tensor_metrics.definitions:_accepts_fused_l2_norm",
         replace=_accept_fused_musa_l2,
-        # Audited on TE 2.13.0+496599c8 and TE 2.20.2+14b44a12: both expose
+        # Audited on TE 2.20.2+14b44a12 (Core 0.20 + TE 2.20 stack): exposes
         # tex.multi_tensor_l2norm working on S5000 while Core checks cuda.
-        version_gates=("megatron-core >=0.20,<0.21", "transformer_engine >=2.13,<2.21"),
+        version_gates=("megatron-core >=0.20,<0.21", "transformer_engine >=2.20,<2.21"),
         rationale="Core's fused L2 admission recognizes only the CUDA device spelling, excluding supported S5000 inputs from the batched TE kernel.",
         strategy="Admit nonempty contiguous plain MUSA tensors in Core's original dtype set on S5000. Core performs grouping, per-tensor reduction and placement.",
         upstream="Megatron Core 0.20.1 megatron/training/tensor_metrics/definitions.py and MUSA TE 2.13/2.20.2 multi_tensor_l2norm.",
@@ -235,9 +198,9 @@ PATCHES = (
         id="megatron.training.packed-stats.fp64-median",
         target="megatron.training.logging.packed_sequence_stats:torch",
         replace=_packed_stats_torch,
-        # Audited on torch_musa 2.9.0.post1 and 2.13.0.post1+ea6d1ac: FP64
-        # torch.quantile on S5000 still fails with muDNN Sort NOT_SUPPORTED.
-        version_gates=("megatron-core >=0.20,<0.21", "torch_musa >=2.9,<2.14"),
+        # Audited on torch_musa 2.13.0.post1+ea6d1ac (Core 0.20 + torch_musa 2.13 stack):
+        # FP64 torch.quantile on S5000 still fails with muDNN Sort NOT_SUPPORTED.
+        version_gates=("megatron-core >=0.20,<0.21", "torch_musa >=2.13,<2.14"),
         rationale="The per-iteration packed SFT median calls torch.quantile on a gathered FP64 length vector. S5000 muDNN rejects the underlying FP64 sort.",
         strategy="Evaluate the scalar FP64 median of sample lengths with native CPU torch.quantile, then return it to the input device. The module keeps its original state, reset and MCCL collectives.",
         upstream="NVIDIA/Megatron-LM core_v0.20.1 megatron/training/logging/packed_sequence_stats.py.",
@@ -273,78 +236,6 @@ PATCHES = (
             "Review on torch_musa/torchada and Megatron upgrades; remove when "
             "Megatron selects a backend-compatible profiler or the original "
             "runtime/NVTX capture path passes rank and step-range smoke tests."
-        ),
-    ),
-    AttrPatch(
-        id="megatron.legacy.fused-kernels.load.noop",
-        rebind_prefixes=("megatron",),
-        target="megatron.legacy.fused_kernels:load",
-        # megatron/legacy/fused_kernels exists from core_v0.6.0 and is removed
-        # in core_v0.17.0 (_compile_dependencies no longer calls it), so there
-        # is nothing to no-op beyond that line.
-        version_gates=("megatron-core >=0.6,<0.17",),
-        replace=_noop_fused_kernels_load,
-        rationale=(
-            "_compile_dependencies invokes a legacy loader that probes nvcc and "
-            "defines a CUDA extension builder; this is not a MUSA build route."
-        ),
-        strategy=(
-            "No-op only this loader, leaving dataset compilation and other "
-            "fusion/kernel paths intact. This does not provide missing softmax kernels."
-        ),
-        upstream="NVIDIA/Megatron-LM megatron/legacy/fused_kernels/__init__.py",
-        remove_when=(
-            "Review loader and kernel consumers on every Megatron upgrade; remove "
-            "when the loader is no longer invoked or selects a validated MUSA "
-            "toolchain. Re-test any legacy fused-softmax configuration separately."
-        ),
-    ),
-    AttrPatch(
-        id="megatron.training.set-jit-fusion-options.noop",
-        rebind_prefixes=("megatron",),
-        target="megatron.training.training:set_jit_fusion_options",
-        # set_jit_fusion_options exists from core_v0.6.0 and takes no
-        # arguments through core_v0.18.0. Capped at <0.19: core_v0.19.0 adds
-        # tp_size and training.py passes tp_size=..., so the zero-argument
-        # replacement would TypeError; that contract is the core19 variant.
-        version_gates=("megatron-core >=0.6,<0.19",),
-        replace=_noop_set_jit_fusion_options,
-        rationale=(
-            "training.py imports initialize.py's startup helper, which creates "
-            "CUDA warmup tensors and exercises compiler/fusion paths that need "
-            "validation on the configured MUSA stack."
-        ),
-        strategy=(
-            "Skip the startup helper by default without replacing runtime fusion "
-            "operators; disabling both warmup patches retains upstream setup and warmup."
-        ),
-        upstream="NVIDIA/Megatron-LM megatron/training/training.py; initialize.py",
-        remove_when=(
-            "Review on PyTorch, torch_musa and Megatron upgrades; remove after "
-            "the unpatched helper passes bias/GELU, SwiGLU, dropout forward/backward and "
-            "representative training/compile-latency tests."
-        ),
-    ),
-    AttrPatch(
-        id="megatron.training.initialize.set-jit-fusion-options.noop",
-        rebind_prefixes=("megatron",),
-        target="megatron.training.initialize:set_jit_fusion_options",
-        # Same helper envelope as the training.py alias: zero-argument
-        # contract through core_v0.18.0, capped at <0.19 (core19 variant).
-        version_gates=("megatron-core >=0.6,<0.19",),
-        replace=_noop_set_jit_fusion_options,
-        rationale=(
-            "initialize.py defines the same CUDA-oriented startup helper that "
-            "training.py imports; direct initialize callers need the same policy."
-        ),
-        strategy=(
-            "Apply the same opt-out warmup replacement at the defining module, "
-            "covering direct calls as well as training.py's alias."
-        ),
-        upstream="NVIDIA/Megatron-LM megatron/training/initialize.py",
-        remove_when=(
-            "Remove together with the training.set-jit-fusion-options patch after "
-            "the configured compiler/fusion stack passes unpatched warmup training tests."
         ),
     ),
     AttrPatch(

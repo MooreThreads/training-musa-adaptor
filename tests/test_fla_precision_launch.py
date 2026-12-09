@@ -154,13 +154,19 @@ def test_precision_gate_rejects_before_factory(
 ):
     from dataclasses import replace
 
-    versions = {"triton-musa": "3.2.0", "fla-core": "0.5.2", "torch-musa": "2.7.1"}
+    versions = {
+        "triton-musa": "3.2.0",
+        "fla-core": "0.5.2",
+        "torch-musa": "2.9.0.post1",
+    }
     versions[package] = version
     monkeypatch.setattr(_compat, "distribution_version", lambda name: versions[name])
     target = stub_module("fla_precision_target", run=object())
     original = target.run
     factory = Mock()
-    spec = next(p for p in patch.PATCHES if p.id == "triton.fla.fp32-chunk-ieee")
+    spec = next(
+        p for p in patch.PATCHES if p.id == "triton.fla.fp32-chunk-ieee.torch29"
+    )
     engine.register([replace(spec, target="fla_precision_target:run", replace=factory)])
     engine.install()
     record = engine.report()["patches"][0]
@@ -191,44 +197,6 @@ def test_real_chunk_gradients_and_precision_cache():
         pytest.skip("no visible MUSA device")
     assert result.returncode == 0, result.stdout + result.stderr
     assert '"status": "passed"' in result.stdout
-
-
-@pytest.mark.parametrize(
-    "module,name",
-    [
-        ("fla.ops.kda.wy_fast", "recompute_w_u_fwd_kda_kernel"),
-        ("fla.ops.kda.chunk_bwd", "chunk_kda_bwd_kernel_dAv"),
-        ("fla.ops.kda.chunk_bwd", "chunk_kda_bwd_kernel_wy_dqkg_fused"),
-        ("fla.ops.gla.chunk", "chunk_gla_fwd_kernel_o"),
-        ("fla.ops.kda.chunk_intra", "chunk_kda_fwd_kernel_inter_solve_fused"),
-        ("fla.ops.kda.chunk_intra", "chunk_kda_bwd_kernel_intra"),
-    ],
-)
-def test_kda_precision_launches_follow_tf32_policy(launch_runtime, module, name):
-    runtime, owner = launch_runtime
-    owner.fn = SimpleNamespace(__module__=module, __name__=name)
-    tensor = runtime.Tensor()
-    original = Mock()
-    wrapped = patch.replace_fla_fp32_dot_launch(original)
-    wrapped(owner, tensor, grid=(1,), warmup=False, BT=64)
-    assert original.call_args.kwargs["default_dot_input_precision"] == "ieee"
-    runtime.backends.mudnn.allow_tf32 = True
-    original.reset_mock()
-    wrapped(owner, tensor, grid=(1,), warmup=False, BT=64)
-    original.assert_called_once_with(owner, tensor, grid=(1,), warmup=False, BT=64)
-
-
-def test_kda_missing_query_uses_key_precision(launch_runtime):
-    runtime, owner = launch_runtime
-    owner.fn = SimpleNamespace(
-        __module__="fla.ops.kda.wy_fast",
-        __name__="recompute_w_u_fwd_kda_kernel",
-    )
-    original = Mock()
-    patch.replace_fla_fp32_dot_launch(original)(
-        owner, q=None, k=runtime.Tensor(), grid=(1,), warmup=False, BT=64
-    )
-    assert original.call_args.kwargs["default_dot_input_precision"] == "ieee"
 
 
 def test_torch29_routes_only_gdn_and_shared_kernels(launch_runtime):
@@ -337,7 +305,7 @@ def test_torch213_probe_declines_when_musa_missing_or_unavailable(launch_runtime
 @pytest.mark.parametrize(
     "torch_version,musa_version,active",
     [
-        ("2.7.1", "2.7.1.post1", "triton.fla.fp32-chunk-ieee"),
+        ("2.7.1", "2.7.1.post1", None),
         ("2.8.0", "2.8.0", None),
         ("2.9.0.post1", "2.9.0.post1", "triton.fla.fp32-chunk-ieee.torch29"),
         ("2.9.0", "2.7.2", None),
