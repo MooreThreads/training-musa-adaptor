@@ -89,10 +89,17 @@ class ImportWatcher(importlib.abc.MetaPathFinder):
         self._inflight: set[inflight._Completion] = set()
         setattr(self, WATCHER_MARKER, True)
 
-    def observe_inflight(
-        self, module_names: set[str], *, skip_innermost: bool = False
-    ) -> None:
-        inflight.observe(self, module_names, skip_innermost=skip_innermost)
+    def observe_inflight(self, module_names: set[str]) -> None:
+        """Innermost included; a completion failure propagates normally."""
+        inflight.observe(self, module_names)
+
+    def observe_inflight_ancestors(self, module_names: set[str]) -> None:
+        """Innermost excluded: the lazy bootstrap module is not ours to finish."""
+        inflight.observe_ancestors(self, module_names)
+
+    def observe_inflight_enclosing(self, module_names: set[str]) -> None:
+        """Innermost completes in guarded mode (failures saved, not raised)."""
+        inflight.observe_enclosing(self, module_names)
 
     def cancel_inflight(self) -> None:
         for state in tuple(self._inflight):

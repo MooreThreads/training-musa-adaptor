@@ -140,7 +140,7 @@ class Engine:
         if self._installed and self._config_ready:
             self._apply_already_imported()
         if self._installed:
-            self._observe_inflight()
+            self._watcher.observe_inflight(self._pending_attr_modules())
 
     @staticmethod
     def _validate_dependencies(patches: list[Patch]) -> None:
@@ -241,22 +241,31 @@ class Engine:
     # Installation
     # ------------------------------------------------------------------
 
-    def install(self, *, config_path: str | None = None, eager: bool = True) -> None:
+    def install(
+        self,
+        *,
+        config_path: str | None = None,
+        eager: bool = True,
+    ) -> None:
         """Watch future imports and patch fully imported targets immediately.
 
         ``eager=False`` (the automatic torch.backends channel) only installs
         the watcher: configuration parsing is deferred to the first relevant
-        import boundary so ``import torch`` stays light. It excludes the
-        innermost bootstrap load from in-flight observation. Standard ancestor
-        imports already executing are completed before their import lock opens;
-        eager installation can also observe its own enclosing target load.
+        import boundary so ``import torch`` stays light, and the innermost
+        bootstrap load is excluded from in-flight completion;
+        :meth:`observe_enclosing_import` opts that load back in, guarded.
+        Standard ancestor imports already executing are completed before
+        their import lock opens; eager installation also observes its own
+        enclosing target load.
         """
         if config_path is not None:
             self.config.set_config_path(config_path)
         if self._installed:
-            self._observe_inflight(skip_innermost=not eager)
             if eager:
+                self._watcher.observe_inflight(self._pending_attr_modules())
                 self._ensure_config()
+            else:
+                self._watcher.observe_inflight_ancestors(self._pending_attr_modules())
             return
         for record in self._records.values():
             if record.status in {"reverted", "skipped"}:
@@ -286,21 +295,57 @@ class Engine:
                 f"cannot install the import watcher: {type(exc).__name__}: {exc}; "
                 "there is no reliable interception point"
             ) from exc
-        self._observe_inflight(skip_innermost=not eager)
         if eager:
+            self._watcher.observe_inflight(self._pending_attr_modules())
             self._ensure_config()
+        else:
+            self._watcher.observe_inflight_ancestors(self._pending_attr_modules())
 
-    # ------------------------------------------------------------------
-    # Import boundary callbacks (from imports.py)
-    # ------------------------------------------------------------------
+    def observe_enclosing_import(self) -> None:
+        """Complete the innermost running import in guarded mode.
 
-    def _observe_inflight(self, *, skip_innermost: bool = False) -> None:
-        names = {
+        After a lazy ``install`` this adds the module whose body triggered
+        the installation (the enclosing import -- ``torch`` itself for the
+        automatic channel) to in-flight observation: when that import
+        finishes, its pending attr targets are applied inside a guard. A
+        completion failure is recorded on the engine and surfaces at the
+        next relevant boundary while the import itself completes normally.
+        Idempotent; no effect once the engine is not installed.
+        """
+        if not self._installed:
+            return
+        self._watcher.observe_inflight_enclosing(self._pending_attr_modules())
+
+    @property
+    def is_installed(self) -> bool:
+        """Whether the import watcher is currently active."""
+        return self._installed
+
+    @property
+    def watcher_active(self) -> bool:
+        """Whether the import watcher is on ``sys.meta_path`` right now."""
+        return self._watcher in sys.meta_path
+
+    @property
+    def saved_error(self) -> Exception | None:
+        """Initialization failure saved by the automatic channel, if any."""
+        return self._saved_error
+
+    def record_bootstrap_failure(self, exc: Exception) -> None:
+        """Save an activation-channel failure to raise at the next boundary."""
+        self._saved_error = exc
+
+    def _pending_attr_modules(self) -> set[str]:
+        """Module names that still have pending attr patches."""
+        return {
             record.patch.module_name
             for record in self._records.values()
             if isinstance(record.patch, AttrPatch) and record.status == "pending"
         }
-        self._watcher.observe_inflight(names, skip_innermost=skip_innermost)
+
+    # ------------------------------------------------------------------
+    # Import boundary callbacks (from imports.py)
+    # ------------------------------------------------------------------
 
     def _note_inflight_unavailable(self, fullname: str) -> None:
         for record in self._records.values():
@@ -310,6 +355,16 @@ class Engine:
                 and record.status == "pending"
             ):
                 record.detail = "in-flight completion unavailable for a nonstandard ModuleSpec; install before importing the target"
+
+    def _record_completion_failure(self, exc: Exception) -> None:
+        """A guarded in-flight completion failed while the import succeeded.
+
+        The module stays loaded; the error is saved and raised at the first
+        later relevant boundary, the same contract an automatic-channel
+        bootstrap failure follows.
+        """
+        self._saved_error = exc
+        logger.exception("guarded in-flight completion failed")
 
     def _complete_inflight(self, fullname: str, module: types.ModuleType) -> None:
         self._ensure_config()

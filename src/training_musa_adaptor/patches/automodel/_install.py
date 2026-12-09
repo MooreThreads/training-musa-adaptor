@@ -15,7 +15,7 @@ _lock = RLock()
 
 def _require_fresh(activation):
     engine = activation.ENGINE
-    if engine._installed or engine.config.frozen or activation.bootstrap_errors:
+    if engine.is_installed or engine.config.frozen or activation.bootstrap_errors:
         raise RuntimeError("AutoModel installation requires a fresh process")
     if "nemo_automodel" in sys.modules:
         raise RuntimeError("AutoModel already imported; start a fresh process")

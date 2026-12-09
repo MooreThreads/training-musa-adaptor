@@ -112,6 +112,22 @@
   原始原因。不得给整个工厂或训练步骤套宽泛 try/except 后悄悄换实现。
 - 自动入口保护普通 import torch 的异常边界不能扩散到后续框架导入和目标应用。
 
+### 3.4 patch-engine 是封闭内核
+
+- `_engine/` 只实现机制：注册声明、观察 import 边界、inflight 补偿、事务化
+  apply/uninstall、配置冻结与状态报告。框架名、设备名和策略选择不进引擎。
+- 安装签名冻结为 `install(*, config_path=None, eager=True)`；观察宿主导入的完成是
+  独立幂等原语 `observe_enclosing_import()`（未安装早退）。编排层与接入方只经
+  `is_installed` / `watcher_active` / `saved_error` / `record_bootstrap_failure`
+  等公开面使用引擎，不读写 `_engine` 私有属性。给引擎新增参数或公开属性前，必须先
+  证明补丁声明字段加编排层组合无法表达同一行为。
+- inflight 完成对 innermost 导入是三条固定路径：显式 install 完成、惰性安装跳过、
+  `observe_enclosing_import` 守卫式完成（回调失败存为 saved error，推迟到下一个
+  相关边界抛出）。语义由 `tests/test_inflight_imports.py` 锁定；修改实现不得改变
+  这些用例断言的行为。
+- 框架检测在包根 `framework_detection.py`，与 activation 同属策略编排层；模式
+  分派、白名单与观察时机的组合属于这一层，不回灌引擎。
+
 ## 4. 训练正确性与性能原则
 
 | 领域 | 必须守住的契约 |

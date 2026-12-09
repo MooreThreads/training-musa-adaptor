@@ -855,6 +855,23 @@ S5000 的 MATE 分页 kernel 在一次实测中把未写 KV 槽位里的 NaN 乘
 | `Qwen3-VL-32B-Instruct` | TP1/PP8 first4/last6，offload 0.4，GBS64，mbs2，seq2048，20 步 | 76.778 s | 22.301 s（11–20 步） / 22.528 s（2–20 步） | 5.661774 → 3.376128 | `rc=0`，skipped/NaN=0，峰值显存 62.464 GiB；与 0.6.2 SOP 基线（22.459 s，62.4 GiB）完全对齐 |
 | `Qwen3-30B-A3B` SFT（Adam） | PP2/EP4，`alltoall`，seq4096，GBS16，10 步 + 另行 seq2048/GBS8 同步保存第 4 步与新进程恢复第 5 步 | 39.000 s（seq4096） | 5.606 s（2–10 步，seq4096） | 1.697172 → 1.154466 | 两组均 `rc=0`，skipped/NaN=0；默认 `flex/deepep` 因容器未装 `deep_ep` 按契约拒绝；Muon 因未装 `emerging-optimizers` 按契约报 `ImportError` |
 | `Qwen3-30B-A3B` 权重 roundtrip | TP4/PP2/EP1/ETP1，Bridge 原生同步保存 + 新进程加载比对 HF | — | — | `18867/18867` matched | `rc=0`；`run_verify_roundtrip.sh` 异步入口因 Core 0.20 移除 `mcore` 策略且容器 `nvrx 0.4.1` 缺 `async_ckpt` 而未运行异步写盘 |
+### 2026-12-09 激活引擎 automatic 通道 torch.* 目标 enclosing 补齐
+
+引擎级修复（无补丁 ID；受 2026-12-08 ms-swift 30step 批跑探针发现驱动，issue 文档 runs/ms_swift_30step_20261208/issues/）。栈同 2026-12-03 节（torch 2.13.0.post1 editable + torch_musa 2.13.0.post1+ea6d1ac，MTT S5000，venv /opt/venvs/py312）。
+
+**发现与前提修正**：批跑归因期曾结论"所有 torch.\* 补丁在 AUTOLOAD-only 环境均不生效（结构性 pending）"。本轮复检证伪：AUTOLOAD=1 + `import torch` + 后续 `import transformers` 的场景下，`_ensure_config()` 的冻结由首个注册目标模块的 exec 边界触发，冻结分支末尾 `_apply_already_imported()` 对 import torch 期间已 exec 的 torch.\* 目标（如 `torch.nn.functional.scaled_dot_product_attention`）late-apply——12-08 批跑进程均 import 了 transformers，框架补丁与 torch.\* 补丁实际均已生效；9B SIGFPE 根因是当时 sdpa_flash 默认上下文接管补丁尚不存在（issue-1），与激活通道无关。真实缺口收窄为：① 纯 torch 进程（无任何注册目标模块的后续 import）torch.\* 目标永远 pending；② import torch 完成到 freeze 边界之间的调用窗口未打补丁；③ 只 import torch 即检查补丁状态的探针/短脚本场景。
+
+**缺口机制**：automatic 通道经 `[torch.backends]` entry point 在 `import torch` 末尾 `_import_device_backends()` 内运行，`install(eager=False)` 只装 watcher；torch 自身作为 innermost in-flight import 按 eager=False 的 skip_innermost 语义被排除，纯 torch 进程在 torch completion 后无任何后续边界可触发补齐。
+
+**修复设计**（`_engine/inflight.py` / `_engine/imports.py` / `_engine/registry.py` / `activation.py`）：`Engine.install(observe_enclosing: bool = False)` 新增参数，不反转 eager=False 默认 skip 语义。automatic 通道两处调用点（entry point force 路径与 on-framework `_activate_detected`）传 `observe_enclosing=True`：观察 innermost 的 completion 并守卫回调。公式：`skip_innermost = not eager and not observe_enclosing`；`guard_innermost = observe_enclosing and not eager`。CPython `_load_unlocked` 在外层 finally 赋值 `spec._initializing=False`，发生在全部 backends entry point 跑完、torch/\_\_init\_\_ 全部 exec 完之后 → 工厂在完全体 torch 环境运行；torch 根在 completion 回调内经 `_complete_inflight("torch")` 的 `_apply_for_module` 处理（其 `_initializing` 赋值时序由回调自身保证），torch.nn.functional 等已 exec 目标由回调内 `_apply_already_imported` late-apply；双 install 幂等（`_Completion.add` watcher 去重）。
+
+**守卫契约（AGENTS 3.3）**：guarded completion 回调捕获 `Exception`（KeyboardInterrupt/SystemExit 经 finally 恢复 spec 后传播，控制流不被吞）→ `Engine._record_completion_failure(exc)`（`_saved_error` + logger.exception）→ 不删 sys.modules、不 raise → `import torch` 正常完成；错误在下边界（`_ensure_config`）raise `TrainingMusaAdaptorError("initialization failed earlier: ...") from saved` 暴露，`activation.report()` 在 `bootstrap_errors`/`ENGINE._saved_error` 非空时输出 `bootstrap_errors`。守卫必须罩整个回调：无守卫时工厂异常会经 inflight finish 的 BaseException 分支删 `sys.modules["torch"]` 并向上 raise，炸掉环境内每个进程的 import torch。
+
+**验证**（2026-12-09，/tmp/tma-engine-fix/）：tests/test_inflight_imports.py 21 passed（17 既有 + 4 新增：enclosing 补齐 `trigger=in-flight-import`、guarded 失败保存不炸 import、下边界 raise `initialization failed earlier`、控制流异常透传且 `_saved_error` 保持 None）；tests/test_activation.py 36 passed（含新增真实 `import torch` 子进程用例——自建 env 设 AUTOLOAD=1 + TORCH_DEVICE_BACKEND_AUTOLOAD=1，断言 sdpa 补丁 applied、`co_filename` endswith sdpa_flash.py、`ENGINE._config_ready`、report 无 bootstrap_errors）；fast-tests 753 passed（748 基线 + 5）；quick-check 通过（black 重排新用例后复跑全绿，57 复测通过）。真机探针矩阵：AUTOLOAD=1 纯 import torch → has_code=true、co_filename=sdpa_flash.py（修复前 false，缺口翻转确认；bare-force.out）；TORCH_DEVICE_BACKEND_AUTOLOAD=0 → installed=false（torch 侧 kill switch 有效；bare-killswitch.out）；AUTOLOAD=0 → autoload_mode=off、installed=false（bare-off.out）；AUTOLOAD=1 + import transformers → sdpa applied、co_filename=sdpa_flash.py（框架场景回归不破；decisive.out）。
+
+**既有语义回归**：`install(eager=False)` 默认（observe_enclosing=False）语义不变——`test_lazy_install_does_not_finish_its_bootstrap_module` 锁定不变（tests/test_review_regressions.py、tests/test_torch_ops.py 既有用例随 fast-tests 全绿）；on-framework 检测器路径同样收 enclosing 观察，其 innermost 为首个 allowlisted 框架 import（非 torch 自身）。
+
+**遗留边界（如实记录）**：① import torch exec 中途（completion 前）对 torch.\* 目标的调用不补齐（时序上不可能）；② 显式 `install()`（eager=True）行为不变；③ 9B 端到端已在显式 sitehook 注入形态收口（见上 issue-1 条目），AUTOLOAD-only 纯 entry point 通道的 9B 端到端留给批跑复验轮。
 
 ## 已知缺口（如实记录）
 
@@ -935,3 +952,20 @@ S5000 的 MATE 分页 kernel 在一次实测中把未写 KV 槽位里的 NaN 乘
 符号链接工作区可导入同一 checkout 的包、子模块及已知模型别名。目标来源同时核对物理路径、模块对象和函数签名。单 worker 在请求 NCCL/MCCL 且上游内部选择 Gloo 时使用 CPU Gloo 与 MUSA MCCL。显式 Gloo 请求在 MUSA 模型初始化时报告设备组不兼容，调用方已有的 Gloo 组保留。
 
 Kimi `torch_basic` 的内核内 Q/K 归一化按 FLA 0.4.2 在平方和中加 `1e-6`，并按输入精度存储归一化结果。在 S5000、Torch/torch_musa 2.13.0.post1、AutoModel `85ba620e` 上，四维 Q/K 各分量为 `1e-4`、单 token、scale=0.5 时，FP32 输出为 0.01923077，各分量梯度为 46.2278。FP32、FP16、BF16 的零值和小范数组均通过独立 CPU 参考前反向对照。原生 `KimiDeltaAttention` 使用两个 packed 文档（2、33 tokens）完成前反向，15 个参数梯度有限，仅第二个文档参与损失时第一个文档的输入梯度为零。
+
+### 2026-12-09 · patch-engine 形态收敛（行为零变化）
+
+引擎安装入口冻结为 `install(*, config_path=None, eager=True)`；观察宿主导入的完成
+从安装参数拆出为独立幂等原语 `observe_enclosing_import()`（未安装早退）。inflight
+完成对 innermost 导入收敛为三条固定路径——显式 install 完成、惰性安装跳过 bootstrap
+模块、守卫式完成——内部由封闭三值与三个具名观察函数表达。框架检测自 `_engine/`
+迁至包根 `framework_detection.py`，与 activation 同属策略编排层；activation 与
+automodel 接入方改用引擎公开只读面（`is_installed` / `watcher_active` /
+`saved_error`）与 `record_bootstrap_failure`，不再读写私有属性。全部补丁 ID、声明、
+门控与应用行为零变化。
+
+验证：fast-tests 753 passed（2 skipped）连续两轮；quick-check 全绿（ruff / black /
+isort / check_docs 21 files）；真机探针矩阵四场景——force 通道 36 补丁 applied、
+目标模块已加载者零结构性 pending、applied 目标 `__code__` 来源全部翻转，off 与
+killswitch 均未安装，默认 on-framework 下真实导入 ms-swift 完成、
+`detected_framework == "ms-swift"`、38 补丁 applied、无 bootstrap 错误。

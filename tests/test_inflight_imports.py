@@ -8,6 +8,7 @@ from importlib.machinery import ModuleSpec
 import pytest
 
 from training_musa_adaptor._engine import AttrPatch, Engine, HookPatch
+from training_musa_adaptor._engine.errors import TrainingMusaAdaptorError
 
 
 def wrap(old):
@@ -381,3 +382,119 @@ def test_cancelled_state_cleanup_is_idempotent(engine, fake_package, stub_module
     assert module.fn() == "base"
     assert owner.state.spec is None and owner.state.namespace == {}
     assert_clean(engine, module)
+
+
+def test_lazy_install_with_enclosing_observation_finishes_innermost(
+    engine, fake_package, stub_module
+):
+    owner = stub_module("enclosing_owner", engine=engine)
+    name = fake_package(
+        "enclosing_bootstrap",
+        "import enclosing_owner as owner\nowner.start()\ndef fn(): return 'base'\n",
+    )
+    engine.register([AttrPatch("enclosing.attr", f"{name}:fn", wrap)])
+
+    def start():
+        engine.install(eager=False)
+        engine.observe_enclosing_import()
+        engine.install(eager=False)
+        engine.observe_enclosing_import()
+
+    owner.start = start
+    module = importlib.import_module(name)
+    assert module.fn() == "base!"
+    assert engine._config_ready
+    record = engine.report()["patches"][0]
+    assert record["status"] == "applied"
+    assert record["detail"] == "trigger=in-flight-import"
+    assert_clean(engine, module)
+
+
+def test_guarded_enclosing_completion_failure_is_saved_not_raised(
+    engine, fake_package, stub_module
+):
+    owner = stub_module("guarded_owner", engine=engine)
+    name = fake_package(
+        "guarded_bootstrap",
+        "import guarded_owner as owner\nowner.start()\nowner.spec = __spec__\ndef fn(): return 'base'\n",
+    )
+    error = RuntimeError("guarded failure")
+
+    def factory(old):
+        raise error
+
+    engine.register([AttrPatch("guarded.attr", f"{name}:fn", factory)])
+
+    def start():
+        engine.install(eager=False)
+        engine.observe_enclosing_import()
+
+    owner.start = start
+    module = importlib.import_module(name)
+    assert module.fn() == "base"
+    assert sys.modules.get(name) is module
+    assert isinstance(engine.saved_error, TrainingMusaAdaptorError)
+    assert engine.saved_error.__cause__ is error
+    record = engine.report()["patches"][0]
+    assert record["status"] == "failed"
+    assert type(owner.spec) is ModuleSpec and not owner.spec._initializing
+    assert_clean(engine, module)
+
+
+def test_guarded_failure_surfaces_at_the_next_boundary(
+    engine, fake_package, stub_module
+):
+    owner = stub_module("guarded_next_owner", engine=engine)
+    name = fake_package(
+        "guarded_next_bootstrap",
+        "import guarded_next_owner as owner\nowner.start()\ndef fn(): return 'base'\n",
+    )
+    other = fake_package("guarded_next_other", "value = 1\n")
+
+    def factory(old):
+        raise RuntimeError("guarded failure")
+
+    engine.register(
+        [
+            AttrPatch("guarded_next.attr", f"{name}:fn", factory),
+            AttrPatch("guarded_next.other", f"{other}:value", lambda old: 2),
+        ]
+    )
+
+    def start():
+        engine.install(eager=False)
+        engine.observe_enclosing_import()
+
+    owner.start = start
+    module = importlib.import_module(name)
+    assert module.fn() == "base"
+    with pytest.raises(TrainingMusaAdaptorError) as caught:
+        importlib.import_module(other)
+    assert "initialization failed earlier" in str(caught.value)
+    assert caught.value.__cause__ is engine.saved_error
+
+
+def test_guarded_completion_lets_control_flow_exceptions_through(
+    engine, fake_package, stub_module
+):
+    owner = stub_module("ctrl_owner", engine=engine)
+    name = fake_package(
+        "ctrl_bootstrap",
+        "import ctrl_owner as owner\nowner.start()\nowner.spec = __spec__\ndef fn(): return 'base'\n",
+    )
+
+    def factory(old):
+        raise KeyboardInterrupt
+
+    engine.register([AttrPatch("ctrl.attr", f"{name}:fn", factory)])
+
+    def start():
+        engine.install(eager=False)
+        engine.observe_enclosing_import()
+
+    owner.start = start
+    with pytest.raises(KeyboardInterrupt):
+        importlib.import_module(name)
+    assert engine.saved_error is None
+    assert type(owner.spec) is ModuleSpec and not owner.spec._initializing
+    assert not engine._watcher._inflight

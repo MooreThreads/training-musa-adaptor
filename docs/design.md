@@ -49,6 +49,14 @@ src/training_musa_adaptor/
 完成后，引擎把当前对象交给工厂；工厂只负责构造新对象，`None` 表示主动拒绝，异常
 表示失败。绑定、幂等、状态和撤销由引擎负责。
 
+工厂可能在任意导入阶段被调用——自动通道的已导入补偿可能落在另一个包的半初始化
+窗口（2026-12-07 实证：src egg-info 翻转 backend entry 顺序时，already-imported
+sweep 落在 torch_musa 半初始化窗口，apply 时裸探 `torch.musa.is_available()`
+穿透部分模块 `__getattr__` 抛 AttributeError 并连带 `import torch` 崩溃）。因此
+工厂只探测任意导入阶段稳定的状态（属性是否绑定、栈形态）；设备可用性等可能穿过
+半初始化 `__getattr__` 的探针属于 wrapper 调用时的判定（getattr 带默认），不在
+apply 时裸探。
+
 `HookPatch` 处理必须在目标模块执行前完成的准备。Hook 自己管理副作用和 undo，只有
 返回 `False` 才表示拒绝。普通适配用函数和显式 `PATCHES` 表达，不需要插件发现或
 通用计划器。
@@ -104,7 +112,8 @@ stock，配置错误由自动通道在 import 边界统一报告。editable
 `force / off / on-framework`（内置默认 force，包内置配置为 on-framework），
 `TRAINING_MUSA_ADAPTOR_AUTOLOAD` 以同名值加 0/1 别名覆盖文件值。on-framework 等待
 `frameworks` 白名单中任一框架（ms-swift / Megatron-Bridge）的真实导入边界，空白名单
-等效 off；force 跳过侦测并立即注册、安装 watcher；off 直接返回，后续导入空转通过、
+等效 off；force 跳过侦测并立即注册、惰性安装 watcher，再对宿主的
+`import torch` 挂守卫式完成（见导入中的补偿）；off 直接返回，后续导入空转通过、
 不产生副作用。
 
 回调在处理模式之前布防外部 Megatron provider：`megatron_patches =
@@ -132,8 +141,11 @@ stock，配置错误由自动通道在 import 边界统一报告。editable
 属性绑定；绑定提交前保持初始化标志为 True，随后恢复原 spec 类并释放观察状态。
 `from ... import` 的调用方和等待导入的其他线程因此拿到已完成绑定的对象。
 
-自动通道的惰性安装排除最内层 bootstrap 模块，保持普通 import torch 的配置延迟
-语义；显式 install 则可观察其自身所在的目标导入。已错过的 before-exec Hook 仍记
+innermost 导入的完成有三条固定路径：显式 install 直接完成其自身所在的目标导入；
+自动通道的惰性安装跳过最内层 bootstrap 模块，保持普通 import torch 的配置延迟
+语义；`observe_enclosing_import()` 对该最内层导入挂守卫式完成——导入体自然结束，
+回调补齐属性目标，回调失败存为 saved error 并推迟到下一个相关边界抛出，导入本身
+不受影响。已错过的 before-exec Hook 仍记
 phase_missed，不会晚跑。导入体失败保留原异常并支持后续重试；属性工厂失败沿用
 引擎错误链并清理仍持有的 sys.modules 条目。撤销会取消未完成的观察，多引擎按
 安装顺序协作。
@@ -188,3 +200,6 @@ setattr；Hook 自己管理的变更则必须有所有权保护，失败时自�
 用户使用包根的 `install / apply / report / is_applied / uninstall` 和错误类型；
 补丁作者使用包根的 `AttrPatch / HookPatch / AppliedPatch`。补丁 ID、suite 名、配置
 含义和应用顺序属于需要保持的契约。`_engine/` 与具体 patch 模块路径属于内部实现。
+引擎安装签名冻结为 `install(*, config_path=None, eager=True)`，
+`observe_enclosing_import()` 是观察宿主导入完成的独立原语；框架检测在包根
+`framework_detection.py`，与 activation 同属策略编排层，只通过引擎公开面交互。

@@ -41,8 +41,8 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, NamedTuple
 
+from ..framework_detection import KNOWN_FRAMEWORKS
 from .errors import ConfigError
-from .framework_detection import KNOWN_FRAMEWORKS
 
 __all__ = [
     "ENV_PREFIX",

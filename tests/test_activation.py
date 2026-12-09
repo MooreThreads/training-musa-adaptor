@@ -2,7 +2,8 @@
 # 才装/卸 watcher; 自动通道只有 torch.backends entry point, 默认按框架触发（包内置
 # [activation] on-framework + frameworks 白名单, 任一命中即激活, 如同 AUTOLOAD=1;
 # 包内置文件缺失时源码内置默认 force）; AUTOLOAD=0 只关自动通道（含侦测；显式 API
-# 不受影响）; eager=False 只装 watcher、配置延迟到首个相关边界冻结; 自动通道初始化
+# 不受影响）; eager=False 只装 watcher、配置延迟到首个相关边界冻结, automatic 通道
+# 守卫式观察 import torch 自身完成并在该点补齐已加载 torch.* 目标; 自动通道初始化
 # 失败只记录不抛; 子进程不注入 PYTHONPATH.
 """Public activation and entry-point loading, isolated from unit registries."""
 
@@ -90,6 +91,11 @@ def test_source_default_when_file_lacks_activation(tmp_path):
         from training_musa_adaptor import activation
         from training_musa_adaptor._engine import config as config_module
 
+        # A site-packages .pth (every wheel install, and manually-enabled
+        # editable venvs) resolved [activation] at interpreter startup
+        # through the process engine; clear that cached answer so the
+        # redirected packaged source below takes effect.
+        activation.ENGINE.config.reset_for_tests()
         config_module._packaged_config_path = lambda: {str(sparse)!r}
         m.torch_backend_autoload()
         assert activation.ENGINE._installed
@@ -230,6 +236,47 @@ def test_autoload_entrypoint_installs_only_the_watcher():
     )
 
 
+def test_autoload_force_patches_torch_targets_at_torch_completion():
+    """AUTOLOAD=1 with a real ``import torch``: the guarded completion of
+    torch's own load patches the already-loaded torch-level targets right
+    away -- no framework import is needed to unfreeze the configuration."""
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith("TRAINING_MUSA_ADAPTOR_")
+    }
+    env["TRAINING_MUSA_ADAPTOR_AUTOLOAD"] = "1"
+    env["TORCH_DEVICE_BACKEND_AUTOLOAD"] = "1"
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            textwrap.dedent("""
+                import torch
+                fn = torch.nn.functional.scaled_dot_product_attention
+                code = getattr(fn, '__code__', None)
+                assert code is not None
+                assert code.co_filename.endswith('sdpa_flash.py')
+                from training_musa_adaptor import activation
+                assert activation.ENGINE._installed
+                assert activation.ENGINE._config_ready
+                assert not activation.bootstrap_errors
+                report = activation.report()
+                assert 'bootstrap_errors' not in report
+                records = {record['id']: record for record in report['patches']}
+                assert records['torch.ops.sdpa.flash-head256-local-fa3'][
+                    'status'
+                ] == 'applied'
+                """),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=240,
+    )
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+
+
 def test_entrypoint_load_honours_autoload_switch():
     _run(
         """
@@ -366,6 +413,13 @@ def test_framework_whitelist_is_configurable(tmp_path):
         bridge.mkdir(parents=True)
         (root / "megatron" / "__init__.py").write_text("")
         (bridge / "__init__.py").write_text("")
+        # Create both fake packages before any import: the first import
+        # caches root's directory listing in its FileFinder, and a package
+        # created afterwards within the same timestamp-granularity window
+        # is invisible to it (ModuleNotFoundError). Only the import
+        # boundary matters; the module body stays inert.
+        (root / "swift").mkdir()
+        (root / "swift" / "__init__.py").write_text("value = 17\\n")
         sys.path.insert(0, str(root))
         import megatron.bridge  # not allowlisted: the channel stays dormant
         assert not activation.ENGINE._installed

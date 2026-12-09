@@ -14,7 +14,12 @@ idempotent :meth:`~training_musa_adaptor._engine.registry.Engine.install`:
    takes the same three modes plus the 0/1 aliases and overrides the file
    mode: ``1`` forces installation at ``import torch``; ``0`` disables
    the automatic channel including that detection.  Kill switch on
-   torch's side: ``TORCH_DEVICE_BACKEND_AUTOLOAD=0``.
+   torch's side: ``TORCH_DEVICE_BACKEND_AUTOLOAD=0``.  After installing,
+   the channel observes the enclosing load's completion in guarded mode:
+   attr targets already fully loaded when that import finishes are
+   patched without waiting for a later framework import, and a failure
+   of that completion callback is saved and raised at the next relevant
+   boundary while the import itself completes normally.
 2. **Explicit** -- :func:`training_musa_adaptor.install` (optionally with a
    config path), used by diagnostics, custom integration and tests.  It
    has no master switch.
@@ -36,7 +41,7 @@ import sys
 
 from ._engine import Engine
 from ._engine.config import prepare_external_megatron_patches
-from ._engine.framework_detection import FrameworkDetector, framework_already_importing
+from .framework_detection import FrameworkDetector, framework_already_importing
 
 __all__ = [
     "install",
@@ -80,10 +85,10 @@ def _record_activation_failure(exc: Exception, *, detector_armed: bool) -> None:
     the callback; the saved error surfaces at the next relevant boundary.
     """
     bootstrap_errors.append({"type": type(exc).__name__, "message": str(exc)})
-    ENGINE._saved_error = exc
+    ENGINE.record_bootstrap_failure(exc)
     if _detector is not None:
         _detector.uninstall()
-    if detector_armed and ENGINE._watcher in sys.meta_path:
+    if detector_armed and ENGINE.watcher_active:
         detail = "the error will be raised at the first relevant import boundary"
     else:
         detail = "no watcher is available; automatic adaptation is unavailable"
@@ -94,12 +99,13 @@ def _activate_detected(framework: str) -> None:
     """Activate once after an allowlisted framework enters real import."""
     global _detector, detected_framework
     try:
-        if detected_framework is not None or ENGINE._installed:
+        if detected_framework is not None or ENGINE.is_installed:
             if _detector is not None:
                 _detector.uninstall()
             return
         _register()
         ENGINE.install(eager=False)
+        ENGINE.observe_enclosing_import()
         detected_framework = framework
         if _detector is not None:
             _detector.uninstall()
@@ -155,6 +161,13 @@ def report() -> dict:
         data["last_attention_dispatch"] = ops.dispatch_report()
     if bootstrap_errors:
         data["bootstrap_errors"] = list(bootstrap_errors)
+    elif ENGINE.saved_error is not None:
+        data["bootstrap_errors"] = [
+            {
+                "type": type(ENGINE.saved_error).__name__,
+                "message": str(ENGINE.saved_error),
+            }
+        ]
     data["autoload"] = ENGINE.config.bootstrap_autoload()
     data["megatron_patches"] = ENGINE.config.bootstrap_megatron_patches()
     data["detected_framework"] = detected_framework
@@ -186,15 +199,18 @@ def torch_backend_autoload() -> None:
     process in the environment.  Only the layered ``[activation]`` section
     and the AUTOLOAD switch are read (stdlib tomllib, no packaging or
     framework imports), a selected external Megatron provider is armed,
-    and the lightweight watcher is installed; full config parsing is
-    deferred to the first relevant import boundary, where a saved
-    initialization error is then raised.
+    and the lightweight watcher is installed.  The channel then observes
+    the enclosing load's completion in guarded mode, so attr targets
+    already fully loaded when that import finishes (torch's own, in
+    force mode) are patched without waiting for a later framework
+    import; a failure of that completion callback is saved and raised
+    at the first relevant boundary instead of breaking the import.
     """
     try:
         # Explicit install may precede import torch. Its backend entry point
         # must not add a detector beside the already-active import watcher:
         # their delegated spec lookups would recursively call each other.
-        if ENGINE._installed:
+        if ENGINE.is_installed:
             return
         if not _prepare_megatron_provider_early():
             return
@@ -205,6 +221,7 @@ def torch_backend_autoload() -> None:
         if mode == "force":
             _register()
             ENGINE.install(eager=False)
+            ENGINE.observe_enclosing_import()
             return
         # mode == "on-framework": wait for any one allowlisted framework.
         frameworks = ENGINE.config.bootstrap_frameworks()
@@ -216,5 +233,5 @@ def torch_backend_autoload() -> None:
             logger.debug("automatic channel waiting for %s", ", ".join(frameworks))
     except Exception as exc:  # noqa: BLE001 - never break `import torch`
         _record_activation_failure(
-            exc, detector_armed=_detector is not None or ENGINE._watcher is not None
+            exc, detector_armed=_detector is not None or ENGINE.watcher_active
         )
