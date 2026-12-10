@@ -29,6 +29,7 @@ from .automodel import device_consumers as automodel_device_consumers
 from .automodel import distributed as automodel_distributed
 from .automodel import kda_tilelang as automodel_kda_tilelang
 from .automodel import moe_fused as automodel_moe_fused
+from .automodel import moe_permute_zerosync as automodel_moe_permute_zerosync
 from .automodel import moe_public as automodel_moe_public
 from .automodel import moe_repairs as automodel_moe_repairs
 from .automodel import norm as automodel_norm
@@ -168,6 +169,7 @@ _REGISTRATION = (
     ("automodel", automodel_norm),
     ("automodel", automodel_kda_tilelang),
     ("automodel", automodel_moe_fused),
+    ("automodel", automodel_moe_permute_zerosync),
     ("automodel", automodel_situ_triton),
     ("automodel", automodel_recipe_collectives),
     ("automodel", automodel_deepep),

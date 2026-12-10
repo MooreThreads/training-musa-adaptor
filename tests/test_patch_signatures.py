@@ -801,6 +801,10 @@ AUDITED_VARIADIC = {
         "replace_apply.apply_model_infrastructure",
     ): "matches the upstream keyword catch-all and forwards every extra keyword",
     (
+        "automodel/kda_tilelang.py",
+        "replace_chunk_kda.chunk_kda",
+    ): "fla chunk_kda kernels add and drop keyword-only flags across releases; the dispatch wrapper names the audited flags and forwards the rest verbatim to the kda_basic fallback, where they also mark the call out-of-profile for the TileLang operator",
+    (
         "automodel/moe_public.py",
         "_guard_native_factory.build",
     ): "upstream from_config and from_pretrained classmethods declare *model_args and **kwargs; bind against original signature before validation and forward unchanged",
