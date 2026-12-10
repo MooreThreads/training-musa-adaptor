@@ -916,7 +916,7 @@ S5000 的 MATE 分页 kernel 在一次实测中把未写 KV 槽位里的 NaN 乘
 
 ## NeMo AutoModel 原生训练入口
 
-十二个默认注册补丁模块（外加一个按需挂载的外部模块 [public_torch_bias](../src/training_musa_adaptor/patches/automodel/public_torch_bias.py)）各自声明补丁 ID，共用[版本、源码和函数签名检查](../src/training_musa_adaptor/backends/automodel_support.py)（发行线门控 `nemo-automodel >=0.8,<0.9`、`torch-musa >=2.13,<2.14`；DeepEP 专项变体附加 `deep-ep >=2.0,<3.0` 或 `deep-ep >=1.1,<1.2`）。[运行时 MoE/DeepEP 支撑模块](../src/training_musa_adaptor/backends/automodel_moe.py)不参与补丁注册，单机示例入口限制位于 [examples/automodel/_moe_recipe.py](../examples/automodel/_moe_recipe.py)，下游启动器负责固定训练源码版本。
+十三个默认注册补丁模块（外加一个按需挂载的外部模块 [public_torch_bias](../src/training_musa_adaptor/patches/automodel/public_torch_bias.py)）各自声明补丁 ID，共用[版本、源码和函数签名检查](../src/training_musa_adaptor/backends/automodel_support.py)（发行线门控 `nemo-automodel >=0.8,<0.9`、`torch-musa >=2.13,<2.14`；DeepEP 专项变体附加 `deep-ep >=2.0,<3.0` 或 `deep-ep >=1.1,<1.2`）。[运行时 MoE/DeepEP 支撑模块](../src/training_musa_adaptor/backends/automodel_moe.py)不参与补丁注册，单机示例入口限制位于 [examples/automodel/_moe_recipe.py](../examples/automodel/_moe_recipe.py)，下游启动器负责固定训练源码版本。
 
 
 2026-11-30 在 Torch 2.13.0.post1、torch_musa 2.13.0.post1+be2118c、AutoModel 85ba620e 上做双节点启动预检。DeepSeek-V4.1-Flash 与 Kimi-K3.1-Pro 分别在两节点的独立进程导入原生 VLM recipe，基础 14 个 TMA 补丁均记录为 applied。本轮验证补丁绑定，双机训练与跨机 MCCL 实测另行排期。
@@ -942,6 +942,7 @@ S5000 的 MATE 分页 kernel 在一次实测中把未写 KV 槽位里的 NaN 乘
 | `automodel.training.clip-scalar.musa-fp64` | [norm](../src/training_musa_adaptor/patches/automodel/norm.py) | 全局梯度裁剪标量 |
 | `automodel.kimi-k3.kda-gate-stash.tilelang` | [kda_tilelang](../src/training_musa_adaptor/patches/automodel/kda_tilelang.py) | wrap `KimiKDAFp32Params.forward` 把原始 g/A_log/dt_bias/lower_bound 克隆进 ContextVar 供 in-kernel fp32 gate，原 gate 计算不变 |
 | `automodel.kimi-k3.kda-chunk.tilelang` | [kda_tilelang](../src/training_musa_adaptor/patches/automodel/kda_tilelang.py) | `chunk_kda` 派发 torch_musa_op_extension `kda_tilelang` 分支算子；非审计画像 once-per-reason 回退 `ops/kda_basic.py`。算子仓缺失时工厂 raises loudly |
+| `automodel.kimi-k3.moe-fused.triton` | [moe_fused](../src/training_musa_adaptor/patches/automodel/moe_fused.py) | wrap `GroupedExperts._forward_loop` 走 torchada fused-MoE 分组内核（fp32 routing 权重在 down projection 之后乘、SiTU fp32 链分块单次 bf16 舍入、sentinel 专家按保留 padding id 剔除）；非审计画像 once-per-reason 回退原 loop |
 | `automodel.recipe.dp-allreduce` | [recipe_collectives](../src/training_musa_adaptor/patches/automodel/recipe_collectives.py) | 原生 recipe 的 DP 计数归约。CPU 单测同时覆盖 MCCL 路由和其他后端的原生分支 |
 | `automodel.deepep.utils-event-overlap-export` | [deepep](../src/training_musa_adaptor/patches/automodel/deepep.py) | 门控附加 `deep-ep >=2.0,<3.0`：在已核验的 `fused_a2a` 执行前校验 `deep_ep.utils.event.EventOverlap is deep_ep.EventOverlap` 并在 `deep_ep.utils` 缺失时补齐别名；若官方已原生导出则自动拒绝，遇到外来对象报错，卸载仅撤回自有绑定 |
 | `automodel.deepep.empty-route-graph` | [deepep](../src/training_musa_adaptor/patches/automodel/deepep.py) | 单次分发后用 `self._has_dispatched_rows` 判定：非空路径经 `ScopedAttributes` 复用分发结果直接委托上游原函数；零接收路径返回 `[0, expert_dim]` 零边输出，保留 dispatch、专家权重、可训练 bias 与路由概率的反向图 |
@@ -1025,3 +1026,41 @@ checkout 未核对——结构漂移由 gate-stash 的 require_target 拦截，c
 合成 checkout 经真实引擎覆盖 gate-stash 的 stash 语义与调用标记、chunk
 派发与合成算子包、无 stash 及非 musa 输入的 kda_basic 回退、算子包缺失
 时导入边界报错且原始原因保留。
+
+### 2026-12-10 · kimi31 审计迁移（2/5）：fused MoE SiTU 分组内核
+
+`automodel.kimi-k3.moe-fused.triton` 自 kimi31 适配仓迁移并重写（补丁源
+commit 48654f1、digest 门修正 66b5dd6，非照搬）：旧 ID 的 `.tilelang` 后缀
+更名 `.triton`——补丁目标是 torchada 的 `invoke_fused_moe_kernel` Triton
+分组 GEMM，旧仓命名误植。旧 `==` 三子句 version-gate 改用套件区间门控
+（`automodel_support.VERSION_GATES`）；旧双 sha256 内联校验不迁移——同事
+已在现行补丁家法中废弃源码指纹校验（过于严谨不利泛化复用、导致频繁改
+patch），与 norm 等既有 automodel 补丁一致只保留 `require_target` 结构
+校验（kimi31 digest 门修正 66b5dd6 正是其直接案例：首次 8 卡启动
+（2026-11-10 01:12）musalaunch worker 的 PYTHONPATH 把 checkout（2309accf）
+置于 site-packages（0.8.0+c63e99ad9，experts.py 在 GroupedExperts 外差
+两行 nvfp4）之前，首个模块 digest 误按后者计算、契约在训练前即拒绝）。
+数值契约由实现 docstring 承载：fp32 routing
+权重按 `apply_router_weight_after_down` 在 down projection 之后乘（Function
+返回 bf16 专家输出、fp32 epilogue 在 Function 外，保持参考舍入点与 router
+梯度）；SiTU fp32 链按 16384 行分块单次 bf16 舍入；非 local/masked pair
+携带 sentinel id n_local，align 将其视为保留 padding id 从计算块剔除、out
+零初始化、expert_ids≥n_local→-1 remap 防御保留；梯度同一 grouped kernel
+加 per-expert bf16 mm 权重梯度按一次 `bincount().tolist()` host sync 分组。
+profile 检查（after-down、gated、设备、rank、dtype、bias、post、local
+窗口、shape、contiguity、SiTU 关键字）不满足时 once-per-reason 回退原始
+loop，数值不静默改变。
+
+硬件与运行验证为 kimi31 栈历史记录：每 MoE 层 forward 16.3ms、backward
+75.5ms（production dispatch）；旧仓 smoke（T=8192、topk=8、E=16、bf16）
+全有效与尾部 masked 两例 PASS（out/weights.grad/down_projs.grad 与参考
+差异 exact 0，x.grad ≤4.6e-3、gate_up 梯度 ≤6.2e-5，无 decline）。当前
+2.13 栈未复验——本机无 MUSA 设备，fused 数值验收待硬件。新增
+[test_automodel_moe_fused.py](../tests/test_automodel_moe_fused.py)：合成
+checkout 经真实引擎覆盖工厂 wrap 守卫、subprocess 全链路 wrapper 应用与
+参考 loop 逐位 parity、回退
+parity 与 once-per-reason warning、profile 拒绝（`apply_router_weight_after_down`
+为 False、非 gated）。subprocess 设 `MUSA_VISIBLE_DEVICES=""`（真
+torch_musa 正常加载注册但设备隐藏，device hook 安静退出、torchada import
+命中已注册后端无冲突）并用 only TOML 限定三 ID，排除 deepspeed 等无关
+补丁在 torch.utils.cpp_extension import 边界的交叉触发。
