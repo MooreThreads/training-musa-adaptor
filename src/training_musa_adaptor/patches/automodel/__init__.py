@@ -16,6 +16,7 @@ from . import (
     recipe_collectives,
     rng,
     signal,
+    situ_triton,
 )
 from ._install import install as install
 
@@ -29,6 +30,7 @@ PATCHES = (
     *norm.PATCHES,
     *kda_tilelang.PATCHES,
     *moe_fused.PATCHES,
+    *situ_triton.PATCHES,
     *recipe_collectives.PATCHES,
     *deepep.PATCHES,
     *moe_public.PATCHES,

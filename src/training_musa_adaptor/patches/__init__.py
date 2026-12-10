@@ -36,6 +36,7 @@ from .automodel import platform as automodel_platform
 from .automodel import recipe_collectives as automodel_recipe_collectives
 from .automodel import rng as automodel_rng
 from .automodel import signal as automodel_signal
+from .automodel import situ_triton as automodel_situ_triton
 from .mcore_bridge import qwen35_gdn_compile as mcore_bridge_qwen35_gdn_compile
 from .mcore_bridge import qwen_mlp_spec as mcore_bridge_qwen_mlp_spec
 from .mcore_bridge import ssm as mcore_bridge_ssm
@@ -167,6 +168,7 @@ _REGISTRATION = (
     ("automodel", automodel_norm),
     ("automodel", automodel_kda_tilelang),
     ("automodel", automodel_moe_fused),
+    ("automodel", automodel_situ_triton),
     ("automodel", automodel_recipe_collectives),
     ("automodel", automodel_deepep),
     ("automodel", automodel_moe_public),

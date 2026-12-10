@@ -916,7 +916,7 @@ S5000 的 MATE 分页 kernel 在一次实测中把未写 KV 槽位里的 NaN 乘
 
 ## NeMo AutoModel 原生训练入口
 
-十三个默认注册补丁模块（外加一个按需挂载的外部模块 [public_torch_bias](../src/training_musa_adaptor/patches/automodel/public_torch_bias.py)）各自声明补丁 ID，共用[版本、源码和函数签名检查](../src/training_musa_adaptor/backends/automodel_support.py)（发行线门控 `nemo-automodel >=0.8,<0.9`、`torch-musa >=2.13,<2.14`；DeepEP 专项变体附加 `deep-ep >=2.0,<3.0` 或 `deep-ep >=1.1,<1.2`）。[运行时 MoE/DeepEP 支撑模块](../src/training_musa_adaptor/backends/automodel_moe.py)不参与补丁注册，单机示例入口限制位于 [examples/automodel/_moe_recipe.py](../examples/automodel/_moe_recipe.py)，下游启动器负责固定训练源码版本。
+十四个默认注册补丁模块（外加一个按需挂载的外部模块 [public_torch_bias](../src/training_musa_adaptor/patches/automodel/public_torch_bias.py)）各自声明补丁 ID，共用[版本、源码和函数签名检查](../src/training_musa_adaptor/backends/automodel_support.py)（发行线门控 `nemo-automodel >=0.8,<0.9`、`torch-musa >=2.13,<2.14`；DeepEP 专项变体附加 `deep-ep >=2.0,<3.0` 或 `deep-ep >=1.1,<1.2`）。[运行时 MoE/DeepEP 支撑模块](../src/training_musa_adaptor/backends/automodel_moe.py)不参与补丁注册，单机示例入口限制位于 [examples/automodel/_moe_recipe.py](../examples/automodel/_moe_recipe.py)，下游启动器负责固定训练源码版本。
 
 
 2026-11-30 在 Torch 2.13.0.post1、torch_musa 2.13.0.post1+be2118c、AutoModel 85ba620e 上做双节点启动预检。DeepSeek-V4.1-Flash 与 Kimi-K3.1-Pro 分别在两节点的独立进程导入原生 VLM recipe，基础 14 个 TMA 补丁均记录为 applied。本轮验证补丁绑定，双机训练与跨机 MCCL 实测另行排期。
@@ -943,6 +943,10 @@ S5000 的 MATE 分页 kernel 在一次实测中把未写 KV 槽位里的 NaN 乘
 | `automodel.kimi-k3.kda-gate-stash.tilelang` | [kda_tilelang](../src/training_musa_adaptor/patches/automodel/kda_tilelang.py) | wrap `KimiKDAFp32Params.forward` 把原始 g/A_log/dt_bias/lower_bound 克隆进 ContextVar 供 in-kernel fp32 gate，原 gate 计算不变 |
 | `automodel.kimi-k3.kda-chunk.tilelang` | [kda_tilelang](../src/training_musa_adaptor/patches/automodel/kda_tilelang.py) | `chunk_kda` 派发 torch_musa_op_extension `kda_tilelang` 分支算子；非审计画像 once-per-reason 回退 `ops/kda_basic.py`。算子仓缺失时工厂 raises loudly |
 | `automodel.kimi-k3.moe-fused.triton` | [moe_fused](../src/training_musa_adaptor/patches/automodel/moe_fused.py) | wrap `GroupedExperts._forward_loop` 走 torchada fused-MoE 分组内核（fp32 routing 权重在 down projection 之后乘、SiTU fp32 链分块单次 bf16 舍入、sentinel 专家按保留 padding id 剔除）；非审计画像 once-per-reason 回退原 loop |
+| `automodel.kimi-k3.situ-triton.situ-enable` | [situ_triton](../src/training_musa_adaptor/patches/automodel/situ_triton.py) | wrap `_enable_situ_triton` 仅按 `_HAVE_SITU_TRITON` 武装进程 flag（逐调用谓词保持真实设备门，无设备进程武装后惰性）；`fast_math=True` once-per-reason 拒绝（PTX SFU 内核 MUSA 不可编译）并改装便携 libdevice 内核 |
+| `automodel.kimi-k3.situ-triton.situ-applies` | [situ_triton](../src/training_musa_adaptor/patches/automodel/situ_triton.py) | wrap `_situ_triton_applies` 接受 `device.type ∈ (cuda, musa)` 替代 `.is_cuda`，rank/形状/行对齐权重条件与活命名空间 flag 读取逐条保持 |
+| `automodel.kimi-k3.situ-triton.attn-res-enable` | [situ_triton](../src/training_musa_adaptor/patches/automodel/situ_triton.py) | wrap `_enable_attn_res_triton` 仅按 `_HAVE_SITU_TRITON` 武装 `_ATTN_RES_TRITON_ENABLED`，去掉 `torch.cuda.is_available()` 守卫 |
+| `automodel.kimi-k3.situ-triton.attn-res-applies` | [situ_triton](../src/training_musa_adaptor/patches/automodel/situ_triton.py) | wrap `_attn_res_triton_applies` 接受 `device.type ∈ (cuda, musa)`，rank/形状条件与 `_ATTN_RES_MAX_ENTRIES`/`_ATTN_RES_MAX_HIDDEN` 活命名空间界读不变 |
 | `automodel.recipe.dp-allreduce` | [recipe_collectives](../src/training_musa_adaptor/patches/automodel/recipe_collectives.py) | 原生 recipe 的 DP 计数归约。CPU 单测同时覆盖 MCCL 路由和其他后端的原生分支 |
 | `automodel.deepep.utils-event-overlap-export` | [deepep](../src/training_musa_adaptor/patches/automodel/deepep.py) | 门控附加 `deep-ep >=2.0,<3.0`：在已核验的 `fused_a2a` 执行前校验 `deep_ep.utils.event.EventOverlap is deep_ep.EventOverlap` 并在 `deep_ep.utils` 缺失时补齐别名；若官方已原生导出则自动拒绝，遇到外来对象报错，卸载仅撤回自有绑定 |
 | `automodel.deepep.empty-route-graph` | [deepep](../src/training_musa_adaptor/patches/automodel/deepep.py) | 单次分发后用 `self._has_dispatched_rows` 判定：非空路径经 `ScopedAttributes` 复用分发结果直接委托上游原函数；零接收路径返回 `[0, expert_dim]` 零边输出，保留 dispatch、专家权重、可训练 bias 与路由概率的反向图 |
@@ -1064,3 +1068,54 @@ parity 与 once-per-reason warning、profile 拒绝（`apply_router_weight_after
 torch_musa 正常加载注册但设备隐藏，device hook 安静退出、torchada import
 命中已注册后端无冲突）并用 only TOML 限定三 ID，排除 deepspeed 等无关
 补丁在 torch.utils.cpp_extension import 边界的交叉触发。
+
+### 2026-12-10 · kimi31 审计迁移（3/5）：SiTU / attention-residual Triton 路由门
+
+`automodel.kimi-k3.situ-triton.{situ-enable,situ-applies,attn-res-enable,
+attn-res-applies}` 自 kimi31 适配仓迁移并重写（补丁源 commit 2df7d17、
+8-GPU 容量门更正 aecb27c/50021d4，非照搬）：旧 ID 中缀 `.situ-triton-musa`
+更名 `.situ-triton`——MUSA 是适配目的地而非补丁语义，旧 `-musa` 冗余；单
+文件四补丁拆分保持（每函数一补丁、独立 declined、无 requires——部分应用
+惰性：enable 不换则 flag 不 arm，applies 不换则上游 is_cuda 门保持）。旧
+`==` 三子句 version-gate 改用套件区间门控（`automodel_support.VERSION_GATES`）；
+旧 5 枚 sha256 内联校验不迁移——同事已在现行补丁家法中废弃源码指纹校验
+（过于严谨不利泛化复用、导致频繁改 patch），四个工厂与 norm 等既有
+automodel 补丁一致只保留 `require_target` 结构校验。行为契约由实现
+docstring 承载：两个 enable 函数去掉 `torch.cuda.is_available()` 守卫、
+只按 `_HAVE_SITU_TRITON` 武装同名进程 flag（逐调用谓词保持真实设备门，
+无设备进程武装后惰性）；`fast_math=True` once-per-reason 拒绝并改装便携
+libdevice 内核——`situ_triton._tanh_fast/_rcp_fast` 是 NVIDIA PTX SFU
+内联汇编（tanh.approx.f32/rcp.approx.f32），MUSA 不可编译；上游已启用
+分支的 fast_math 合并在拒绝后为 no-op，故替换保持 plain return。两个
+applies 谓词把 `.is_cuda` 换成 `device.type ∈ (cuda, musa)`，其余
+rank/形状/行对齐权重/MAX_ENTRIES/MAX_HIDDEN 条件逐条保持；全部 flag 与
+界经 `original.__globals__` 读写活 situ 命名空间；内核编译/launch 失败
+原样抛出，不静默回退。
+
+硬件与运行验证为 kimi31 栈历史记录（2026-11-10，MTT S5000 单卡
+MUSA_VISIBLE_DEVICES=4，torch/torch_musa 2.9.0.post1、nemo-automodel
+2309accf、production shapes H=7168/moe_inter=3072/dense_inter=33792/
+beta=4.0/linear_beta=25.0）：GPU smoke 22/22 fwd/bwd parity PASS（容差
+2e-2/5e-2、max rel_l2=4.264e-05；dense [8192,6144]/[1024,67584]、
+weighted [16384,6144] fp32 行对齐权重、attn-res k=0/1/2、fast_math 恰
+警告一次；CPU 张量/奇 last dim/k≠1 权重/k>MAX_ENTRIES 保持 eager）。
+计时（3 预热+10 计时，eager→triton）：dense fwd 2.02→0.27ms（fwd+bwd
+5.04→0.87）、weighted fwd 4.45→0.55ms（fwd+bwd 15.76→1.86）、
+attn-res(k=2) fwd 7.60→0.50ms（fwd+bwd 27.72→1.83）。8-GPU 100-step
+验证两次触 72 GiB 容量门（rank5 74.01、rank7 72.53 GiB device peak；
+allocated 反而低于 eager；根因=MUSA caching allocator reserved 池逐步
+棘轮）→ 50021d4 更正：`expandable_segments:True` 一直被原生 allocator
+（libmusa_python.so）解析；单变量复验 8-GPU 100 steps exit=0、
+val(step99) 7.5459、稳态中位 12.00 s/step、reserved 不再棘轮、零门
+触发。**部署要求：训练启动须设
+PYTORCH_MUSA_ALLOC_CONF=expandable_segments:True**。
+
+当前 2.13 栈未复验——本机无 MUSA 设备，路由谓词经 duck-typed 设备契约
+（device.type/shape/dim）模拟验证，真实 triton_musa 内核与 MUSA 张量
+路由待硬件。新增 [test_automodel_situ_triton.py](../tests/test_automodel_situ_triton.py)：
+合成 checkout 经真实引擎覆盖 4 工厂 wrap 守卫与签名 parity（co_varnames
+对照原函数）、subprocess 全链路 4 wrapper 应用 + MUSA/CUDA/CPU 路由
+行为、进程内 arm/fast_math once-per-reason 拒绝/谓词 shape 边界矩阵。subprocess 设 `MUSA_VISIBLE_DEVICES=""`
+（真 torch_musa 加载注册但设备隐藏，device hook 安静退出）并用 only
+TOML 限定六 ID，排除 deepspeed 等补丁在 torch.utils.cpp_extension
+import 边界的交叉触发。
