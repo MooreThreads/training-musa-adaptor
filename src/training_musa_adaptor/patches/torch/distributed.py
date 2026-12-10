@@ -19,10 +19,23 @@ from typing import Any
 from ..._engine import AttrPatch, HookPatch
 
 
+def _is_musa_form() -> bool:
+    import torch
+
+    return hasattr(torch, "musa") and not getattr(torch._C, "_has_cuda", False)
+
+
+def _musa_device_available() -> bool:
+    import torch
+
+    is_available = getattr(getattr(torch, "musa", None), "is_available", None)
+    return bool(callable(is_available) and is_available())
+
+
 def _musa_only() -> bool:
     import torch
 
-    if getattr(torch._C, "_has_cuda", False) or not hasattr(torch, "musa"):
+    if not _is_musa_form():
         return False
     is_available = getattr(torch.musa, "is_available", None)
     if callable(is_available):
@@ -120,7 +133,7 @@ def map_backend(backend: Any) -> Any:
 
 
 def replace_group_creation(original: Any) -> Any:
-    if not _musa_only():
+    if not _is_musa_form():
         return None
     # init_process_group and new_group have distinct public parameter lists.
     # This shared mapper binds the exact captured constructor before rewriting.
@@ -128,6 +141,8 @@ def replace_group_creation(original: Any) -> Any:
 
     @functools.wraps(original)
     def create(*args, **kwargs):
+        if not _musa_device_available():
+            return original(*args, **kwargs)
         bound = signature.bind(*args, **kwargs)
         backend = bound.arguments.get("backend")
         mapped = map_backend(backend)

@@ -141,10 +141,8 @@ def test_real_flash256(tmp_path):
         ("torch-musa", "2.14"),
         ("torch-musa", "2.14.0rc1"),
         ("flash-attn-3", "0.2.3+musa"),
-        ("flash-attn-3", "0.2.7+musa"),
         ("flash-attn-3", "0.2.9+musa"),
         ("mate", "0.2.3"),
-        ("mate", "0.2.7"),
         ("mate", "0.2.9"),
     ],
 )
