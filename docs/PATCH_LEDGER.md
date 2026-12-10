@@ -948,6 +948,7 @@ S5000 的 MATE 分页 kernel 在一次实测中把未写 KV 槽位里的 NaN 乘
 | `automodel.kimi-k3.situ-triton.situ-applies` | [situ_triton](../src/training_musa_adaptor/patches/automodel/situ_triton.py) | wrap `_situ_triton_applies` 接受 `device.type ∈ (cuda, musa)` 替代 `.is_cuda`，rank/形状/行对齐权重条件与活命名空间 flag 读取逐条保持 |
 | `automodel.kimi-k3.situ-triton.attn-res-enable` | [situ_triton](../src/training_musa_adaptor/patches/automodel/situ_triton.py) | wrap `_enable_attn_res_triton` 仅按 `_HAVE_SITU_TRITON` 武装 `_ATTN_RES_TRITON_ENABLED`，去掉 `torch.cuda.is_available()` 守卫 |
 | `automodel.kimi-k3.situ-triton.attn-res-applies` | [situ_triton](../src/training_musa_adaptor/patches/automodel/situ_triton.py) | wrap `_attn_res_triton_applies` 接受 `device.type ∈ (cuda, musa)`，rank/形状条件与 `_ATTN_RES_MAX_ENTRIES`/`_ATTN_RES_MAX_HIDDEN` 活命名空间界读不变 |
+| `automodel.kimi-k3.dsa-indexer.tilelang` | [dsa_indexer_tilelang](../src/training_musa_adaptor/patches/automodel/dsa_indexer_tilelang.py) | wrap `KimiDSAIndexer.select` 派发 muDNN MP31 indexer-forward 算子（bf16 QK 输入、per-head fp32 `relu(q·k)·w` 求和、ratio=1 严格因果，NeMo 投影/文档 mask/top-k `isfinite` tail 原样）；非审计画像 once-per-reason 回退原 chunked select |
 | `automodel.recipe.dp-allreduce` | [recipe_collectives](../src/training_musa_adaptor/patches/automodel/recipe_collectives.py) | 原生 recipe 的 DP 计数归约。CPU 单测同时覆盖 MCCL 路由和其他后端的原生分支 |
 | `automodel.deepep.utils-event-overlap-export` | [deepep](../src/training_musa_adaptor/patches/automodel/deepep.py) | 门控附加 `deep-ep >=2.0,<3.0`：在已核验的 `fused_a2a` 执行前校验 `deep_ep.utils.event.EventOverlap is deep_ep.EventOverlap` 并在 `deep_ep.utils` 缺失时补齐别名；若官方已原生导出则自动拒绝，遇到外来对象报错，卸载仅撤回自有绑定 |
 | `automodel.deepep.empty-route-graph` | [deepep](../src/training_musa_adaptor/patches/automodel/deepep.py) | 单次分发后用 `self._has_dispatched_rows` 判定：非空路径经 `ScopedAttributes` 复用分发结果直接委托上游原函数；零接收路径返回 `[0, expert_dim]` 零边输出，保留 dispatch、专家权重、可训练 bias 与路由概率的反向图 |
@@ -1185,3 +1186,61 @@ editable 安装指向开发工作区，树级验证须以
 `PYTHONPATH=<checkout>/src` 前缀运行，否则工作区未落链注册（含用户
 暂存的 DeepSpeed 补丁）泄漏进树进程的 `PATCHES` 集合，test_ledger
 假红。
+
+### 2026-12-10 · kimi31 审计迁移（5/5）：DSA indexer MP31 派发
+
+`automodel.kimi-k3.dsa-indexer.tilelang` 自 kimi31 适配仓迁移并重写
+（NeMo 参考树 2309accf、算子包源 mudnn-frontend 8b61013，非照搬）：
+旧 `==` 式 version-gate 改用套件区间门控
+（`automodel_support.VERSION_GATES`）；旧 MODULE/SELECT sha256 双指纹
+不迁移——与既有 automodel 补丁一致只保留 `require_target` 结构校验
+（`KimiDSAIndexer.select` 不在 `_CALLS` 签名表，origin 校验 + wrapper
+显式 5 参签名承担 AGENTS 3.2 契约保持）。数值契约：`select` 的评分
+循环（per-head chunked bmm、fp32 `sum_h relu(q_h·k)·w_h`、chunk 内
+mask、topk + `scatter_(isfinite)` tail）替换为 muDNN MP31
+`indexer_forward_wrapper` 单融合核（S5000 TileLang，bf16 输入 fp32
+分数）；NeMo 投影（`wq_b`、`weights_proj·score_scale`）保持，index
+keys 以单共享头 `[B,K,1,D]` 喂 MQA 核，ratio=1 严格 `k<=q` 因果
+（kernel 窗外已 -inf），文档 mask `masked_fill_(~allowed)` 叠加，
+`isfinite` scatter 保持 NeMo 精确 tail：可见键不足 `index_topk` 的行
+同时选中 -inf 键后由 isfinite 丢弃，选择恒为 allowed 的因果子集；
+`torch.autocast(enabled=False)` 包裹算子调用。decline 矩阵（非 musa
+设备、非 mp_31 能力、head_dim≠128、num_heads 非 32/64、index_keys
+非 3D、allowed 非 bool、跨设备、shape 不匹配、fp32 分数缓冲超 8 GiB
+哨兵）与算子 ValueError 拒绝均 once-per-reason 回退原 chunked
+select，数值不静默改变。mudnn-frontend 算子包工厂期直接 import
+（`pip install --no-deps --no-build-isolation` 装入主 env，源 8b61013；
+ImportError 不捕获、不设根目录环境变量，对齐 1/5 与用户指令的 TMOE
+KDA 口径）。
+
+上游多版本核查（AGENTS 3.3）：kimi31 2309accf 与 tangtianyi 9686da02
+两树 `KimiDSAIndexer` 整类 diff 为空（SELECT_IDENTICAL），select
+5 参签名全版本稳定。硬件与数值验证为 kimi31 栈历史记录（2026-11
+GPU3：bf16 QK 积在 fp32 精确、仅累加次序与基线 bmm 循环不同，per-row
+选择重合 ≥0.995 mean / ≥0.95 min；微基准约 5.5× 于 NeMo chunked
+循环）。当前 2.13 栈本机无 MUSA 设备未复验——MUSA parity 与性能主张
+由 kimi31 硬件史背书，合成测试验证数值与结构契约。新增
+[test_automodel_dsa_indexer.py](../tests/test_automodel_dsa_indexer.py)：
+合成 checkout（kimi_k3/model.py 镜像上游 chunked select 循环）经真实
+引擎覆盖工厂 wrap 守卫（签名/unwrap code/真 mudnn import 断言）、无
+激活边界主动拒绝、early-out allowed 原样返回、CPU decline 值 parity
+与 once-per-reason warning、`_mp31_select` 数值路径直测（契约锁：
+q/k/w 形状与 dtype、ratio=1/qhead_per_kv_head/分块参数逐项断言；
+stub 以 bf16 舍入 QK + fp32 累计 + ratio=1 因果 tril 模拟 kernel 数值
+契约，与镜像基线 overlap ≥0.995/0.95、选择恒为 allowed 因果子集、
+逐行计数一致）、算子 ValueError 传播、subprocess 真实引擎全链路
+（真 mudnn import + `is_applied` + decline parity，pristine 模块对照
+基线；`MUSA_VISIBLE_DEVICES=""` + only TOML 限定三 ID 排除交叉触发）。
+mudnn-frontend 缺失环境整文件按声明 importorskip（可选包确实不存在
+按声明回退，AGENTS 3.3）。decline 深度分支（capability/head_dim/
+heads/guard 等需 musa tensor 的分支）与 select 层 ValueError 捕获
+路径未在本机执行，真机轮补。
+
+本补丁与 1/5 KDA 同目标模块 `kimi_k3.model`。C1 的两个 subprocess
+测试原先不设 only（全量注册表激活），合成 checkout 只镜像 kda 切片，
+同模块新增 DSA 目标后在 import 边界按引擎语义报 `PatchTargetMissing`
+（门控匹配版本下的符号漂移属兼容性失败，AGENTS 3.3，不在补丁侧加
+skip_when 掩盖真漂移）。
+[test_automodel_kda_tilelang.py](../tests/test_automodel_kda_tilelang.py)
+两个子进程测试改用 only TOML 限定四 ID（ROOT_HOOK、kda 两补丁 ID、
+test root hook），与 DSA 测试同模式，激活范围收敛至被测切片。

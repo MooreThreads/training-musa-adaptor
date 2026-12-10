@@ -76,7 +76,9 @@ def kimi_delta_attention(
     return (q, None)
 """
 
-_ACTIVATION_CODE = """
+TEST_ROOT_HOOK = "test.kda.root"
+
+_ACTIVATION_CODE = f"""
 import torch, types
 torch.musa = types.SimpleNamespace(is_available=lambda: False)
 
@@ -84,7 +86,7 @@ def activate_test():
     support.activate(support.at_root_boundary())
 
 root_hook = HookPatch(
-    id="test.kda.root",
+    id="{TEST_ROOT_HOOK}",
     trigger="nemo_automodel",
     run=activate_test,
     undo=support.clear,
@@ -118,7 +120,7 @@ def checkout(tmp_path):
     return root, model_py, ops_root
 
 
-def run_process(root, code, *, extra_path=()):
+def run_process(root, code, *, extra_path=(), extra_env=None):
     environment = dict(
         os.environ,
         PYTHONDONTWRITEBYTECODE="1",
@@ -131,12 +133,28 @@ def run_process(root, code, *, extra_path=()):
             ]
         ),
     )
+    if extra_env:
+        environment.update(extra_env)
     return subprocess.run(
         [sys.executable, "-B", "-c", code],
         env=environment,
         cwd=root,
         capture_output=True,
         text=True,
+    )
+
+
+def _config_path(root):
+    from tests.conftest import write_patch_config
+
+    return write_patch_config(
+        root,
+        only=[
+            _support.ROOT_HOOK,
+            _kda.GATE_STASH_ID,
+            _kda.CHUNK_ID,
+            TEST_ROOT_HOOK,
+        ],
     )
 
 
@@ -203,7 +221,13 @@ ref, ref_state = basic_chunk(
 assert torch.equal(got, ref)
 assert got_state is None and ref_state is None
 """
-    proc = run_process(root, code, extra_path=[ops_root])
+    config = _config_path(root)
+    proc = run_process(
+        root,
+        code,
+        extra_path=[ops_root],
+        extra_env={"TRAINING_MUSA_ADAPTOR_CONFIG": config},
+    )
     assert proc.returncode == 0, proc.stderr
 
 
