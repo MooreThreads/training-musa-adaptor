@@ -27,6 +27,7 @@ from .automodel import checkpoint as automodel_checkpoint
 from .automodel import deepep as automodel_deepep
 from .automodel import device_consumers as automodel_device_consumers
 from .automodel import distributed as automodel_distributed
+from .automodel import kda_tilelang as automodel_kda_tilelang
 from .automodel import moe_public as automodel_moe_public
 from .automodel import moe_repairs as automodel_moe_repairs
 from .automodel import norm as automodel_norm
@@ -163,6 +164,7 @@ _REGISTRATION = (
     ("automodel", automodel_checkpoint),
     ("automodel", automodel_device_consumers),
     ("automodel", automodel_norm),
+    ("automodel", automodel_kda_tilelang),
     ("automodel", automodel_recipe_collectives),
     ("automodel", automodel_deepep),
     ("automodel", automodel_moe_public),

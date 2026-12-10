@@ -61,6 +61,7 @@ PATCH_OPTION_FIELDS = {
     ATTENTION_PATCH_ID: frozenset({"policy", "implementations", "fallback"})
 }
 
+#: Known environment variable suffixes.
 _KNOWN_ENV = {
     "AUTOLOAD",
     "CONFIG",

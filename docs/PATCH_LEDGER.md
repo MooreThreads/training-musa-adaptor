@@ -916,7 +916,7 @@ S5000 的 MATE 分页 kernel 在一次实测中把未写 KV 槽位里的 NaN 乘
 
 ## NeMo AutoModel 原生训练入口
 
-十一个默认注册补丁模块（外加一个按需挂载的外部模块 [public_torch_bias](../src/training_musa_adaptor/patches/automodel/public_torch_bias.py)）各自声明补丁 ID，共用[版本、源码和函数签名检查](../src/training_musa_adaptor/backends/automodel_support.py)（发行线门控 `nemo-automodel >=0.8,<0.9`、`torch-musa >=2.13,<2.14`；DeepEP 专项变体附加 `deep-ep >=2.0,<3.0` 或 `deep-ep >=1.1,<1.2`）。[运行时 MoE/DeepEP 支撑模块](../src/training_musa_adaptor/backends/automodel_moe.py)不参与补丁注册，单机示例入口限制位于 [examples/automodel/_moe_recipe.py](../examples/automodel/_moe_recipe.py)，下游启动器负责固定训练源码版本。
+十二个默认注册补丁模块（外加一个按需挂载的外部模块 [public_torch_bias](../src/training_musa_adaptor/patches/automodel/public_torch_bias.py)）各自声明补丁 ID，共用[版本、源码和函数签名检查](../src/training_musa_adaptor/backends/automodel_support.py)（发行线门控 `nemo-automodel >=0.8,<0.9`、`torch-musa >=2.13,<2.14`；DeepEP 专项变体附加 `deep-ep >=2.0,<3.0` 或 `deep-ep >=1.1,<1.2`）。[运行时 MoE/DeepEP 支撑模块](../src/training_musa_adaptor/backends/automodel_moe.py)不参与补丁注册，单机示例入口限制位于 [examples/automodel/_moe_recipe.py](../examples/automodel/_moe_recipe.py)，下游启动器负责固定训练源码版本。
 
 
 2026-11-30 在 Torch 2.13.0.post1、torch_musa 2.13.0.post1+be2118c、AutoModel 85ba620e 上做双节点启动预检。DeepSeek-V4.1-Flash 与 Kimi-K3.1-Pro 分别在两节点的独立进程导入原生 VLM recipe，基础 14 个 TMA 补丁均记录为 applied。本轮验证补丁绑定，双机训练与跨机 MCCL 实测另行排期。
@@ -940,6 +940,8 @@ S5000 的 MATE 分页 kernel 在一次实测中把未写 KV 槽位里的 NaN 乘
 | `automodel.model.apply-device` | [device_consumers](../src/training_musa_adaptor/patches/automodel/device_consumers.py) | 应用模型并行基础设施时的设备选择 |
 | `automodel.training.combine-norms.musa-fp64` | [norm](../src/training_musa_adaptor/patches/automodel/norm.py) | 分片梯度范数合并 |
 | `automodel.training.clip-scalar.musa-fp64` | [norm](../src/training_musa_adaptor/patches/automodel/norm.py) | 全局梯度裁剪标量 |
+| `automodel.kimi-k3.kda-gate-stash.tilelang` | [kda_tilelang](../src/training_musa_adaptor/patches/automodel/kda_tilelang.py) | wrap `KimiKDAFp32Params.forward` 把原始 g/A_log/dt_bias/lower_bound 克隆进 ContextVar 供 in-kernel fp32 gate，原 gate 计算不变 |
+| `automodel.kimi-k3.kda-chunk.tilelang` | [kda_tilelang](../src/training_musa_adaptor/patches/automodel/kda_tilelang.py) | `chunk_kda` 派发 torch_musa_op_extension `kda_tilelang` 分支算子；非审计画像 once-per-reason 回退 `ops/kda_basic.py`。算子仓缺失时工厂 raises loudly |
 | `automodel.recipe.dp-allreduce` | [recipe_collectives](../src/training_musa_adaptor/patches/automodel/recipe_collectives.py) | 原生 recipe 的 DP 计数归约。CPU 单测同时覆盖 MCCL 路由和其他后端的原生分支 |
 | `automodel.deepep.utils-event-overlap-export` | [deepep](../src/training_musa_adaptor/patches/automodel/deepep.py) | 门控附加 `deep-ep >=2.0,<3.0`：在已核验的 `fused_a2a` 执行前校验 `deep_ep.utils.event.EventOverlap is deep_ep.EventOverlap` 并在 `deep_ep.utils` 缺失时补齐别名；若官方已原生导出则自动拒绝，遇到外来对象报错，卸载仅撤回自有绑定 |
 | `automodel.deepep.empty-route-graph` | [deepep](../src/training_musa_adaptor/patches/automodel/deepep.py) | 单次分发后用 `self._has_dispatched_rows` 判定：非空路径经 `ScopedAttributes` 复用分发结果直接委托上游原函数；零接收路径返回 `[0, expert_dim]` 零边输出，保留 dispatch、专家权重、可训练 bias 与路由概率的反向图 |
@@ -990,3 +992,36 @@ killswitch 均未安装，默认 on-framework 下真实导入 ms-swift 完成、
 ### 2026-12-09 · basic KDA 批量三角求解与整段 checkpoint
 
 `ops/kda_basic.py` 在保留上述两项语义（packed 文档首 token gate 梯度严格为零、极小 Q/K 归一化 `x / sqrt(sum(x^2) + 1e-6)` 并保持输入精度）的基础上，将原逐行三角递推升级为固定块尺寸下的分治因果 Gram 构造（`_causal_products`）与批量单位下三角求解（`_solve_unit_lower_triangular`，按设备探测 `torch.linalg.solve_triangular` 可用性并在无 BLAS 的 CPU 构建上自动回退至纯 PyTorch 精确前代 `_solve_unit_lower_triangular_rows`），并在整段长序列（已验证至 S1024 与 S4096）上采用段级非重入梯度 checkpoint（`_segment`）以降低显存占用。CPU（含模拟无 BLAS 回退）、MUSA 设备多序列长度前反向与 gradcheck 回归（`tests/test_kda_basic.py`）全部通过，并在 S5000 单机 8 卡 Kimi K3.1 Pro（13 层 VLM S1024）EP1/EP4 20 步实训中完成验证。
+
+### 2026-12-10 · kimi31 审计迁移（1/5）：KDA tilelang 双补丁
+
+`automodel.kimi-k3.kda-gate-stash.tilelang` /
+`automodel.kimi-k3.kda-chunk.tilelang` 自 kimi31 适配仓迁移并重写（补丁源
+commit be58b57，非照搬）：旧 `==` 三子句 version-gate 改用套件区间门控
+（`automodel_support.VERSION_GATES`）；旧 `_automodel_contract` 的双 sha256
+内联校验不迁移——同事已在现行补丁家法中废弃源码指纹校验（过于严谨不利
+泛化复用、导致频繁改 patch），与 norm 等既有 automodel 补丁一致只保留
+`require_target` 结构校验（结构错误 raise）。`chunk_kda` 在 model.py 中是
+`fla.ops.kda.chunk_kda` 的 re-export（外部函数，require_target 不适用），
+chunk 工厂不设守卫：引擎级 `requires=(GATE_STASH_ID,)` 保证 gate-stash（对
+同模块 forward 有 require_target 校验）先应用成功 chunk 才应用，逐调用
+profile 检查兜底调用契约。算子包定位对齐 ops/gated_delta_rule.py 的前置门
+约定：不设根目录环境变量、不查目录、不碰 sys.path，`load_tmoe_kda` 直接
+import 顶层 `torch_musa_op_extension`（部署环境负责将其置于解释器路径；旧
+`KIMI_K31_TMOE_ROOT`/`parents[5]` 布局及其双重拼接缺陷不迁移）。算子包或其
+tilelang 后端缺失/损坏时 loader 不捕获不降级：ImportError 经导入边界以引擎
+补丁错误抛出并保留为原始原因（部署错误，raise loud）；
+非审计画像（设备/shape/fla flags/32 位寻址 guard）once-per-reason 回退
+`ops/kda_basic.py`，消费端从 musa-frontier `_tilelang_patches()` 改为本仓
+automodel 套件直接注册。
+
+硬件与运行验证为 kimi31 栈历史记录（2026-11-09，MTT S5000 8 卡，
+torch/torch_musa 2.9.0.post1、nemo-automodel 2309accf、算子仓 kda_tilelang
+分支 6b3bc90）：tilelang 100 步 exit=0、稳态 12.32s/step、2.57x 于 torch_basic
+基线。当前 2.13 栈未复验；部署基线 85ba620e 的 kimi_k3/model.py 本机无
+checkout 未核对——结构漂移由 gate-stash 的 require_target 拦截，chunk 调用
+契约漂移由逐调用 profile 检查兜底。
+新增 [test_automodel_kda_tilelang.py](../tests/test_automodel_kda_tilelang.py)：
+合成 checkout 经真实引擎覆盖 gate-stash 的 stash 语义与调用标记、chunk
+派发与合成算子包、无 stash 及非 musa 输入的 kda_basic 回退、算子包缺失
+时导入边界报错且原始原因保留。

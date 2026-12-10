@@ -106,6 +106,20 @@ is no install for `site` to process); copy `src/training_musa_adaptor.pth` into
 site-packages by hand when needed. Use identical software and configuration
 across workers.
 
+#### Latest development wheel (master)
+
+- [Browse the latest wheel build artifacts](https://sh-code.mthreads.com/ai/training-musa-adaptor/-/jobs/artifacts/master/browse?job=build-wheel)
+- [Download the latest wheel build artifacts (ZIP)](https://sh-code.mthreads.com/ai/training-musa-adaptor/-/jobs/artifacts/master/download?job=build-wheel)
+
+The links always resolve to the `build-wheel` job of the most recent successful
+pipeline on `master`. The download is the artifacts ZIP, not the `.whl` itself:
+unpack it, find the wheel — its filename carries the short Git hash — in the
+`dist/` directory, and install with `python3 -m pip install --no-deps
+dist/<filename>.whl`. This repository is internal, so a signed-in GitLab account
+with access is required. Job artifacts have a retention limit (currently 7 days);
+the links staying valid long-term depends on the instance keeping artifacts from
+the most recent successful pipeline.
+
 ### 2. Check a real call site in a fresh process
 
 The following check needs an applicable Transformers version containing Qwen3-VL; it
