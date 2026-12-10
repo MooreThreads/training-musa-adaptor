@@ -55,6 +55,40 @@ def test_distributed_devices_match_native_call_forms(monkeypatch, indexed, expec
     device.assert_called_once_with(*expected)
 
 
+def test_distributed_initialize_forwards_legacy_nccl_when_present(monkeypatch):
+    import inspect
+
+    seen = []
+
+    def original(backend, timeout_minutes=1, *, legacy_nccl=False):
+        seen.append((backend, timeout_minutes, legacy_nccl))
+        return SimpleNamespace(device=torch.device("cuda", 0), backend=backend)
+
+    device = Mock()
+    device.return_value = SimpleNamespace(type="musa")
+    dist = SimpleNamespace(
+        is_initialized=lambda: False,
+        get_backend=lambda: "mccl",
+    )
+    monkeypatch.setitem(
+        original.__globals__,
+        "torch",
+        SimpleNamespace(
+            device=device,
+            distributed=dist,
+            musa=SimpleNamespace(is_available=lambda: True),
+        ),
+    )
+    monkeypatch.setattr(distributed._support, "require_target", lambda *args: True)
+    wrapped = distributed.replace_initialize(original)
+    assert inspect.signature(wrapped, follow_wrapped=False) == inspect.signature(
+        original
+    )
+    info = wrapped("nccl", 5, legacy_nccl=True)
+    assert seen == [("mccl", 5, True)]
+    assert info.backend == "mccl"
+
+
 @pytest.mark.parametrize("rank, expected", [(None, 3), (0, 0)])
 def test_signal_uses_participating_device_and_waits(monkeypatch, rank, expected):
     from training_musa_adaptor.patches.automodel import signal

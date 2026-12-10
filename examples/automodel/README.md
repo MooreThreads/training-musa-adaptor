@@ -53,6 +53,30 @@ NPROC_PER_NODE=1 bash /path/to/training-musa-adaptor/examples/automodel/run_vlm.
 
 此脚本已在单张 S5000、Torch 2.13.0.post1 上完成裁剪 Qwen2.5-VL、随机初始化、真实 MedPix 图文的一次 AdamW 更新。使用 eager 注意力时可以省略可选依赖 Transformer Engine。如果 recipe 导入在该包内失败，请使用兼容的 TE 构建，或在独立环境中仅安装该 recipe 所需的依赖。
 
+## 启动单机原生 MoE / DeepEP 训练
+
+对单机 BF16 FSDP2 MoE 原生 YAML（支持 `TrainFinetuneRecipeForNextTokenPrediction` 与
+`FinetuneRecipeForVLM`，`dispatcher="torch"` 或 `"deepep"`；需安装 `PyYAML`，正式运行 NeMo AutoModel 需 Python `>= 3.11`），可使用同目录的
+[run_moe.sh](run_moe.sh) 与 [moe_worker.py](moe_worker.py)：
+
+```bash
+# 先单进程预检配方准入与待激活补丁（不启动多卡训练）
+NPROC_PER_NODE=4 bash /path/to/training-musa-adaptor/examples/automodel/run_moe.sh \
+    --config /path/to/moe_recipe.yaml --dispatcher deepep --preflight
+
+# 正式单机 4 卡启动（通过 --dispatcher 或 YAML 内的 model.backend.dispatcher 选择 torch / deepep）
+NPROC_PER_NODE=4 bash /path/to/training-musa-adaptor/examples/automodel/run_moe.sh \
+    --config /path/to/moe_recipe.yaml --dispatcher deepep \
+    --distributed.ep_size 4 --model.backend.experts torch_mm \
+    --step_scheduler.max_steps 5
+```
+
+脚本在每个 worker 导入 `nemo_automodel` 之前依次完成：
+
+1. 通过同目录 [_moe_recipe.py](_moe_recipe.py) 的 `validate_moe_recipe` 校验单机 BF16 MoE 准入（拒绝 TE、FP8/NVFP4/MXFP8、`nccl_ep`、多机或 TP/PP/CP > 1、`ep_size` 不整除等不支持组合），构造后由 `training_musa_adaptor.backends.automodel_moe` 执行运行时路由专家核验；
+2. 冻结并安装[内置 AutoModel 套件](automodel.toml)：`dispatcher="torch"` 时额外以 `automodel` suite 挂载按需外部补丁 `automodel.moe.public-torch-bias-edges`（无偏置模型零开销透传，含可训练专家 bias 时自动补齐空路由零边）；`dispatcher="deepep"` 时通过 `deepep.require_deepep_patches()` 校验当前 `deep_ep` 所需的全部 DeepEP 补丁；
+3. 显式导出 `PYTHON_EXEC` 与 `PYTHONSAFEPATH=1`，避免宿主环境变量覆盖 `--python` / `PYTHON` 或将工作目录注入 `sys.path[0]`。
+
 ## Frontier 模型示例
 
 模型裁剪、权重准备及模型专用补丁见

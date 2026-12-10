@@ -4,8 +4,11 @@ from __future__ import annotations
 
 from . import (
     checkpoint,
+    deepep,
     device_consumers,
     distributed,
+    moe_public,
+    moe_repairs,
     norm,
     platform,
     recipe_collectives,
@@ -23,4 +26,7 @@ PATCHES = (
     *device_consumers.PATCHES,
     *norm.PATCHES,
     *recipe_collectives.PATCHES,
+    *deepep.PATCHES,
+    *moe_public.PATCHES,
+    *moe_repairs.PATCHES,
 )

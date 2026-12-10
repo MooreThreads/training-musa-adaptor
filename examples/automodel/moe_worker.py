@@ -1,0 +1,301 @@
+"""Install TMA AutoModel/MoE/DeepEP patches before running a native LLM or VLM recipe."""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import importlib.util
+import json
+import os
+import sys
+from collections.abc import Mapping
+from copy import deepcopy
+from pathlib import Path
+from typing import Any
+
+import training_musa_adaptor as tma
+from training_musa_adaptor.patches import automodel
+from training_musa_adaptor.patches.automodel import deepep, public_torch_bias
+
+
+def _load_moe_recipe_validator() -> Any:
+    """Load sibling _moe_recipe.py without relying on sys.path[0] under PYTHONSAFEPATH=1."""
+    module_name = "_tma_example_moe_recipe"
+    existing = sys.modules.get(module_name)
+    if existing is not None:
+        return existing.validate_moe_recipe
+    recipe_path = Path(__file__).with_name("_moe_recipe.py")
+    spec = importlib.util.spec_from_file_location(module_name, recipe_path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load MoE recipe validator from {recipe_path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module
+    spec.loader.exec_module(module)
+    return module.validate_moe_recipe
+
+
+RECIPES = {
+    "TrainFinetuneRecipeForNextTokenPrediction": "nemo_automodel.recipes.llm.train_ft",
+    "FinetuneRecipeForVLM": "nemo_automodel.recipes.vlm.finetune",
+}
+_TE_DISALLOWED = frozenset({"te", "transformer_engine"})
+_SPECIAL_CLI_VALUES: dict[str, Any] = {
+    "none": None,
+    "None": None,
+    "true": True,
+    "True": True,
+    "false": False,
+    "False": False,
+}
+
+
+def _translate_cli_value(raw_value: str) -> Any:
+    """Match nemo_automodel.components.config.loader.translate_value semantics."""
+    if raw_value in _SPECIAL_CLI_VALUES:
+        return _SPECIAL_CLI_VALUES[raw_value]
+    if len(raw_value) > 1000:
+        return raw_value
+    try:
+        return ast.literal_eval(raw_value)
+    except Exception:
+        return raw_value
+
+
+def _parse_args(argv: list[str]) -> tuple[argparse.Namespace, list[str]]:
+    parser = argparse.ArgumentParser(
+        prog="moe_worker.py",
+        description=__doc__,
+        allow_abbrev=False,
+    )
+    parser.add_argument(
+        "-c", "--config", type=Path, required=True, help="Native AutoModel YAML recipe"
+    )
+    parser.add_argument(
+        "--dispatcher",
+        choices=("torch", "deepep"),
+        help="Optional explicit MoE dispatcher override (must not conflict with YAML)",
+    )
+    parser.add_argument(
+        "--preflight",
+        action="store_true",
+        help="Validate the recipe and install pending TMA patches without launching training",
+    )
+    parser.add_argument("--world-size", type=int)
+    parser.add_argument("--local-world-size", type=int)
+    return parser.parse_known_args(argv)
+
+
+def _apply_dotted_overrides(
+    document: Mapping[str, Any], overrides: list[str]
+) -> dict[str, Any]:
+    resolved = deepcopy(dict(document))
+    index = 0
+    while index < len(overrides):
+        token = overrides[index]
+        if not token.startswith("--"):
+            index += 1
+            continue
+        key_expr = token[2:]
+        if "=" in key_expr:
+            dotted, raw_value = key_expr.split("=", 1)
+            index += 1
+        elif index + 1 < len(overrides) and not overrides[index + 1].startswith("--"):
+            dotted, raw_value = key_expr, overrides[index + 1]
+            index += 2
+        else:
+            dotted, raw_value = key_expr, "true"
+            index += 1
+        if not dotted:
+            continue
+        parsed_value = _translate_cli_value(raw_value)
+        cursor: dict[str, Any] = resolved
+        parts = dotted.split(".")
+        for part in parts[:-1]:
+            existing = cursor.get(part)
+            if not isinstance(existing, dict):
+                existing = {}
+                cursor[part] = existing
+            cursor = existing
+        cursor[parts[-1]] = parsed_value
+    return resolved
+
+
+def _resolve_recipe_module(document: Mapping[str, Any]) -> tuple[str, str]:
+    recipe = document.get("recipe")
+    if isinstance(recipe, str):
+        target = recipe.strip()
+    elif isinstance(recipe, Mapping):
+        raw_target = recipe.get("_target_")
+        target = raw_target.strip() if isinstance(raw_target, str) else ""
+    else:
+        target = ""
+    if not target:
+        raise ValueError(
+            "recipe (or recipe._target_) must name a supported native AutoModel recipe"
+        )
+    leaf = target.rsplit(".", 1)[-1]
+    module_name = RECIPES.get(leaf)
+    if module_name is None or ("." in target and target != f"{module_name}.{leaf}"):
+        raise ValueError(f"unsupported recipe={target!r}; supported: {tuple(RECIPES)}")
+    return leaf, module_name
+
+
+def _validate_and_resolve(
+    document: Mapping[str, Any],
+    overrides: list[str],
+    *,
+    dispatcher: str | None,
+    world_size: int,
+    local_world_size: int,
+) -> tuple[dict[str, Any], str, str, Any]:
+    resolved = _apply_dotted_overrides(document, overrides)
+    recipe_name, recipe_module = _resolve_recipe_module(resolved)
+
+    model = resolved.get("model")
+    if model is not None and not isinstance(model, Mapping):
+        raise ValueError("recipe.model must be a mapping")
+    backend = model.get("backend") if isinstance(model, Mapping) else None
+    if backend is not None and not isinstance(backend, Mapping):
+        raise ValueError("recipe.model.backend must be a mapping")
+    backend_map = dict(backend or {})
+
+    configured = backend_map.get("dispatcher")
+    if dispatcher is not None and configured is not None and configured != dispatcher:
+        raise ValueError(
+            f"dispatcher conflict: recipe requests {configured!r}, CLI requests {dispatcher!r}"
+        )
+    if dispatcher is not None:
+        resolved.setdefault("model", {}).setdefault("backend", {})[
+            "dispatcher"
+        ] = dispatcher
+        backend_map["dispatcher"] = dispatcher
+
+    for key in ("attn", "rms_norm", "linear", "grad_norm_backend"):
+        value = backend_map.get(key)
+        if value in _TE_DISALLOWED:
+            raise ValueError(
+                f"model.backend.{key}={value!r} requires Transformer Engine"
+            )
+    for key in ("rope_fusion", "te_grouped_tensor"):
+        value = backend_map.get(key)
+        if value:
+            raise ValueError(
+                f"model.backend.{key}={value!r} requires Transformer Engine"
+            )
+    clip_cfg = resolved.get("clip_grad_norm")
+    if isinstance(clip_cfg, Mapping) and clip_cfg.get("backend") in _TE_DISALLOWED:
+        raise ValueError(
+            f"clip_grad_norm.backend={clip_cfg['backend']!r} requires Transformer Engine"
+        )
+
+    validate_moe_recipe = _load_moe_recipe_validator()
+    selection = validate_moe_recipe(
+        resolved,
+        world_size=world_size,
+        local_world_size=local_world_size,
+    )
+    return resolved, recipe_name, recipe_module, selection
+
+
+def install_patches(effective_dispatcher: str) -> bool:
+    """Install the built-in AutoModel suite, adding the torch bias patch when needed."""
+    config_path = str(Path(__file__).with_name("automodel.toml"))
+    if effective_dispatcher == "torch":
+        external = public_torch_bias.PATCHES
+        suites = {patch.id: "automodel" for patch in external}
+        automodel.install(
+            config_path=config_path,
+            external_patches=external,
+            patch_suites=suites,
+        )
+        return True
+    automodel.install(config_path=config_path)
+    return False
+
+
+def main(argv: list[str] | None = None) -> int:
+    import importlib
+
+    import yaml
+
+    args, forwarded = _parse_args(list(sys.argv[1:] if argv is None else argv))
+    config_path = args.config.resolve(strict=True)
+    document = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    if not isinstance(document, Mapping):
+        raise ValueError(f"expected a YAML mapping in {config_path}")
+
+    env_world_size = os.environ.get("WORLD_SIZE")
+    if env_world_size is not None:
+        parsed_env_world = int(env_world_size)
+        if args.world_size is not None and args.world_size != parsed_env_world:
+            raise ValueError(
+                f"world_size conflict: launcher sets WORLD_SIZE={parsed_env_world}, "
+                f"CLI requests --world-size={args.world_size}"
+            )
+        world_size = parsed_env_world
+    else:
+        world_size = args.world_size if args.world_size is not None else 1
+
+    env_local_world_size = os.environ.get("LOCAL_WORLD_SIZE")
+    if env_local_world_size is not None:
+        parsed_env_local = int(env_local_world_size)
+        if (
+            args.local_world_size is not None
+            and args.local_world_size != parsed_env_local
+        ):
+            raise ValueError(
+                "local_world_size conflict: launcher sets "
+                f"LOCAL_WORLD_SIZE={parsed_env_local}, "
+                f"CLI requests --local-world-size={args.local_world_size}"
+            )
+        local_world_size = parsed_env_local
+    else:
+        local_world_size = (
+            args.local_world_size if args.local_world_size is not None else world_size
+        )
+
+    _, recipe_name, recipe_module, selection = _validate_and_resolve(
+        document,
+        forwarded,
+        dispatcher=args.dispatcher,
+        world_size=world_size,
+        local_world_size=local_world_size,
+    )
+    bias_patch_enabled = install_patches(selection.effective_dispatcher)
+
+    if args.preflight:
+        payload = {
+            "status": "PREFLIGHT_OK",
+            "config": str(config_path),
+            "recipe": recipe_name,
+            "recipe_module": recipe_module,
+            "dispatcher": selection.effective_dispatcher,
+            "experts": selection.effective_experts,
+            "world_size": world_size,
+            "local_world_size": local_world_size,
+            "public_torch_bias_enabled": bias_patch_enabled,
+            "required_deepep_patches": (
+                list(deepep.required_patch_ids())
+                if selection.effective_dispatcher == "deepep"
+                else []
+            ),
+        }
+        print(json.dumps(payload, indent=2))
+        return 0
+
+    recipe_mod = importlib.import_module(recipe_module)
+    if not tma.is_applied("automodel.import-boundary.device-compat"):
+        raise RuntimeError("AutoModel MUSA root hook did not apply")
+    if selection.effective_dispatcher == "deepep":
+        deepep.require_deepep_patches()
+
+    recipe_argv = [sys.argv[0], "--config", str(config_path), *forwarded]
+    if args.dispatcher is not None:
+        recipe_argv.extend(["--model.backend.dispatcher", args.dispatcher])
+    sys.argv = recipe_argv
+    recipe_mod.main()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

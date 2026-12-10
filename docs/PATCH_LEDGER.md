@@ -916,12 +916,14 @@ S5000 的 MATE 分页 kernel 在一次实测中把未写 KV 槽位里的 NaN 乘
 
 ## NeMo AutoModel 原生训练入口
 
-八个补丁模块各自声明补丁 ID，共用[版本、源码和函数签名检查](../src/training_musa_adaptor/backends/automodel_support.py)。支撑模块不参与补丁注册。下游启动器负责固定训练源码版本。
+十一个默认注册补丁模块（外加一个按需挂载的外部模块 [public_torch_bias](../src/training_musa_adaptor/patches/automodel/public_torch_bias.py)）各自声明补丁 ID，共用[版本、源码和函数签名检查](../src/training_musa_adaptor/backends/automodel_support.py)（发行线门控 `nemo-automodel >=0.8,<0.9`、`torch-musa >=2.13,<2.14`；DeepEP 专项变体附加 `deep-ep >=2.0,<3.0` 或 `deep-ep >=1.1,<1.2`）。[运行时 MoE/DeepEP 支撑模块](../src/training_musa_adaptor/backends/automodel_moe.py)不参与补丁注册，单机示例入口限制位于 [examples/automodel/_moe_recipe.py](../examples/automodel/_moe_recipe.py)，下游启动器负责固定训练源码版本。
 
 
-2026-11-30 在 Torch 2.13.0.post1、torch_musa 2.13.0.post1+be2118c、AutoModel 85ba620e 上做双节点启动预检。DeepSeek-V4.1-Flash 与 Kimi-K3.1-Pro 分别在两节点的独立进程导入原生 VLM recipe，以下 14 个 TMA 补丁均记录为 applied。本轮验证补丁绑定，双机训练与跨机 MCCL 实测另行排期。
+2026-11-30 在 Torch 2.13.0.post1、torch_musa 2.13.0.post1+be2118c、AutoModel 85ba620e 上做双节点启动预检。DeepSeek-V4.1-Flash 与 Kimi-K3.1-Pro 分别在两节点的独立进程导入原生 VLM recipe，基础 14 个 TMA 补丁均记录为 applied。本轮验证补丁绑定，双机训练与跨机 MCCL 实测另行排期。
 
-已审查的上游基线为 `85ba620e`。可见 MUSA 设备上的根 hook 在包执行前绑定设备，子补丁检查目标函数和模块来源。[入口与来源测试](../tests/test_automodel_source.py)覆盖显式安装、错误调用与卸载。[归约测试](../tests/test_automodel_recipe_collectives.py)覆盖 MCCL/Gloo、传入的 group 和 CPU 结果。
+2026-12-08 在 S5000（Torch `2.13.0.post1+musa5.3.0`、`torch_musa 2.13.0.post1+musa5.3.0`、`deep_ep 2.1.0+musa5.3.0torch2.13.0.post1`、AutoModel `85ba620e`）完成 DeepEP 与公共 MoE 补丁迁移与源码/签名核查，并退役旧 2.9 栈遗留的 `automodel.moe.segment-bias-grad` 补丁：S5000 实测原生 `torch.segment_reduce` 与 `GroupedExperts` 可训练 bias 反向在 `BF16->FP32/FP64`、含零长专家分片与确定性归约下全部通过，由[公共 MoE 与设备回归测试](../tests/test_automodel_public_moe.py)持续守护（从 `[patches]` `only`/`disable` 中移除旧 ID 以避免 `ConfigError`）。
+
+已审查的上游基线为 `85ba620e` 与 `9686da02`（同时兼容 `initialize_distributed(..., legacy_nccl)`、`GroupedExpertsDeepEP.init_token_dispatcher(..., max_num_local_experts)` 及 `GroupedExperts*` `per_expert_output` 签名）。可见 MUSA 设备上的根 hook 在包执行前绑定设备，子补丁检查目标函数和模块来源。[入口与来源测试](../tests/test_automodel_source.py)覆盖显式安装、错误调用与卸载；[归约测试](../tests/test_automodel_recipe_collectives.py)覆盖 MCCL/Gloo、传入的 group 和 CPU 结果；[DeepEP 单元测试](../tests/test_automodel_deepep.py)覆盖 1.1/2.1 双版本门控与能力一致判定、空路由/正例路径及确定性归约；[公共 MoE 与设备回归测试](../tests/test_automodel_public_moe.py)覆盖 `te_nvfp4`/`nccl_ep` 拒绝、多机/PP 拓扑透传、`per_expert_output` 空路由零边与 MUSA 原生 bias 反向。
 
 | 补丁 ID | 源码 | 本次检查的绑定 |
 | --- | --- | --- |
@@ -939,6 +941,21 @@ S5000 的 MATE 分页 kernel 在一次实测中把未写 KV 槽位里的 NaN 乘
 | `automodel.training.combine-norms.musa-fp64` | [norm](../src/training_musa_adaptor/patches/automodel/norm.py) | 分片梯度范数合并 |
 | `automodel.training.clip-scalar.musa-fp64` | [norm](../src/training_musa_adaptor/patches/automodel/norm.py) | 全局梯度裁剪标量 |
 | `automodel.recipe.dp-allreduce` | [recipe_collectives](../src/training_musa_adaptor/patches/automodel/recipe_collectives.py) | 原生 recipe 的 DP 计数归约。CPU 单测同时覆盖 MCCL 路由和其他后端的原生分支 |
+| `automodel.deepep.utils-event-overlap-export` | [deepep](../src/training_musa_adaptor/patches/automodel/deepep.py) | 门控附加 `deep-ep >=2.0,<3.0`：在已核验的 `fused_a2a` 执行前校验 `deep_ep.utils.event.EventOverlap is deep_ep.EventOverlap` 并在 `deep_ep.utils` 缺失时补齐别名；若官方已原生导出则自动拒绝，遇到外来对象报错，卸载仅撤回自有绑定 |
+| `automodel.deepep.empty-route-graph` | [deepep](../src/training_musa_adaptor/patches/automodel/deepep.py) | 单次分发后用 `self._has_dispatched_rows` 判定：非空路径经 `ScopedAttributes` 复用分发结果直接委托上游原函数；零接收路径返回 `[0, expert_dim]` 零边输出，保留 dispatch、专家权重、可训练 bias 与路由概率的反向图 |
+| `automodel.deepep.moe-permute-unfused` | [deepep](../src/training_musa_adaptor/patches/automodel/deepep.py) | MUSA DeepEP mesh 构造 `TokenDispatcherConfig` 时关闭 `moe_permute_fusion`，校验 `ep_size > 1` 及共享 manager 的 EP 组与 `(experts, local_experts, top-k)` 一致性；CUDA mesh 保持上游行为 |
+| `automodel.deepep.buffer-musa-signature` | [deepep](../src/training_musa_adaptor/patches/automodel/deepep.py) | 门控附加 `deep-ep >=1.1,<1.2`：为旧版 DeepEP 1.1.x `Buffer` 提供 `MusaDeepEPBuffer` 子类以接纳 `explicitly_destroy` 并记录不可用 teardown；`required_patch_ids()` 与工厂共用显式销毁能力判定，厂商已原生支持时自动排除并拒绝 |
+| `automodel.deepep.deterministic.permute` | [deepep](../src/training_musa_adaptor/patches/automodel/deepep.py) | 保留 NeMo 路由元数据，对 MUSA 重复 token 行通过 `StableIndexSelect` 自定义 autograd 固定 `tokens.grad` 归约顺序；非 MUSA 或 `fused=True` 透传上游 |
+| `automodel.deepep.deterministic.unpermute` | [deepep](../src/training_musa_adaptor/patches/automodel/deepep.py) | 声明 `requires=("automodel.deepep.deterministic.permute",)`：对 MUSA 非融合反置换使用固定到达槽位求和替代非确定性 `scatter_add_`，保留路由权重与 dtype 边界 |
+| `automodel.moe.default-torch` | [moe_public](../src/training_musa_adaptor/patches/automodel/moe_public.py) | 校验 `BackendConfig.__init__` 生成签名并仅将 MUSA 下省略的 `dispatcher` 默认值改为 `"torch"`，防止因 CUDA 可用性别名静默选中 DeepEP |
+| `automodel.moe.validate-backend` | [moe_public](../src/training_musa_adaptor/patches/automodel/moe_public.py) | 在 `BackendConfig.__post_init__` 自动回退前校验允许的 `dispatcher`（仅 `"torch"` / `"deepep"`，拒绝 `"nccl_ep"` 等）与 `experts`，并将关闭状态的 `te_fp8`/`te_nvfp4` 布尔值归一为 `None` |
+| `automodel.moe.require-ep` | [moe_public](../src/training_musa_adaptor/patches/automodel/moe_public.py) | 构造 `MoE` 前核验有效 `ep_size > 1` 与 `n_routed_experts % ep_size == 0`，独立构造时执行专家特性准入检查 |
+| `automodel.moe.guard-from-config` | [moe_public](../src/training_musa_adaptor/patches/automodel/moe_public.py) | 在 `_BaseNeMoAutoModelClass.from_config` 绑定已解析 mesh 作用域、核验非量化与 EP/DeepEP 补丁并检查构造后全部路由层（不施加单机或 TP/PP/CP 限制） |
+| `automodel.moe.guard-from-pretrained` | [moe_public](../src/training_musa_adaptor/patches/automodel/moe_public.py) | 在 `_BaseNeMoAutoModelClass.from_pretrained` 执行与 `from_config` 一致的运行时拓扑、DeepEP 补丁与非量化 BF16 专家核验 |
+| `automodel.moe.torch-empty-gather` | [moe_repairs](../src/training_musa_adaptor/patches/automodel/moe_repairs.py) | 当所有 EP 源输入物理行数为 0 时，为 `GroupedExperts._forward_grouped_mm` 局部填充单行全掩码输入以避免 `x[0]` 越界，并返回保持反向边的零行输出 |
+| `automodel.moe.lora-empty-matmul` | [moe_repairs](../src/training_musa_adaptor/patches/automodel/moe_repairs.py) | 在 `GroupedExpertsLoRA._forward_grouped_mm_lora` 的 MUSA 空分支中用非原地 `unsqueeze/mm/squeeze` 保护选择性激活检查点缓存，并支持零行聚集输入 |
+| `automodel.moe.lora-empty-receive` | [moe_repairs](../src/training_musa_adaptor/patches/automodel/moe_repairs.py) | 在 `GroupedExpertsDeepEPLoRA.forward` 中使用 `self._has_dispatched_rows` 判定：非空路径经 `ScopedAttributes` 复用分发结果委托上游；空接收路径通过 `empty_route_output` 保留四组 LoRA 参数与路由概率零边 |
+| `automodel.moe.public-torch-bias-edges` | [public_torch_bias](../src/training_musa_adaptor/patches/automodel/public_torch_bias.py) | **外部按需补丁（不在默认 `PATCHES` 列表）**：用于 `dispatcher="torch"` 且含可训练路由专家 bias 的场景，为空分片与零行聚集补齐 `gate_up_proj_bias`/`down_proj_bias` 零梯度边，并标记 `_tma_public_torch_bias` 防与下游同目标补丁叠加 |
 
 ### 2026-12-03 · basic KDA 文档首 gate 梯度修复
 

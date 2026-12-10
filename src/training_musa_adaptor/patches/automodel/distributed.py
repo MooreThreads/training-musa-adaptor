@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import inspect
 
 from ..._engine import AttrPatch
 from ...backends import automodel_support as _support
@@ -78,8 +79,11 @@ def replace_initialize(original):
                 dist.destroy_process_group()
                 raise
 
-    @functools.wraps(original)
-    def initialize_distributed(backend, timeout_minutes=1):
+    accepts_legacy_nccl = "legacy_nccl" in inspect.signature(original).parameters
+
+    def _run_initialize(
+        backend, timeout_minutes, *, legacy_nccl=False, forward_legacy_nccl=False
+    ):
         if dist.is_initialized() and musa.device_count() > 0:
             require_musa_group()
         native = _support.bind_function_globals(
@@ -94,16 +98,35 @@ def replace_initialize(original):
                 ),
             ),
         )
-
-        info = native(
-            "mccl" if backend == "nccl" else backend,
-            timeout_minutes,
-        )
+        effective_backend = "mccl" if backend == "nccl" else backend
+        if forward_legacy_nccl:
+            info = native(effective_backend, timeout_minutes, legacy_nccl=legacy_nccl)
+        else:
+            info = native(effective_backend, timeout_minutes)
         if info.device.type == "musa":
             info.backend = dist.get_backend()
         return info
 
-    return initialize_distributed
+    if accepts_legacy_nccl:
+
+        @functools.wraps(original)
+        def _initialize_with_legacy_nccl(
+            backend, timeout_minutes=1, *, legacy_nccl=False
+        ):
+            return _run_initialize(
+                backend,
+                timeout_minutes,
+                legacy_nccl=legacy_nccl,
+                forward_legacy_nccl=True,
+            )
+
+        return _initialize_with_legacy_nccl
+
+    @functools.wraps(original)
+    def _initialize_legacy(backend, timeout_minutes=1):
+        return _run_initialize(backend, timeout_minutes)
+
+    return _initialize_legacy
 
 
 MESH_DEVICE_TARGET = (

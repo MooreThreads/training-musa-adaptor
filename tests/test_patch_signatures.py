@@ -789,9 +789,21 @@ def test_validation_defaults_and_errors_precede_mutation(monkeypatch, factory_na
 # Every remaining variadic definition has an audited upstream/generic role.
 AUDITED_VARIADIC = {
     (
+        "automodel/deepep.py",
+        "replace_buffer.MusaDeepEPBuffer.__init__",
+    ): "vendor deep_ep.Buffer constructors vary across builds; consume explicitly_destroy and forward all remaining arguments to super().__init__",
+    (
+        "automodel/deepep.py",
+        "replace_init_token_dispatcher._config",
+    ): "internal TokenDispatcherConfig proxy forces moe_permute_fusion=False on MUSA meshes while forwarding all release-specific constructor keywords",
+    (
         "automodel/device_consumers.py",
         "replace_apply.apply_model_infrastructure",
     ): "matches the upstream keyword catch-all and forwards every extra keyword",
+    (
+        "automodel/moe_public.py",
+        "_guard_native_factory.build",
+    ): "upstream from_config and from_pretrained classmethods declare *model_args and **kwargs; bind against original signature before validation and forward unchanged",
     (
         "transformer_engine.py",
         "_bf16_gelu_extension.bind.call",

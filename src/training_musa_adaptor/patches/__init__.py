@@ -24,8 +24,11 @@ from . import deepspeed, flash_attn, mate, peft, platform, transformer_engine
 from .accelerate import data_loader as accelerate_data_loader
 from .accelerate import ddp as accelerate_ddp
 from .automodel import checkpoint as automodel_checkpoint
+from .automodel import deepep as automodel_deepep
 from .automodel import device_consumers as automodel_device_consumers
 from .automodel import distributed as automodel_distributed
+from .automodel import moe_public as automodel_moe_public
+from .automodel import moe_repairs as automodel_moe_repairs
 from .automodel import norm as automodel_norm
 from .automodel import platform as automodel_platform
 from .automodel import recipe_collectives as automodel_recipe_collectives
@@ -161,6 +164,9 @@ _REGISTRATION = (
     ("automodel", automodel_device_consumers),
     ("automodel", automodel_norm),
     ("automodel", automodel_recipe_collectives),
+    ("automodel", automodel_deepep),
+    ("automodel", automodel_moe_public),
+    ("automodel", automodel_moe_repairs),
     ("flash_attn", flash_attn),
     ("ms_swift", swift_control_collectives),
     ("ms_swift", swift_cli_cleanup),

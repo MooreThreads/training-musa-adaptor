@@ -309,6 +309,27 @@ def test_changed_call_contract_names_target():
             initialize_distributed, "test.module:initialize_distributed"
         )
 
+    def valid_legacy(backend, timeout_minutes=1):
+        pass
+
+    valid_legacy.__qualname__ = "initialize_distributed"
+    _source._check_call(valid_legacy, "test.module:initialize_distributed")
+
+    def valid_with_kwonly(backend, timeout_minutes=1, *, legacy_nccl=False):
+        pass
+
+    valid_with_kwonly.__qualname__ = "initialize_distributed"
+    _source._check_call(valid_with_kwonly, "test.module:initialize_distributed")
+
+    def invalid_positional_legacy_nccl(backend, timeout_minutes=1, legacy_nccl=False):
+        pass
+
+    invalid_positional_legacy_nccl.__qualname__ = "initialize_distributed"
+    with pytest.raises(RuntimeError, match="test.module:initialize_distributed"):
+        _source._check_call(
+            invalid_positional_legacy_nccl, "test.module:initialize_distributed"
+        )
+
 
 def test_external_generator_cannot_miss_root_boundary(checkout):
     root, _ = checkout
