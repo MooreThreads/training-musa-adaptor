@@ -4,7 +4,12 @@ import pytest
 import torch
 from torch.nn import functional as F
 
-from training_musa_adaptor.ops.kda_basic import RMSNormGated, causal_conv1d, chunk_kda
+from training_musa_adaptor.ops.kda_basic import (
+    RMSNormGated,
+    _causal_products,
+    causal_conv1d,
+    chunk_kda,
+)
 
 
 def recurrence(q, k, v, g, beta):
@@ -34,7 +39,7 @@ def inputs(length, dtype=torch.float64):
     return tuple(t.requires_grad_() for t in (q, k, v, g, beta))
 
 
-@pytest.mark.parametrize("length", [1, 7, 31, 32, 33, 63, 64, 65])
+@pytest.mark.parametrize("length", [1, 7, 31, 32, 33, 63, 64, 65, 129])
 def test_output_and_all_input_gradients(length):
     args = inputs(length)
     expected = recurrence(*args)
@@ -46,6 +51,76 @@ def test_output_and_all_input_gradients(length):
     grads = torch.autograd.grad(actual, args, upstream)
     for a, b in zip(grads, ref_grads, strict=True):
         torch.testing.assert_close(a, b, rtol=1e-8, atol=1e-10)
+
+
+@pytest.mark.parametrize("gate_scale", [0.1, 5.0])
+def test_causal_products_match_pairwise_formula(gate_scale):
+    # gate_scale 5 makes the cumulative log decay span about -80 in a block, so
+    # single factors underflow in FP32 terms; the products must still agree.
+    gen = torch.Generator().manual_seed(79)
+    q = torch.randn((2, 3, 32, 5), generator=gen, dtype=torch.float64)
+    k = torch.randn((2, 3, 32, 5), generator=gen, dtype=torch.float64)
+    c = (-torch.rand((2, 3, 32, 5), generator=gen, dtype=torch.float64)).cumsum(-2)
+    c = c * gate_scale
+    causal = torch.ones(32, 32, dtype=torch.bool).tril()
+    decay = (c.unsqueeze(-2) - c.unsqueeze(-3)).masked_fill(~causal[..., None], 0)
+    decay = decay.exp() * causal[..., None]
+    kk, qk = _causal_products(q, k, c)
+    ref_kk = (k.unsqueeze(-2) * k.unsqueeze(-3) * decay).sum(-1).tril(-1)
+    ref_qk = (q.unsqueeze(-2) * k.unsqueeze(-3) * decay).sum(-1)
+    torch.testing.assert_close(kk, ref_kk, rtol=1e-12, atol=1e-14)
+    torch.testing.assert_close(qk, ref_qk, rtol=1e-12, atol=1e-14)
+    single = _causal_products(q.float(), k.float(), c.float())
+    for value, ref in zip(single, (ref_kk, ref_qk), strict=True):
+        assert torch.isfinite(value).all()
+        torch.testing.assert_close(value.double(), ref, rtol=1e-4, atol=1e-5)
+
+
+def test_gate_with_positive_entries_matches_recurrence():
+    # The factored decay must not rely on a non-positive log decay.
+    args = list(inputs(70))
+    gen = torch.Generator().manual_seed(83)
+    gate = torch.rand(args[3].shape, generator=gen, dtype=torch.float64) * 0.4 - 0.2
+    args[3] = gate.requires_grad_()
+    expected = recurrence(*args)
+    actual, _ = chunk_kda(*args)
+    torch.testing.assert_close(actual, expected, rtol=1e-9, atol=1e-10)
+    upstream = torch.randn_like(expected)
+    ref_grads = torch.autograd.grad(expected, args, upstream)
+    grads = torch.autograd.grad(actual, args, upstream)
+    for a, b in zip(grads, ref_grads, strict=True):
+        torch.testing.assert_close(a, b, rtol=1e-8, atol=1e-10)
+
+
+def test_fp32_block_solve_stays_accurate_for_correlated_keys():
+    # Nearly identical keys, slow decay and beta close to one: the block system is
+    # the hardest case for a series or product expansion of the inverse, which
+    # loses all FP32 digits here. The solve must stay at FP32 rounding level.
+    gen = torch.Generator().manual_seed(73)
+    shape = (1, 70, 2, 16)
+    k = torch.randn((1, 1, 2, 16), generator=gen) + 0.05 * torch.randn(
+        shape, generator=gen
+    )
+    q = torch.randn((1, 1, 2, 16), generator=gen) + 0.05 * torch.randn(
+        shape, generator=gen
+    )
+    v = torch.randn((*shape[:-1], 8), generator=gen)
+    g = -0.002 * torch.rand(shape, generator=gen)
+    beta = torch.sigmoid(torch.randn(shape[:-1], generator=gen) + 3)
+    args = tuple(t.requires_grad_() for t in (q, k, v, g, beta))
+    wide = tuple(t.detach().double().requires_grad_() for t in args)
+
+    def fla_l2norm(value):
+        return value * torch.rsqrt(value.square().sum(-1, keepdim=True) + 1e-6)
+
+    expected = recurrence(*(fla_l2norm(t) for t in wide[:2]), *wide[2:])
+    actual, _ = chunk_kda(*args, use_qk_l2norm_in_kernel=True)
+    upstream = torch.randn(expected.shape, generator=gen, dtype=torch.float64)
+    ref_grads = torch.autograd.grad(expected, wide, upstream)
+    grads = torch.autograd.grad(actual, args, upstream.float())
+    for a, b in zip((actual, *grads), (expected, *ref_grads), strict=True):
+        assert torch.isfinite(a).all()
+        assert (a.double() - b).norm() <= 1e-4 * b.norm()
 
 
 def test_gradcheck_and_varlen_reset():
@@ -307,3 +382,122 @@ def test_invalid_convolution_operands(kind):
         bias = bias.to("meta")
     with pytest.raises(TypeError if kind == "integer" else ValueError):
         causal_conv1d(x, w, bias)
+
+
+@pytest.mark.parametrize("length", [1, 32, 33, 65])
+@pytest.mark.parametrize("disable_recompute", [False, True])
+def test_kda_blas_free_triangular_fallback_matches_recurrence(
+    monkeypatch, length, disable_recompute
+):
+    from training_musa_adaptor.ops import kda_basic
+
+    monkeypatch.setattr(kda_basic, "_can_use_solve_triangular", lambda _dev: False)
+    values = inputs(length)
+    actual = chunk_kda(*values, disable_recompute=disable_recompute)[0]
+    expected = recurrence(*values)
+    torch.testing.assert_close(actual, expected, rtol=1e-9, atol=1e-10)
+    gradients = torch.autograd.grad(actual.square().sum(), values)
+    reference = torch.autograd.grad(expected.square().sum(), values)
+    for grad, wanted in zip(gradients, reference, strict=True):
+        torch.testing.assert_close(grad, wanted, rtol=1e-8, atol=1e-10)
+    assert gradients[3][:, 0].count_nonzero() == 0
+
+
+def test_kda_solve_triangular_probe_falls_back_on_missing_cpu_blas(monkeypatch):
+    from training_musa_adaptor.ops import kda_basic
+
+    monkeypatch.setattr(kda_basic, "_SOLVE_TRIANGULAR_AVAILABLE", {})
+
+    def fail_no_blas(*_args, **_kwargs):
+        raise RuntimeError(
+            "Calling torch.triangular_solve on a CPU tensor requires compiling PyTorch with BLAS."
+        )
+
+    monkeypatch.setattr(torch.linalg, "solve_triangular", fail_no_blas)
+    values = inputs(33)
+    actual = chunk_kda(*values, disable_recompute=False)[0]
+    expected = recurrence(*values)
+    torch.testing.assert_close(actual, expected, rtol=1e-9, atol=1e-10)
+    assert kda_basic._SOLVE_TRIANGULAR_AVAILABLE["cpu"] is False
+    gradients = torch.autograd.grad(actual.sum(), values)
+    reference = torch.autograd.grad(expected.sum(), values)
+    for grad, wanted in zip(gradients, reference, strict=True):
+        torch.testing.assert_close(grad, wanted, rtol=1e-8, atol=1e-10)
+
+
+@pytest.mark.musa
+def test_kda_musa_forward_and_backward_across_lengths():
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    script = """
+import sys
+import torch
+try:
+    import torch_musa  # noqa: F401
+except ImportError:
+    sys.exit(77)
+if not torch.musa.is_available():
+    sys.exit(77)
+from training_musa_adaptor.ops import kda_basic
+from training_musa_adaptor.ops.kda_basic import chunk_kda
+
+def recurrence(q, k, v, g, beta):
+    b, t, h, d = q.shape
+    state = q.new_zeros(b, h, d, v.shape[-1], dtype=torch.float64)
+    scale = d ** -0.5
+    out = []
+    for i in range(t):
+        qi, ki, vi, gi, bi = (
+            q[:, i].double(),
+            k[:, i].double(),
+            v[:, i].double(),
+            g[:, i].double(),
+            beta[:, i].double(),
+        )
+        state = state * gi.exp().unsqueeze(-1)
+        state = state + bi.unsqueeze(-1).unsqueeze(-1) * (
+            ki.unsqueeze(-1) * (vi - (state * ki.unsqueeze(-1)).sum(-2)).unsqueeze(-2)
+        )
+        out.append(((state * qi.unsqueeze(-1)).sum(-2) * scale).to(q.dtype))
+    return torch.stack(out, dim=1)
+
+torch.manual_seed(0)
+for length in (1, 32, 33, 65):
+    q = torch.randn(1, length, 2, 4, dtype=torch.float32) * 0.5
+    k = torch.randn(1, length, 2, 4, dtype=torch.float32) * 0.5
+    v = torch.randn(1, length, 2, 3, dtype=torch.float32) * 0.5
+    g = -torch.rand(1, length, 2, 4, dtype=torch.float32) * 0.4
+    beta = torch.rand(1, length, 2, dtype=torch.float32) * 0.5 + 0.1
+    cpu_vals = tuple(x.clone().requires_grad_(True) for x in (q, k, v, g, beta))
+    musa_vals = tuple(x.to("musa").requires_grad_(True) for x in (q, k, v, g, beta))
+    expected = recurrence(*cpu_vals)
+    cpu_grads = torch.autograd.grad(expected.square().sum(), cpu_vals)
+    for disable_recompute in (False, True):
+        actual = chunk_kda(*musa_vals, disable_recompute=disable_recompute)[0]
+        torch.testing.assert_close(actual.cpu(), expected, rtol=5e-4, atol=5e-4)
+        musa_grads = torch.autograd.grad(actual.square().sum(), musa_vals)
+        for grad, wanted in zip(musa_grads, cpu_grads, strict=True):
+            torch.testing.assert_close(grad.cpu(), wanted, rtol=2e-3, atol=2e-3)
+        assert musa_grads[3][:, 0].count_nonzero() == 0
+assert kda_basic._SOLVE_TRIANGULAR_AVAILABLE.get("musa") is True
+"""
+    repo_root = Path(__file__).resolve().parents[1]
+    env = dict(
+        os.environ,
+        PYTHONDONTWRITEBYTECODE="1",
+        TRAINING_MUSA_ADAPTOR_AUTOLOAD="0",
+        PYTHONPATH=str(repo_root / "src"),
+    )
+    proc = subprocess.run(
+        [sys.executable, "-B", "-c", script],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    if proc.returncode == 77:
+        pytest.skip("requires a visible MUSA device")
+    assert proc.returncode == 0, proc.stdout + proc.stderr

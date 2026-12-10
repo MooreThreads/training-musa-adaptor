@@ -969,3 +969,7 @@ isort / check_docs 21 files）；真机探针矩阵四场景——force 通道 3
 目标模块已加载者零结构性 pending、applied 目标 `__code__` 来源全部翻转，off 与
 killswitch 均未安装，默认 on-framework 下真实导入 ms-swift 完成、
 `detected_framework == "ms-swift"`、38 补丁 applied、无 bootstrap 错误。
+
+### 2026-12-09 · basic KDA 批量三角求解与整段 checkpoint
+
+`ops/kda_basic.py` 在保留上述两项语义（packed 文档首 token gate 梯度严格为零、极小 Q/K 归一化 `x / sqrt(sum(x^2) + 1e-6)` 并保持输入精度）的基础上，将原逐行三角递推升级为固定块尺寸下的分治因果 Gram 构造（`_causal_products`）与批量单位下三角求解（`_solve_unit_lower_triangular`，按设备探测 `torch.linalg.solve_triangular` 可用性并在无 BLAS 的 CPU 构建上自动回退至纯 PyTorch 精确前代 `_solve_unit_lower_triangular_rows`），并在整段长序列（已验证至 S1024 与 S4096）上采用段级非重入梯度 checkpoint（`_segment`）以降低显存占用。CPU（含模拟无 BLAS 回退）、MUSA 设备多序列长度前反向与 gradcheck 回归（`tests/test_kda_basic.py`）全部通过，并在 S5000 单机 8 卡 Kimi K3.1 Pro（13 层 VLM S1024）EP1/EP4 20 步实训中完成验证。

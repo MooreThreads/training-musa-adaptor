@@ -1,8 +1,10 @@
 """Differentiable KDA training primitives using ordinary PyTorch operations.
 
 The delta-rule contract follows fla-core 0.4.2 (MIT), ``fla/ops/kda/naive.py``.
-This implementation solves each causal block by out-of-place forward substitution;
-no FLA import, fused kernel, inference cache or device fallback is used.
+This implementation evaluates all 32-token causal blocks of a sequence together:
+factored decayed Gram terms, one batched unit lower-triangular solve and a linear
+state recursion across blocks; no FLA import, fused kernel, inference cache or
+device fallback is used.
 """
 
 from __future__ import annotations
@@ -34,67 +36,160 @@ def _segments(cu_seqlens, batch, length):
     return list(zip(offsets, offsets[1:], strict=False))
 
 
-def _block_math(q, k, v, g, beta, state):
-    """Inputs are [B,H,T,D]; state is None or [B,H,K,V]."""
-    size = q.shape[-2]
-    # A block's first gate cancels from every within-block interval.
-    relative = torch.cat(
-        (torch.zeros_like(g[..., :1, :]), g[..., 1:, :]), dim=-2
-    ).cumsum(-2)
-    causal = torch.ones(size, size, dtype=torch.bool, device=q.device).tril()
-    delta = relative.unsqueeze(-2) - relative.unsqueeze(-3)
-    # Never exponentiate positive noncausal differences (they can overflow).
-    decay = delta.masked_fill(~causal[..., None], 0).exp() * causal[..., None]
-    kk = (k.unsqueeze(-2) * k.unsqueeze(-3) * decay).sum(-1)
-    lower = (beta[..., None] * kk).tril(-1)
-    if state is None:
-        rhs = beta[..., None] * v
+_BLOCK = 32
+_SOLVE_TRIANGULAR_AVAILABLE: dict[str, bool] = {}
+
+
+def _can_use_solve_triangular(device: torch.device) -> bool:
+    """Probe whether ``torch.linalg.solve_triangular`` works on this device type."""
+    key = device.type
+    cached = _SOLVE_TRIANGULAR_AVAILABLE.get(key)
+    if cached is not None:
+        return cached
+    try:
+        with torch.no_grad():
+            probe_a = torch.zeros((1, 1), dtype=torch.float32, device=device)
+            probe_b = torch.zeros((1, 1), dtype=torch.float32, device=device)
+            torch.linalg.solve_triangular(
+                probe_a, probe_b, upper=False, unitriangular=True
+            )
+    except (RuntimeError, NotImplementedError):
+        available = False
     else:
-        state_decay = g.cumsum(-2).exp()
-        rhs = beta[..., None] * (v - (k * state_decay) @ state)
+        available = True
+    _SOLVE_TRIANGULAR_AVAILABLE[key] = available
+    return available
+
+
+def _solve_unit_lower_triangular_rows(
+    lower: torch.Tensor, rhs: torch.Tensor
+) -> torch.Tensor:
+    """Exact forward substitution for ``(I + lower) @ x = rhs`` without CPU BLAS."""
     rows: list[torch.Tensor] = []
-    for i in range(size):
-        row = rhs[..., i, :]
-        if i:
-            row = row - (lower[..., i, :i, None] * torch.stack(rows, dim=-2)).sum(-2)
+    for index in range(lower.shape[-2]):
+        row = rhs[..., index : index + 1, :]
+        if index:
+            row = row - lower[..., index : index + 1, :index] @ torch.cat(rows, dim=-2)
         rows.append(row)
-    updates = torch.stack(rows, dim=-2)
-    qk = (q.unsqueeze(-2) * k.unsqueeze(-3) * decay).sum(-1)
-    output = qk @ updates
-    tail_decay = (relative[..., -1:, :] - relative).exp()
-    final = (k * tail_decay).transpose(-1, -2) @ updates
-    if state is not None:
-        output = (q * state_decay) @ state + output
-        final = state * state_decay[..., -1, :, None] + final
-    return output, final
+    return torch.cat(rows, dim=-2)
 
 
-def _block(q, k, v, g, beta, state):
+def _solve_unit_lower_triangular(
+    lower: torch.Tensor, rhs: torch.Tensor
+) -> torch.Tensor:
+    """Solve ``(I + lower) @ x = rhs`` with a BLAS-free fallback when unavailable."""
+    if _can_use_solve_triangular(lower.device):
+        return torch.linalg.solve_triangular(
+            lower, rhs, upper=False, unitriangular=True
+        )
+    return _solve_unit_lower_triangular_rows(lower, rhs)
+
+
+def _causal_products(q, k, cumulative):
+    """Decayed causal Gram terms of every block; inputs are [..., 32, K].
+
+    Returns ``kk`` (strictly lower) and ``qk`` (lower, with diagonal), both
+    [..., 32, 32]; entry (i, j) is ``sum_d x[i, d] k[j, d] exp(c[i, d] - c[j, d])``
+    with x = k or q.
+    The triangle is filled by divide and conquer: for two adjacent halves and
+    m = c at the last row of the lower half, the decay factors as
+    ``exp(c_i - m) * exp(m - c_j)``, so each off-diagonal quadrant is one matmul of
+    two [half, K] factors and no [32, 32, K] tensor is formed. Both exponents are
+    exponents of causal pairs, so nothing is exponentiated that the pairwise
+    formula would not exponentiate.
+    """
+    kk = k.new_zeros(*k.shape[:-1], 1, 1)
+    qk = (q * k).sum(-1)[..., None, None]
+    half = 1
+    while half < _BLOCK:
+        pairs = _BLOCK // (2 * half)
+        c2, k2, q2 = (x.unflatten(-2, (pairs, 2, half)) for x in (cumulative, k, q))
+        low_c, up_c = c2[..., 0, :, :], c2[..., 1, :, :]
+        mid = low_c[..., -1:, :]
+        right = k2[..., 0, :, :] * (mid - low_c).exp()
+        up_decay = (up_c - mid).exp()
+        left = torch.cat(
+            [k2[..., 1, :, :] * up_decay, q2[..., 1, :, :] * up_decay], dim=-2
+        )
+        quadrant = left @ right.transpose(-1, -2)
+        joined: list[torch.Tensor] = []
+        for previous, lower_left in (
+            (kk, quadrant[..., :half, :]),
+            (qk, quadrant[..., half:, :]),
+        ):
+            split = previous.unflatten(-3, (pairs, 2))
+            low, up = split[..., 0, :, :], split[..., 1, :, :]
+            top = torch.cat([low, torch.zeros_like(low)], dim=-1)
+            bottom = torch.cat([lower_left, up], dim=-1)
+            joined.append(torch.cat([top, bottom], dim=-2))
+        kk, qk = joined
+        half *= 2
+    return kk[..., 0, :, :], qk[..., 0, :, :]
+
+
+def _segment_math(q, k, v, g, beta):
+    """One fresh sequence of N full blocks; inputs are [B,H,N*32,D].
+
+    Everything that does not depend on the running state is evaluated for all
+    blocks at once. With ``updates = u0 - m @ state`` the block recursion is
+    ``state' = f @ state + g0`` and the outputs are ``a @ state + o0``.
+    """
+    blocks = q.shape[-2] // _BLOCK
+    qb, kb, vb, gb = (x.unflatten(-2, (blocks, _BLOCK)) for x in (q, k, v, g))
+    bb = beta.unflatten(-1, (blocks, _BLOCK))[..., None]
+    # A block's first gate cancels from every within-block interval and tail.
+    relative = torch.cat(
+        (torch.zeros_like(gb[..., :1, :]), gb[..., 1:, :]), dim=-2
+    ).cumsum(-2)
+    # Block 0 starts from a zero state, so its first gate has zero effect;
+    # later blocks decay a non-zero incoming state across all 32 steps.
+    inter_gb = gb.clone()
+    inter_gb[:, :, 0, 0, :] = 0
+    cumulative = inter_gb.cumsum(-2)
+    kk, qk = _causal_products(qb, kb, relative)
+    gate = cumulative.exp()
+    width = vb.shape[-1]
+    # (I + lower) @ updates = rhs with rhs = beta * (v - (k * gate) @ state), solved
+    # for both right-hand sides at once. `lower` is strictly lower triangular and
+    # the solver assumes a unit diagonal, so no identity is added.
+    solved = _solve_unit_lower_triangular(
+        bb * kk,
+        torch.cat([bb * vb, bb * (kb * gate)], dim=-1),
+    )
+    u0, m = solved[..., :width], solved[..., width:]
+    tail = (kb * (relative[..., -1:, :] - relative).exp()).transpose(-1, -2)
+    a = qb * gate - qk @ m
+    o0 = qk @ u0
+    f = torch.diag_embed(cumulative[..., -1, :].exp()) - tail @ m
+    g0 = tail @ u0
+    state = q.new_zeros(q.shape[0], q.shape[1], q.shape[-1], width)
+    states = [state]
+    for f_n, g_n in zip(f.unbind(2)[:-1], g0.unbind(2)[:-1], strict=True):
+        state = f_n @ state + g_n
+        states.append(state)
+    return (a @ torch.stack(states, dim=2) + o0).flatten(2, 3)
+
+
+def _segment(q, k, v, g, beta):
     with torch.autocast(device_type=q.device.type, enabled=False):
-        return _block_math(q, k, v, g, beta, state)
+        return _segment_math(q, k, v, g, beta)
 
 
 def _dense(q, k, v, g, beta, scale, recompute):
-    # Pairwise decay uses [B,H,T,T,K] scratch; cap each block at T=32.
-    state = None
-    outputs = []
-    for start in range(0, q.shape[-2], 32):
-        args = tuple(x[..., start : start + 32, :] for x in (q, k, v, g)) + (
-            beta[..., start : start + 32],
-            state,
-        )
-        if (
-            recompute
-            and torch.is_grad_enabled()
-            and any(isinstance(x, torch.Tensor) and x.requires_grad for x in args)
-        ):
-            out, state = checkpoint(
-                _block, *args, use_reentrant=False, preserve_rng_state=False
-            )
-        else:
-            out, state = _block(*args)
-        outputs.append(out * scale)
-    return torch.cat(outputs, dim=-2) if outputs else v[..., :0, :]
+    length = q.shape[-2]
+    if length == 0:
+        return v[..., :0, :]
+    pad = -length % _BLOCK
+    if pad:
+        # A zero-padded tail (k = q = v = beta = g = 0) leaves the real rows unchanged.
+        q, k, v, g = (F.pad(x, (0, 0, 0, pad)) for x in (q, k, v, g))
+        beta = F.pad(beta, (0, pad))
+    args = (q, k, v, g, beta)
+    if recompute and torch.is_grad_enabled() and any(x.requires_grad for x in args):
+        out = checkpoint(_segment, *args, use_reentrant=False, preserve_rng_state=False)
+    else:
+        out = _segment(*args)
+    return out[..., :length, :] * scale
 
 
 def chunk_kda(
