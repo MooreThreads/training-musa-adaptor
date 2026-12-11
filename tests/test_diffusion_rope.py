@@ -1,10 +1,7 @@
 """RoPE source rewrite preserves its surrounding native decorator closures."""
 
-import ast
 import functools
-import hashlib
 import inspect
-import textwrap
 from dataclasses import replace
 from types import FunctionType, SimpleNamespace
 from unittest.mock import Mock
@@ -45,10 +42,6 @@ def test_source_rewrite_and_decorators(monkeypatch):
     }
     raw = FunctionType(raw_forward.__code__, namespace)
     original = torch.no_grad()(dynamic_wrapper(raw))
-    digest = hashlib.sha256(
-        ast.dump(ast.parse(textwrap.dedent(inspect.getsource(raw))).body[0]).encode()
-    ).hexdigest()
-    monkeypatch.setattr(patch, "_SOURCE_SHAS", {digest})
     fixed = patch.replace_rope(original)
     assert fixed is not None
     assert inspect.signature(fixed, follow_wrapped=False) == inspect.signature(original)
@@ -62,6 +55,8 @@ def test_source_rewrite_and_decorators(monkeypatch):
     assert not out.requires_grad
     torch.testing.assert_close(out, x.detach() * y.detach())
     assert owner.events == ["dynamic", "body"]
+    dense = torch.arange(4, dtype=torch.float32).reshape(2, 2)
+    torch.testing.assert_close(rewritten(owner, dense, dense, "default"), dense @ dense)
     calls = []
 
     class Special(torch.Tensor):

@@ -3,15 +3,14 @@
 from __future__ import annotations
 
 import functools
-import hashlib
 import sys
 from pathlib import Path
 from threading import RLock
 from types import BuiltinFunctionType
+from typing import Any
 
-from ..._engine import HookPatch
+from ..._engine import HookPatch, compat
 
-_BUILD = "0fabc3ba44823f257e70ce397d989c8de5e362c1"
 _MUSA_TREES = "torch_musa._inductor.musagraph_trees"
 _TREE_MODULES = ("torch._inductor.cudagraph_trees", _MUSA_TREES)
 _KEYS = ("tree_manager_containers", "tree_manager_locks")
@@ -24,11 +23,9 @@ def _load_stash():
     from torch.utils.cpp_extension import load
 
     source = Path(__file__).resolve().parents[2] / "_native" / "tls_owned.cpp"
-    digest = hashlib.sha256(source.read_bytes()).hexdigest()[:12]
-    # Host-only, one small TU. Torch's cache and file baton handle competing
-    # processes; source identity prevents stale libraries after a code update.
+    # cpp_extension tracks source and compiler inputs and serializes JIT builds.
     extension = load(
-        name=f"_tma_tls_owned_{digest}",
+        name="_tma_tls_owned",
         sources=[str(source)],
         with_cuda=False,
         verbose=False,
@@ -64,12 +61,23 @@ def install_tls() -> bool:
     with _lock:
         if _owned:
             return False
-        if torch.version.git_version != _BUILD or torch.version.cuda is not None:
-            return False
-        original = torch._C._stash_obj_in_tls
         if (
-            type(original) is not BuiltinFunctionType
-            or original.__module__ != "torch._C"
+            torch.version.cuda is not None
+            or getattr(torch.version, "hip", None) is not None
+        ):
+            return False
+        # The engine defers unknown versions to the factory. On a CPU-only
+        # torch installation the same three builtins exist without a MUSA stack.
+        if compat.distribution_version("torch-musa") is None and not getattr(
+            sys.modules.get("torch_musa"), "__version__", None
+        ):
+            return False
+        original: Any = getattr(torch._C, "_stash_obj_in_tls", None)
+        original_get: Any = getattr(torch._C, "_get_obj_in_tls", None)
+        original_contains: Any = getattr(torch._C, "_is_key_in_tls", None)
+        if not all(
+            type(fn) is BuiltinFunctionType and fn.__module__ == "torch._C"
+            for fn in (original, original_get, original_contains)
         ):
             return False
         if any(
@@ -87,8 +95,6 @@ def install_tls() -> bool:
         _installing = True
         try:
             native_stash = _load_stash()
-            original_get = torch._C._get_obj_in_tls
-            original_contains = torch._C._is_key_in_tls
 
             @functools.wraps(original)
             def stash(key, arg, /):
@@ -126,8 +132,8 @@ PATCHES = tuple(
         version_gates=("torch_musa >=2.9.0,<2.10.0",),
         rationale="The audited Torch TLS pybind hands a borrowed reference to owning SafePyObject; CUDA/MUSA tree modules overwrite identical keys and can free still-referenced dictionaries.",
         strategy="Before either graph module executes, use a host-only native binding that acquires the reference before transfer. Namespace the two MUSA keys at their actual caller boundary for stash/get/contains, preserving worker TLS propagation. Reject late installation; retain third-party replacements on undo. Native extension loading is cached and not undone.",
-        upstream="Torch 0fabc3ba Module.cpp _stash_obj_in_tls and SafePyObject.h (also inspected in v2.9.0/v2.9.1); MUSA 08d66e7 musagraph_trees.py uses the same two TLS keys as cudagraph_trees.py. Exact build check prevents double repair of unknown/fixed vendor binaries.",
-        remove_when="Remove after native stash/reference/GC and interleaved CUDA/MUSA tree worker propagation pass in a corrected vendor build, followed by original static-cache/fullgraph nodes. Do not generalize this native ABI repair; exact-build precision stays in the factory git-version probe.",
+        upstream="Torch 0fabc3ba Module.cpp _stash_obj_in_tls and SafePyObject.h (also inspected in v2.9.0/v2.9.1); MUSA 08d66e7 musagraph_trees.py uses the same two TLS keys as cudagraph_trees.py. The native setter replaces the original stash call, acquiring one reference even on a build that has backported the ownership fix.",
+        remove_when="Remove after native stash/reference/GC and interleaved CUDA/MUSA tree worker propagation pass in a corrected vendor build, followed by original static-cache/fullgraph nodes.",
     )
     for backend, module in zip(("cuda", "musa"), _TREE_MODULES, strict=True)
 )

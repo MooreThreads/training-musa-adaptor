@@ -142,7 +142,6 @@ def test_paged_decode_preserves_other_backends_and_native_arguments(monkeypatch)
     state = {"flash_attn_cuda": object()}
     raw = FunctionType(native.__code__, state, argdefs=native.__defaults__)
     raw.__kwdefaults__ = native.__kwdefaults__
-    monkeypatch.setattr(inference.compat, "source_digest_matches", lambda *args: True)
     settings = SimpleNamespace(policy="auto", implementations=())
     get_attention = Mock(return_value=settings)
     monkeypatch.setattr(

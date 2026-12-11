@@ -4,18 +4,13 @@ from __future__ import annotations
 
 import ast
 import functools
-import hashlib
 import inspect
 import textwrap
 from types import FunctionType
 from typing import Any
 
-from ..._engine import AttrPatch
+from ..._engine import AttrPatch, compat
 
-_SOURCE_SHAS = {
-    "f579b3823c5cfa01e6c9f3ef6d49caa2e71285fed78d2aef7ad89570a19a1f1b",
-    "e2585aa440f16cf7369e92c598cc208786f13f3b447df00812e08d7e5a6924fb",
-}
 _MODEL = "transformers.models.diffusion_gemma.modeling_diffusion_gemma"
 
 
@@ -72,9 +67,14 @@ def replace_rope(original: Any) -> Any:
     if len(tree.body) != 1 or not isinstance(tree.body[0], ast.FunctionDef):
         return None
     definition = tree.body[0]
-    if hashlib.sha256(ast.dump(definition).encode()).hexdigest() not in _SOURCE_SHAS:
+    if not compat.has_positional_signature(
+        raw, ("self", "x", "position_ids", "layer_type")
+    ):
         return None
     definition.decorator_list = []
+    definition.returns = None
+    for arg in definition.args.args:
+        arg.annotation = None
     namespace: dict[str, Any] = {}
     exec(
         compile(tree, raw.__code__.co_filename, "exec", dont_inherit=True),
@@ -108,7 +108,10 @@ def replace_rope(original: Any) -> Any:
     # the outer selection. Preserve that subclass's original matmul dispatch.
     predicate = ast.parse(
         f"type({product.left.id}) is torch.Tensor and "
-        f"type({product.right.id}) is torch.Tensor",
+        f"type({product.right.id}) is torch.Tensor and "
+        f"{product.left.id}.dtype == torch.float32 and {product.right.id}.dtype == torch.float32 and "
+        f"{product.left.id}.ndim >= 2 and {product.right.id}.ndim >= 2 and "
+        f"{product.left.id}.shape[-1] == 1 and {product.right.id}.shape[-2] == 1",
         mode="eval",
     ).body
 
@@ -172,8 +175,8 @@ PATCHES = (
             "torch_musa >=2.9.0,<2.10.0",
         ),
         rationale="Inductor lowers the RoPE K=1 product to MM with a zero singleton leading stride; native MUSA rejects ldb=0. The older TorchFunctionMode repair exposes an unrelated TensorBase.float graph break.",
-        strategy="Verify the complete native RoPE AST and bytecode, replace its sole matmul with an equivalent broadcast multiply, and clone the existing no_grad/dynamic-RoPE closures without altering their state or globals. Select plain MUSA inputs only; preserve CPU, subclasses, unknown sources and invalid calls. No global matmul replacement or runtime kernel-error fallback.",
-        upstream="HF v5.15.1-v5.17 share the forward body; v5.18 only changes MPS autocast selection and is separately fingerprinted. v5.19 replaces the outer product upstream, so the gate excludes it. Existing 2.7 patch remains unchanged; actual runtime coverage is HF5.16.1/Torch-MUSA2.9.0.post1.",
+        strategy="Match the matmul in the loaded native RoPE method, replace its sole matmul with an equivalent broadcast multiply, and clone the existing no_grad/dynamic-RoPE closures without altering their state or globals. Select plain MUSA inputs only; preserve CPU, subclasses, unknown sources and invalid calls. No global matmul replacement or runtime kernel-error fallback.",
+        upstream="HF v5.15.1-v5.17 share the forward body; v5.18 only changes MPS autocast selection and retains the same product contract. v5.19 replaces the outer product upstream, so the gate excludes it. Existing 2.7 patch remains unchanged; actual runtime coverage is HF5.16.1/Torch-MUSA2.9.0.post1.",
         remove_when="Remove when the native compiled RoPE product handles singleton zero strides and fullgraph static generation, dtype/autocast and dynamic frequency updates pass without this variant.",
     ),
 )

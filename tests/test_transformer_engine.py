@@ -833,9 +833,6 @@ def test_flash_attention_prepare_preserves_interleaved_gradients_and_native_disp
 
     ext = SimpleNamespace()
     monkeypatch.setitem(Native.forward.__globals__, "tex", ext)
-    monkeypatch.setattr(
-        _transformer_engine._compat, "source_digest_matches", lambda *args: True
-    )
     prepared = _transformer_engine._prepare_qkv_for_flash_attention(Native)
     packed = torch.randn(6, 2, 3, 3, 4, requires_grad=True)
     views = packed.unbind(3)
@@ -960,7 +957,6 @@ def test_graph_weak_ref_declines_unverified_source_and_version(monkeypatch):
     monkeypatch.setattr(suite._compat, "distribution_version", lambda _: "0.19.1")
     assert suite._graph_weak_ref(object()) is None
     monkeypatch.setattr(suite._compat, "distribution_version", lambda _: "0.20.1")
-    monkeypatch.setattr(suite._compat, "source_digest_matches", lambda *_: False)
     assert suite._graph_weak_ref(object()) is None
 
 
@@ -982,7 +978,6 @@ def test_bf16_gelu_boundary_preserves_native_quantizer_and_host_calls(
     stub_module("transformer_engine.pytorch.ops.basic.activation", GELU=scope)
     stub_module("transformer_engine.pytorch.quantization", FP8GlobalStateManager=Mock())
     monkeypatch.setattr(backends, "musa_available", lambda: True)
-    monkeypatch.setattr(_compat, "source_digest_matches", lambda *args: True)
     native = Mock()
     wrapped = _transformer_engine._bf16_gelu_extension(native)
     x = torch.ones(2, 3, 4, dtype=torch.bfloat16)

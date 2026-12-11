@@ -11,7 +11,7 @@ import sys
 from typing import TYPE_CHECKING
 
 from ..._engine import AttrPatch
-from ..._engine.compat import source_digest_matches
+from ...backends.bridge import compatible_parameters
 
 if TYPE_CHECKING:  # annotations only; runtime imports stay inside functions
     import torch
@@ -21,11 +21,6 @@ if TYPE_CHECKING:  # annotations only; runtime imports stay inside functions
 BLOCK = "megatron.bridge.models.qwen_vl.modelling_qwen3_vl.transformer_block"
 ATTENTION = "megatron.bridge.models.qwen_vl.modelling_qwen3_vl.attention"
 MODEL = "megatron.bridge.models.qwen_vl.modelling_qwen3_vl.model"
-
-#: sha256 of the reviewed Megatron-Bridge 0.6.2 Qwen3VLModel.forward.
-MODEL_FORWARD_062_SHA = (
-    "99899aa9e18209780c9ce0c8433baf37fef996de2d263444fe803d2c8477bdb9"
-)
 
 
 # ---------------------------------------------------------------------------
@@ -891,7 +886,9 @@ _BRIDGE_062_VARIANT_GATES = ("megatron-bridge >=0.6.2,<0.7",)
 
 
 def _model_forward_062(current):
-    if not source_digest_matches(current, MODEL_FORWARD_062_SHA, _MODEL_FORWARD_062_ID):
+    if not compatible_parameters(
+        current, qwen3_vl_forward_062, extra_keywords=("vision_token_positions",)
+    ):
         return None
     return qwen3_vl_forward_062
 
@@ -977,7 +974,7 @@ PATCHES = (
             "packed indices only while the deepstack.index-add wrapper is installed, "
             "else the upstream bool masks. Paths new in 0.6.2 (dist-train vision, "
             "packed CP partition indices, pre-sharded THD) otherwise run upstream. "
-            "Declines when the upstream body digest differs from the reviewed 0.6.2 source."
+            "Requires a compatible upstream call contract."
         ),
         upstream="Megatron-Bridge 0.6.2 models/qwen_vl/modelling_qwen3_vl/model.py:Qwen3VLModel.forward",
         remove_when=(

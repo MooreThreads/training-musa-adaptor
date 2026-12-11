@@ -744,7 +744,6 @@ def test_gdp_prefill_keeps_the_native_tuner_for_other_shapes(stub_module, monkey
         musa=SimpleNamespace(get_device_capability=lambda d: (3, 1)),
     )
     monkeypatch.setattr(_ssm, "musa_available", lambda: True)
-    monkeypatch.setattr(_ssm.compat, "source_digest_matches", lambda *args: True)
     monkeypatch.setattr(_ssm.compat, "distribution_version", lambda _: "2.9.0.post1")
     native = Tuner()
     kernel = _ssm._gdp_prefill_tile(Heuristics(native, ["q"], {}))
@@ -807,7 +806,6 @@ def test_dense_dqkwg_preserves_other_layouts_and_the_upstream_tuner(
         musa=SimpleNamespace(get_device_capability=lambda dev: (3, 1)),
     )
     monkeypatch.setattr(_ssm, "musa_available", lambda: True)
-    monkeypatch.setattr(_ssm.compat, "source_digest_matches", lambda *args: True)
     original = CachedTuner()
     kernel = _ssm._dense_dqkwg_tile(Heuristics(original, ["q"], {}))
     query = Tensor()
@@ -871,7 +869,6 @@ def test_chunk_scan_supplies_a_typed_operand_only_to_the_disabled_branch(
         argdefs=launcher.__defaults__,
     )
     monkeypatch.setattr(_ssm, "musa_available", lambda: True)
-    monkeypatch.setattr(_ssm.compat, "source_digest_matches", lambda *args: True)
     stub_module("torch", musa=SimpleNamespace(get_device_capability=lambda dev: (3, 1)))
     patch = _ssm._mamba_chunk_scan(native)
     target = kernel.__getitem__.return_value
@@ -1050,7 +1047,6 @@ def test_training_conv_keeps_published_optional_bindings(monkeypatch):
         backward = staticmethod(FunctionType(derivative.__code__, scope))
 
     monkeypatch.setattr(_ssm, "musa_available", lambda: True)
-    monkeypatch.setattr(_ssm.compat, "source_digest_matches", lambda *_: True)
     replacement = _ssm._mamba_combined_training_convolution(Original)
     assert replacement.forward(None, None, None) is _ssm._mamba_conv_forward
     assert replacement.backward(None, None) is _ssm._mamba_conv_backward
@@ -1108,7 +1104,6 @@ def test_packed_mamba_training_requires_both_operations_and_preserves_checks(
     original = FunctionType(training.__code__, scope, argdefs=(None,))
     monkeypatch.setattr(_ssm, "musa_available", lambda: True)
     monkeypatch.setattr(_ssm.compat, "distribution_version", lambda _: "2.3.2.post1")
-    monkeypatch.setattr(_ssm.compat, "source_digest_matches", lambda *_: True)
     wrapped = _ssm._mamba_packed_training(original)
     assert wrapped is not None
     assert wrapped(None, torch.ones(3), object()) == check(False)

@@ -63,14 +63,10 @@ PATCHES = (
     AttrPatch(
         id="megatron.bridge.muon.comm_overlap.config.setup",
         target="megatron.bridge.training.comm_overlap:CommOverlapConfig.setup",
-        replace=replacement(
-            CommOverlapConfig_setup,
-            "450a30f0a0cb449f539f311f61416e81c41b305b9441de8bd43a3ef7dff1d913",
-            "megatron.bridge.muon.comm_overlap.config.setup",
-        ),
+        replace=replacement(CommOverlapConfig_setup),
         version_gates=("megatron-bridge >=0.6.2,<0.8",),
         rationale="Apply distributed overlap settings to layer-wise optimizers while preserving their bucket and reduction defaults.",
-        strategy="Replace only the reviewed function; resolve upstream dependencies at call time. Reject source drift.",
+        strategy="Replace only the reviewed function; resolve upstream dependencies at call time. Check the native parameter contract.",
         upstream="NVIDIA-NeMo/Megatron-Bridge c0e164ed2 -> e89277e13",
         remove_when="Remove when upstream implements the supplied patch behavior.",
     ),

@@ -1,41 +1,14 @@
 """Graph marker validation, lazy dispatch, error and ownership contracts."""
 
-import ast
-import hashlib
 import inspect
-import textwrap
 from dataclasses import replace
-from types import FunctionType, SimpleNamespace
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 import torch
 
 from training_musa_adaptor.patches.torch import graph_markers as patch
-
-
-def counter():
-    counter.value -= 1
-
-
-counter.value = 0
-
-
-def test_source_and_bytecode_probe():
-    digest = hashlib.sha256(
-        ast.dump(
-            ast.parse(textwrap.dedent(inspect.getsource(counter))).body[0]
-        ).encode()
-    ).hexdigest()
-    assert patch.known_function(counter, digest)
-    assert counter.value == 0
-    assert not patch.known_function(counter, "unknown")
-    foreign = FunctionType(
-        counter.__code__.replace(co_consts=(*counter.__code__.co_consts, "changed")),
-        counter.__globals__,
-    )
-    assert not patch.known_function(foreign, digest)
-    assert not patch.known_function(len, digest)
 
 
 def test_lazy_dispatch_and_error(stub_module, monkeypatch):
@@ -56,10 +29,8 @@ def test_lazy_dispatch_and_error(stub_module, monkeypatch):
     monkeypatch.setattr(torch, "musa", object(), raising=False)
     monkeypatch.setattr(torch.version, "cuda", None)
     monkeypatch.setattr(torch.version, "hip", None)
-    monkeypatch.setattr(
-        patch, "known_function", lambda fn, digest: fn in (original, native)
-    )
     monkeypatch.setattr(patch.compat, "module_source_contains", lambda *args: True)
+    assert patch.replace_marker(len) is None
     wrapped = patch.replace_marker(original)
     assert state.cuda == state.musa == 0
     assert inspect.signature(wrapped, follow_wrapped=False) == inspect.signature(
@@ -82,9 +53,14 @@ def test_lazy_dispatch_and_error(stub_module, monkeypatch):
     monkeypatch.setattr(patch.compat, "module_source_contains", lambda *args: False)
     assert patch.replace_marker(original) is None
     monkeypatch.setattr(patch.compat, "module_source_contains", lambda *args: True)
-    monkeypatch.setattr(patch, "known_function", lambda fn, digest: fn is original)
+
+    def incompatible_native(required):
+        pytest.fail("incompatible provider executed")
+
+    incompatible_native.__module__ = module.__name__
+    monkeypatch.setattr(module, "mark_step_begin", incompatible_native)
     fresh = patch.replace_marker(original)
-    with pytest.raises(RuntimeError, match="differs from the audited"):
+    with pytest.raises(RuntimeError, match="incompatible provider or signature"):
         fresh()
     assert state.musa == -2 and state.cuda == 0
     monkeypatch.setattr(original, "__module__", "third_party")

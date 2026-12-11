@@ -11,15 +11,10 @@ import functools
 import math
 
 from ..._engine import AttrPatch
-from ..._engine.compat import find_spec_without_watchers, source_digest_matches
+from ..._engine.compat import find_spec_without_watchers, has_positional_signature
 
-_SHARDS_SHA = "82f72bec78f4488d60b5315cb146ae937215e899f4b6f4aa016cd137486d9634"
-_PLAN_SHA = "b2b25f563e58a1946419054a75618158085a4d21aea78f20d00065b05754c27e"
 _BLOCK = 1024
 _INT64_MAX = (1 << 63) - 1
-# Release-line gate: exact-build precision stays in the factory source-digest
-# probes. Adjacent upstream sources were audited, but other MUSA stacks were
-# not exercised. See docs/CHECKPOINT_VALIDATION.md.
 _GATES = ("torch_musa >=2.9.0,<2.10.0",)
 
 
@@ -61,9 +56,7 @@ def _box_any_overlap(offsets, sizes, np, block=_BLOCK):
 
 
 def replace_shard_validation(original):
-    if not source_digest_matches(
-        original, _SHARDS_SHA, "torch.checkpoint.fast-shard-validation"
-    ):
+    if not has_positional_signature(original, ("shards",)):
         return None
     if find_spec_without_watchers("numpy") is None:
         return None
@@ -89,9 +82,10 @@ def replace_shard_validation(original):
 
 
 def replace_plan_validation(original):
-    if not source_digest_matches(
-        original, _PLAN_SHA, "torch.checkpoint.fast-plan-validation"
-    ):
+    # Later planners with the same inputs return a list of errors.
+    if not has_positional_signature(
+        original, ("global_plan", "metadata")
+    ) or original.__annotations__.get("return") not in (bool, "bool"):
         return None
     if find_spec_without_watchers("numpy") is None:
         return None
@@ -141,7 +135,7 @@ PATCHES = (
         version_gates=_GATES,
         rationale="Large distributed optimizer checkpoints spend substantial host time in Python pairwise multidimensional shard validation.",
         strategy="Use chunked NumPy comparisons on positive int64-safe metadata; preserve one-dimensional upstream sorting, unusual metadata, rejection diagnostics and the two imported caller aliases.",
-        upstream="PyTorch v2.8.0/v2.9.0/v2.9.1 sharding_spec/_internals.py and sharding_spec/api.py, sharded_tensor/api.py callers; vendor 2.9.0.post1. Exact source guard and audit in docs/CHECKPOINT_VALIDATION.md.",
+        upstream="PyTorch v2.8.0/v2.9.0/v2.9.1 sharding_spec/_internals.py and sharding_spec/api.py, sharded_tensor/api.py callers; vendor 2.9.0.post1. Call contract and audit in docs/CHECKPOINT_VALIDATION.md.",
         remove_when="Remove after upstream multidimensional validation has equivalent host performance; compare accepted and rejected metadata plus checkpoint save and resume without this patch.",
     ),
     AttrPatch(

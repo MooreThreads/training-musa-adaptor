@@ -33,11 +33,11 @@
 | 上游 tag / commit | 目标与调用方核查 | 门控结论 |
 |---|---|---|
 | v2.8.0 / `ba56102387ef21a3b04b357e5b183d48f0afefc7` | [shard 校验](https://github.com/pytorch/pytorch/blob/v2.8.0/torch/distributed/_shard/sharding_spec/_internals.py)已有一维排序和零尺寸规则；[plan 校验](https://github.com/pytorch/pytorch/blob/v2.8.0/torch/distributed/checkpoint/default_planner.py)无条件检查填充体积；两个 shard API 调用方仍导入同名函数 | 排除；plan 契约不同 |
-| v2.9.0 / `0fabc3ba44823f257e70ce397d989c8de5e362c1` | [plan 校验及 `_create_global_plan` 调用方](https://github.com/pytorch/pytorch/blob/v2.9.0/torch/distributed/checkpoint/default_planner.py)增加多 plan 条件；[sharding_spec API](https://github.com/pytorch/pytorch/blob/v2.9.0/torch/distributed/_shard/sharding_spec/api.py)、[sharded_tensor API](https://github.com/pytorch/pytorch/blob/v2.9.0/torch/distributed/_shard/sharded_tensor/api.py)的调用和别名已核对 | 以此契约实现；gate 为 2.9 发行线，精确构建交由源码 SHA256 探针 |
-| v2.9.1 / `d38164a545b4a4e4e0cf73ce67173f70574890b6` | [shard](https://github.com/pytorch/pytorch/blob/v2.9.1/torch/distributed/_shard/sharding_spec/_internals.py)与 [plan](https://github.com/pytorch/pytorch/blob/v2.9.1/torch/distributed/checkpoint/default_planner.py)相关契约和调用方式保留 | 契约保留；该 MUSA 栈未验证，窗口内逐 build 由源码 SHA256 探针裁决，并非已证实不兼容 |
-| 容器 torch / torch_musa `2.9.0.post1` | torch git version 为 `0fabc3ba44823f257e70ce397d989c8de5e362c1`；实际目标和调用方与上述 2.9 契约一致 | 窗口内纳入，允许本地版本后缀；精确构建由目标源码 SHA256 核对 |
+| v2.9.0 / `0fabc3ba44823f257e70ce397d989c8de5e362c1` | [plan 校验及 `_create_global_plan` 调用方](https://github.com/pytorch/pytorch/blob/v2.9.0/torch/distributed/checkpoint/default_planner.py)增加多 plan 条件；[sharding_spec API](https://github.com/pytorch/pytorch/blob/v2.9.0/torch/distributed/_shard/sharding_spec/api.py)、[sharded_tensor API](https://github.com/pytorch/pytorch/blob/v2.9.0/torch/distributed/_shard/sharded_tensor/api.py)的调用和别名已核对 | 以此契约实现；gate 为 2.9 发行线，工厂核对位置参数与 plan 的布尔返回契约 |
+| v2.9.1 / `d38164a545b4a4e4e0cf73ce67173f70574890b6` | [shard](https://github.com/pytorch/pytorch/blob/v2.9.1/torch/distributed/_shard/sharding_spec/_internals.py)与 [plan](https://github.com/pytorch/pytorch/blob/v2.9.1/torch/distributed/checkpoint/default_planner.py)相关契约和调用方式保留 | 契约保留；该 MUSA 栈未验证，窗口内仍需核对目标契约，并非已证实不兼容 |
+| 容器 torch / torch_musa `2.9.0.post1` | torch git version 为 `0fabc3ba44823f257e70ce397d989c8de5e362c1`；实际目标和调用方与上述 2.9 契约一致 | 窗口内纳入，允许本地版本后缀；具体构建用于记录复现环境 |
 
-两个源码摘要分别为
+历史源码核查的两个摘要分别为
 `82f72bec78f4488d60b5315cb146ae937215e899f4b6f4aa016cd137486d9634`（shard）和
 `b2b25f563e58a1946419054a75618158085a4d21aea78f20d00065b05754c27e`（plan）。
 不对其他 build、未知源码或后续版本作兼容承诺。旧 hook 没有这些门控，且在单 plan、

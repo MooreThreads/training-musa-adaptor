@@ -8,7 +8,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from training_musa_adaptor._engine.compat import source_sha256
 from training_musa_adaptor.backends.bridge import replacement
 from training_musa_adaptor.ops import bridge_optimizer as muon_optimizer_utils
 from training_musa_adaptor.patches.megatron_bridge import (
@@ -98,7 +97,7 @@ def _implementation(a, token=None, *, enabled=False):
 
 
 def test_factory_preserves_real_signature_and_rejects_drift():
-    factory = replacement(_implementation, source_sha256(_original), "test")
+    factory = replacement(_implementation)
     result = factory(_original)
     assert inspect.signature(result, follow_wrapped=False) == inspect.signature(
         _original
@@ -106,7 +105,8 @@ def test_factory_preserves_real_signature_and_rejects_drift():
     assert result(4) == (5, _original.__defaults__[0], False)
     with pytest.raises(TypeError):
         result(1, unknown=True)
-    assert factory(_implementation) is None
+    assert factory(lambda a, *, token=None, enabled=False: a) is None
+    assert factory(lambda a, token=None, *, enabled=False: a) is not None
     assert factory(_original) is not result
 
 
@@ -120,7 +120,6 @@ class _Config:
 
 
 def test_optimizer_config_dataclass(monkeypatch):
-    monkeypatch.setattr(muon_compat, "OPTIMIZER_CONFIG_SHA", source_sha256(_Config))
     calls = []
     monkeypatch.setattr(
         muon_compat, "normalize_optimizer_config", lambda cfg: calls.append(cfg)

@@ -1,8 +1,6 @@
 """The vendor step allocation is explicit without changing ambient device state."""
 
-import ast
 import inspect
-import textwrap
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -23,15 +21,14 @@ def _init_group(
     max_exp_avg_sqs,
     state_steps,
 ):
-    self.step = torch.zeros((), dtype=torch.float32)
+    self.state = {}
+    self.state["step"] = torch.zeros((), dtype=torch.float32)
     self.moment = torch.zeros_like(group["params"][0])
     return state_steps
 
 
 @pytest.fixture
-def supported_source(monkeypatch):
-    node = ast.parse(textwrap.dedent(inspect.getsource(_init_group))).body[0]
-    monkeypatch.setattr(patch, "_INIT_SHA", patch._ast_digest(node))
+def supported_source():
     return _init_group
 
 
@@ -51,8 +48,11 @@ def test_allocation_and_signature(supported_source):
                 is marker
             )
             assert torch.zeros(()).device.type == device
-        assert owner.step.device.type == "cpu"
-        assert owner.step.dtype == torch.float32 and owner.step.shape == ()
+        assert owner.state["step"].device.type == "cpu"
+        assert (
+            owner.state["step"].dtype == torch.float32
+            and owner.state["step"].shape == ()
+        )
         assert owner.moment.device.type == device
     with pytest.raises(KeyError):
         fixed(SimpleNamespace(), {}, [], [], [], [], [], [])
@@ -61,7 +61,7 @@ def test_allocation_and_signature(supported_source):
 
 
 def test_unknown_source_and_callable_decline():
-    assert patch.replace_adamw_init_group(_init_group) is None
+    assert patch.replace_adamw_init_group(lambda self, group: None) is None
     assert patch.replace_adamw_init_group(torch.zeros) is None
     assert patch.replace_adamw_init_group(object()) is None
 

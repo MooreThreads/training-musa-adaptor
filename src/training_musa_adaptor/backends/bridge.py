@@ -1,4 +1,4 @@
-"""Factories for the source-checked Bridge 0.6.2 function ports."""
+"""Factories for the signature-checked Bridge 0.6.2 function ports."""
 
 from __future__ import annotations
 
@@ -6,10 +6,42 @@ import contextlib
 import inspect
 import types
 
-from .._engine.compat import source_digest_matches
+
+def compatible_parameters(
+    current, implementation, *, extra_keywords=(), copy_defaults=False
+):
+    """Compare the native call contract, apart from explicit patch-only keyword options."""
+    if not inspect.isfunction(current) or hasattr(current, "__signature__"):
+        return False
+    if hasattr(implementation, "__wrapped__"):
+        # The sole decorated port is a contextmanager. Never discard a third-party wrapper.
+        if current.__code__ is not implementation.__code__ or not hasattr(
+            current, "__wrapped__"
+        ):
+            return False
+        current, implementation = current.__wrapped__, implementation.__wrapped__
+    if hasattr(current, "__wrapped__") or not inspect.isfunction(current):
+        return False
+    expected = inspect.signature(implementation, follow_wrapped=False).parameters
+    native = inspect.signature(current, follow_wrapped=False).parameters
+    if tuple(native) != tuple(name for name in expected if name not in extra_keywords):
+        return False
+    for name, parameter in native.items():
+        other = expected[name]
+        if parameter.kind != other.kind:
+            return False
+        if copy_defaults:
+            # The builder copies defaults from upstream, including enum/class objects.
+            if (parameter.default is inspect.Parameter.empty) != (
+                other.default is inspect.Parameter.empty
+            ):
+                return False
+        elif parameter.default != other.default:
+            return False
+    return True
 
 
-def replacement(implementation, digest, patch_id):
+def replacement(implementation, *, extra_keywords=()):
     """Keep real defaults/annotations, including upstream wrapper decorators.
 
     The ports use ordinary Python functions and lazy imports, so no source files
@@ -18,7 +50,9 @@ def replacement(implementation, digest, patch_id):
     """
 
     def replace(current):
-        if not source_digest_matches(current, digest, patch_id):
+        if not compatible_parameters(
+            current, implementation, extra_keywords=extra_keywords, copy_defaults=True
+        ):
             return None
         original = inspect.unwrap(current)
         body = inspect.unwrap(implementation)

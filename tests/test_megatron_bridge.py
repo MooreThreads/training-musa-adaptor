@@ -223,18 +223,13 @@ def test_padding_mask_restores_mask_type_on_error(attn_mask_type):
 
 
 # ---------------------------------------------------------------------------
-# upstream digest guard
-# ---------------------------------------------------------------------------
-def test_digest_guard_logs_and_declines(caplog):
-    def fn():
-        return 1
-
-    assert _compat.source_digest_matches(fn, _compat.source_sha256(fn), "x") is True
-    assert _compat.source_digest_matches(fn, "0" * 64, "probe.id") is False
-    assert "probe.id" in caplog.text
+# Vision helper ABI includes only the extra keyword for cached grid shapes.
+def test_vision_helper_accepts_compatible_fork_and_rejects_kwonly_drift():
+    factory = qwen3_vl_vision._vision_method(qwen3_vl_vision.rot_pos_emb)
+    assert factory(lambda self, grid_thw: grid_thw) is qwen3_vl_vision.rot_pos_emb
+    assert factory(lambda self, *, grid_thw: grid_thw) is None
 
 
-# ---------------------------------------------------------------------------
 # real Megatron-Bridge
 # ---------------------------------------------------------------------------
 BRIDGE_SCRIPT = textwrap.dedent("""
@@ -1245,22 +1240,26 @@ def test_bridge071_vision_inherits_process_wide_backend(monkeypatch):
     }
 
 
-def test_bridge071_graph_padding_forward_delegates_to_release(monkeypatch):
-    monkeypatch.setattr(qwen3_vl_vision, "source_digest_matches", lambda *args: True)
+def test_bridge071_graph_padding_forward_delegates_to_release():
     received = []
 
-    def native(model, hidden, grid, params, extra):
-        received.append((model, hidden, grid, params, extra))
+    def native(
+        self, hidden_states, grid_thw, inference_params=None, extra_block_kwargs=None
+    ):
+        received.append(
+            (self, hidden_states, grid_thw, inference_params, extra_block_kwargs)
+        )
         return "graph-pad-and-merge"
 
     f = qwen3_vl_vision._forward_062(native)
     model = types.SimpleNamespace(_uses_vision_cuda_graph=lambda: True)
     assert f(model, "pixels", "grid", None, {"flag": 1}) == "graph-pad-and-merge"
     assert received == [(model, "pixels", "grid", None, {"flag": 1})]
+    del model._uses_vision_cuda_graph
+    assert f(model, "pixels", "grid") == "graph-pad-and-merge"
 
-    # Declines when neither the 0.6.2 nor the 0.7.1 source digest matches.
-    monkeypatch.setattr(qwen3_vl_vision, "source_digest_matches", lambda *args: False)
-    assert qwen3_vl_vision._forward_062(native) is None
+    # An incompatible forward cannot be wrapped.
+    assert qwen3_vl_vision._forward_062(lambda self: None) is None
 
 
 @pytest.mark.parametrize(
@@ -1317,9 +1316,8 @@ def test_bridge071_deepep_delegation(
 
 
 def test_bridge071_vision_forward_respects_instance_and_subclass_overrides(monkeypatch):
-    monkeypatch.setattr(qwen3_vl_vision, "source_digest_matches", lambda *args: True)
     monkeypatch.setattr(qwen3_vl_vision, "forward", lambda *args: "cached")
-    validate = qwen3_vl_vision._forward_062(lambda *args: "release")
+    validate = qwen3_vl_vision.wrap_forward_062(lambda *args: "release")
 
     class Vision:
         def _uses_vision_cuda_graph(self):

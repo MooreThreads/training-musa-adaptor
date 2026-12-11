@@ -21,7 +21,7 @@ import sys
 from typing import TYPE_CHECKING
 
 from ..._engine import AttrPatch
-from ..._engine.compat import source_digest_matches
+from ...backends.bridge import compatible_parameters
 
 if TYPE_CHECKING:  # annotations of the 0.6.2 bodies only; no runtime imports
     from collections.abc import Iterable
@@ -35,17 +35,6 @@ if TYPE_CHECKING:  # annotations of the 0.6.2 bodies only; no runtime imports
 
 STEP = "megatron.bridge.models.qwen_vl.qwen3_vl_step"
 MODEL = "megatron.bridge.models.qwen_vl.modelling_qwen3_vl.model"
-
-#: sha256 of the reviewed Megatron-Bridge 0.6.2 bodies.
-GET_BATCH_FROM_ITERATOR_062_SHA = (
-    "3b77f37d580a616164e0c4349540707ecd2626552634f2c3944efa1f3f1726d2"
-)
-PAD_AND_PACK_062_SHA = (
-    "5ffd03d48dfcb3f156d1a6e4e04c57c2ee07cf62baffa38680dd3a1c043a1a07"
-)
-FORWARD_STEP_062_SHA = (
-    "4989ddb24507a27440b9473061c883feb196148891ac10f03f7395e7db9bbabb"
-)
 
 #: Visual-input fields later pipeline stages still need (MRoPE position ids).
 _GRID_FIELDS = ("image_grid_thw", "video_grid_thw")
@@ -449,13 +438,11 @@ _FORWARD_STEP_062_ID = (
 )
 
 
-def _step_function(name: str, sha: str, patch_id: str):
-    """``sha`` names the module constant holding the reviewed digest."""
-
+def _step_function(implementation):
     def replace(current):
-        if not source_digest_matches(current, globals()[sha], patch_id):
-            return None
-        return globals()[name]
+        return (
+            implementation if compatible_parameters(current, implementation) else None
+        )
 
     return replace
 
@@ -464,11 +451,7 @@ PATCHES = (
     AttrPatch(
         id=_GET_BATCH_062_ID,
         target=f"{_STEP}:get_batch_from_iterator",
-        replace=_step_function(
-            "get_batch_from_iterator_062",
-            "GET_BATCH_FROM_ITERATOR_062_SHA",
-            _GET_BATCH_062_ID,
-        ),
+        replace=_step_function(get_batch_from_iterator_062),
         version_gates=_BRIDGE_062_071,
         rationale=(
             "Megatron-Bridge 0.6.2 still copies every visual_inputs tensor, including "
@@ -478,8 +461,7 @@ PATCHES = (
         strategy=(
             "The 0.6.2 body, except that on non-first stages visual_inputs keeps only "
             "the *_grid_thw fields (moved to the device) and the other tensor fields "
-            "are set to None. Declines when the upstream body digest differs from the "
-            "reviewed 0.6.2 source."
+            "are set to None. Requires a compatible upstream call contract."
         ),
         upstream=_STEP_062_UPSTREAM + "get_batch_from_iterator",
         remove_when=(
@@ -490,9 +472,7 @@ PATCHES = (
     AttrPatch(
         id=_PACK_062_ID,
         target=f"{_STEP}:_pad_and_pack_qwen3_vl_step",
-        replace=_step_function(
-            "pad_and_pack_qwen3_vl_step_062", "PAD_AND_PACK_062_SHA", _PACK_062_ID
-        ),
+        replace=_step_function(pad_and_pack_qwen3_vl_step_062),
         version_gates=_BRIDGE_062_071,
         rationale=(
             "Megatron-Bridge 0.6.2 builds the packed-sequence metadata every step and "
@@ -503,8 +483,7 @@ PATCHES = (
             "The 0.6.2 body with max_seqlen = target_len and the padded cu_seqlens "
             "reusing the unpadded tensor, which upstream builds with identical values. "
             "The params are still built every step because forward_step hands their "
-            "cu_seqlens to accumulate_flops_metadata. Declines when the upstream body "
-            "digest differs from the reviewed 0.6.2 source."
+            "cu_seqlens to accumulate_flops_metadata. Requires a compatible upstream call contract."
         ),
         upstream=_STEP_062_UPSTREAM + "_pad_and_pack_qwen3_vl_step",
         remove_when=(
@@ -515,9 +494,7 @@ PATCHES = (
     AttrPatch(
         id=_FORWARD_STEP_062_ID,
         target=f"{_STEP}:forward_step",
-        replace=_step_function(
-            "forward_step_062", "FORWARD_STEP_062_SHA", _FORWARD_STEP_062_ID
-        ),
+        replace=_step_function(forward_step_062),
         version_gates=_BRIDGE_062_VARIANT_GATES,
         rationale=(
             "Megatron-Bridge 0.6.2 still clones the whole token batch on every call and "
@@ -529,8 +506,7 @@ PATCHES = (
             "model never writes input_ids), passing the unsplit position_ids to the "
             "model, which keeps only 3D MRoPE ids, and forwarding vision_token_positions "
             "only when Qwen3VLModel.forward carries this package's marker. 3D ids are "
-            "kept out of the CP split, whose [B, S] layout they do not have. Declines "
-            "when the upstream body digest differs from the reviewed 0.6.2 source."
+            "kept out of the CP split, whose [B, S] layout they do not have. Requires a compatible upstream call contract."
         ),
         upstream=_STEP_062_UPSTREAM + "forward_step",
         remove_when=(

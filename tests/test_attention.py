@@ -1014,7 +1014,6 @@ def test_sparse_mla_forward_retains_upstream_tuning_on_cpu(monkeypatch):
     from training_musa_adaptor.patches.megatron import dsa
 
     monkeypatch.setattr(dsa, "_musa_live", lambda: True)
-    monkeypatch.setattr(compat, "source_digest_matches", lambda *_: True)
     monkeypatch.setitem(original.__globals__, "HAVE_TILELANG", False)
     assert dsa._dsa_sparse_mla_forward(original) is None
     monkeypatch.setitem(original.__globals__, "HAVE_TILELANG", True)
@@ -1035,7 +1034,6 @@ def test_sparse_mla_backward_preserves_optional_delta_on_cpu(monkeypatch):
     from training_musa_adaptor.patches.megatron import dsa
 
     monkeypatch.setattr(dsa, "_musa_live", lambda: True)
-    monkeypatch.setattr(compat, "source_digest_matches", lambda *_: True)
     monkeypatch.setitem(original.__globals__, "HAVE_TILELANG", False)
     assert dsa._dsa_sparse_mla_backward(original) is None
     monkeypatch.setitem(original.__globals__, "HAVE_TILELANG", True)
@@ -1058,7 +1056,6 @@ def test_dsa_indexer_backward_preserves_cpu_and_requires_tilelang(monkeypatch):
     from training_musa_adaptor.patches.megatron import dsa
 
     monkeypatch.setattr(dsa, "_musa_live", lambda: True)
-    monkeypatch.setattr(compat, "source_digest_matches", lambda *_: True)
     monkeypatch.setitem(original.__globals__, "HAVE_TILELANG", False)
     assert dsa._dsa_indexer_backward(original) is None
     monkeypatch.setitem(original.__globals__, "HAVE_TILELANG", True)

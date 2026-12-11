@@ -152,6 +152,35 @@ def test_block_boundary_and_fast_path(upstream, monkeypatch):
     assert patch._box_any_overlap(offsets, sizes, np)
 
 
+def test_plan_with_factored_helpers_delegates_unusual_metadata():
+    from types import SimpleNamespace
+
+    def verify(plans, meta):
+        return False
+
+    def validate(global_plan, metadata) -> bool:
+        return verify(global_plan, metadata)
+
+    pytest.importorskip("numpy")
+    wrapper = patch.replace_plan_validation(validate)
+    assert wrapper is not None
+    empty = SimpleNamespace(size=(4,), chunks=[])
+    assert (
+        wrapper([None], SimpleNamespace(state_dict_metadata={"empty": empty})) is False
+    )
+
+
+def test_plan_rejects_list_result_and_changed_parameter_kind():
+    def reporting_plan(global_plan, metadata) -> list[str]:
+        return []
+
+    def keyword_plan(global_plan, *, metadata) -> bool:
+        return True
+
+    assert patch.replace_plan_validation(reporting_plan) is None
+    assert patch.replace_plan_validation(keyword_plan) is None
+
+
 def test_signatures_and_source_drift(upstream):
     _, _, original_shards, original_plan, fast_shards, fast_plan = upstream
     for original, fast in [(original_shards, fast_shards), (original_plan, fast_plan)]:

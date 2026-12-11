@@ -6,7 +6,7 @@ import dataclasses
 import typing
 
 from ..._engine import AttrPatch, HookPatch
-from ..._engine.compat import source_digest_matches
+from ..._engine.compat import has_positional_signature
 from ...ops.bridge_optimizer import normalize_optimizer_config
 
 _self_owned = None
@@ -31,7 +31,17 @@ def remove_self():
 
 
 def optimizer_config(current):
-    if not source_digest_matches(current, OPTIMIZER_CONFIG_SHA, CONFIG_ID):
+    if (
+        not isinstance(current, type)
+        or not dataclasses.is_dataclass(current)
+        or "optimizer" not in current.__dataclass_fields__
+        or not has_positional_signature(getattr(current, "finalize", None), ("self",))
+        or {
+            "use_layer_wise_param_layout",
+            "muon_split_mla",
+            "muon_split_glu",
+        }.intersection(current.__dataclass_fields__)
+    ):
         return None
 
     @dataclasses.dataclass
@@ -67,10 +77,14 @@ def container_optimizer_field(current):
 
 
 def model_kwargs(current):
-    if not source_digest_matches(
-        current,
-        "2e8382e4e681721010e733b4575bf2a32986b04b0cfe9234a04d0cb7887a8b38",
-        "megatron.bridge.muon.model-kwargs",
+    if (
+        not typing.is_typeddict(current)
+        or current.__total__
+        or not {"ddp_config", "wrap_with_ddp"}.issubset(current.__optional_keys__)
+        or {
+            "use_layer_wise_distributed_optimizer",
+            "use_layer_wise_param_layout",
+        }.intersection(current.__annotations__)
     ):
         return None
 
@@ -84,9 +98,6 @@ def model_kwargs(current):
 
 
 CONFIG_ID = "megatron.bridge.muon.optimizer-config"
-OPTIMIZER_CONFIG_SHA = (
-    "8b4f4c9201b8fe4efe9816a536a9cc72ddd85b9bae953e28dd6d4f1cb70edd70"
-)
 PATCHES = (
     HookPatch(
         id="megatron.bridge.python310.typing-self",
@@ -105,7 +116,7 @@ PATCHES = (
         replace=optimizer_config,
         version_gates=("megatron-bridge >=0.6.2,<0.8",),
         rationale="Expose layout and fused-split fields to dataclass/YAML configuration and normalize before Core finalization.",
-        strategy="Source-checked dataclass subclass preserving inherited fields and deferred post-init.",
+        strategy="Contract-checked dataclass subclass preserving inherited fields and deferred post-init.",
         upstream="Bridge c0e164ed2 -> e89277e13 training/config.py:OptimizerConfig",
         remove_when="Remove when upstream provides the layer-wise and fused-split configuration.",
     ),
@@ -137,7 +148,7 @@ PATCHES = (
         replace=model_kwargs,
         version_gates=("megatron-bridge >=0.6.2,<0.7",),
         rationale="Expose both new optional layer-wise model-building keyword arguments.",
-        strategy="Source-checked TypedDict subclass preserving the existing keys.",
+        strategy="Contract-checked TypedDict subclass preserving the existing keys.",
         upstream="Bridge c0e164ed2 -> e89277e13 models/model_provider.py:GetModelKwargs",
         remove_when="Remove when upstream exposes the layer-wise model kwargs.",
     ),

@@ -21,24 +21,10 @@ import functools
 from typing import TYPE_CHECKING
 
 from ..._engine import AttrPatch
-from ..._engine.compat import source_digest_matches
+from ...backends.bridge import compatible_parameters
 
 if TYPE_CHECKING:  # annotations only; runtime imports stay inside functions
     import torch
-
-#: sha256 of the reviewed Megatron-Bridge 0.4.2 bodies; the three helpers are
-#: byte-identical in 0.6.2, ``forward`` is not (see FORWARD_062_SHA).
-ROT_POS_EMB_SHA = "d942484059e24716e721bd869cea4ce3bd4f452f95563dcd8aa03b00ef24796d"
-FAST_POS_EMBED_INTERPOLATE_SHA = (
-    "3b69d50c79a8011362b2d8e381812fc791b28d9248c52362df88ca1401ff663a"
-)
-BUILD_PACKED_SEQ_PARAMS_SHA = (
-    "daa65c1d650a6d8796608912bb95abdae86ae2def8b09a522dc0c16c22ee6952"
-)
-#: 0.6.2-0.7.0 ``forward``: the 0.4.2 body plus the vision CUDA-graph padding path.
-FORWARD_062_SHA = "aa4a6da519edfda2222eb373b760cc0b06174a5caad6301562fb2ea1e8defce9"
-#: 0.7.1 ``forward``: updates the CUDA-graph padding/merger branch; eager path unchanged.
-FORWARD_071_SHA = "68ca2afc51940d0f11844489758169dcf109f2f2e1591d724c05de81e49a70f5"
 
 _MAX_ENTRIES = 128
 _CACHE_ATTR = "_training_musa_adaptor_grid_caches"
@@ -331,10 +317,15 @@ def wrap_forward_062(original):
     ):
         # An instance or subclass can override any helper after installation.
         # Only our three bound methods accept the private host-shape argument.
-        if self._uses_vision_cuda_graph() or any(
-            getattr(getattr(self, helper.__name__, None), "__func__", None)
-            is not helper
-            for helper in helpers
+        graph_mode = getattr(self, "_uses_vision_cuda_graph", None)
+        if (
+            not callable(graph_mode)
+            or graph_mode()
+            or any(
+                getattr(getattr(self, helper.__name__, None), "__func__", None)
+                is not helper
+                for helper in helpers
+            )
         ):
             return original(
                 self, hidden_states, grid_thw, inference_params, extra_block_kwargs
@@ -350,9 +341,7 @@ def wrap_forward_062(original):
 # Registration
 # ---------------------------------------------------------------------------
 
-#: 0.6.2-0.7.x forward variant: accepts reviewed FORWARD_062_SHA (0.6.2-0.7.0)
-#: and FORWARD_071_SHA (0.7.1, e5e4889); both delegate CUDA-graph padding to
-#: upstream and share the identical eager body. <0.8 is a conservative boundary.
+#: Both audited release lines delegate graph padding to upstream.
 _BRIDGE_062_VARIANT_GATES = ("megatron-bridge >=0.6.2,<0.8",)
 #: Helper targets source-verified identical (or contract-compatible) across
 #: Megatron-Bridge 0.4.2-0.7.1; <0.8 is a conservative re-check bound
@@ -366,13 +355,13 @@ _VISION_RATIONALE = (
 )
 
 
-def _vision_method(name: str, sha: str, patch_id: str):
-    """``sha`` names the module constant holding the reviewed digest."""
-
+def _vision_method(implementation):
     def replace(current):
-        if not source_digest_matches(current, globals()[sha], patch_id):
+        if not compatible_parameters(
+            current, implementation, extra_keywords=("grid_thw_shape",)
+        ):
             return None
-        return globals()[name]
+        return implementation
 
     return replace
 
@@ -383,7 +372,6 @@ def _vision_id(method: str) -> str:
 
 def _vision_record(
     method: str,
-    sha: str,
     rationale: str,
     strategy: str,
     requires: tuple[str, ...] = (),
@@ -395,12 +383,11 @@ def _vision_record(
     return AttrPatch(
         id=patch_id,
         target=f"{_VISION}:Qwen3VLVisionModel.{method}",
-        replace=_vision_method(method, sha, patch_id),
+        replace=_vision_method(globals()[method]),
         requires=requires,
         version_gates=gates,
         rationale=rationale,
-        strategy=strategy
-        + f" Declines when the upstream body digest differs from the reviewed {reviewed} source.",
+        strategy=strategy,
         upstream=(
             f"Megatron-Bridge {reviewed} models/qwen_vl/modelling_qwen3_vl/vision_model.py:"
             f"Qwen3VLVisionModel.{method}"
@@ -420,18 +407,14 @@ _FORWARD_062_ID = "megatron.bridge.qwen3-vl.vision.forward.shape-cache.bridge062
 
 
 def _forward_062(current):
-    from ..._engine.compat import source_sha256
-
-    if source_sha256(current) not in (FORWARD_062_SHA, FORWARD_071_SHA):
-        if not source_digest_matches(current, FORWARD_062_SHA, _FORWARD_062_ID):
-            return None
+    if not compatible_parameters(current, forward):
+        return None
     return wrap_forward_062(current)
 
 
 PATCHES = (
     _vision_record(
         "fast_pos_embed_interpolate",
-        "FAST_POS_EMBED_INTERPOLATE_SHA",
         _VISION_RATIONALE.format(
             what="bilinear interpolation indices and weights built in Python loops "
             "via .tolist() and copied back with torch.tensor"
@@ -442,7 +425,6 @@ PATCHES = (
     ),
     _vision_record(
         "rot_pos_emb",
-        "ROT_POS_EMB_SHA",
         _VISION_RATIONALE.format(
             what="the rotary frequency table sized by a device max().item() and the "
             "per-image rotary position ids"
@@ -452,7 +434,6 @@ PATCHES = (
     ),
     _vision_record(
         "build_packed_seq_params",
-        "BUILD_PACKED_SEQ_PARAMS_SHA",
         _VISION_RATIONALE.format(
             what="cu_seqlens via repeat_interleave/cumsum and a device max"
         ),
@@ -476,8 +457,7 @@ PATCHES = (
             "overrides any of the three helper methods, the upstream forward runs "
             "unchanged (preserving 0.7.1's padded merger zeroing/slicing); otherwise the "
             "eager body matches 0.4.2 and runs with one shared grid_thw host read. "
-            "Requires the three helper patches. Declines when the upstream body digest "
-            "differs from the reviewed 0.6.2-0.7.0 or 0.7.1 source."
+            "Requires the three helper patches and the native graph-mode predicate."
         ),
         upstream=(
             "Megatron-Bridge 0.6.2/0.7.0/0.7.1 (v0.7.1 e5e4889) "

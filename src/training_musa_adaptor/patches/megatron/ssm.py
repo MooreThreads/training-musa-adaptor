@@ -162,14 +162,8 @@ def _dense_dqkwg_tile(original):
 
 
 _GDN_STATE_KERNELS = {
-    "chunk_gated_delta_rule_fwd_kernel_h_blockdim64": (
-        "forward",
-        "5f86d08d87a58d58d1ceab640b7fea78b180afdeb3e53ac5efdaf33cd7ab1731",
-    ),
-    "chunk_gated_delta_rule_bwd_kernel_dhu_blockdim64": (
-        "backward",
-        "2860e059a0ac0c9019a48413258b676a78065990b310c1c7a8e526a18ef4d81c",
-    ),
+    "chunk_gated_delta_rule_fwd_kernel_h_blockdim64": "forward",
+    "chunk_gated_delta_rule_bwd_kernel_dhu_blockdim64": "backward",
 }
 
 
@@ -187,10 +181,9 @@ def _gdn_wide_state_tile(original):
         return None
     tuner = original.fn
     native = tuner.fn.fn
-    metadata = _GDN_STATE_KERNELS.get(native.__name__)
-    if metadata is None:
+    direction = _GDN_STATE_KERNELS.get(native.__name__)
+    if direction is None:
         return None
-    direction, digest = metadata
     stages = (2,) if direction == "forward" else (2, 1)
     config = next(
         (
@@ -520,7 +513,7 @@ PATCHES = (
             upstream="fla-core 0.5.2 common/chunk_delta_h.py.",
             remove_when="The native tuner finishes on mp31 and the 256-wide dense output and gradient parity tests pass.",
         )
-        for kernel, (direction, _) in _GDN_STATE_KERNELS.items()
+        for kernel, direction in _GDN_STATE_KERNELS.items()
     ),
     AttrPatch(
         id="megatron.ssm.fla-dense-dqkwg-tile",

@@ -2,17 +2,47 @@
 
 from __future__ import annotations
 
-import ast
 import functools
-import hashlib
-import inspect
-import textwrap
 from types import FunctionType
 from typing import Any
 
 from ..._engine import AttrPatch, compat
 
-_SOURCE_SHA = "53ad9363f016a0d4c4e2a27f437e54956f23bb98e3be3b186b019b70bb735a95"
+
+def _last_dim_l2_pair(fn):
+    # The fused backend hardcodes these norm options. Check both operands,
+    # independently of comments, surrounding statements and keyword order.
+    import ast
+    import inspect
+    import textwrap
+
+    try:
+        tree = ast.parse(textwrap.dedent(inspect.getsource(fn)))
+    except (OSError, TypeError, SyntaxError):
+        return False
+    operands = []
+    for node in ast.walk(tree):
+        if (
+            not isinstance(node, ast.Call)
+            or not isinstance(node.func, ast.Attribute)
+            or node.func.attr != "norm"
+        ):
+            continue
+        if not isinstance(node.func.value, ast.Name) or len(node.args) > 3:
+            return False
+        options = dict(zip(("p", "dim", "keepdim"), node.args, strict=False))
+        for kw in node.keywords:
+            if kw.arg is None or kw.arg in options:
+                return False
+            options[kw.arg] = kw.value
+        if {k: ast.unparse(v) for k, v in options.items()} != {
+            "p": "2",
+            "dim": "-1",
+            "keepdim": "True",
+        }:
+            return False
+        operands.append(node.func.value.id)
+    return sorted(operands) == ["key_states", "query_states"]
 
 
 def replace_norm(original: Any) -> Any:
@@ -24,30 +54,17 @@ def replace_norm(original: Any) -> Any:
         or getattr(original, "__qualname__", None) != "ZayaQKNorm.forward"
     ):
         return None
-    try:
-        tree = ast.parse(textwrap.dedent(inspect.getsource(original)))
-    except (OSError, TypeError):
-        return None
-    if len(tree.body) != 1 or not isinstance(tree.body[0], ast.FunctionDef):
-        return None
-    definition = tree.body[0]
-    if hashlib.sha256(ast.dump(definition).encode()).hexdigest() != _SOURCE_SHA:
-        return None
-    namespace: dict[str, Any] = {}
-    exec(
-        compile(tree, original.__code__.co_filename, "exec", dont_inherit=True),
-        original.__globals__,
-        namespace,
-    )
-    baseline = namespace[definition.name]
-    if (
-        original.__defaults__ != baseline.__defaults__
-        or original.__kwdefaults__ != baseline.__kwdefaults__
-        or any(
-            getattr(original.__code__, name) != getattr(baseline.__code__, name)
-            for name in ("co_code", "co_consts", "co_names", "co_varnames")
-        )
+    if not compat.has_positional_signature(
+        original, ("self", "query_states", "key_states")
     ):
+        return None
+    # The specialized implementation consumes the learned per-head temperature
+    # and the dtype epsilon from the original L2 normalization contract.
+    if not {"norm", "clamp_min", "finfo", "eps", "temp", "head_dim_scale"}.issubset(
+        original.__code__.co_names
+    ):
+        return None
+    if not _last_dim_l2_pair(original):
         return None
     import torch
 

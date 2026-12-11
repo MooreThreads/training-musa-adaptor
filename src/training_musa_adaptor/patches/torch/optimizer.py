@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import ast
-import copy
 import functools
-import hashlib
 import inspect
 import linecache
 import textwrap
@@ -13,18 +11,6 @@ from types import FunctionType
 from typing import Any
 
 from ..._engine import AttrPatch, compat
-
-_INIT_SHA = "ee731a9063ece10497ffcb1cf8462b05f45c07ea56df256f7a0080818094e5b8"
-_SETSTATE_SHA = "94dd8bf64b3a83ecd364a528a3755129aab414adaef185a3dc2c066567c5c756"
-
-
-def _ast_digest(definition):
-    """SHA-256 of an AST, ignoring the empty ``type_params`` Python 3.12 adds."""
-    node = copy.deepcopy(definition)
-    for item in ast.walk(node):
-        if getattr(item, "type_params", None) == []:
-            delattr(item, "type_params")
-    return hashlib.sha256(ast.dump(node).encode()).hexdigest()
 
 
 def _module_imports(original):
@@ -93,7 +79,7 @@ def _compile_method(tree, original):
     return function
 
 
-def _replace_step_allocation(original, expected_sha, constructor, validate_steps):
+def _replace_step_allocation(original, constructor, validate_steps):
     if type(original) is not FunctionType:
         return None
     if original.__closure__:
@@ -112,8 +98,29 @@ def _replace_step_allocation(original, expected_sha, constructor, validate_steps
     if len(tree.body) != 1 or not isinstance(tree.body[0], ast.FunctionDef):
         return None
     definition = tree.body[0]
-    if _ast_digest(definition) != expected_sha:
+    names = (
+        (
+            "self",
+            "group",
+            "params_with_grad",
+            "grads",
+            "exp_avgs",
+            "exp_avg_sqs",
+            "max_exp_avg_sqs",
+            "state_steps",
+        )
+        if validate_steps
+        else ("self", "state")
+    )
+    if definition.decorator_list or not compat.has_positional_signature(
+        original, names
+    ):
         return None
+    # No defaults need evaluation for these two methods. Annotations are
+    # restored by update_wrapper; avoid re-evaluating upstream annotations.
+    definition.returns = None
+    for arg in definition.args.args:
+        arg.annotation = None
     # Refuse stale source/foreign bytecode, even if inspect finds a known file.
     baseline = _compile_method(tree, original)
     if baseline is None:
@@ -141,20 +148,48 @@ def _replace_step_allocation(original, expected_sha, constructor, validate_steps
         )
     ):
         return None
-    calls = [
-        node
+    # Only rewrite the allocation assigned to the optimizer state's "step" key.
+    # Other uses of torch.zeros/tensor in the method keep their device policy.
+    allocations = [
+        node.value
         for node in ast.walk(definition)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and isinstance(node.func.value, ast.Name)
-        and node.func.value.id == "torch"
-        and node.func.attr == constructor
+        if isinstance(node, ast.Assign)
+        and len(node.targets) == 1
+        and isinstance(node.targets[0], ast.Subscript)
+        and isinstance(node.targets[0].slice, ast.Constant)
+        and node.targets[0].slice.value == "step"
+        and isinstance(node.value, ast.Call)
+        and ast.unparse(node.value.func) == "torch." + constructor
     ]
-    if len(calls) != 1 or any(kw.arg == "device" for kw in calls[0].keywords):
+    if len(allocations) != 1:
         return None
-    calls[0].keywords.append(ast.keyword(arg="device", value=ast.Constant("cpu")))
+    call = allocations[0]
+    if (
+        len(call.args) != 1
+        or len(call.keywords) != 1
+        or call.keywords[0].arg != "dtype"
+        or ast.unparse(call.keywords[0].value) != "torch.float32"
+    ):
+        return None
+    if validate_steps and not (
+        isinstance(call.args[0], ast.Tuple) and not call.args[0].elts
+    ):
+        return None
+    if not validate_steps and not (
+        isinstance(call.args[0], ast.Call)
+        and ast.unparse(call.args[0].func) == "float"
+        and len(call.args[0].args) == 1
+        and isinstance(call.args[0].args[0], ast.Subscript)
+        and isinstance(call.args[0].args[0].slice, ast.Constant)
+        and call.args[0].args[0].slice.value == "step"
+    ):
+        return None
+    call.keywords.append(ast.keyword(arg="device", value=ast.Constant("cpu")))
     if validate_steps:
-        if not isinstance(definition.body[-1], ast.Return):
+        if not isinstance(definition.body[-1], ast.Return) or any(
+            isinstance(node, ast.Return) and node is not definition.body[-1]
+            for node in ast.walk(definition)
+        ):
             return None
         guard = ast.parse("""
 for _musa_step in state_steps:
@@ -175,11 +210,11 @@ for _musa_step in state_steps:
 
 
 def replace_adamw_init_group(original: Any) -> Any:
-    return _replace_step_allocation(original, _INIT_SHA, "zeros", True)
+    return _replace_step_allocation(original, "zeros", True)
 
 
 def replace_adamw_setstate(original: Any) -> Any:
-    return _replace_step_allocation(original, _SETSTATE_SHA, "tensor", False)
+    return _replace_step_allocation(original, "tensor", False)
 
 
 def replace_adamw_load_policy(original: Any) -> Any:
@@ -237,7 +272,7 @@ PATCHES = (
         replace=replace_adamw_setstate,
         version_gates=("torch_musa >=2.9.0,<2.10.0",),
         rationale="Vendor legacy numeric step restoration omits device=cpu, creating a device counter under a MUSA default even though its fused kernel dereferences the counter on the host.",
-        strategy="Verify the exact __setstate__ AST/bytecode and preserve its original __class__ closure for zero-argument super. Add device=cpu to the native legacy-format conversion branch, preserving its format detection and float conversion. Tensor-format checkpoints, hooks, parameter groups and moments retain native behavior; no general cross-optimizer migration or default-device mutation.",
+        strategy="Verify the legacy step allocation and loaded method and preserve its original __class__ closure for zero-argument super. Add device=cpu to the native legacy-format conversion branch, preserving its format detection and float conversion. Tensor-format checkpoints, hooks, parameter groups and moments retain native behavior; no general cross-optimizer migration or default-device mutation.",
         upstream="__setstate__, load_state_dict, value casting and _init_group have identical ASTs in torch_musa v2.7.1 (5ee0a647), v2.9.0 (0680da10), v2.9.1 (a18d871c) and vendor08d66e7. Hardware validation is the current 2.9.0 vendor build; the gate spans the audited 2.9 line and the upper boundary excludes unvalidated stacks.",
         remove_when="Remove when native legacy counter restoration explicitly uses CPU and subclass/super, default-device, save/resume and optimizer-state contracts pass without this patch.",
     ),

@@ -931,7 +931,7 @@ AUDITED_VARIADIC = {
     (
         "megatron_bridge/qwen3_vl_model.py",
         "qwen3_vl_forward_062",
-    ): "source-digest-gated Bridge 0.6.2 model forwards extra kwargs to the language model",
+    ): "signature-checked Bridge 0.6.2 model forwards extra kwargs to the language model",
     (
         "torch/sort.py",
         "_argsort_via_uint8.argsort",

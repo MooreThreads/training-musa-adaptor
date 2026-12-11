@@ -1,22 +1,35 @@
 """Zaya precision dispatch preserves native calls outside its measured scope."""
 
-import ast
-import hashlib
-import inspect
 import math
-import textwrap
 from dataclasses import replace
 from types import FunctionType, SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+import torch
 
 from training_musa_adaptor._engine import compat
 from training_musa_adaptor.patches.transformers import zaya_norm as patch
 
 
 class Owner:
+    use_norm = False
+
     def forward(self, query_states, key_states):
+        if self.use_norm:
+            eps = torch.finfo(query_states.dtype).eps
+            query_states = query_states * (
+                self.head_dim_scale
+                / query_states.norm(p=2, dim=-1, keepdim=True).clamp_min(eps)
+            )
+            key_states = (
+                key_states
+                * (
+                    self.head_dim_scale
+                    / key_states.norm(p=2, dim=-1, keepdim=True).clamp_min(eps)
+                )
+                * self.temp[None, None, :, None]
+            )
         self.calls.append((query_states, key_states))
         return query_states, key_states
 
@@ -43,12 +56,6 @@ def selected(stub_module, monkeypatch):
     )
     original.__module__ = "transformers.models.zaya.modeling_zaya"
     original.__qualname__ = "ZayaQKNorm.forward"
-    digest = hashlib.sha256(
-        ast.dump(
-            ast.parse(textwrap.dedent(inspect.getsource(original))).body[0]
-        ).encode()
-    ).hexdigest()
-    monkeypatch.setattr(patch, "_SOURCE_SHA", digest)
     native_mul, native_div = object(), object()
     stub_module(
         "torch",
@@ -137,6 +144,13 @@ def test_preserves_unselected_calls(selected, case):
         owner.head_dim_scale = object()
     assert wrapped(owner, q, k) == (q, k) and owner.calls == [(q, k)]
     backend.assert_not_called()
+
+
+def test_changed_norm_order_declines():
+    def l1_keys(self, query_states, key_states):
+        return query_states.norm(2, -1, True), key_states.norm(1, -1, True)
+
+    assert not patch._last_dim_l2_pair(l1_keys)
 
 
 def test_unknown_source_declines():
