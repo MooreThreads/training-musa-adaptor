@@ -81,10 +81,17 @@ build-wheel:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
   before_script:
     - python --version
-    - python -m pip install --upgrade pip build wheel twine packaging
+    - python -m pip install --upgrade pip
+    # 基础镜像的 wheel/setuptools 由 apt 安装，dist-info 里没有 RECORD，pip 升级
+    # 会停在卸载阶段并报 uninstall-no-record-file（上一版 CI 即失败于此）。
+    # --ignore-installed 把工具链装进 /usr/local 覆盖系统副本，跳过卸载，也让
+    # 构建工具版本不随镜像内容漂移。
+    - python -m pip install --ignore-installed build wheel twine packaging setuptools
   script:
     - rm -rf dist
-    - python -m build --wheel
+    # 工具链已在本环境装好：不走 build 的隔离虚拟环境，避免依赖基础镜像的
+    # python3-venv/ensurepip；构建依赖由上面这一步固定。
+    - python -m build --wheel --no-isolation
     - |
       set -eu
       set -- dist/*.whl
