@@ -445,6 +445,8 @@ PATCHES += (
 # torch_musa._MUSAC._musa_exchangeDevice builtin is then marked skipped
 # and fullgraph tracing fails with Unsupported.
 def replace_musa_device_context_map(original: Any) -> Any:
+    import sys
+
     import torch
 
     if (
@@ -454,14 +456,21 @@ def replace_musa_device_context_map(original: Any) -> Any:
     ):
         return None
     musa = torch.musa
-    # getattr probes defaulting to None read as Any | None; the guards
-    # below narrow them at runtime, the annotations mirror 53753b2.
-    device_cls: Any = getattr(musa, "device", None)
-    exchange: Any = getattr(musa, "_exchange_device", None)
-    maybe_exchange: Any = getattr(musa, "_maybe_exchange_device", None)
-    # torch_musa keeps its index parser on the core device module; the
-    # public torch.musa namespace does not export _get_device_index.
     core_device = getattr(getattr(musa, "core", None), "device", None)
+    provider = musa
+    device_cls: Any = getattr(musa, "device", None)
+    if (
+        device_cls is None
+        and musa is sys.modules.get("torch_musa")
+        and getattr(getattr(musa, "__spec__", None), "_initializing", False)
+    ):
+        # Importing torch_musa.distributed can load Dynamo before _full
+        # re-exports these handles. core.device is already initialized.
+        core_device = sys.modules.get("torch_musa.core.device")
+        provider = core_device
+        device_cls = getattr(core_device, "Device", None)
+    exchange: Any = getattr(provider, "_exchange_device", None)
+    maybe_exchange: Any = getattr(provider, "_maybe_exchange_device", None)
     get_index: Any = getattr(core_device, "_get_musa_device_index", None)
     if (
         not isinstance(device_cls, type)

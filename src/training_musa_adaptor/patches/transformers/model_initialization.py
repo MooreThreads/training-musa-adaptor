@@ -200,6 +200,45 @@ def replace_double_exp_scope(original: Any) -> Any:
     return forward
 
 
+def replace_contrastive_cross_entropy_scope(original: Any) -> Any:
+    """Materialize only OneFormer's transposed float32 contrastive logits."""
+
+    import torch
+    from torch.overrides import TorchFunctionMode
+
+    musa: Any = getattr(torch, "musa", None)
+    if musa is None or not musa.is_available():
+        return None
+    cross_entropy = torch.nn.functional.cross_entropy
+
+    class ContiguousContrastiveLogits(TorchFunctionMode):
+        def __torch_function__(self, func, types, args=(), kwargs=None):
+            kwargs = kwargs or {}
+            value = args[0] if args else kwargs.get("input")
+            if (
+                func is cross_entropy
+                and type(value) is torch.Tensor
+                and value.device.type == "musa"
+                and value.dtype == torch.float32
+                and value.ndim == 2
+                and not value.is_contiguous()
+            ):
+                # MUSA's fused CE has incorrect gradients for this layout.
+                # A differentiable device copy preserves values and arguments.
+                if args:
+                    args = (value.contiguous(), *args[1:])
+                else:
+                    kwargs = {**kwargs, "input": value.contiguous()}
+            return func(*args, **kwargs)
+
+    @functools.wraps(original)
+    def forward(self, contrastive_queries_logits, text_queries):
+        with ContiguousContrastiveLogits():
+            return original(self, contrastive_queries_logits, text_queries)
+
+    return forward
+
+
 def replace_silog_target(original: Any) -> Any:
     import torch
 
@@ -250,6 +289,16 @@ PATCHES = (
             strategy="For plain MUSA grad_output with an identity branch, call the captured backward and move its existing identity gradient from slot 5 to slot 4, returning six entries. Preserve the original STE arithmetic, scale non-gradients, CPU/subclass/no-identity paths and staticmethod descriptor. No host transfer or new kernel.",
             upstream="FixedPointMul.forward/backward and QuantAct.forward are identical in v5.15.1, v5.16.0, v5.16.1 and v5.17.0; original CPU and MUSA actual apply both lose identity.grad. See 2026-10-08 residual acceptance.",
             remove_when="Remove when upstream returns the identity gradient in the correct input slot; verify actual apply, broadcast residuals, scale gradients, accumulation and optimizer updates with the patch disabled.",
+        ),
+        AttrPatch(
+            id="transformers.oneformer.loss.contiguous-cross-entropy",
+            target="transformers.models.oneformer.modeling_oneformer:OneFormerLoss.loss_contrastive",
+            replace=replace_contrastive_cross_entropy_scope,
+            version_gates=("transformers >=5.16,<5.20", "torch_musa >=2.13,<2.14"),
+            rationale="MUSA 2.13 fused cross_entropy returns incorrect input gradients for the transposed float32 contrastive logits despite matching the CPU forward loss.",
+            strategy="Within loss_contrastive only, materialize noncontiguous plain 2D MUSA float32 cross_entropy input on the same device. Preserve all other arguments, gradient flow, original logits storage, CPU and other dtypes. Adds one batch-by-batch float32 copy for the image loss.",
+            upstream="OneFormerLoss.loss_contrastive uses logits_per_text.t() for image CE; see the release audit and S5000 gradient comparison in PATCH_LEDGER.",
+            remove_when="Remove when native MUSA fused CE backward matches CPU for transposed logits; verify both contrastive branches and feature/logit-scale gradients without the patch.",
         ),
         AttrPatch(
             id="transformers.oneformer.loss.double-exp",

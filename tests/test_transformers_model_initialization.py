@@ -106,6 +106,34 @@ def test_fixed_point_round_declines_without_musa(monkeypatch):
     )
 
 
+@pytest.mark.parametrize(
+    "hf,musa,blocked",
+    [
+        ("5.16.0", "2.13.0.post1", False),
+        ("5.19.0", "2.13.1+vendor", False),
+        ("5.16rc1", "2.13", True),
+        ("5.20", "2.13", True),
+        ("5.17", "2.13rc1", True),
+        ("5.17", "2.14", True),
+    ],
+)
+def test_oneformer_transposed_ce_release_window(monkeypatch, hf, musa, blocked):
+    from training_musa_adaptor._engine import compat
+
+    spec = next(
+        p
+        for p in patch.PATCHES
+        if p.id == "transformers.oneformer.loss.contiguous-cross-entropy"
+    )
+    monkeypatch.setattr(
+        compat, "distribution_version", {"transformers": hf, "torch-musa": musa}.get
+    )
+    assert (
+        any(compat.check_version_gate(gate)[0] for gate in spec.version_gates)
+        is blocked
+    )
+
+
 def test_double_exp_scope_keeps_cpu_dtype_and_gradient(monkeypatch):
     monkeypatch.setattr(
         torch, "musa", SimpleNamespace(is_available=lambda: True), raising=False
@@ -134,6 +162,7 @@ def test_double_exp_scope_keeps_cpu_dtype_and_gradient(monkeypatch):
     [
         patch.replace_fixed_point_double_round,
         patch.replace_double_exp_scope,
+        patch.replace_contrastive_cross_entropy_scope,
     ],
 )
 def test_double_scope_delegates_out_and_unwinds_errors(monkeypatch, factory):

@@ -211,6 +211,15 @@ def main():
     torch.backends.mudnn.allow_tf32 = False
     loss_original = inspect.unwrap(OneFormerLoss.loss_contrastive)
     loss_wrapper = patch.replace_double_exp_scope(loss_original)
+    from training_musa_adaptor._engine.compat import check_version_gate
+
+    ce_patch = next(
+        p
+        for p in patch.PATCHES
+        if p.id == "transformers.oneformer.loss.contiguous-cross-entropy"
+    )
+    if not any(check_version_gate(g)[0] for g in ce_patch.version_gates):
+        loss_wrapper = ce_patch.replace(loss_wrapper)
     torch.manual_seed(17)
     queries = torch.randn(3, 2, 4, device=cpu)
     texts = torch.randn(3, 2, 4, device=cpu)

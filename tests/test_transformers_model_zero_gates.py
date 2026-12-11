@@ -35,7 +35,13 @@ _SHAPES_WIDE = {
 
 def test_declared_pins_match_audited_deployment():
     for item in model_initialization.PATCHES + moe_counts.PATCHES:
-        assert item.version_gates == _WIDE_GATES
+        if item.id == "transformers.oneformer.loss.contiguous-cross-entropy":
+            assert item.version_gates == (
+                "transformers >=5.16,<5.20",
+                "torch_musa >=2.13,<2.14",
+            )
+        else:
+            assert item.version_gates == _WIDE_GATES
     selected_shapes = [item for item in model_shapes.PATCHES if item.id in _SHAPES_WIDE]
     assert len(selected_shapes) == 3
     for item in selected_shapes:

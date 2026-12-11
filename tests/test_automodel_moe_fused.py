@@ -135,6 +135,8 @@ def run_process(root, code, *, extra_env=None):
             [str(root), str(Path(__file__).resolve().parents[1] / "src")]
         ),
     )
+    # MATE resolves a build target when torchada imports it, even for the CPU fallback.
+    environment.setdefault("MATE_MUSA_ARCH_LIST", "3.1")
     if extra_env:
         environment.update(extra_env)
     return subprocess.run(
