@@ -868,6 +868,7 @@ ROPE_DEVICE_SCRIPT = textwrap.dedent("""
 """)
 
 
+@pytest.mark.musa
 def test_musa_rope_matches_upstream_on_device(bridge_result):
     run = subprocess.run(
         [sys.executable, "-c", ROPE_DEVICE_SCRIPT],
@@ -902,7 +903,7 @@ def _identity_image_handler(key, data):
     return data  # the raw bytes, so the test compares payloads
 
 
-def test_video_handler_reads_paths_and_nearby_zip(tmp_path):
+def test_video_handler_reads_paths_and_nearby_zip(tmp_path, monkeypatch):
     import pickle
     import zipfile
 
@@ -916,11 +917,14 @@ def test_video_handler_reads_paths_and_nearby_zip(tmp_path):
             self.extensions_mapping = {"jpgs": "jpg", "mp4s": "jpg", "videos": "jpg"}
             self.image_handler = _identity_image_handler
 
-    stub = types.ModuleType("megatron.bridge.data.energon.task_encoder_utils")
+    stub = types.ModuleType("synthetic_task_encoder_utils")
     stub.safe_pickle_loads = pickle.loads
     # Like Bridge, the patched class is what the upstream module/name resolves to.
     Base.__module__, Base.__qualname__ = stub.__name__, "videohandler"
     stub.videohandler = video_handler_with_paths(Base)
+    monkeypatch.setitem(
+        sys.modules, "megatron.bridge.data.energon.task_encoder_utils", stub
+    )
     sys.modules[stub.__name__] = stub
     try:
         handler = stub.videohandler("torchrgb", vision_root=str(tmp_path))

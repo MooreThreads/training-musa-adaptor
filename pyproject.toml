@@ -66,6 +66,7 @@ testpaths = ["tests"]
 addopts = "-ra"
 markers = [
     "musa: needs a live MUSA stack (torch_musa + device); skipped otherwise",
+    "multinode: requires more than one host",
     "integration: needs TMA_RUN_INTEGRATION=1",
 ]
 
@@ -103,6 +104,15 @@ ignore = [
 python_version = "3.10"
 files = ["src"]
 ignore_missing_imports = true
+# Type third-party packages as Any even when they are installed, so `mypy`
+# reports this repository's own errors only. The runtime patches deliberately
+# reach for MUSA-only attributes (`torch.musa`, torch_musa ops) and torch
+# internals (dynamo StreamVariable, inductor templates) that upstream PEP 561
+# stubs never declare, and follow_imports of those stubs also varies with the
+# torch release installed. Without this flag a developer machine without the
+# MUSA stack and the CI image with it report different error sets for the same
+# commit; keep the gate environment-independent.
+no_site_packages = true
 check_untyped_defs = true
 warn_unused_ignores = false
 exclude = ["build", "dist"]

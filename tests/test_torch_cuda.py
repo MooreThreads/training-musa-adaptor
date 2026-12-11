@@ -1354,9 +1354,8 @@ def test_transformers_modeling_first_order_uses_modeling_utils_boundary():
         )
     # The in-flight completion boundary applies AttrPatch after model execution;
     # the already missed root Hook above is still not replayed.
-    assert statuses["transformers.qwen3-vl.text-rms-norm.fused-torch"] == (
-        "applied" if musa else "skipped"
-    )
+    # The wrapper delegates CPU tensors when called; binding is device independent.
+    assert statuses["transformers.qwen3-vl.text-rms-norm.fused-torch"] == "applied"
 
 
 # ---------------------------------------------------------------------------

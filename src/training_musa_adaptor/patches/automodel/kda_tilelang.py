@@ -219,6 +219,7 @@ def replace_chunk_kda(original: Any) -> Any:
             extra=kwargs,
         )
         if reason is None:
+            assert stash is not None  # _unsupported rejects a missing gate.
             try:
                 out, _ = ops.kimi_delta_attention(
                     q,

@@ -291,6 +291,7 @@ def test_checkpoint_exit_policy(iteration, elapsed, saves, exits):
 
 
 @pytest.mark.integration
+@pytest.mark.musa
 def test_two_rank_control_collectives():
     import os
     import subprocess

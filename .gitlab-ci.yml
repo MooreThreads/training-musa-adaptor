@@ -1,0 +1,117 @@
+# 分层流水线：MR 只跑质量门禁（lint + 单机无卡测试）；合入 master 后
+# 复跑质量门禁并构建 wheel。build-wheel 的 Job 名是 README 固定下载入口的
+# 锚点，不可改名。门禁复用本地同一套 scripts/ci 脚本，不在本文件重抄命令。
+stages:
+  - quality
+  - build
+
+default:
+  # 两个 Job 共用内网 Harbor 的 Python 3.12、Torch/MUSA 2.13 编译镜像。
+  image: "sh-harbor.mthreads.com/mcctest/musa-compile:ubuntu24.04-py312-s5000-5.3.0-2.13.0.post1"
+
+# 只为 MR 事件与 master push 建流水线：特性分支直接 push 不建分支流水线
+# （避免 branch + MR 双跑），tag 不建。
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+
+quality:
+  stage: quality
+  tags:
+    - hz-devops-k8s
+  variables:
+    PIP_INDEX_URL: "https://sh-repo.mthreads.com/repo/api/pypi/devops-pypi-virtual/simple"
+    KUBERNETES_CPU_REQUEST: "2"
+    KUBERNETES_CPU_LIMIT: "4"
+    KUBERNETES_MEMORY_REQUEST: "4Gi"
+    KUBERNETES_MEMORY_LIMIT: "16Gi"
+    # 4 核容器内默认保留 4 核会把 CPU 预算压到 1，改为保留 1 核。
+    TMA_CI_RESERVED_CORES: "1"
+  # 无 job 级 rules：workflow 建立的每条流水线（MR、master）都要过质量门禁。
+  script:
+    - python --version
+    - python -m pip install --quiet ruff==0.16.8 black==26.5.1 isort==5.13.2 mypy pytest numpy setuptools
+    - python -m pip install --no-deps -e .
+    - |
+      set -eu
+      if ! python -c "import torch_musa" >/dev/null 2>&1; then
+        MUSA_VERSION="5.3.0"
+        MUSA_LIB_DIR="/usr/lib/x86_64-linux-gnu"
+        MUSA_BASE_URL="https://sh-repo.mthreads.com/repo/repository/mcc-ci-products/${MUSA_VERSION}/libmusa.so"
+        mkdir -p "${MUSA_LIB_DIR}"
+        for name in libmusa.so libmusa.so.1 "libmusa.so.${MUSA_VERSION}"; do
+          curl --silent --show-error --location --fail --retry 3 \
+            --output "${MUSA_LIB_DIR}/${name}" "${MUSA_BASE_URL}/${name}"
+        done
+      fi
+    - |
+      python - <<'PY'
+      import sys
+      import torch
+      print("python:", sys.version.split()[0])
+      print("torch:", torch.__version__)
+      try:
+          import torch_musa
+      except Exception as exc:
+          print("torch_musa import:", repr(exc))
+      else:
+          print("torch_musa:", getattr(torch_musa, "__version__", "unknown"))
+      try:
+          print("musa device count:", torch.musa.device_count())
+      except Exception as exc:
+          print("musa device probe:", repr(exc))
+      PY
+    # 先完成上面的运行库修复，再安装需要导入 torch 的测试依赖。
+    - |
+      python -c 'from importlib.metadata import version; print("torch==" + version("torch"))' > /tmp/tma-ci-constraints.txt
+      DS_BUILD_OPS=0 python -m pip install --constraint /tmp/tma-ci-constraints.txt \
+        "deepspeed==0.19.9" "transformers==5.17.0" "accelerate==1.16.0" \
+        "opencv-python-headless==4.11.0.86" av scipy
+    - bash scripts/ci/lint.sh
+    - PYTEST_ADDOPTS="--strict-markers -m 'not musa and not multinode'" bash scripts/ci/unit-tests.sh
+
+build-wheel:
+  stage: build
+  tags:
+    - hz-devops-k8s
+  variables:
+    PIP_INDEX_URL: "https://sh-repo.mthreads.com/repo/api/pypi/devops-pypi-virtual/simple"
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+  before_script:
+    - python --version
+    - python -m pip install --upgrade pip build wheel twine packaging
+  script:
+    - rm -rf dist
+    - python -m build --wheel
+    - |
+      set -eu
+      set -- dist/*.whl
+      if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
+        echo 'ERROR: expected exactly one wheel in dist/'
+        exit 1
+      fi
+      python -m wheel tags --build="1g${CI_COMMIT_SHORT_SHA}" --remove "$1"
+    - python -m twine check dist/*.whl
+    - python -m pip install --no-deps --target /tmp/wheel-smoke dist/*.whl
+    - |
+      python - <<'PY'
+      import os
+      from pathlib import Path
+      from packaging.utils import parse_wheel_filename
+
+      wheels = list(Path("dist").glob("*.whl"))
+      assert len(wheels) == 1, f"expected one wheel: {wheels}"
+      filename = wheels[0].name
+      dist_name, version, build, tags = parse_wheel_filename(filename)
+      expected = (1, "g" + os.environ["CI_COMMIT_SHORT_SHA"])
+      assert build == expected, (filename, build, expected)
+      print(f"validated: {filename}; name={dist_name}; version={version}")
+      PY
+  artifacts:
+    name: "wheel-${CI_COMMIT_REF_SLUG}-${CI_COMMIT_SHORT_SHA}"
+    when: on_success
+    paths:
+      - dist/*.whl
+    expire_in: 7 days

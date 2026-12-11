@@ -216,6 +216,7 @@ def test_native_musa_gate(version, allowed, patch_id):
         "import transformers.utils; import training_musa_adaptor as tma; tma.install()",
     ],
 )
+@pytest.mark.musa
 def test_native_musa_real_import_order(imports, tmp_path):
     import importlib.metadata
     import subprocess

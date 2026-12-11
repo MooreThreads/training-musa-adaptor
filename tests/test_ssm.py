@@ -574,6 +574,7 @@ def test_broken_torch_musa_op_extension_stack_reports_original_error(
     )
     stub_module("torch_musa_op_extension", __path__=[])
     stub_module("torch_musa_op_extension.attention", flash_attention=object())
+    stub_module("torch_musa_op_extension.attention.gated_delta_net")
     import pytest
 
     from training_musa_adaptor._engine.errors import TrainingMusaAdaptorError
@@ -639,6 +640,7 @@ def test_fla_fallback_receives_the_original_arguments(engine, stub_module):
     assert core_original.calls == [((q, k, v), kwargs)]
 
 
+@pytest.mark.musa
 def test_gdn_hardware_smoke():
     """Real-kernel GDN validation on MUSA (TileLang dispatch, numerics,
     demotion and switch-off)."""

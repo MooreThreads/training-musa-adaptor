@@ -11,7 +11,6 @@ from pathlib import Path
 import pytest
 
 torch = pytest.importorskip("torch")
-pytest.importorskip("mudnn.deepseek_sparse_attention.indexer_forward.api_mp31")
 
 from training_musa_adaptor.backends import automodel_support as _support  # noqa: E402
 from training_musa_adaptor.patches.automodel import (  # noqa: E402
@@ -227,6 +226,7 @@ def _make_kernel_stub(recorded):
 
 
 def test_factory_wraps_target(checkout, monkeypatch):
+    pytest.importorskip("mudnn.deepseek_sparse_attention.indexer_forward.api_mp31")
     root, model_py = checkout
     model = _install_synthetic(monkeypatch, root, model_py)
     original = model.KimiDSAIndexer.select
@@ -266,6 +266,7 @@ def test_factory_requires_active_boundary(checkout, monkeypatch):
 
 
 def test_select_early_out_returns_allowed_verbatim(checkout, monkeypatch):
+    monkeypatch.setattr(_mp, "load_mudnn_indexer", lambda: _make_kernel_stub([]))
     root, model_py = checkout
     model = _install_synthetic(monkeypatch, root, model_py)
     try:
@@ -280,6 +281,7 @@ def test_select_early_out_returns_allowed_verbatim(checkout, monkeypatch):
 
 
 def test_select_off_device_falls_back_to_original(checkout, monkeypatch, caplog):
+    monkeypatch.setattr(_mp, "load_mudnn_indexer", lambda: _make_kernel_stub([]))
     root, model_py = checkout
     model = _install_synthetic(monkeypatch, root, model_py)
     original = model.KimiDSAIndexer.select
@@ -358,6 +360,7 @@ def test_mp31_select_operator_error_propagates(checkout, monkeypatch):
 
 
 def test_full_routing_applies_wrapper(checkout):
+    pytest.importorskip("mudnn.deepseek_sparse_attention.indexer_forward.api_mp31")
     root, _ = checkout
     code = f"""
 import training_musa_adaptor as tma

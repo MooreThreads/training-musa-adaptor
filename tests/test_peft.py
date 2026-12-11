@@ -112,9 +112,9 @@ def test_version_gate_bounds(monkeypatch, installed, applies):
     assert blocked is not applies
 
 
-def test_engine_applies_patch_at_peft_boundary(stub_module):
+def test_engine_applies_patch_at_peft_boundary(stub_module, monkeypatch):
     """The AttrPatch lands on peft.import_utils when the module is present."""
-    from importlib.metadata import version as dist_version
+    monkeypatch.setattr(_compat, "distribution_version", lambda name: "0.20.0")
 
     original = Mock(return_value=False, __name__="is_torchao_available")
     module = stub_module("peft.import_utils", is_torchao_available=original)
@@ -126,13 +126,8 @@ def test_engine_applies_patch_at_peft_boundary(stub_module):
     try:
         engine.install()
         state = {r["id"]: r["status"] for r in engine.report()["patches"]}
-        # The real peft (0.19.1) is installed in this environment, so the gate
-        # applies; a different installed version would skip instead.
-        if dist_version("peft").startswith(("0.19", "0.20", "0.21")):
-            assert state["peft.lora.torchao-probe.version-compat"] == "applied"
-            assert module.is_torchao_available is not original
-            assert module.is_torchao_available() is False
-        else:
-            assert state["peft.lora.torchao-probe.version-compat"] != "applied"
+        assert state["peft.lora.torchao-probe.version-compat"] == "applied"
+        assert module.is_torchao_available is not original
+        assert module.is_torchao_available() is False
     finally:
         engine.uninstall()

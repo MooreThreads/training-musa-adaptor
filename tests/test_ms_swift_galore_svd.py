@@ -128,16 +128,14 @@ def test_unaudited_device_falls_back_to_original(monkeypatch):
 # ------------------------------------------------------------------
 
 
-def _musa_available() -> bool:
-    try:
-        torch.empty(1, device="musa")
-    except Exception:
-        return False
-    return True
+@pytest.fixture
+def musa_device():
+    if not hasattr(torch, "musa") or not torch.musa.is_available():
+        pytest.skip("no MUSA device")
 
 
-@pytest.mark.skipif(not _musa_available(), reason="no MUSA device")
-def test_musa_tensor_returns_musa_result(replacement):
+@pytest.mark.musa
+def test_musa_tensor_returns_musa_result(replacement, musa_device):
     torch.manual_seed(4)
     weights = torch.randn(8, 4, device="musa")
     B = replacement(None, weights, 2, "right")
@@ -150,8 +148,8 @@ def test_musa_tensor_returns_musa_result(replacement):
     assert torch.allclose(B @ B.t(), torch.eye(2, device="musa"), atol=1e-5)
 
 
-@pytest.mark.skipif(not _musa_available(), reason="no MUSA device")
-def test_musa_bfloat16_round_trip(replacement):
+@pytest.mark.musa
+def test_musa_bfloat16_round_trip(replacement, musa_device):
     torch.manual_seed(5)
     weights = torch.randn(8, 4, dtype=torch.bfloat16, device="musa")
     A, B = replacement(None, weights, 2, "full")

@@ -216,7 +216,6 @@ def test_real_buffer_accounting():
     assert '"cases": 8' in result.stdout
 
 
-@pytest.mark.musa
 def test_late_bool_alias_ownership(tmp_path):
     import importlib.util
     import subprocess

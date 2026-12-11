@@ -697,6 +697,7 @@ def test_dispatcher_gates_tile_releases():
 
 
 @pytest.mark.integration
+@pytest.mark.musa
 def test_musa_fused_rope_parity():
     """The installed kernels against a real Megatron and MUSA device.
 

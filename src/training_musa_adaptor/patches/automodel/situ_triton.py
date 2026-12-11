@@ -201,14 +201,10 @@ def replace_attn_res_applies(original):
     return _attn_res_triton_applies
 
 
-_COMMON = dict(
-    version_gates=_support.VERSION_GATES,
-    upstream=_UPSTREAM,
-    remove_when=(
-        "NeMo AutoModel drops the CUDA-only availability/device gates on the "
-        "SiTU / attention-residual Triton kernels (or triton-musa leaves the "
-        "audited kernel contract)."
-    ),
+_REMOVE_WHEN = (
+    "NeMo AutoModel drops the CUDA-only availability/device gates on the "
+    "SiTU / attention-residual Triton kernels (or triton-musa leaves the "
+    "audited kernel contract)."
 )
 
 PATCHES = (
@@ -229,7 +225,9 @@ PATCHES = (
             "kernels inline NVIDIA PTX, and arm the portable libdevice "
             "kernels instead."
         ),
-        **_COMMON,
+        version_gates=_support.VERSION_GATES,
+        upstream=_UPSTREAM,
+        remove_when=_REMOVE_WHEN,
     ),
     AttrPatch(
         id=SITU_APPLIES_ID,
@@ -246,7 +244,9 @@ PATCHES = (
             "module-global flag reads unchanged (through the live situ "
             "namespace)."
         ),
-        **_COMMON,
+        version_gates=_support.VERSION_GATES,
+        upstream=_UPSTREAM,
+        remove_when=_REMOVE_WHEN,
     ),
     AttrPatch(
         id=ATTN_RES_ENABLE_ID,
@@ -262,7 +262,9 @@ PATCHES = (
             "Arm the same process flag gated only on _HAVE_SITU_TRITON; the "
             "per-call predicate stays the real device and shape gate."
         ),
-        **_COMMON,
+        version_gates=_support.VERSION_GATES,
+        upstream=_UPSTREAM,
+        remove_when=_REMOVE_WHEN,
     ),
     AttrPatch(
         id=ATTN_RES_APPLIES_ID,
@@ -278,6 +280,8 @@ PATCHES = (
             "keep the rank/shape conditions and the MAX_ENTRIES/MAX_HIDDEN "
             "bound reads unchanged (through the live situ namespace)."
         ),
-        **_COMMON,
+        version_gates=_support.VERSION_GATES,
+        upstream=_UPSTREAM,
+        remove_when=_REMOVE_WHEN,
     ),
 )

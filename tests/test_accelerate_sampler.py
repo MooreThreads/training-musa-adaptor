@@ -210,7 +210,6 @@ def test_real_sampler_factory_and_generator_contracts():
         assert '"status": "PASS"' in result.stdout
 
 
-@pytest.mark.musa
 def test_real_distribution_metadata_gate():
     """The production metadata spelling and gate must agree without stubs."""
     from importlib.metadata import version

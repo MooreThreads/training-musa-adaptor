@@ -81,7 +81,13 @@ def test_mem_monitor_shim_installs_through_engine(engine, tmp_path, monkeypatch)
     monkeypatch.setattr(_transformer_engine, "_te_fork_needs_mem_monitor", lambda: True)
     import sys
 
-    sys.modules.pop("musa_patch", None)
+    for name in (
+        "megatron",
+        "megatron.core",
+        "megatron.core.parallel_state",
+        "musa_patch",
+    ):
+        monkeypatch.delitem(sys.modules, name, raising=False)
     pkg = tmp_path / "megatron" / "core"
     pkg.mkdir(parents=True)
     (tmp_path / "megatron" / "__init__.py").write_text("")
@@ -500,6 +506,7 @@ def test_factory_shim_alias_declines_unrelated_capture(monkeypatch, factory_modu
         torch.arange = previous
 
 
+@pytest.mark.musa
 def test_factory_shim_compat_end_to_end_subprocess():
     """With auto-activation, eager torch.jit.script over factories survives TE."""
     pytest.importorskip("torch_musa")

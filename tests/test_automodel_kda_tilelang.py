@@ -234,6 +234,8 @@ assert got_state is None and ref_state is None
 def test_missing_operator_raises_loud_on_import(checkout):
     root, _, _ = checkout
     code = f"""
+import sys
+sys.modules["torch_musa_op_extension"] = None
 from training_musa_adaptor import TrainingMusaAdaptorError
 from training_musa_adaptor._engine import HookPatch
 from training_musa_adaptor.backends import automodel_support as support

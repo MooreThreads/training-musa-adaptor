@@ -1406,7 +1406,7 @@ def test_index_put_workaround_flips_det_only_inside_capture(monkeypatch):
         return "sentinel"
 
     wrapped = _torch_ops.replace_index_put_capture(_packetize(fake_original))
-    t, v = object(), object()
+    t, v = types.SimpleNamespace(device=types.SimpleNamespace(type="musa")), object()
     assert wrapped(t, [None, None], v, True) == "sentinel"
     assert seen["args"] == (t, [None, None], v, True)
     assert seen["det_at_call"] is False
@@ -1447,7 +1447,7 @@ def test_index_put_passthrough_outside_capture(monkeypatch, variant):
         return "sentinel"
 
     wrapped = _torch_ops.replace_index_put_capture(_packetize(fake_original))
-    t, v = object(), object()
+    t, v = types.SimpleNamespace(device=types.SimpleNamespace(type="musa")), object()
     assert wrapped(t, [None, None], v, True) == "sentinel"
     assert seen["args"] == (t, [None, None], v, True)
     assert flips == []
@@ -1479,7 +1479,12 @@ def test_index_put_original_exception_propagates_and_restores(monkeypatch):
 
     wrapped = _torch_ops.replace_index_put_capture(_packetize(boom))
     with pytest.raises(RuntimeError, match="native failure"):
-        wrapped(object(), [None], object(), True)
+        wrapped(
+            types.SimpleNamespace(device=types.SimpleNamespace(type="musa")),
+            [None],
+            object(),
+            True,
+        )
     assert flips == [False, True]
     assert state["det"] is True
 
@@ -2219,6 +2224,7 @@ def test_linalg_svd_real_native_self_serves_or_declines():
     torch.testing.assert_close((U[:, : S.shape[-1]] * S) @ Vh, A, rtol=1e-4, atol=1e-5)
 
 
+@pytest.mark.musa
 def test_linalg_qr_musa_tensor_passes_to_native(torch_musa_runtime, monkeypatch):
     """MUSA 输入透传契约：torch_musa 的 geqrf kernel 原生可用（探针亲证，
     Q/R reduced 形态正确），替换体不接管 MUSA 调用。"""
@@ -2230,6 +2236,7 @@ def test_linalg_qr_musa_tensor_passes_to_native(torch_musa_runtime, monkeypatch)
     assert wrapped(A) is sentinel
 
 
+@pytest.mark.musa
 def test_linalg_svd_musa_tensor_passes_to_native(torch_musa_runtime, monkeypatch):
     """MUSA 输入透传契约（svd 无可用 MUSA kernel 是独立 vendor 缺口：
     原生如实抛 LAPACK 错误，不由本补丁扩大范围接管——ms-swift GaLore
@@ -2394,6 +2401,7 @@ def test_linalg_det_real_native_self_serves_or_declines():
     torch.testing.assert_close(fn(A), torch.tensor(8.0))
 
 
+@pytest.mark.musa
 def test_linalg_det_musa_tensor_passes_to_native(torch_musa_runtime, monkeypatch):
     """MUSA 输入透传契约（det 在 MUSA 的可用性属 vendor 侧问题：与 svd
     同族，本补丁不接管 MUSA 调用，原生行为如实保留）。"""

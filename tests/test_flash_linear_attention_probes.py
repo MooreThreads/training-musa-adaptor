@@ -145,6 +145,7 @@ print(getattr(import_utils.is_flash_linear_attention_available, '_tma_native_mus
 """
 
 
+@pytest.mark.musa
 def test_unpatched_gate_stays_closed_when_fla_present(tmp_path):
     _require_musa_transformers()
     lines = _probe(
@@ -166,6 +167,7 @@ def test_unpatched_gate_stays_closed_when_fla_present(tmp_path):
         "import torch",
     ],
 )
+@pytest.mark.musa
 def test_patched_gate_opens_when_fla_present(tmp_path, imports):
     from tests.conftest import write_patch_config
 

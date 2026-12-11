@@ -1188,6 +1188,9 @@ def replace_index_put_capture(original: Any) -> Any:
         def __call__(self, /, *args: _P.args, **kwargs: _P.kwargs) -> _T:
             if not torch.are_deterministic_algorithms_enabled():
                 return original(*args, **kwargs)
+            target = args[0] if args else kwargs.get("self")
+            if getattr(getattr(target, "device", None), "type", None) != "musa":
+                return original(*args, **kwargs)
             musa = getattr(torch, "musa", None)
             capturing = (
                 getattr(musa, "is_current_stream_capturing", None)

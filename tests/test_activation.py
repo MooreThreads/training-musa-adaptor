@@ -253,20 +253,40 @@ def test_autoload_force_patches_torch_targets_at_torch_completion():
             "-c",
             textwrap.dedent("""
                 import torch
-                fn = torch.nn.functional.scaled_dot_product_attention
-                code = getattr(fn, '__code__', None)
-                assert code is not None
-                assert code.co_filename.endswith('sdpa_flash.py')
                 from training_musa_adaptor import activation
+                from training_musa_adaptor._engine.compat import (
+                    check_version_gate, module_source_contains,
+                )
+
                 assert activation.ENGINE._installed
                 assert activation.ENGINE._config_ready
                 assert not activation.bootstrap_errors
                 report = activation.report()
                 assert 'bootstrap_errors' not in report
                 records = {record['id']: record for record in report['patches']}
-                assert records['torch.ops.sdpa.flash-head256-local-fa3'][
-                    'status'
-                ] == 'applied'
+                record = records['torch.ops.sdpa.flash-head256-local-fa3']
+                fn = torch.nn.functional.scaled_dot_product_attention
+                code = getattr(fn, '__code__', None)
+                wrapped = code is not None and code.co_filename.endswith('sdpa_flash.py')
+                expected_skip = None
+                for gate in record['version_gates']:
+                    blocked, detail = check_version_gate(gate)
+                    if blocked:
+                        expected_skip = 'version gate: ' + detail
+                        break
+                else:
+                    if not module_source_contains(
+                        'flash_attn_3.interface',
+                        'from mate.mha_interface import (',
+                        'return mate_flash_attn_varlen_func(',
+                    ):
+                        expected_skip = 'patch declined to run'
+                if expected_skip is None:
+                    assert record['status'] == 'applied', record['detail']
+                    assert wrapped
+                else:
+                    assert (record['status'], record['detail']) == ('skipped', expected_skip)
+                    assert not wrapped
                 """),
         ],
         env=env,

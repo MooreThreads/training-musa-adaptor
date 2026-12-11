@@ -1666,6 +1666,7 @@ def test_tedpa_forward_core20_force_error_reports_core20_patch_id(monkeypatch):
 
     from training_musa_adaptor.ops.attention import NoCompatibleImplementation
 
+    monkeypatch.setattr(attn, "module_source_contains", lambda *args: True)
     monkeypatch.setattr(attn, "_musa_live", lambda: True)
     monkeypatch.setattr(
         attn,

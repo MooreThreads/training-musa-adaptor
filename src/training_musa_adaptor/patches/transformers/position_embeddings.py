@@ -147,9 +147,12 @@ def replace_diffusion_linear_rope_init(original: Any) -> Any:
     @functools.wraps(original)
     def initialize(self, config, device=None):
         params = getattr(config, "rope_parameters", None)
+        # Annotate as Any: with an Optional left operand, mypy narrows the
+        # identity-compared callable to Optional[Any] and then rejects the call.
+        registry_linear: Any = registry.get("linear")
         if (
             type(self) is not owner
-            or registry.get("linear") is not _compute_linear_scaling_rope_parameters
+            or registry_linear is not _compute_linear_scaling_rope_parameters
             or not isinstance(params, dict)
         ):
             return original(self, config, device)

@@ -200,6 +200,9 @@ bash scripts/ci/pre-push.sh
 `quick-check.sh` / `lint.sh` 同时执行 `check_docs.py`，检查本地链接、锚点和现行示例语法。
 `fast-tests.sh` 用显式文件列表跑不依赖设备的快速核心（引擎、生命周期、激活、门控、台账、
 导入顺序、签名等）；它是全量测试的子集，通过不代表完整 UT 通过。
+GitLab 的单机无卡 Job 自动收集整个 `tests/`，仅以 `-m "not musa and not multinode"`
+筛除需要真卡或多台主机的用例。按用例的实际需求标记；单机 CPU 多进程、CPU 集成和模拟
+MUSA 的桩测试默认参加。可选软件依赖只在使用它的用例中检查。
 `pre-push.sh` 跑 lint + pytest；其中 `unit-tests.sh` **实际收集整个 tests**，无 marker 过滤。
 有设备时部分测试会用硬件，部分子进程还会主动开启自动加载。先读所选测试的环境条件，
 不要仅凭文件名或 musa/integration marker 推断成本与覆盖。

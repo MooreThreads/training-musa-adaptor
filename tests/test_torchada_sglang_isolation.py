@@ -131,6 +131,7 @@ print("RESULT", torchada.is_patched(), "sglang" in sys.modules, torch.cuda.is_av
 """
 
 
+@pytest.mark.musa
 def test_real_activation_does_not_import_sglang():
     env = integration_env()
     probe = subprocess.run(

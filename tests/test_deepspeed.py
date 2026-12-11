@@ -424,6 +424,16 @@ def test_fused_adam_non_musa_builder_delegates(stub_module, monkeypatch):
     from types import SimpleNamespace
 
     monkeypatch.setattr(_compat, "module_source_contains", lambda *args: True)
+    monkeypatch.setattr(
+        _compat,
+        "distribution_version",
+        lambda name: {
+            "torch": "2.9.0",
+            "deepspeed": "0.19.9",
+            "torch-musa": "2.9.0",
+            "apex": "0.1",
+        }[name],
+    )
     stub_module("torch", musa=SimpleNamespace(is_available=lambda: False))
     original = Mock(return_value=object())
     owner = object()

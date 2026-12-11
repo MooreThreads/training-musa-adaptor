@@ -344,8 +344,10 @@ def test_release_line_returns_none_without_torch_musa(monkeypatch):
     assert patch._torch_musa_release_line() is None
 
 
-def test_release_line_returns_none_when_import_fails(fake_package):
-    fake_package("torch_musa", "raise RuntimeError('broken vendor build')")
+def test_release_line_returns_none_when_import_fails(tmp_path, monkeypatch):
+    monkeypatch.delitem(sys.modules, "torch_musa", raising=False)
+    (tmp_path / "torch_musa.py").write_text("raise RuntimeError('broken vendor build')")
+    monkeypatch.syspath_prepend(str(tmp_path))
     assert patch._torch_musa_release_line() is None
 
 

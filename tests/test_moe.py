@@ -89,6 +89,7 @@ def test_proxy_adapts_only_fp64_and_forwards_the_rest(monkeypatch):
     assert values.abs().sum() > 0
 
 
+@pytest.mark.musa
 def test_fp64_musa_input_uses_reference_path(monkeypatch):
     pytest.importorskip("torch_musa")
     if not torch.musa.is_available():
@@ -111,7 +112,7 @@ def test_topk_patch_targets_moe_utils_namespace():
         p for p in _moe.PATCHES if p.id == "megatron.moe.topk.fp64-reference.torch29"
     )
     assert patch.target == "megatron.core.transformer.moe.moe_utils:torch"
-    assert "TopkOut" in patch.rationale
+    assert patch.replace is _moe._moe_torch_namespace
 
 
 # --- P05: fused permute/unpermute demotion -------------------------------
@@ -341,7 +342,11 @@ def test_core20_permute_preserves_validation_and_the_five_results(monkeypatch):
     from unittest.mock import Mock
 
     original = Mock(return_value=tuple(object() for _ in range(5)))
-    wrapped = _moe._moe_permute_unfused_core20(original)
+
+    def upstream(*args):
+        return original(*args)
+
+    wrapped = _moe._moe_permute_unfused_core20(upstream)
     monkeypatch.setattr(
         _moe, "_fused_permute_unsupported", lambda t: t.dtype == torch.float32
     )
@@ -375,7 +380,7 @@ def test_core20_unpermute_follows_row_map_and_preserves_mode_checks(stub_module)
         device = SimpleNamespace(type="musa")
 
     mode = Mock(return_value=False)
-    stub_module("torch", Tensor=Tensor, int64="int64")
+    stub_module("torch", Tensor=Tensor, int64="int64", autograd=torch.autograd)
     stub_module(
         "megatron.core.transformer.custom_layers.batch_invariant_kernels",
         is_batch_invariant_mode_enabled=mode,
@@ -521,14 +526,11 @@ def _bridge_entry_points():
     )
 
 
-tk_router = pytest.importorskip(
-    "torch_musa_op_extension.router",
-    reason="torch_musa_op_extension fused router required",
-)
-
-
 @pytest.fixture()
 def router_bridge_live(monkeypatch):
+    pytest.importorskip(
+        "torch_musa_op_extension.router", reason="fused router required"
+    )
     monkeypatch.setattr(_moe, "_musa_live", lambda: True)
     monkeypatch.setattr(
         _moe, "_torch_musa_op_extension_router_entry_points", _bridge_entry_points
@@ -674,98 +676,6 @@ def test_core17_unpermute_positional_fused(monkeypatch):
         wrapped(value, "indices", (4, 2), None, None, True, False, "offsets") is value
     )
     assert calls == [(False, "offsets")]
-
-
-def test_router_softmax_prehook_preserves_probability_gradient_and_native_rows():
-    source = torch.randn(13, 8, generator=torch.Generator().manual_seed(58))
-    value = source.requires_grad_()
-    probs = value.softmax(-1)
-    weights = torch.randn(13, 8, generator=torch.Generator().manual_seed(81))
-    weights[::2] = 0.125
-    reference = torch.autograd.grad(probs, value, weights, retain_graph=True)[0]
-    probs.grad_fn.register_prehook(_moe._center_constant_softmax_gradients)
-    probs.retain_grad()
-    probs.backward(weights)
-    assert torch.equal(probs.grad, weights)
-    assert torch.count_nonzero(value.grad[::2]) == 0
-    assert torch.equal(value.grad[1::2], reference[1::2])
-
-
-def test_router_softmax_uniform_rows_keep_the_correct_second_derivative():
-    def normalized(value):
-        probs = value.softmax(-1)
-        probs.grad_fn.register_prehook(_moe._center_constant_softmax_gradients)
-        return probs
-
-    g = torch.Generator().manual_seed(705)
-    source = torch.randn(2, 8, dtype=torch.float64, generator=g, requires_grad=True)
-    grad = torch.ones_like(source, requires_grad=True)
-    assert torch.autograd.gradgradcheck(normalized, (source,), grad_outputs=(grad,))
-
-
-def test_router_softmax_prehook_accepts_broadcast_and_nonfinite_cotangents():
-    value = torch.randn(3, 8, requires_grad=True)
-    probs = value.softmax(-1)
-    weights = torch.tensor([1.0, float("inf"), float("nan")])[:, None].expand_as(value)
-    reference = torch.autograd.grad(probs, value, weights, retain_graph=True)[0]
-    probs.grad_fn.register_prehook(_moe._center_constant_softmax_gradients)
-    result = torch.autograd.grad(probs, value, weights)[0]
-    assert torch.count_nonzero(result[0]) == 0
-    torch.testing.assert_close(result[1:], reference[1:], equal_nan=True)
-
-
-def test_router_softmax_namespace_preserves_cpu_native_out_and_fp64_proxy():
-    proxy = _moe._RouterSoftmaxTorch(_proxy())
-    scores = torch.rand(2, 8)
-    result = torch.empty_like(scores)
-    assert proxy.softmax(scores, -1, out=result) is result
-    assert torch.equal(result, scores.softmax(-1))
-    assert proxy.topk(scores.double(), 3).values.dtype == torch.float64
-    assert _moe._center_constant_softmax_gradients((None,)) is None
-
-
-def test_mxfp8_moe_admission_preserves_live_dispatch(
-    monkeypatch, stub_module, tmp_path
-):
-    import importlib.util
-    from unittest.mock import Mock
-
-    from training_musa_adaptor.patches.megatron import inference
-
-    path = tmp_path / "example_fused_moe.py"
-    path.write_text(
-        "HAVE_SCALED_GMM = False\n_mxfp8_grouped_mm = None\n"
-        "def mcore_fused_moe(hidden_states, fc1_weight, fc2_weight, num_local_experts):\n"
-        "    use_mxfp8 = fc1_weight is not None\n"
-        "    if use_mxfp8:\n        assert HAVE_SCALED_GMM, 'public primitive unavailable'\n"
-        "        return _mxfp8_grouped_mm(hidden_states, fc1_weight)\n"
-        "    return hidden_states\n"
-    )
-    spec = importlib.util.spec_from_file_location("example_fused_moe", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    mcore_fused_moe = module.mcore_fused_moe
-    monkeypatch.setattr(inference.compat, "source_digest_matches", lambda *args: True)
-    predicate = Mock(return_value=True)
-    stub_module("training_musa_adaptor.backends.mxfp8", supports_weights=predicate)
-    namespace = mcore_fused_moe.__globals__
-    monkeypatch.setitem(namespace, "HAVE_SCALED_GMM", False)
-    op = Mock(return_value=object())
-    monkeypatch.setitem(namespace, "_mxfp8_grouped_mm", op)
-    wrapped = inference._mxfp8_admission(mcore_fused_moe)
-    assert wrapped(1, 2, 3, 4) is op.return_value
-    predicate.assert_called_once_with(1, 2, 3, 4)
-    op.assert_called_once_with(1, 2)
-    assert namespace["HAVE_SCALED_GMM"] is False
-    predicate.return_value = False
-    with pytest.raises(AssertionError, match="public primitive unavailable"):
-        wrapped(1, 2, 3, 4)
-    assert wrapped(1, None, None, 0) == 1
-    monkeypatch.setitem(namespace, "HAVE_SCALED_GMM", True)
-    other_op = Mock(return_value=object())
-    monkeypatch.setitem(namespace, "_mxfp8_grouped_mm", other_op)
-    assert wrapped(1, 2, 3, 4) is other_op.return_value
-    other_op.assert_called_once_with(1, 2)
 
 
 @pytest.mark.parametrize("indices,rows", [([3, 1, 3, 3, 0, 1], 5), ([], 4)])

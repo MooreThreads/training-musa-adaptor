@@ -237,6 +237,7 @@ def test_hooks_use_real_megatron_boundaries_and_checked_gates():
     not (hasattr(torch, "musa") and torch.musa.is_available()),
     reason="requires a live MUSA device",
 )
+@pytest.mark.musa
 def test_musa_bool_argsort_fails_natively_and_matches_cpu_once_adapted():
     """The failure this patch exists for, plus the permutation it must preserve."""
     keys = torch.randint(0, 2, (8, 512), device="musa").bool()

@@ -149,6 +149,7 @@ print("RESULT", json.dumps({
     } <= set(payload["applied"])
 
 
+@pytest.mark.musa
 def test_device_values_gradients_and_contracts():
     import importlib.util
     import subprocess

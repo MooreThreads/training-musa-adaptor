@@ -416,6 +416,7 @@ _UPSTREAM = ",".join(
     ("case", "reference"),
     [("bshd", "bshd"), ("bshd_positions", "bshd"), ("packed", "packed")],
 )
+@pytest.mark.musa
 def test_forward_062_matches_upstream_on_device(tmp_path, case, reference):
     env = integration_env()
     probe = subprocess.run(

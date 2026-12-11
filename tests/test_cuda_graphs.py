@@ -96,6 +96,7 @@ def test_rejects_unsupported_types(make_weak_ref):
 
 
 @musa_device
+@pytest.mark.musa
 def test_alias_is_zero_copy_and_isolates_autograd(make_weak_ref):
     device = torch.device("musa", 0)
     original = torch.arange(4, device=device, dtype=torch.float32)
@@ -114,6 +115,7 @@ def test_alias_is_zero_copy_and_isolates_autograd(make_weak_ref):
 
 
 @musa_device
+@pytest.mark.musa
 def test_alias_preserves_non_contiguous_layout(make_weak_ref):
     device = torch.device("musa", 0)
     base = torch.arange(12, device=device).view(3, 4)
@@ -127,6 +129,7 @@ def test_alias_preserves_non_contiguous_layout(make_weak_ref):
 
 
 @musa_device
+@pytest.mark.musa
 def test_self_check_passes_on_live_musa():
     impl = gate._build_make_weak_ref()
     assert gate._weak_ref_self_check(impl, device=torch.device("musa", 0)) is None
