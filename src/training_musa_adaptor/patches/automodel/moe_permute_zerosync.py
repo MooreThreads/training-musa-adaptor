@@ -41,17 +41,12 @@ into the dispatch while holding the reference's numbers bit-exact:
 The module-level ``_permute_tokens_for_grouped_mm`` is deliberately not
 rewritten: it has exactly one in-module caller (this dispatch), and the
 from-import callers (quantized / lora expert variants) hold the original
-function object by construction.  One dispatch patch is readable and
-retireable in one piece.  Bias / MXFP8 grouped-GEMM variants, per-expert
-output callbacks, empty EP slices, empty microbatches and missing
-dispatch helpers are declined per call with a once-per-reason warning and
-run the original body unchanged; numerics never silently change.
-
-The wrapper carries a trailing ``per_expert_output=None`` so both verified
-0.8 signatures call it unchanged: 2309accf (11 parameters, the kimi31
-reference tree) and 85ba620e (12, ``per_expert_output`` mandatory).
-Non-None callbacks decline to the original dispatch, and declined calls
-relay the argument only when the captured original accepts it.
+function object by construction. One AttrPatch owns the upstream method.
+Physical zero-row MUSA inputs use the upstream dummy computation on a masked
+private row. Nonempty MUSA inputs with biases, MXFP8 or output callbacks use
+the upstream layout. Other devices always call the captured original. The
+bound method keeps the actual upstream signature, including the required
+per_expert_output argument on newer checkouts.
 """
 
 from __future__ import annotations
@@ -63,61 +58,61 @@ from typing import Any
 
 from ..._engine import AttrPatch
 from ...backends import automodel_support as _support
+from ...ops.moe_routes import run_empty_gather
 
 logger = logging.getLogger(__name__)
 
 MODULE = "nemo_automodel.components.moe.experts"
 
-MOE_ID = "automodel.kimi-k3.moe-permute-zerosync.dispatch"
-APPLIED_MARKER = "_tma_moe_permute_zerosync"
+TARGET = MODULE + ":GroupedExperts._forward_grouped_mm"
+MOE_ID = "automodel.moe.torch-empty-gather"
 
 _WARNED: set[str] = set()
 
 _UPSTREAM = (
     "https://github.com/NVIDIA/NeMo-AutoModel "
-    "nemo_automodel.components.moe.experts (2309accf 11-param; 85ba620e "
-    "12-param per_expert_output, covered by the wrapper's defaulted "
-    "trailing parameter) GroupedExperts._forward_grouped_mm + "
+    "nemo_automodel.components.moe.experts (2309accf and 85ba620e 11-param; "
+    "9686da02 required per_expert_output) GroupedExperts._forward_grouped_mm + "
     "_permute_tokens_for_grouped_mm; torch._grouped_mm MUSA contract "
     "probe (kimi31 run/probe_grouped_mm_contract.log)"
 )
 
 
-def replace_forward_gmm(original: Any) -> Any:
-    """Inline the zero-sync permutation into the grouped-mm dispatch."""
-    if not _support.require_target(
-        original, MODULE + ":GroupedExperts._forward_grouped_mm"
-    ):
+def _is_musa(x):
+    return x.device.type == "musa"
+
+
+def replace_torch_grouped(original: Any) -> Any:
+    if not _support.require_target(original, TARGET):
         return None
-
-    import torch
-
     g = original.__globals__
-    accepts_per_expert = (
-        "per_expert_output"
-        in inspect.signature(original, follow_wrapped=False).parameters
-    )
+    accepts_per_expert = "per_expert_output" in inspect.signature(original).parameters
+    apply_per_expert = g.get("_apply_per_expert_output")
+    if accepts_per_expert and not callable(apply_per_expert):
+        raise RuntimeError(
+            "_apply_per_expert_output is unavailable; unsupported AutoModel snapshot"
+        )
 
     def _reason(
         self,
         gate_up_proj_bias,
         down_proj_bias,
+        post_expert_output,
         per_expert_output,
         n_local_experts,
-        num_tokens,
     ):
         if self.expert_bias:
             return "expert_bias is enabled"
         if gate_up_proj_bias is not None or down_proj_bias is not None:
             return "projection biases are set"
+        if post_expert_output is not None:
+            return "post-expert output callbacks require compacted rows"
         if per_expert_output is not None:
             return "per-expert output callbacks are not covered"
         if self.use_mxfp8:
             return "mxfp8 grouped GEMMs are not covered"
         if n_local_experts <= 0:
-            return f"empty local expert window ({n_local_experts} local experts)"
-        if num_tokens == 0:
-            return "empty microbatch"
+            return "empty local expert window"
         if (
             g.get("select_grouped_mm") is None
             or g.get("_apply_router_weight_fp32") is None
@@ -125,8 +120,7 @@ def replace_forward_gmm(original: Any) -> Any:
             return "dispatch helpers missing from the experts module"
         return None
 
-    @functools.wraps(original)
-    def _forward_grouped_mm(
+    def _run_grouped(
         self,
         x,
         token_mask,
@@ -139,157 +133,222 @@ def replace_forward_gmm(original: Any) -> Any:
         n_local_experts,
         experts_start_idx,
         post_expert_output,
-        per_expert_output=None,
+        per_expert_output,
     ):
-        why = _reason(
-            self,
-            gate_up_proj_bias,
-            down_proj_bias,
-            per_expert_output,
-            n_local_experts,
-            x.shape[0],
-        )
-        if why is not None:
-            key = f"{MOE_ID}: {why}"
-            if key not in _WARNED:
-                _WARNED.add(key)
-                logger.warning("%s: running the original dispatch: %s", MOE_ID, why)
-            extra = (per_expert_output,) if accepts_per_expert else ()
-            return original(
-                self,
+        on_musa = _is_musa(x)
+        if on_musa and x.shape[0] == 0:
+            padded_extra = (None,) if accepts_per_expert else ()
+            return run_empty_gather(
                 x,
                 token_mask,
                 weights,
                 indices,
-                gate_and_up_projs,
-                down_projs,
+                post_expert_output,
+                lambda px, pm, pw, pi: original(
+                    self,
+                    px,
+                    pm,
+                    pw,
+                    pi,
+                    gate_and_up_projs,
+                    down_projs,
+                    gate_up_proj_bias,
+                    down_proj_bias,
+                    n_local_experts,
+                    experts_start_idx,
+                    None,
+                    *padded_extra,
+                ),
+                per_expert_output=per_expert_output,
+                n_local_experts=n_local_experts,
+                apply_per_expert=apply_per_expert,
+            )
+        if on_musa:
+            why = _reason(
+                self,
                 gate_up_proj_bias,
                 down_proj_bias,
-                n_local_experts,
-                experts_start_idx,
                 post_expert_output,
-                *extra,
+                per_expert_output,
+                n_local_experts,
             )
-
-        after_down = self.config.apply_router_weight_after_down
-        num_tokens, topk = indices.shape
-        t_flat = num_tokens * topk
-        device = x.device
-
-        flat_indices = (
-            indices.masked_fill(~token_mask.unsqueeze(-1), -1).view(-1).to(torch.long)
-        )
-        flat_weights = weights.float().view(-1)
-        flat_pos = torch.arange(t_flat, device=device)
-        in_range = (flat_indices >= experts_start_idx) & (
-            flat_indices < experts_start_idx + n_local_experts
-        )
-        bucket = torch.where(
-            in_range,
-            flat_indices - experts_start_idx,
-            torch.full_like(flat_indices, n_local_experts),
-        )
-        key = bucket * t_flat + flat_pos
-        if (n_local_experts + 1) * t_flat < 2**31:
-            key = key.to(torch.int32)
-        order = key.argsort(stable=True)
-        sorted_slot_ids = flat_pos[order]
-        bucket_sorted = bucket[order]
-        sorted_token_ids = sorted_slot_ids // topk
-        sorted_weights = torch.where(
-            bucket_sorted < n_local_experts,
-            flat_weights[order],
-            flat_weights.new_zeros(()),
-        )
-        offs_ext = torch.searchsorted(
-            bucket_sorted,
-            torch.arange(n_local_experts + 1, device=device, dtype=bucket_sorted.dtype),
-        )
-        tokens_per_expert = offs_ext[1:] - offs_ext[:-1]
-        counts_abs = tokens_per_expert.clone()
-        counts_abs[-1] += t_flat - tokens_per_expert.sum()
-        offs_abs = counts_abs.cumsum(dim=0).to(torch.int32)
-        permuted_probs = sorted_weights.unsqueeze(-1)
-        activation_probs = (
-            torch.ones_like(permuted_probs) if after_down else permuted_probs
-        )
-
-        grouped_mm = g["select_grouped_mm"](False)
-        output1 = grouped_mm(x[sorted_token_ids], gate_and_up_projs, offs_abs)
-        valid_rows = torch.arange(t_flat, device=device) < tokens_per_expert.sum()
-        output1 = output1 * valid_rows.to(output1.dtype).unsqueeze(-1)
-        output1 = self.expert_activation_grouped(output1, activation_probs)
-        output2 = grouped_mm(output1, down_projs, offs_abs)
-        if post_expert_output is not None:
-            output2 = post_expert_output(output2)
-
-        if after_down:
-            output2 = g["_apply_router_weight_fp32"](
-                output2, permuted_probs, torch.float32
-            )
-            y = torch.zeros(
-                (x.shape[0], weights.shape[1], x.size(1)),
-                dtype=torch.float32,
-                device=device,
-            )
-            scatter_ids = sorted_slot_ids.unsqueeze(1).expand_as(output2)
-            y.view(-1, x.size(1)).scatter_add_(0, scatter_ids, output2.float())
-        else:
-            y_ext = torch.zeros(
-                (num_tokens + 1, x.size(1)), dtype=torch.float32, device=device
-            )
-            scatter_ids = (
-                torch.where(
-                    valid_rows,
-                    sorted_token_ids,
-                    torch.full_like(sorted_token_ids, num_tokens),
+            if why is None:
+                return _zerosync_dispatch(
+                    g,
+                    self,
+                    x,
+                    token_mask,
+                    weights,
+                    indices,
+                    gate_and_up_projs,
+                    down_projs,
+                    n_local_experts,
+                    experts_start_idx,
                 )
-                .unsqueeze(1)
-                .expand_as(output2)
-            )
-            y_ext.scatter_add_(0, scatter_ids, output2.float())
-            y = y_ext[:num_tokens]
-        return y
+            key = f"{MOE_ID}: {why}"
+            if key not in _WARNED:
+                _WARNED.add(key)
+                logger.warning("%s: running the original dispatch: %s", MOE_ID, why)
+        extra = (per_expert_output,) if accepts_per_expert else ()
+        return original(
+            self,
+            x,
+            token_mask,
+            weights,
+            indices,
+            gate_and_up_projs,
+            down_projs,
+            gate_up_proj_bias,
+            down_proj_bias,
+            n_local_experts,
+            experts_start_idx,
+            post_expert_output,
+            *extra,
+        )
 
-    setattr(_forward_grouped_mm, APPLIED_MARKER, True)
-    return _forward_grouped_mm
+    def _grouped_mm_legacy(
+        self: Any,
+        x: Any,
+        token_mask: Any,
+        weights: Any,
+        indices: Any,
+        gate_and_up_projs: Any,
+        down_projs: Any,
+        gate_up_proj_bias: Any,
+        down_proj_bias: Any,
+        n_local_experts: Any,
+        experts_start_idx: Any,
+        post_expert_output: Any,
+    ) -> Any:
+        return _run_grouped(
+            self,
+            x,
+            token_mask,
+            weights,
+            indices,
+            gate_and_up_projs,
+            down_projs,
+            gate_up_proj_bias,
+            down_proj_bias,
+            n_local_experts,
+            experts_start_idx,
+            post_expert_output,
+            None,
+        )
+
+    method = _run_grouped if accepts_per_expert else _grouped_mm_legacy
+    return functools.update_wrapper(method, original)
+
+
+def _zerosync_dispatch(
+    g,
+    self,
+    x,
+    token_mask,
+    weights,
+    indices,
+    gate_and_up_projs,
+    down_projs,
+    n_local_experts,
+    experts_start_idx,
+):
+    import torch
+
+    after_down = self.config.apply_router_weight_after_down
+    num_tokens, topk = indices.shape
+    t_flat = num_tokens * topk
+    device = x.device
+
+    flat_indices = (
+        indices.masked_fill(~token_mask.unsqueeze(-1), -1).view(-1).to(torch.long)
+    )
+    flat_weights = weights.float().view(-1)
+    flat_pos = torch.arange(t_flat, device=device)
+    in_range = (flat_indices >= experts_start_idx) & (
+        flat_indices < experts_start_idx + n_local_experts
+    )
+    bucket = torch.where(
+        in_range,
+        flat_indices - experts_start_idx,
+        torch.full_like(flat_indices, n_local_experts),
+    )
+    key = bucket * t_flat + flat_pos
+    if (n_local_experts + 1) * t_flat < 2**31:
+        key = key.to(torch.int32)
+    order = key.argsort(stable=True)
+    sorted_slot_ids = flat_pos[order]
+    bucket_sorted = bucket[order]
+    sorted_token_ids = sorted_slot_ids // topk
+    sorted_weights = torch.where(
+        bucket_sorted < n_local_experts,
+        flat_weights[order],
+        flat_weights.new_zeros(()),
+    )
+    offs_ext = torch.searchsorted(
+        bucket_sorted,
+        torch.arange(n_local_experts + 1, device=device, dtype=bucket_sorted.dtype),
+    )
+    tokens_per_expert = offs_ext[1:] - offs_ext[:-1]
+    counts_abs = tokens_per_expert.clone()
+    counts_abs[-1] += t_flat - tokens_per_expert.sum()
+    offs_abs = counts_abs.cumsum(dim=0).to(torch.int32)
+    permuted_probs = sorted_weights.unsqueeze(-1)
+    activation_probs = torch.ones_like(permuted_probs) if after_down else permuted_probs
+
+    grouped_mm = g["select_grouped_mm"](False)
+    output1 = grouped_mm(x[sorted_token_ids], gate_and_up_projs, offs_abs)
+    valid_rows = torch.arange(t_flat, device=device) < tokens_per_expert.sum()
+    output1 = output1 * valid_rows.to(output1.dtype).unsqueeze(-1)
+    output1 = self.expert_activation_grouped(output1, activation_probs)
+    output2 = grouped_mm(output1, down_projs, offs_abs)
+
+    if after_down:
+        output2 = g["_apply_router_weight_fp32"](output2, permuted_probs, torch.float32)
+        y = torch.zeros(
+            (x.shape[0], weights.shape[1], x.size(1)),
+            dtype=torch.float32,
+            device=device,
+        )
+        scatter_ids = sorted_slot_ids.unsqueeze(1).expand_as(output2)
+        y.view(-1, x.size(1)).scatter_add_(0, scatter_ids, output2.float())
+    else:
+        y_ext = torch.zeros(
+            (num_tokens + 1, x.size(1)), dtype=torch.float32, device=device
+        )
+        scatter_ids = (
+            torch.where(
+                valid_rows,
+                sorted_token_ids,
+                torch.full_like(sorted_token_ids, num_tokens),
+            )
+            .unsqueeze(1)
+            .expand_as(output2)
+        )
+        y_ext.scatter_add_(0, scatter_ids, output2.float())
+        y = y_ext[:num_tokens]
+    return y
 
 
 PATCHES = (
     AttrPatch(
         id=MOE_ID,
-        target=MODULE + ":GroupedExperts._forward_grouped_mm",
-        replace=replace_forward_gmm,
+        target=TARGET,
+        replace=replace_torch_grouped,
         version_gates=_support.VERSION_GATES,
         rationale=(
-            "Trace: 72 aten::nonzero host syncs per step (3.47 s inclusive) "
-            "from _permute_tokens_for_grouped_mm bool-mask indexing in the "
-            "grouped-mm dispatch, doubled again by activation-checkpoint "
-            "recompute; 69% of the step's musaMemcpyAsync time sits on this "
-            "cluster."
+            "An empty EP gather indexes x[0] in the upstream dummy branch. "
+            "Nonempty Kimi dispatches spend time synchronizing the host for "
+            "boolean indexing and bincount during expert permutation."
         ),
         strategy=(
-            "Inline a fixed-shape permutation into _forward_grouped_mm: "
-            "composite-key stable argsort (expert bucket * T_flat + flat "
-            "position, int32 when statically safe) reproduces the original "
-            "filter-then-sort bit-exactly with the invalid tail carrying "
-            "exact-zero routing weights; searchsorted counts and offsets "
-            "over the sorted bucket ids instead of bincount; the tail is "
-            "absorbed into the last local expert so both grouped GEMMs "
-            "cover every row (torch._grouped_mm leaves rows past offs[-1] "
-            "uninitialized), with a device-side 0/1 mask zeroing the first "
-            "GEMM's rows past the valid prefix before the activation.  "
-            "Calls outside the audited profile fall back to the original "
-            "dispatch with a logged reason.  The trailing "
-            "per_expert_output=None parameter covers both verified 0.8 "
-            "signatures (2309accf 11-param, 85ba620e 12-param); non-None "
-            "callbacks decline, and declined calls relay the argument only "
-            "when the captured original accepts it."
+            "Run the original empty computation on a masked private row and "
+            "retain the backward edges. Eligible nonempty MUSA batches use "
+            "a fixed-shape stable sort, searchsorted and masked tail rows."
         ),
         upstream=_UPSTREAM,
         remove_when=(
-            "NeMo AutoModel ships a sync-free grouped-mm dispatch (or "
-            "GroupedExperts leaves the audited dispatch contract)."
+            "Upstream grouped experts preserve checkpoint and gradient semantics "
+            "on zero-row inputs and provide a sync-free dispatch for nonempty batches."
         ),
     ),
 )

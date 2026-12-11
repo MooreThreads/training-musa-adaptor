@@ -8,11 +8,8 @@ from typing import Any
 
 from ..._engine import AttrPatch
 from ...backends import automodel_support as _support
-from ...ops.moe_routes import empty_route_output, zero_edges
+from ...ops.moe_routes import empty_route_output, run_empty_gather
 
-TORCH_GROUPED_TARGET = (
-    "nemo_automodel.components.moe.experts:GroupedExperts._forward_grouped_mm"
-)
 TORCH_LORA_GROUPED_TARGET = (
     "nemo_automodel.components._peft.lora_experts:"
     "GroupedExpertsLoRA._forward_grouped_mm_lora"
@@ -21,7 +18,6 @@ LORA_DEEPEP_TARGET = (
     "nemo_automodel.components._peft.lora_experts:GroupedExpertsDeepEPLoRA.forward"
 )
 
-_TORCH_EMPTY_ID = "automodel.moe.torch-empty-gather"
 _TORCH_LORA_ID = "automodel.moe.lora-empty-matmul"
 _LORA_ID = "automodel.moe.lora-empty-receive"
 
@@ -38,181 +34,6 @@ def _checkpoint_safe_matmul(lhs: Any, rhs: Any) -> Any:
     if lhs.device.type == "musa" and lhs.ndim == 1 and rhs.ndim == 2:
         return _row_matmul(lhs, rhs)
     return torch.matmul(lhs, rhs)
-
-
-def _run_empty_gather(
-    x: Any,
-    token_mask: Any,
-    weights: Any,
-    indices: Any,
-    post_expert_output: Any,
-    run_padded: Any,
-    *,
-    per_expert_output: Any = None,
-    n_local_experts: int = 0,
-    apply_per_expert: Any = None,
-) -> Any:
-    import torch
-
-    # Keep the upstream dummy matmuls and their saved tensors for AC. The
-    # private row is fully masked and never participates in communication.
-    padded_x = torch.cat((x, x.new_zeros((1, x.shape[1]))))
-    padded_weights = torch.cat((weights, weights.new_zeros((1, weights.shape[1]))))
-    padded_indices = indices.new_zeros((1, indices.shape[1]))
-    padded_mask = token_mask.new_zeros((1,))
-    y = run_padded(padded_x, padded_mask, padded_weights, padded_indices)[:0]
-    per_expert_edge = None
-    if per_expert_output is not None:
-        empty_counts = indices.new_zeros((n_local_experts,), dtype=torch.long)
-        if callable(apply_per_expert):
-            per_expert_edge = apply_per_expert(per_expert_output, x[:0], empty_counts)
-        else:
-            per_expert_edge = per_expert_output(x[:0], empty_counts)
-    return zero_edges(
-        y,
-        weights,
-        post_expert_output(x[:0]) if post_expert_output is not None else None,
-        per_expert_edge,
-    )
-
-
-def replace_torch_grouped(original: Any) -> Any:
-    if not _support.require_target(original, TORCH_GROUPED_TARGET):
-        return None
-    accepts_per_expert = "per_expert_output" in inspect.signature(original).parameters
-    apply_per_expert = original.__globals__.get("_apply_per_expert_output")
-    if accepts_per_expert and not callable(apply_per_expert):
-        raise RuntimeError(
-            "_apply_per_expert_output is unavailable; unsupported AutoModel snapshot"
-        )
-
-    def _run_grouped(
-        self: Any,
-        x: Any,
-        token_mask: Any,
-        weights: Any,
-        indices: Any,
-        gate_and_up_projs: Any,
-        down_projs: Any,
-        gate_up_proj_bias: Any,
-        down_proj_bias: Any,
-        n_local_experts: Any,
-        experts_start_idx: Any,
-        post_expert_output: Any,
-        per_expert_output: Any,
-    ) -> Any:
-        extra = (per_expert_output,) if accepts_per_expert else ()
-        if x.device.type != "musa" or x.shape[0]:
-            return original(
-                self,
-                x,
-                token_mask,
-                weights,
-                indices,
-                gate_and_up_projs,
-                down_projs,
-                gate_up_proj_bias,
-                down_proj_bias,
-                n_local_experts,
-                experts_start_idx,
-                post_expert_output,
-                *extra,
-            )
-        padded_extra = (None,) if accepts_per_expert else ()
-        return _run_empty_gather(
-            x,
-            token_mask,
-            weights,
-            indices,
-            post_expert_output,
-            lambda px, pm, pw, pi: original(
-                self,
-                px,
-                pm,
-                pw,
-                pi,
-                gate_and_up_projs,
-                down_projs,
-                gate_up_proj_bias,
-                down_proj_bias,
-                n_local_experts,
-                experts_start_idx,
-                None,
-                *padded_extra,
-            ),
-            per_expert_output=per_expert_output,
-            n_local_experts=n_local_experts,
-            apply_per_expert=apply_per_expert,
-        )
-
-    if accepts_per_expert:
-
-        @functools.wraps(original)
-        def _grouped_mm_with_per_expert(
-            self: Any,
-            x: Any,
-            token_mask: Any,
-            weights: Any,
-            indices: Any,
-            gate_and_up_projs: Any,
-            down_projs: Any,
-            gate_up_proj_bias: Any,
-            down_proj_bias: Any,
-            n_local_experts: Any,
-            experts_start_idx: Any,
-            post_expert_output: Any,
-            per_expert_output: Any,
-        ) -> Any:
-            return _run_grouped(
-                self,
-                x,
-                token_mask,
-                weights,
-                indices,
-                gate_and_up_projs,
-                down_projs,
-                gate_up_proj_bias,
-                down_proj_bias,
-                n_local_experts,
-                experts_start_idx,
-                post_expert_output,
-                per_expert_output,
-            )
-
-        return _grouped_mm_with_per_expert
-
-    @functools.wraps(original)
-    def _grouped_mm_legacy(
-        self: Any,
-        x: Any,
-        token_mask: Any,
-        weights: Any,
-        indices: Any,
-        gate_and_up_projs: Any,
-        down_projs: Any,
-        gate_up_proj_bias: Any,
-        down_proj_bias: Any,
-        n_local_experts: Any,
-        experts_start_idx: Any,
-        post_expert_output: Any,
-    ) -> Any:
-        return _run_grouped(
-            self,
-            x,
-            token_mask,
-            weights,
-            indices,
-            gate_and_up_projs,
-            down_projs,
-            gate_up_proj_bias,
-            down_proj_bias,
-            n_local_experts,
-            experts_start_idx,
-            post_expert_output,
-            None,
-        )
-
-    return _grouped_mm_legacy
 
 
 def replace_torch_lora_grouped(original: Any) -> Any:
@@ -267,7 +88,7 @@ def replace_torch_lora_grouped(original: Any) -> Any:
                 *extra,
             )
         padded_extra = (None,) if accepts_per_expert else ()
-        return _run_empty_gather(
+        return run_empty_gather(
             x,
             token_mask,
             weights,
@@ -485,16 +306,6 @@ def replace_lora_forward(original: Any) -> Any:
 
 
 PATCHES = (
-    AttrPatch(
-        id=_TORCH_EMPTY_ID,
-        target=TORCH_GROUPED_TARGET,
-        replace=replace_torch_grouped,
-        version_gates=_support.VERSION_GATES,
-        rationale="The torch grouped expert empty branch indexes x[0] even when every EP source sent zero physical rows.",
-        strategy="Keep dummy computation local and return the original zero rows with the required backward edges.",
-        upstream="NeMo AutoModel 85ba620e GroupedExperts._forward_grouped_mm",
-        remove_when="Remove when upstream grouped experts preserve AC and gradients on empty gathered inputs.",
-    ),
     AttrPatch(
         id=_TORCH_LORA_ID,
         target=TORCH_LORA_GROUPED_TARGET,

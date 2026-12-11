@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     import torch
 
-__all__ = ["empty_route_output", "zero_edges"]
+__all__ = ["empty_route_output", "run_empty_gather", "zero_edges"]
 
 
 def zero_edges(output: torch.Tensor, *tensors: torch.Tensor | None) -> torch.Tensor:
@@ -36,3 +36,39 @@ def empty_route_output(
 ) -> torch.Tensor:
     output = hidden.new_empty((0, down_projs.shape[-1]))
     return zero_edges(output, hidden, gate_and_up_projs, down_projs, probs, *extra)
+
+
+def run_empty_gather(
+    x: Any,
+    token_mask: Any,
+    weights: Any,
+    indices: Any,
+    post_expert_output: Any,
+    run_padded: Any,
+    *,
+    per_expert_output: Any = None,
+    n_local_experts: int = 0,
+    apply_per_expert: Any = None,
+) -> Any:
+    import torch
+
+    # Keep the upstream dummy matmuls and their saved tensors for AC. The
+    # private row is fully masked and never participates in communication.
+    padded_x = torch.cat((x, x.new_zeros((1, x.shape[1]))))
+    padded_weights = torch.cat((weights, weights.new_zeros((1, weights.shape[1]))))
+    padded_indices = indices.new_zeros((1, indices.shape[1]))
+    padded_mask = token_mask.new_zeros((1,))
+    y = run_padded(padded_x, padded_mask, padded_weights, padded_indices)[:0]
+    per_expert_edge = None
+    if per_expert_output is not None:
+        empty_counts = indices.new_zeros((n_local_experts,), dtype=torch.long)
+        if callable(apply_per_expert):
+            per_expert_edge = apply_per_expert(per_expert_output, x[:0], empty_counts)
+        else:
+            per_expert_edge = per_expert_output(x[:0], empty_counts)
+    return zero_edges(
+        y,
+        weights,
+        post_expert_output(x[:0]) if post_expert_output is not None else None,
+        per_expert_edge,
+    )

@@ -943,7 +943,6 @@ S5000 的 MATE 分页 kernel 在一次实测中把未写 KV 槽位里的 NaN 乘
 | `automodel.kimi-k3.kda-gate-stash.tilelang` | [kda_tilelang](../src/training_musa_adaptor/patches/automodel/kda_tilelang.py) | wrap `KimiKDAFp32Params.forward` 把原始 g/A_log/dt_bias/lower_bound 克隆进 ContextVar 供 in-kernel fp32 gate，原 gate 计算不变 |
 | `automodel.kimi-k3.kda-chunk.tilelang` | [kda_tilelang](../src/training_musa_adaptor/patches/automodel/kda_tilelang.py) | `chunk_kda` 派发 torch_musa_op_extension `kda_tilelang` 分支算子；非审计画像 once-per-reason 回退 `ops/kda_basic.py`。算子仓缺失时工厂 raises loudly |
 | `automodel.kimi-k3.moe-fused.triton` | [moe_fused](../src/training_musa_adaptor/patches/automodel/moe_fused.py) | wrap `GroupedExperts._forward_loop` 走 torchada fused-MoE 分组内核（fp32 routing 权重在 down projection 之后乘、SiTU fp32 链分块单次 bf16 舍入、sentinel 专家按保留 padding id 剔除）；非审计画像 once-per-reason 回退原 loop |
-| `automodel.kimi-k3.moe-permute-zerosync.dispatch` | [moe_permute_zerosync](../src/training_musa_adaptor/patches/automodel/moe_permute_zerosync.py) | wrap `GroupedExperts._forward_grouped_mm` 内联零同步排列：复合键单次 stable argsort + searchsorted 计数（bool-mask nonzero/bincount host sync 全消）、无效尾以 0.0 路由权重吸收进末专家段并在 activation 前掩码（位序与原 filter-then-sort 逐位一致）；12 参超集签名覆盖 2309accf/85ba620e 双栈，非审计画像 once-per-reason 回退原派发 |
 | `automodel.kimi-k3.situ-triton.situ-enable` | [situ_triton](../src/training_musa_adaptor/patches/automodel/situ_triton.py) | wrap `_enable_situ_triton` 仅按 `_HAVE_SITU_TRITON` 武装进程 flag（逐调用谓词保持真实设备门，无设备进程武装后惰性）；`fast_math=True` once-per-reason 拒绝（PTX SFU 内核 MUSA 不可编译）并改装便携 libdevice 内核 |
 | `automodel.kimi-k3.situ-triton.situ-applies` | [situ_triton](../src/training_musa_adaptor/patches/automodel/situ_triton.py) | wrap `_situ_triton_applies` 接受 `device.type ∈ (cuda, musa)` 替代 `.is_cuda`，rank/形状/行对齐权重条件与活命名空间 flag 读取逐条保持 |
 | `automodel.kimi-k3.situ-triton.attn-res-enable` | [situ_triton](../src/training_musa_adaptor/patches/automodel/situ_triton.py) | wrap `_enable_attn_res_triton` 仅按 `_HAVE_SITU_TRITON` 武装 `_ATTN_RES_TRITON_ENABLED`，去掉 `torch.cuda.is_available()` 守卫 |
@@ -961,7 +960,7 @@ S5000 的 MATE 分页 kernel 在一次实测中把未写 KV 槽位里的 NaN 乘
 | `automodel.moe.require-ep` | [moe_public](../src/training_musa_adaptor/patches/automodel/moe_public.py) | 构造 `MoE` 前核验有效 `ep_size > 1` 与 `n_routed_experts % ep_size == 0`，独立构造时执行专家特性准入检查 |
 | `automodel.moe.guard-from-config` | [moe_public](../src/training_musa_adaptor/patches/automodel/moe_public.py) | 在 `_BaseNeMoAutoModelClass.from_config` 绑定已解析 mesh 作用域、核验非量化与 EP/DeepEP 补丁并检查构造后全部路由层（不施加单机或 TP/PP/CP 限制） |
 | `automodel.moe.guard-from-pretrained` | [moe_public](../src/training_musa_adaptor/patches/automodel/moe_public.py) | 在 `_BaseNeMoAutoModelClass.from_pretrained` 执行与 `from_config` 一致的运行时拓扑、DeepEP 补丁与非量化 BF16 专家核验 |
-| `automodel.moe.torch-empty-gather` | [moe_repairs](../src/training_musa_adaptor/patches/automodel/moe_repairs.py) | 当所有 EP 源输入物理行数为 0 时，为 `GroupedExperts._forward_grouped_mm` 局部填充单行全掩码输入以避免 `x[0]` 越界，并返回保持反向边的零行输出 |
+| `automodel.moe.torch-empty-gather` | [moe_permute_zerosync](../src/training_musa_adaptor/patches/automodel/moe_permute_zerosync.py) | `GroupedExperts._forward_grouped_mm` 唯一绑定。MUSA 物理零行以局部占位行修复并保留反向边，符合条件的非空输入使用零同步排列；带 bias、MXFP8 或输出回调等情况走原派发。 |
 | `automodel.moe.lora-empty-matmul` | [moe_repairs](../src/training_musa_adaptor/patches/automodel/moe_repairs.py) | 在 `GroupedExpertsLoRA._forward_grouped_mm_lora` 的 MUSA 空分支中用非原地 `unsqueeze/mm/squeeze` 保护选择性激活检查点缓存，并支持零行聚集输入 |
 | `automodel.moe.lora-empty-receive` | [moe_repairs](../src/training_musa_adaptor/patches/automodel/moe_repairs.py) | 在 `GroupedExpertsDeepEPLoRA.forward` 中使用 `self._has_dispatched_rows` 判定：非空路径经 `ScopedAttributes` 复用分发结果委托上游；空接收路径通过 `empty_route_output` 保留四组 LoRA 参数与路由概率零边 |
 | `automodel.moe.public-torch-bias-edges` | [public_torch_bias](../src/training_musa_adaptor/patches/automodel/public_torch_bias.py) | **外部按需补丁（不在默认 `PATCHES` 列表）**：用于 `dispatcher="torch"` 且含可训练路由专家 bias 的场景，为空分片与零行聚集补齐 `gate_up_proj_bias`/`down_proj_bias` 零梯度边，并标记 `_tma_public_torch_bias` 防与下游同目标补丁叠加 |
@@ -1141,16 +1140,7 @@ activation 前以设备端 0/1 掩码归零（silu(0)*0=0 链、梯度源头归�
 非 after_down 分支尾行额外散入切片掉的 dummy 行（probs 乘在
 activation 内）。模块级 `_permute_tokens_for_grouped_mm` 有意不重写
 （单模块内唯一调用方就是本派发；from-import 消费者按构造持有原函数
-对象）。同 gate 区间两份已核实签名并存，按 AGENTS 3.2 多签名条款
-采用超集尾参：wrapper 第 12 参 `per_expert_output=None` 使 2309accf
-（11 参，kimi31 参考树）与 85ba620e（12 参必传，本仓
-test_automodel_public_moe.py 合成断言）均原样调用，非 None 回调
-decline 回原派发；decline 透传仅在工厂期捕获的 original 声明接受
-该参数时传递（`inspect.signature(..., follow_wrapped=False)` 探针，
-不跟 `__wrapped__`）。与同目标的 `moe_repairs` 共存：注册序
-moe_fused → 本补丁 → moe_repairs，本补丁工厂先运行拿纯上游（内层
-wrapper），moe_repairs 签名探针经 `__wrapped__` 链看上游签名，11/12
-参两栈的外层调用均链兼容。
+对象）。2026-12-11 的联合启用回归确认，原迁移仅验证了独立绑定。当时两个工厂依次处理同一目标，第二个工厂在来源校验时抛出 `unexpected decorator`。
 
 硬件与运行验证为 kimi31 栈历史记录（2026-11-11，GPU3 烟测
 T=1025/topk=8/16 experts/latent 3584/inter 3072/bf16/after_down）：
@@ -1160,8 +1150,8 @@ trace 定位每 step 72 次 nonzero host sync（3 排列站点 × 12 MoE 层
 排列 1.660→0.377 ms（4.40×）、dispatch 前向 1.14×、前向+反向
 1.10×、int32 复合键 cast 0.08 vs 0.30 ms。函数级 parity 4 例
 PASS、路径 parity A/B/C 0.000e+00、D（含尾段）x.grad
-rel_l2=1.608e-03 < 容差 5e-2。当前 2.13 栈未复验——本机无 MUSA
-设备，零同步与性能主张由 kimi31 硬件史背书，合成测试验证数值与
+rel_l2=1.608e-03 < 容差 5e-2。迁移当日无 MUSA
+设备，以上性能数据来自 kimi31 历史栈。当时的合成测试验证数值与
 结构契约。新增
 [test_automodel_moe_permute_zerosync.py](../tests/test_automodel_moe_permute_zerosync.py)：
 合成 checkout（11 参镜像 2309accf + 独立 12 参变体在合成源内定义
@@ -1186,6 +1176,16 @@ editable 安装指向开发工作区，树级验证须以
 `PYTHONPATH=<checkout>/src` 前缀运行，否则工作区未落链注册（含用户
 暂存的 DeepSpeed 补丁）泄漏进树进程的 `PATCHES` 集合，test_ledger
 假红。
+
+### 2026-12-11 · GroupedExperts 空输入修复与零同步排列合并
+
+保留 `automodel.moe.torch-empty-gather`，退役 `automodel.kimi-k3.moe-permute-zerosync.dispatch`。整套 `automodel` 配置自动使用合并实现。显式 `only` / `disable` 需移除旧 Kimi ID，继续选用或禁用该派发时使用保留的 ID；两项行为共用一个开关。
+
+MUSA 物理零行在补一行后直接调用原方法执行占位计算，同时保留回调梯度边。有物理行但全部路由无效仍属于非空输入。带输出回调的非空输入走上游，保留回调可见的行数和 RNG 消耗。非 MUSA 输入直接调用上游。
+
+源码核查包括 `GroupedExperts.forward` 及其 `_forward_grouped_mm` 调用。[2309accf](https://github.com/NVIDIA-NeMo/Automodel/blob/2309accf9002e7473c38867089151a903c3f017e/nemo_automodel/components/moe/experts.py) 与 [85ba620e](https://github.com/NVIDIA-NeMo/Automodel/blob/85ba620ee1ca3288a415f9e3393995f78fc902f1/nemo_automodel/components/moe/experts.py) 有 11 个非 self 形参，[9686da02](https://github.com/NVIDIA-NeMo/Automodel/blob/9686da029d10f20fea612e0ca1a62bc1daed5e54/nemo_automodel/components/moe/experts.py) 增加必传的 `per_expert_output`。三者均在空路由占位分支索引 `x[0]`。工厂按实际签名绑定，沿用原有版本门控。
+
+2026-12-11 真机验证使用单卡 S5000、Python 3.12、Torch `2.13.0.post1`、torch_musa `2.13.0.post1+ea6d1ac`。分别从 `2309accf` 和 `9686da02` 的源码检出启动新进程，仅选择根 hook 与保留 ID。原生 `GroupedExperts.forward` 使用 BF16、EP=1、2 experts、top-k=2、hidden/inter=64、after_down=True 及非重入 checkpoint。32 行混合掩码的输出以及输入、路由权重、上下投影的梯度与上游逐值相等；零行组返回空输出，四组梯度均存在且为零，新签名回调收到零行与全零计数。两个进程均退出 0。在 `9686da02` 新进程仅启用根 hook，零行输入复现上游 `IndexError`。同环境运行完整 `automodel` 套件退出 1：缺少 `deep_ep` 导致 `automodel.deepep.buffer-musa-signature` 无法解析 `fused_a2a.Buffer`。本轮未测多 rank、完整训练或吞吐。
 
 ### 2026-12-10 · kimi31 审计迁移（5/5）：DSA indexer MP31 派发
 

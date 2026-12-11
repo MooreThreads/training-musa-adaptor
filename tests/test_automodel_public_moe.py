@@ -21,9 +21,10 @@ from training_musa_adaptor.backends.automodel_moe import (
     check_expert_features,
     check_moe_model,
 )
-from training_musa_adaptor.ops.moe_routes import empty_route_output
+from training_musa_adaptor.ops.moe_routes import empty_route_output, run_empty_gather
 from training_musa_adaptor.patches.automodel import (
     deepep,
+    moe_permute_zerosync,
     moe_public,
     moe_repairs,
     public_torch_bias,
@@ -330,13 +331,20 @@ def test_public_patch_registration_ledger_and_retirement():
     from training_musa_adaptor.patches import PATCH_SUITES, PATCHES
 
     registered = {patch.id for patch in PATCHES}
-    default = (*deepep.PATCHES, *moe_public.PATCHES, *moe_repairs.PATCHES)
-    assert len(moe_repairs.PATCHES) == 3
+    default = (
+        *deepep.PATCHES,
+        *moe_public.PATCHES,
+        *moe_repairs.PATCHES,
+        *moe_permute_zerosync.PATCHES,
+    )
+    assert "automodel.kimi-k3.moe-permute-zerosync.dispatch" not in registered
     assert "automodel.moe.segment-bias-grad" not in registered
     assert {patch.id for patch in moe_repairs.PATCHES} == {
-        "automodel.moe.torch-empty-gather",
         "automodel.moe.lora-empty-matmul",
         "automodel.moe.lora-empty-receive",
+    }
+    assert {patch.id for patch in moe_permute_zerosync.PATCHES} == {
+        "automodel.moe.torch-empty-gather",
     }
     assert {patch.id for patch in default} <= registered
     assert all(PATCH_SUITES[patch.id] == "automodel" for patch in default)
@@ -466,7 +474,7 @@ def test_torch_empty_gather_pads_zero_rows_and_keeps_edges(monkeypatch):
         return x[:, :4] * weights[:, :1].sum()
 
     monkeypatch.setattr(_support, "require_target", lambda *args: True)
-    wrapped = moe_repairs.replace_torch_grouped(orig_grouped_mm)
+    wrapped = moe_permute_zerosync.replace_torch_grouped(orig_grouped_mm)
     assert wrapped is not None
     assert inspect.signature(wrapped, follow_wrapped=False) == inspect.signature(
         orig_grouped_mm
@@ -500,7 +508,7 @@ def test_torch_empty_gather_pads_zero_rows_and_keeps_edges(monkeypatch):
         post_shapes.append(tuple(tensor.shape))
         return tensor @ post_weight
 
-    out = moe_repairs._run_empty_gather(
+    out = run_empty_gather(
         cpu_x,
         torch.empty(0, dtype=torch.bool),
         cpu_w,
@@ -695,7 +703,7 @@ def test_public_torch_bias_and_empty_repairs_support_per_expert_output(monkeypat
     assert scale.grad is not None and torch.equal(scale.grad, torch.zeros_like(scale))
 
     # Also verify GroupedExperts._forward_grouped_mm empty-gather repair with per_expert_output.
-    wrapped_grouped = moe_repairs.replace_torch_grouped(
+    wrapped_grouped = moe_permute_zerosync.replace_torch_grouped(
         FakeGroupedExperts._forward_grouped_mm
     )
     assert wrapped_grouped is not None

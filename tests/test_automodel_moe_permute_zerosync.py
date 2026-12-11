@@ -1,5 +1,6 @@
 """Offline zero-sync MoE dispatch contracts on a synthetic AutoModel checkout."""
 
+import functools
 import importlib.util
 import inspect
 import logging
@@ -222,6 +223,10 @@ _grouped_mm_11 = GroupedExperts._forward_grouped_mm
 per_expert_calls = []
 
 
+def _apply_per_expert_output(fn, values, counts):
+    return fn(values, counts)
+
+
 def _forward_grouped_mm_12(
     self,
     x,
@@ -291,6 +296,15 @@ def _make_checkout(base, source):
         parent.joinpath("__init__.py").write_text("")
     experts_py = moe_dir / "experts.py"
     experts_py.write_text(source)
+    for package_name, version in (
+        ("nemo_automodel", "0.8.0"),
+        ("torch_musa", "2.13.0"),
+    ):
+        metadata = base / f"{package_name}-{version}.dist-info"
+        metadata.mkdir()
+        (metadata / "METADATA").write_text(
+            f"Metadata-Version: 2.1\nName: {package_name}\nVersion: {version}\n"
+        )
     return base, experts_py
 
 
@@ -320,11 +334,11 @@ def run_process(root, code, *, extra_env=None):
     )
 
 
-def _config_path(root):
+def _config_path(root, selection):
     from tests.conftest import write_patch_config
 
     return write_patch_config(
-        root, only=[_support.ROOT_HOOK, _mp.MOE_ID, TEST_ROOT_HOOK]
+        root, only=[_support.ROOT_HOOK, *selection, TEST_ROOT_HOOK]
     )
 
 
@@ -342,6 +356,8 @@ def _install_synthetic(monkeypatch, root, experts_py):
     )
     monkeypatch.setitem(sys.modules, MODULE, model)
     monkeypatch.setitem(sys.modules, "nemo_automodel", root_module)
+    # Exercise accelerator dispatch with the CPU reference GEMMs below.
+    monkeypatch.setattr(_mp, "_is_musa", lambda x: True)
     monkeypatch.setattr(_mp, "_WARNED", set())
     _support.activate(root)
     return model
@@ -375,7 +391,7 @@ def _dispatch_args(seed, scenario):
     return x, token_mask, weights, indices, w1, w2
 
 
-def _run_dispatch(fn, expert, seed, scenario, *, post=None):
+def _run_dispatch(fn, expert, seed, scenario, *, post=None, extra=()):
     x, token_mask, weights, indices, w1, w2 = _dispatch_args(seed, scenario)
     leaves = (x, weights, w1, w2)
     for leaf in leaves:
@@ -393,6 +409,7 @@ def _run_dispatch(fn, expert, seed, scenario, *, post=None):
         N_LOCAL,
         START,
         post,
+        *extra,
     )
     out.sum().backward()
     return out, tuple(leaf.grad for leaf in leaves)
@@ -403,43 +420,51 @@ def test_factory_wraps_target(checkout, monkeypatch):
     model = _install_synthetic(monkeypatch, root, experts_py)
     original = model.GroupedExperts._forward_grouped_mm
     try:
-        wrapper = _mp.replace_forward_gmm(original)
+        wrapper = _mp.replace_torch_grouped(original)
         assert wrapper is not None
-        assert hasattr(wrapper, _mp.APPLIED_MARKER)
         assert wrapper.__name__ == "_forward_grouped_mm"
         assert wrapper.__wrapped__ is original
-        original_params = list(
-            inspect.signature(original, follow_wrapped=False).parameters
+        assert inspect.signature(wrapper, follow_wrapped=False) == inspect.signature(
+            original
         )
-        wrapper_params = list(
-            inspect.signature(wrapper, follow_wrapped=False).parameters
-        )
-        assert wrapper_params[: len(original_params)] == original_params
-        assert wrapper_params[-1] == "per_expert_output"
-        assert (
-            inspect.signature(wrapper, follow_wrapped=False)
-            .parameters["per_expert_output"]
-            .default
-            is None
-        )
+
+        @functools.wraps(wrapper)
+        def foreign(*args, **kwargs):
+            return wrapper(*args, **kwargs)
+
+        with pytest.raises(RuntimeError, match="unexpected decorator"):
+            _mp.replace_torch_grouped(foreign)
     finally:
         _support.clear()
 
 
-def test_full_routing_applies_wrapper(checkout):
-    root, _ = checkout
+@pytest.mark.parametrize(
+    "source", [EXPERTS_SOURCE, EXPERTS_SOURCE_12], ids=["11", "12"]
+)
+@pytest.mark.parametrize("enabled", [True, False])
+def test_full_routing_applies_wrapper(tmp_path, source, enabled):
+    root, _ = _make_checkout(tmp_path / "checkout", source)
     code = f"""
 import training_musa_adaptor as tma
 from training_musa_adaptor._engine import HookPatch
 from training_musa_adaptor.backends import automodel_support as support
-from training_musa_adaptor.patches.automodel import moe_permute_zerosync as moe
-
 {_ACTIVATION_CODE}
 import nemo_automodel.components.moe.experts as experts
 
 import torch
-assert hasattr(experts.GroupedExperts._forward_grouped_mm, moe.APPLIED_MARKER)
-assert tma.is_applied(moe.MOE_ID)
+import inspect
+method = experts.GroupedExperts._forward_grouped_mm
+upstream = inspect.unwrap(method)
+from training_musa_adaptor.patches import PATCHES
+assert [p.id for p in PATCHES if getattr(p, "target", None) == {_mp.TARGET!r}] == [{_mp.MOE_ID!r}]
+assert tma.is_applied({_mp.MOE_ID!r}) == {enabled!r}
+if {enabled!r}:
+    assert method.__wrapped__ is upstream
+else:
+    record = next(r for r in tma.report()["patches"] if r["id"] == {_mp.MOE_ID!r})
+    assert (record["status"], record["detail"]) == ("skipped", "disabled by configuration")
+    assert method is upstream
+assert inspect.signature(method, follow_wrapped=False) == inspect.signature(upstream)
 
 torch.manual_seed(11)
 expert = experts.GroupedExperts()
@@ -455,12 +480,20 @@ args = (
     x, token_mask, weights, indices, w1, w2, None, None,
     {N_LOCAL}, {START}, None,
 )
-reference = experts.GroupedExperts._forward_grouped_mm.__wrapped__(expert, *args)
+if {source == EXPERTS_SOURCE_12}:
+    args += (None,)
+reference = upstream(expert, *args)
+# All CPU calls must take the upstream route, including eligible dense profiles.
+def unexpected_sort(*args, **kwargs):
+    raise AssertionError("zero-sync permutation reached for a CPU input")
+torch.searchsorted = unexpected_sort
 got = expert._forward_grouped_mm(*args)
 assert torch.equal(got, reference)
 assert not torch.isnan(got).any()
+tma.uninstall()
+assert experts.GroupedExperts._forward_grouped_mm is upstream
 """
-    config = _config_path(root)
+    config = _config_path(root, [_mp.MOE_ID] if enabled else [])
     proc = run_process(root, code, extra_env={"TRAINING_MUSA_ADAPTOR_CONFIG": config})
     assert proc.returncode == 0, proc.stderr
 
@@ -481,7 +514,7 @@ def test_dispatch_parity(checkout, monkeypatch, after_down, scenario):
     model = _install_synthetic(monkeypatch, root, experts_py)
     original = model.GroupedExperts._forward_grouped_mm
     try:
-        wrapper = _mp.replace_forward_gmm(original)
+        wrapper = _mp.replace_torch_grouped(original)
         expert = model.GroupedExperts(apply_after=after_down)
         ref_out, ref_grads = _run_dispatch(original, expert, 11, scenario)
         got_out, got_grads = _run_dispatch(wrapper, expert, 11, scenario)
@@ -498,14 +531,17 @@ def test_post_expert_output_parity(checkout, monkeypatch):
     model = _install_synthetic(monkeypatch, root, experts_py)
     original = model.GroupedExperts._forward_grouped_mm
 
-    def _double(tensor):
-        return tensor * 2
+    # A row-wise callback may draw RNG once per routed row.
+    def post(tensor):
+        return tensor * torch.rand_like(tensor)
 
     try:
-        wrapper = _mp.replace_forward_gmm(original)
+        wrapper = _mp.replace_torch_grouped(original)
         expert = model.GroupedExperts(apply_after=True)
-        ref_out, ref_grads = _run_dispatch(original, expert, 11, "mixed", post=_double)
-        got_out, got_grads = _run_dispatch(wrapper, expert, 11, "mixed", post=_double)
+        ref_out, ref_grads = _run_dispatch(original, expert, 11, "mixed", post=post)
+        ref_rng = torch.get_rng_state()
+        got_out, got_grads = _run_dispatch(wrapper, expert, 11, "mixed", post=post)
+        assert torch.equal(ref_rng, torch.get_rng_state())
         assert torch.equal(got_out, ref_out)
         for got, ref in zip(got_grads, ref_grads, strict=True):
             assert torch.equal(got, ref)
@@ -513,7 +549,10 @@ def test_post_expert_output_parity(checkout, monkeypatch):
         _support.clear()
 
 
-def test_module_permute_not_called(checkout, monkeypatch):
+@pytest.mark.parametrize("scenario", ["mixed", "empty_valid"])
+def test_combined_nonempty_input_skips_upstream_permute(
+    checkout, monkeypatch, scenario
+):
     root, experts_py = checkout
     model = _install_synthetic(monkeypatch, root, experts_py)
     original = model.GroupedExperts._forward_grouped_mm
@@ -522,11 +561,11 @@ def test_module_permute_not_called(checkout, monkeypatch):
         raise AssertionError("module-level permute must not run")
 
     try:
-        wrapper = _mp.replace_forward_gmm(original)
+        wrapper = _mp.replace_torch_grouped(original)
         expert = model.GroupedExperts(apply_after=True)
-        ref_out, ref_grads = _run_dispatch(original, expert, 11, "mixed")
+        ref_out, ref_grads = _run_dispatch(original, expert, 11, scenario)
         model._permute_tokens_for_grouped_mm = _bomb
-        got_out, got_grads = _run_dispatch(wrapper, expert, 11, "mixed")
+        got_out, got_grads = _run_dispatch(wrapper, expert, 11, scenario)
         assert torch.equal(got_out, ref_out)
         for got, ref in zip(got_grads, ref_grads, strict=True):
             assert torch.equal(got, ref)
@@ -546,7 +585,7 @@ def test_decline_reasons(checkout, monkeypatch, caplog, kwargs, reason):
     model = _install_synthetic(monkeypatch, root, experts_py)
     original = model.GroupedExperts._forward_grouped_mm
     try:
-        wrapper = _mp.replace_forward_gmm(original)
+        wrapper = _mp.replace_torch_grouped(original)
         expert = model.GroupedExperts(**kwargs)
         with caplog.at_level(logging.WARNING, logger=_LOGGER):
             got_out, _ = _run_dispatch(wrapper, expert, 11, "mixed")
@@ -564,7 +603,7 @@ def test_decline_projection_biases(checkout, monkeypatch, caplog):
     model = _install_synthetic(monkeypatch, root, experts_py)
     original = model.GroupedExperts._forward_grouped_mm
     try:
-        wrapper = _mp.replace_forward_gmm(original)
+        wrapper = _mp.replace_torch_grouped(original)
         expert = model.GroupedExperts()
         x, token_mask, weights, indices, w1, w2 = _dispatch_args(11, "mixed")
         gate_bias = torch.randn(N_LOCAL, 2 * INTER, dtype=torch.bfloat16)
@@ -594,43 +633,14 @@ def test_decline_projection_biases(checkout, monkeypatch, caplog):
         _support.clear()
 
 
-def test_decline_per_expert_callback(checkout, monkeypatch, caplog):
+def test_legacy_signature_rejects_per_expert_callback(checkout, monkeypatch):
     root, experts_py = checkout
     model = _install_synthetic(monkeypatch, root, experts_py)
     original = model.GroupedExperts._forward_grouped_mm
-    calls = []
-
-    def _per_expert(tensor, counts):
-        calls.append((tensor.shape, counts))
-        return tensor
-
     try:
-        wrapper = _mp.replace_forward_gmm(original)
-        expert = model.GroupedExperts(apply_after=True)
-        x, token_mask, weights, indices, w1, w2 = _dispatch_args(11, "mixed")
-        args = (
-            x,
-            token_mask,
-            weights,
-            indices,
-            w1,
-            w2,
-            None,
-            None,
-            N_LOCAL,
-            START,
-            None,
-        )
-        with caplog.at_level(logging.WARNING, logger=_LOGGER):
-            got = wrapper(expert, *args, _per_expert)
-        ref = original(expert, *args)
-        assert torch.equal(got, ref)
-        assert calls == []
-        messages = [record.getMessage() for record in caplog.records]
-        assert messages == [
-            f"{_mp.MOE_ID}: running the original dispatch: "
-            "per-expert output callbacks are not covered"
-        ]
+        wrapper = _mp.replace_torch_grouped(original)
+        with pytest.raises(TypeError, match="per_expert_output"):
+            wrapper(model.GroupedExperts(), *([None] * 11), per_expert_output=None)
     finally:
         _support.clear()
 
@@ -646,7 +656,7 @@ def test_per_expert_signature_variant(tmp_path, monkeypatch, caplog):
         return tensor
 
     try:
-        wrapper = _mp.replace_forward_gmm(original)
+        wrapper = _mp.replace_torch_grouped(original)
         assert wrapper is not None
         variant_params = list(
             inspect.signature(original, follow_wrapped=False).parameters
@@ -659,7 +669,9 @@ def test_per_expert_signature_variant(tmp_path, monkeypatch, caplog):
 
         expert = model.GroupedExperts(apply_after=True)
         ref_out, ref_grads = _run_dispatch(model._grouped_mm_11, expert, 11, "mixed")
-        got_out, got_grads = _run_dispatch(wrapper, expert, 11, "mixed")
+        with pytest.raises(TypeError, match="per_expert_output"):
+            _run_dispatch(wrapper, expert, 11, "mixed")
+        got_out, got_grads = _run_dispatch(wrapper, expert, 11, "mixed", extra=(None,))
         assert torch.equal(got_out, ref_out)
         for got, ref in zip(got_grads, ref_grads, strict=True):
             assert torch.equal(got, ref)
@@ -694,12 +706,44 @@ def test_per_expert_signature_variant(tmp_path, monkeypatch, caplog):
         _support.clear()
 
 
+def test_combined_zero_rows_use_upstream_dummy_and_keep_gradient_edges(
+    tmp_path, monkeypatch
+):
+    root, experts_py = _make_checkout(tmp_path / "checkout", EXPERTS_SOURCE_12)
+    model = _install_synthetic(monkeypatch, root, experts_py)
+    original = model.GroupedExperts._forward_grouped_mm
+    post_weight = torch.ones(HIDDEN, requires_grad=True)
+    per_expert_weight = torch.ones(HIDDEN, requires_grad=True)
+    try:
+        method = _mp.replace_torch_grouped(original)
+        expert = model.GroupedExperts()
+
+        def post(x):
+            assert x.shape == (0, HIDDEN)
+            return x * post_weight
+
+        def per_expert(x, counts):
+            assert x.shape == (0, HIDDEN)
+            assert counts.tolist() == [0] * N_LOCAL
+            return x * per_expert_weight
+
+        out, grads = _run_dispatch(
+            method, expert, 11, "empty_batch", post=post, extra=(per_expert,)
+        )
+        assert model.per_expert_calls == [None]  # padded upstream call once
+        assert out.shape == (0, TOP_K, HIDDEN)
+        for grad in (*grads, post_weight.grad, per_expert_weight.grad):
+            assert grad is not None and torch.count_nonzero(grad) == 0
+    finally:
+        _support.clear()
+
+
 def test_exception_parity(checkout, monkeypatch, caplog):
     root, experts_py = checkout
     model = _install_synthetic(monkeypatch, root, experts_py)
     original = model.GroupedExperts._forward_grouped_mm
     try:
-        wrapper = _mp.replace_forward_gmm(original)
+        wrapper = _mp.replace_torch_grouped(original)
         expert = model.GroupedExperts()
 
         x, token_mask, weights, indices, w1, w2 = _dispatch_args(13, "empty_batch")
@@ -718,13 +762,7 @@ def test_exception_parity(checkout, monkeypatch, caplog):
         )
         with pytest.raises(IndexError):
             original(expert, *empty_args)
-        with caplog.at_level(logging.WARNING, logger=_LOGGER):
-            with pytest.raises(IndexError):
-                wrapper(expert, *empty_args)
-        messages = [record.getMessage() for record in caplog.records]
-        assert messages == [
-            f"{_mp.MOE_ID}: running the original dispatch: empty microbatch"
-        ]
+        assert wrapper(expert, *empty_args).shape == (0, TOP_K, HIDDEN)
 
         caplog.clear()
         x, token_mask, weights, indices, _, _ = _dispatch_args(11, "mixed")
@@ -750,8 +788,7 @@ def test_exception_parity(checkout, monkeypatch, caplog):
                 wrapper(expert, *zero_args)
         messages = [record.getMessage() for record in caplog.records]
         assert messages == [
-            f"{_mp.MOE_ID}: running the original dispatch: "
-            "empty local expert window (0 local experts)"
+            f"{_mp.MOE_ID}: running the original dispatch: " "empty local expert window"
         ]
 
         caplog.clear()
