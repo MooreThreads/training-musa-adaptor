@@ -15,6 +15,12 @@ call sites. **Support is per patch, per software stack and per workload**: see
 ledger](docs/PATCH_LEDGER.md). Installing this package does not validate every model or
 training mode.
 
+On DeepSpeed 0.19.9, v2 BLAS Linear can use MUSA GEMM directly. ZeRO++ skips building the quantizer when every gradient already qualifies for reduce-scatter, and the unfused FP16 optimizer initializes gradients on each parameter’s device. With the torchada translation layer active, workers can select MUSA explicitly with `DS_ACCELERATOR=musa`. See the [DeepSpeed validation records](docs/PATCH_LEDGER.md#deepspeed).
+
+For the first AutoTP batch, the TP source rank sends CPU snapshots of MUSA tensor inputs for the native equality check. The [DeepSpeed training matrix](docs/PATCH_LEDGER.md#deepspeed-模型训练验收2026-12-11) covers two-device BF16 pretraining, LoRA SFT/DPO and checkpoint continuation on reduced-size Llama, DeepSeek-V3, Kimi-K2.5, Kimi Linear, GLM-4-MoE and MiniMax-M2 configurations.
+
+On S5000 with torch_musa 2.13, two-node runs cover Ulysses at 4096 tokens with ZeRO-2 and 8192 tokens with ZeRO-3, plus GLM-4-MoE with TP=4 and EP=4. The vendor TransformerEngine 2.20.2+ce2766ea build passed eager DelayedScaling FP8 Linear training with ZeRO stages 0–3 and two-device ZeRO-2 checkpoint continuation. Six reduced-size models, including Kimi, GLM and MiniMax, also completed full-parameter pretraining and SFT steps with FP8 linears. [Configurations and validation scope](docs/PATCH_LEDGER.md#双节点长上下文与-delayedscaling-fp82026-12-11)
+
 ## What it does
 
 | Need | Mechanism |

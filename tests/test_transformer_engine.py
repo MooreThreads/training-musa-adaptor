@@ -8,13 +8,23 @@ from unittest.mock import Mock
 import pytest
 
 from training_musa_adaptor._engine import compat as _compat
-from training_musa_adaptor.patches import transformer_engine as _transformer_engine
+from training_musa_adaptor.backends import transformer_engine as te_backend
+from training_musa_adaptor.patches import SUITES
+from training_musa_adaptor.patches.transformer_engine import (
+    PATCHES,
+    gelu,
+    graph,
+    layernorm,
+    legacy_utils,
+)
+from training_musa_adaptor.patches.transformer_engine import megatron as te_megatron
+from training_musa_adaptor.patches.transformer_engine import qkv_layout, torchscript
 
 
 @pytest.fixture
 def legacy_te_layout(monkeypatch):
     """Synthetic old-layout contracts must not inspect the installed TE build."""
-    monkeypatch.setattr(_transformer_engine, "_te_fork_needs_mem_monitor", lambda: True)
+    monkeypatch.setattr(te_backend, "has_legacy_musa_layout", lambda: True)
     monkeypatch.setattr(_compat, "module_source_contains", lambda *args: True)
 
 
@@ -23,7 +33,8 @@ def test_te_version_predicate_is_not_overridden(engine, stub_module):
     original = Mock(return_value=False, __name__="is_te_min_version")
     module = stub_module("megatron.core.utils", is_te_min_version=original)
 
-    engine.register(_transformer_engine.PATCHES)
+    assert tuple(p for m in SUITES["transformer_engine"] for p in m.PATCHES) == PATCHES
+    engine.register(PATCHES)
     engine.install()
 
     assert module.is_te_min_version is original
@@ -36,23 +47,23 @@ def test_te_version_predicate_is_not_overridden(engine, stub_module):
 
 
 def test_mem_monitor_shim_installs_and_undos(monkeypatch):
-    monkeypatch.setattr(_transformer_engine, "_te_fork_needs_mem_monitor", lambda: True)
+    monkeypatch.setattr(te_backend, "has_legacy_musa_layout", lambda: True)
     import sys
 
     for name in ("musa_patch", "musa_patch.mem_utils"):
         sys.modules.pop(name, None)
     try:
-        assert _transformer_engine._install_mem_monitor_shim() is True
+        assert te_megatron._install_mem_monitor_shim() is True
         from musa_patch.mem_utils import MemMonitor  # noqa: PLC0415
     finally:
-        installed = _transformer_engine._mem_monitor_owned.copy()
-        _transformer_engine._uninstall_mem_monitor_shim()
+        installed = te_megatron._mem_monitor_owned.copy()
+        te_megatron._uninstall_mem_monitor_shim()
     assert MemMonitor.max_token_num == 0
     # The fork's accounting idiom keeps its behavior.
     MemMonitor.max_token_num = max(MemMonitor.max_token_num, 5)
     assert MemMonitor.max_token_num == 5
     assert not installed.keys() & sys.modules.keys()
-    assert not _transformer_engine._mem_monitor_owned
+    assert not te_megatron._mem_monitor_owned
 
 
 def test_mem_monitor_shim_never_shadows_an_existing_musa_patch(monkeypatch):
@@ -61,24 +72,22 @@ def test_mem_monitor_shim_never_shadows_an_existing_musa_patch(monkeypatch):
 
     existing = types.ModuleType("musa_patch")
     monkeypatch.setitem(sys.modules, "musa_patch", existing)
-    assert _transformer_engine._install_mem_monitor_shim() is False
+    assert te_megatron._install_mem_monitor_shim() is False
     assert sys.modules["musa_patch"] is existing
-    assert not _transformer_engine._mem_monitor_owned
+    assert not te_megatron._mem_monitor_owned
 
 
 def test_mem_monitor_shim_requires_the_musa_fork(monkeypatch):
     import sys
 
-    monkeypatch.setattr(
-        _transformer_engine, "_te_fork_needs_mem_monitor", lambda: False
-    )
-    assert _transformer_engine._install_mem_monitor_shim() is False
+    monkeypatch.setattr(te_backend, "has_legacy_musa_layout", lambda: False)
+    assert te_megatron._install_mem_monitor_shim() is False
     assert "musa_patch" not in sys.modules
 
 
 def test_mem_monitor_shim_installs_through_engine(engine, tmp_path, monkeypatch):
     """hooks fire at the trigger's real exec boundary, not at install."""
-    monkeypatch.setattr(_transformer_engine, "_te_fork_needs_mem_monitor", lambda: True)
+    monkeypatch.setattr(te_backend, "has_legacy_musa_layout", lambda: True)
     import sys
 
     for name in (
@@ -95,9 +104,7 @@ def test_mem_monitor_shim_installs_through_engine(engine, tmp_path, monkeypatch)
     (pkg / "parallel_state.py").write_text("X = 1\n")
     monkeypatch.syspath_prepend(str(tmp_path))
     patch = next(
-        p
-        for p in _transformer_engine.PATCHES
-        if p.id == "megatron.te.grouped-linear.mem-monitor-compat"
+        p for p in PATCHES if p.id == "megatron.te.grouped-linear.mem-monitor-compat"
     )
     engine.register([patch])
     try:
@@ -112,7 +119,7 @@ def test_mem_monitor_shim_installs_through_engine(engine, tmp_path, monkeypatch)
         for name in ("megatron.core.parallel_state", "megatron.core", "megatron"):
             sys.modules.pop(name, None)
     assert "musa_patch" not in sys.modules
-    assert not _transformer_engine._mem_monitor_owned
+    assert not te_megatron._mem_monitor_owned
 
 
 class TeFork:
@@ -170,7 +177,7 @@ class TeFork:
 def _cpu_offload_patch_core17():
     return next(
         p
-        for p in _transformer_engine.PATCHES
+        for p in PATCHES
         if p.id == "megatron.te.cpu-offload-context.signature-dispatch.core17"
     )
 
@@ -265,7 +272,7 @@ def test_cpu_offload_context_core17_gate_boundaries():
 
     gates = {
         p.id: p.version_gates
-        for p in _transformer_engine.PATCHES
+        for p in PATCHES
         if p.id.startswith("megatron.te.cpu-offload-context")
     }
     assert gates == {
@@ -320,10 +327,10 @@ def test_quantized_init_context_and_ownership(monkeypatch):
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setitem(sys.modules, module.__name__, module)
     monkeypatch.setitem(sys.modules, recipe_module.__name__, recipe_module)
-    monkeypatch.setattr(_transformer_engine, "_te_fork_needs_mem_monitor", lambda: True)
+    monkeypatch.setattr(te_backend, "has_legacy_musa_layout", lambda: True)
     try:
-        assert _transformer_engine._install_quantized_model_init()
-        assert not _transformer_engine._install_quantized_model_init()
+        assert te_megatron._install_quantized_model_init()
+        assert not te_megatron._install_quantized_model_init()
         recipe = DelayedScaling()
         with module.quantized_model_init(
             recipe=recipe, preserve_high_precision_init_val=True
@@ -337,16 +344,16 @@ def test_quantized_init_context_and_ownership(monkeypatch):
         assert active == []
         with pytest.raises(NotImplementedError):
             module.quantized_model_init(recipe=object())
-        _transformer_engine._uninstall_quantized_model_init()
+        te_megatron._uninstall_quantized_model_init()
         assert not hasattr(module, "quantized_model_init")
-        assert _transformer_engine._install_quantized_model_init()
+        assert te_megatron._install_quantized_model_init()
         foreign = object()
         module.quantized_model_init = foreign
-        _transformer_engine._uninstall_quantized_model_init()
+        te_megatron._uninstall_quantized_model_init()
         assert module.quantized_model_init is foreign
-        assert not _transformer_engine._install_quantized_model_init()
+        assert not te_megatron._install_quantized_model_init()
     finally:
-        _transformer_engine._uninstall_quantized_model_init()
+        te_megatron._uninstall_quantized_model_init()
 
 
 @pytest.fixture(params=["transformer_engine.musa", "transformer_engine"])
@@ -354,8 +361,8 @@ def factory_module(request, monkeypatch):
     """Old TE2.0 and TE2.13 root layouts, independent of the host wheel."""
     module = request.param
     monkeypatch.setattr(
-        _transformer_engine,
-        "_te_fork_needs_mem_monitor",
+        te_backend,
+        "has_legacy_musa_layout",
         lambda: module == "transformer_engine.musa",
     )
     monkeypatch.setattr(
@@ -392,22 +399,22 @@ def test_jit_script_compat_round_trip(monkeypatch, factory_module):
     monkeypatch.setattr(torch, "arange", wrapper)
     script_before = torch.jit.script
     try:
-        assert _transformer_engine._install_jit_script_compat() is True
+        assert torchscript._install_jit_script_compat() is True
         assert torch.jit.script is not script_before
         assert torch.jit.script(scripted_probe)(3).tolist() == [1, 2, 3]
         # The scripted graph called the builtin; the eager wrapper stayed installed.
         assert calls == []
         assert torch.arange is wrapper
 
-        assert _transformer_engine._install_jit_script_compat() is False
-        _transformer_engine._uninstall_jit_script_compat()
+        assert torchscript._install_jit_script_compat() is False
+        torchscript._uninstall_jit_script_compat()
         assert torch.jit.script is script_before
         # The vendor wrapper owns eager calls again after undo.
         assert torch.arange is wrapper
         assert torch.arange(3).tolist() == [0, 1, 2]
         assert calls[-1] == (3,)
     finally:
-        _transformer_engine._uninstall_jit_script_compat()
+        torchscript._uninstall_jit_script_compat()
         torch.arange = previous
 
 
@@ -447,22 +454,19 @@ def test_factory_shim_alias_survives_chained_shims(monkeypatch, factory_module):
 
     wrapper = make_te_wrapper()
     wrapper.__module__ = factory_module
-    assert _transformer_engine._reaches_aten_factory(raw, torch, "arange") is True
-    assert (
-        _transformer_engine._reaches_aten_factory(torchada_style, torch, "arange")
-        is True
-    )
+    assert torchscript._reaches_aten_factory(raw, torch, "arange") is True
+    assert torchscript._reaches_aten_factory(torchada_style, torch, "arange") is True
     previous = torch.arange
     monkeypatch.setattr(torch, "arange", wrapper)
     script_before = torch.jit.script
     try:
-        assert _transformer_engine._install_jit_script_compat() is True
+        assert torchscript._install_jit_script_compat() is True
         assert torch.jit.script(scripted_probe)(3).tolist() == [1, 2, 3]
         # The graph called the ATen op; neither eager shim ran inside it.
         assert calls == []
         assert torch.arange is wrapper
     finally:
-        _transformer_engine._uninstall_jit_script_compat()
+        torchscript._uninstall_jit_script_compat()
         assert torch.jit.script is script_before
         torch.arange = previous
 
@@ -492,17 +496,15 @@ def test_factory_shim_alias_declines_unrelated_capture(monkeypatch, factory_modu
 
     wrapper = make_te_wrapper()
     wrapper.__module__ = factory_module
-    assert (
-        _transformer_engine._reaches_aten_factory(unrelated, torch, "arange") is False
-    )
+    assert torchscript._reaches_aten_factory(unrelated, torch, "arange") is False
     previous = torch.arange
     monkeypatch.setattr(torch, "arange", wrapper)
     try:
-        assert _transformer_engine._install_jit_script_compat() is True
+        assert torchscript._install_jit_script_compat() is True
         with pytest.raises(torch.jit.frontend.NotSupportedError):
             torch.jit.script(scripted_probe)
     finally:
-        _transformer_engine._uninstall_jit_script_compat()
+        torchscript._uninstall_jit_script_compat()
         torch.arange = previous
 
 
@@ -575,7 +577,7 @@ def test_peft_te_import_uses_safe_utils_subprocess(tmp_path, torch_first):
         pytest.skip("no visible MUSA device")
     if importlib.util.find_spec("peft") is None:
         pytest.skip("PEFT unavailable")
-    if not _transformer_engine._te_fork_needs_mem_monitor():
+    if not te_backend.has_legacy_musa_layout():
         pytest.skip("requires the MUSA TransformerEngine fork")
     if (
         _compat.module_source_contains(
@@ -631,7 +633,7 @@ def test_jit_uninstall_preserves_foreign_wrapper(monkeypatch, factory_module):
     monkeypatch.setattr(torch, "arange", wrapper)
     before = torch.jit.script
     try:
-        assert _transformer_engine._install_jit_script_compat()
+        assert torchscript._install_jit_script_compat()
         owned = torch.jit.script
 
         @functools.wraps(owned)
@@ -639,10 +641,10 @@ def test_jit_uninstall_preserves_foreign_wrapper(monkeypatch, factory_module):
             return owned(*args, **kwargs)
 
         monkeypatch.setattr(torch.jit, "script", foreign)
-        _transformer_engine._uninstall_jit_script_compat()
+        torchscript._uninstall_jit_script_compat()
         assert torch.jit.script is foreign
     finally:
-        _transformer_engine._uninstall_jit_script_compat()
+        torchscript._uninstall_jit_script_compat()
         torch.jit.script = before
         monkeypatch.setattr(torch, "arange", previous)
 
@@ -671,33 +673,31 @@ def test_jit_compile_keeps_eager_factory_binding(monkeypatch, factory_module):
 
     monkeypatch.setattr(torch.jit, "script", compiler)
     try:
-        assert _transformer_engine._install_jit_script_compat()
+        assert torchscript._install_jit_script_compat()
         with pytest.raises(ValueError, match="compile error"):
             torch.jit.script(lambda: None)
         assert torch.arange is patched_arange
         assert id(patched_arange) not in table
     finally:
-        _transformer_engine._uninstall_jit_script_compat()
+        torchscript._uninstall_jit_script_compat()
 
 
 @pytest.mark.parametrize(
     "install",
     [
-        _transformer_engine._install_jit_script_compat,
-        _transformer_engine._install_safe_te_utils_module,
+        torchscript._install_jit_script_compat,
+        legacy_utils._install_safe_te_utils_module,
     ],
 )
 def test_early_te_hooks_decline_non_musa_fork(monkeypatch, install):
     monkeypatch.setattr(_compat, "module_source_contains", lambda name, *markers: False)
-    monkeypatch.setattr(
-        _transformer_engine, "_te_fork_needs_mem_monitor", lambda: False
-    )
+    monkeypatch.setattr(te_backend, "has_legacy_musa_layout", lambda: False)
     monkeypatch.setattr(_compat, "module_source_contains", lambda *args: False)
     try:
         assert install() is False
     finally:
-        _transformer_engine._uninstall_jit_script_compat()
-        _transformer_engine._uninstall_safe_te_utils_module()
+        torchscript._uninstall_jit_script_compat()
+        legacy_utils._uninstall_safe_te_utils_module()
 
 
 @pytest.mark.usefixtures("legacy_te_layout")
@@ -713,10 +713,10 @@ def test_safe_utils_lifecycle_preserves_module_ownership(monkeypatch, foreign):
     monkeypatch.setattr(
         _compat, "module_source_contains", lambda module, *markers: module == name
     )
-    monkeypatch.setattr(_transformer_engine, "_utils_module_owned", None)
-    monkeypatch.setattr(_transformer_engine, "_te_fork_needs_mem_monitor", lambda: True)
+    monkeypatch.setattr(legacy_utils, "_utils_module_owned", None)
+    monkeypatch.setattr(te_backend, "has_legacy_musa_layout", lambda: True)
     try:
-        assert _transformer_engine._install_safe_te_utils_module()
+        assert legacy_utils._install_safe_te_utils_module()
         owned = sys.modules[name]
         parent.utils = owned
         assert owned.__package__ == parent.__name__
@@ -725,17 +725,17 @@ def test_safe_utils_lifecycle_preserves_module_ownership(monkeypatch, foreign):
         target = types.SimpleNamespace(value=original)
         owned.replace_attr(target, "value", replacement)
         assert target.value is replacement and target._orig_value is original
-        assert not _transformer_engine._install_safe_te_utils_module()
+        assert not legacy_utils._install_safe_te_utils_module()
         if foreign:
             other = types.ModuleType(name)
             sys.modules[name] = parent.utils = other
-        _transformer_engine._uninstall_safe_te_utils_module()
+        legacy_utils._uninstall_safe_te_utils_module()
         if foreign:
             assert sys.modules[name] is other and parent.utils is other
         else:
             assert name not in sys.modules and not hasattr(parent, "utils")
     finally:
-        _transformer_engine._uninstall_safe_te_utils_module()
+        legacy_utils._uninstall_safe_te_utils_module()
 
 
 @pytest.mark.parametrize(
@@ -765,7 +765,7 @@ def test_factory_shim_skips_without_te_owned_factory(monkeypatch, owner):
         foreign_wrapper.__module__ = owner
         monkeypatch.setattr(torch, "arange", foreign_wrapper)
     script_before = torch.jit.script
-    assert _transformer_engine._install_jit_script_compat() is False
+    assert torchscript._install_jit_script_compat() is False
     assert torch.jit.script is script_before
 
 
@@ -776,26 +776,26 @@ def test_safe_seed_skips_when_vendor_loop_fixed(monkeypatch):
     monkeypatch.setattr(_compat, "module_source_contains", lambda name, *m: False)
     name = "transformer_engine.musa.pytorch.utils"
     monkeypatch.delitem(sys.modules, name, raising=False)
-    monkeypatch.setattr(_transformer_engine, "_utils_module_owned", None)
-    monkeypatch.setattr(_transformer_engine, "_te_fork_needs_mem_monitor", lambda: True)
-    assert _transformer_engine._install_safe_te_utils_module() is False
+    monkeypatch.setattr(legacy_utils, "_utils_module_owned", None)
+    monkeypatch.setattr(te_backend, "has_legacy_musa_layout", lambda: True)
+    assert legacy_utils._install_safe_te_utils_module() is False
     assert name not in sys.modules
 
 
 @pytest.mark.usefixtures("legacy_te_layout")
 def test_safe_seed_seeds_when_unsafe_loop_present(monkeypatch):
-    monkeypatch.setattr(_transformer_engine, "_te_fork_needs_mem_monitor", lambda: True)
+    monkeypatch.setattr(te_backend, "has_legacy_musa_layout", lambda: True)
     import sys
 
     name = "transformer_engine.musa.pytorch.utils"
     saved = sys.modules.pop(name, None)
-    monkeypatch.setattr(_transformer_engine, "_utils_module_owned", None, raising=False)
+    monkeypatch.setattr(legacy_utils, "_utils_module_owned", None, raising=False)
     monkeypatch.setattr(_compat, "module_source_contains", lambda name_, *m: True)
     try:
-        assert _transformer_engine._install_safe_te_utils_module() is True
+        assert legacy_utils._install_safe_te_utils_module() is True
         assert name in sys.modules
     finally:
-        _transformer_engine._uninstall_safe_te_utils_module()
+        legacy_utils._uninstall_safe_te_utils_module()
         if saved is not None:
             sys.modules[name] = saved
 
@@ -806,13 +806,13 @@ def test_mem_monitor_shim_respects_unimported_package(monkeypatch, fake_package)
     fake_package("musa_patch", "raise RuntimeError('probe must not execute package')\n")
     monkeypatch.delitem(sys.modules, "musa_patch", raising=False)
     monkeypatch.delitem(sys.modules, "musa_patch.mem_utils", raising=False)
-    monkeypatch.setattr(_transformer_engine, "_te_fork_needs_mem_monitor", lambda: True)
+    monkeypatch.setattr(te_backend, "has_legacy_musa_layout", lambda: True)
     try:
-        assert _transformer_engine._install_mem_monitor_shim() is False
+        assert te_megatron._install_mem_monitor_shim() is False
         assert "musa_patch" not in sys.modules
-        assert not _transformer_engine._mem_monitor_owned
+        assert not te_megatron._mem_monitor_owned
     finally:
-        _transformer_engine._uninstall_mem_monitor_shim()
+        te_megatron._uninstall_mem_monitor_shim()
 
 
 def test_flash_attention_prepare_preserves_interleaved_gradients_and_native_dispatch(
@@ -833,7 +833,7 @@ def test_flash_attention_prepare_preserves_interleaved_gradients_and_native_disp
 
     ext = SimpleNamespace()
     monkeypatch.setitem(Native.forward.__globals__, "tex", ext)
-    prepared = _transformer_engine._prepare_qkv_for_flash_attention(Native)
+    prepared = qkv_layout._prepare_qkv_for_flash_attention(Native)
     packed = torch.randn(6, 2, 3, 3, 4, requires_grad=True)
     views = packed.unbind(3)
     assert prepared.apply(*views) == views
@@ -849,7 +849,7 @@ def test_flash_attention_prepare_preserves_interleaved_gradients_and_native_disp
         packed.grad, torch.stack([g.transpose(0, 1) for g in dy], dim=3)
     )
     ext.fa_prepare_fwd = ext.fa_prepare_bwd = lambda x: x
-    assert _transformer_engine._prepare_qkv_for_flash_attention(Native) is None
+    assert qkv_layout._prepare_qkv_for_flash_attention(Native) is None
 
 
 def test_prepare_qkv_for_flash_attention_probes_te220_custom_op(monkeypatch):
@@ -871,10 +871,10 @@ def test_prepare_qkv_for_flash_attention_probes_te220_custom_op(monkeypatch):
         def apply(cls, *inputs):
             return inputs
 
-    prepared = _transformer_engine._prepare_qkv_for_flash_attention(Native220)
+    prepared = qkv_layout._prepare_qkv_for_flash_attention(Native220)
     assert prepared is not None
     ext.fa_prepare_fwd = ext.fa_prepare_bwd = lambda x: x
-    assert _transformer_engine._prepare_qkv_for_flash_attention(Native220) is None
+    assert qkv_layout._prepare_qkv_for_flash_attention(Native220) is None
 
 
 def test_graph_pool_uses_native_allocator_for_the_cuda_placeholder(
@@ -882,8 +882,6 @@ def test_graph_pool_uses_native_allocator_for_the_cuda_placeholder(
 ):
     from types import FunctionType, SimpleNamespace
     from unittest.mock import Mock
-
-    from training_musa_adaptor.patches import transformer_engine as patch
 
     class Dummy:
         def __new__(cls):
@@ -904,17 +902,17 @@ def test_graph_pool_uses_native_allocator_for_the_cuda_placeholder(
     runtime = stub_module(
         "torch", _C=SimpleNamespace(_graph_pool_handle=Dummy), musa=native
     )
-    monkeypatch.setattr(patch._compat, "distribution_version", lambda _: "0.20.1")
-    wrapped = patch._graph_pool_handle(original)
+    monkeypatch.setattr(_compat, "distribution_version", lambda _: "0.20.1")
+    wrapped = graph._graph_pool_handle(original)
     assert wrapped() == (0, 17)
     handle.assert_called_once_with()
     cap.return_value = (2, 2)
     with pytest.raises(RuntimeError, match="CUDA pool unavailable"):
         wrapped()
     runtime._C._graph_pool_handle = lambda: (0, 42)
-    assert patch._graph_pool_handle(original) is None
-    monkeypatch.setattr(patch._compat, "distribution_version", lambda _: "0.19.1")
-    assert patch._graph_pool_handle(original) is None
+    assert graph._graph_pool_handle(original) is None
+    monkeypatch.setattr(_compat, "distribution_version", lambda _: "0.19.1")
+    assert graph._graph_pool_handle(original) is None
 
 
 @pytest.mark.parametrize("layout", ["contiguous", "offset", "empty", "scalar"])
@@ -924,8 +922,6 @@ def test_graph_borrowed_storage_preserves_metadata_and_lifetime(layout):
 
     import torch
 
-    from training_musa_adaptor.patches import transformer_engine as suite
-
     owner = torch.arange(77, dtype=torch.float32).requires_grad_()
     matrix = owner.view(7, 11)
     src = {
@@ -934,7 +930,7 @@ def test_graph_borrowed_storage_preserves_metadata_and_lifetime(layout):
         "empty": matrix[:0],
         "scalar": matrix[1, 3],
     }[layout]
-    alias = suite._borrow_graph_storage(torch, src)
+    alias = graph._borrow_graph_storage(torch, src)
     assert alias.data_ptr() == src.data_ptr()
     assert alias.untyped_storage()._cdata != src.untyped_storage()._cdata
     assert alias.shape == src.shape and alias.stride() == src.stride()
@@ -952,12 +948,10 @@ def test_graph_borrowed_storage_preserves_metadata_and_lifetime(layout):
 
 
 def test_graph_weak_ref_declines_unverified_source_and_version(monkeypatch):
-    from training_musa_adaptor.patches import transformer_engine as suite
-
-    monkeypatch.setattr(suite._compat, "distribution_version", lambda _: "0.19.1")
-    assert suite._graph_weak_ref(object()) is None
-    monkeypatch.setattr(suite._compat, "distribution_version", lambda _: "0.20.1")
-    assert suite._graph_weak_ref(object()) is None
+    monkeypatch.setattr(_compat, "distribution_version", lambda _: "0.19.1")
+    assert graph._graph_weak_ref(object()) is None
+    monkeypatch.setattr(_compat, "distribution_version", lambda _: "0.20.1")
+    assert graph._graph_weak_ref(object()) is None
 
 
 def test_bf16_gelu_boundary_preserves_native_quantizer_and_host_calls(
@@ -979,7 +973,7 @@ def test_bf16_gelu_boundary_preserves_native_quantizer_and_host_calls(
     stub_module("transformer_engine.pytorch.quantization", FP8GlobalStateManager=Mock())
     monkeypatch.setattr(backends, "musa_available", lambda: True)
     native = Mock()
-    wrapped = _transformer_engine._bf16_gelu_extension(native)
+    wrapped = gelu._bf16_gelu_extension(native)
     x = torch.ones(2, 3, 4, dtype=torch.bfloat16)
     assert wrapped.gelu(x, None) is native.gelu.return_value
     native.gelu.assert_called_once_with(x, None)
@@ -1024,7 +1018,7 @@ def test_te220_fa2_capability_and_softmax_gates(
         "transformer_engine.attention.fa2-capability.s5000",
         "transformer_engine.softmax.kernel-availability.musa",
     }
-    engine.register([p for p in _transformer_engine.PATCHES if p.id in wanted])
+    engine.register([p for p in PATCHES if p.id in wanted])
     engine.install()
     statuses = {r["id"]: r["status"] for r in engine.report()["patches"]}
     assert statuses == {pid: ("applied" if applied else "skipped") for pid in wanted}
@@ -1068,7 +1062,7 @@ def test_te220_layernorm_fwd_bwd_matches_fp64_autograd(
     stub_module("transformer_engine.pytorch.constants", TE_DType=te_dtypes)
     # Exercise exact FP32 forward/backward math on CPU tensors by mocking the
     # device-type predicate (keeps test fast and hardware-independent).
-    orig_tensors = _transformer_engine._layernorm_tensors
+    orig_tensors = layernorm._layernorm_tensors
 
     def cpu_as_musa(x, weight, bias):
         return (
@@ -1083,11 +1077,11 @@ def test_te220_layernorm_fwd_bwd_matches_fp64_autograd(
             )
         )
 
-    monkeypatch.setattr(_transformer_engine, "_layernorm_tensors", cpu_as_musa)
+    monkeypatch.setattr(layernorm, "_layernorm_tensors", cpu_as_musa)
     native_fwd = Mock(return_value="native-fwd")
     native_bwd = Mock(return_value="native-bwd")
-    fwd = _transformer_engine._layernorm_fwd_musa(native_fwd)
-    bwd = _transformer_engine._layernorm_bwd_musa(native_bwd)
+    fwd = layernorm._layernorm_fwd_musa(native_fwd)
+    bwd = layernorm._layernorm_bwd_musa(native_bwd)
 
     torch.manual_seed(0)
     x = torch.randn(2, 5, 16, dtype=torch.float32)
@@ -1137,7 +1131,7 @@ def test_te220_layernorm_fwd_bwd_matches_fp64_autograd(
     )
     native_fwd.assert_called_once()
     # Non-MUSA tensors delegate unchanged with the real predicate.
-    monkeypatch.setattr(_transformer_engine, "_layernorm_tensors", orig_tensors)
+    monkeypatch.setattr(layernorm, "_layernorm_tensors", orig_tensors)
     assert (
         fwd(x, w, b, eps, None, None, te_dtypes[torch.float32], 0, zero_centered)
         == "native-fwd"
@@ -1154,7 +1148,7 @@ def test_layernorm_musa_uninstall_preserves_third_party_wrapper(
     from training_musa_adaptor import backends
 
     monkeypatch.setattr(backends, "musa_available", lambda: True)
-    monkeypatch.setattr(_transformer_engine, "_layernorm_owned", {})
+    monkeypatch.setattr(layernorm, "_layernorm_owned", {})
 
     def orig_fwd(*args, **kwargs):
         return "orig-fwd"
@@ -1174,7 +1168,7 @@ def test_layernorm_musa_uninstall_preserves_third_party_wrapper(
     )
 
     try:
-        assert _transformer_engine._install_layernorm_musa() is True
+        assert layernorm._install_layernorm_musa() is True
         installed_fwd = tex.layernorm_fwd
         assert installed_fwd is not orig_fwd
         assert cpp_ext.layernorm_fwd is installed_fwd
@@ -1185,11 +1179,11 @@ def test_layernorm_musa_uninstall_preserves_third_party_wrapper(
             return "third-party-fwd"
 
         tex.layernorm_fwd = third_party_fwd
-        _transformer_engine._uninstall_layernorm_musa()
+        layernorm._uninstall_layernorm_musa()
 
         assert tex.layernorm_fwd is third_party_fwd
         assert tex.layernorm_bwd is orig_bwd
         assert cpp_ext.layernorm_fwd is orig_fwd
         assert cpp_ext.layernorm_bwd is orig_bwd
     finally:
-        _transformer_engine._uninstall_layernorm_musa()
+        layernorm._uninstall_layernorm_musa()

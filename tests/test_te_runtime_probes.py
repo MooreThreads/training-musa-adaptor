@@ -7,7 +7,7 @@ from unittest.mock import Mock
 import pytest
 import torch
 
-from training_musa_adaptor.patches import transformer_engine as patch
+from training_musa_adaptor.patches.transformer_engine import runtime as patch
 
 
 @pytest.fixture

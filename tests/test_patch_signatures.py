@@ -471,7 +471,7 @@ CONTRACTS = [
         "params, modifier_rank=None, fwd_module=None, enabled=True",
     ),
     (
-        "transformer_engine",
+        "transformer_engine.megatron",
         "_install_quantized_model_init.quantized_model_init",
         "enabled=True, recipe=None, preserve_high_precision_init_val=False",
     ),
@@ -809,7 +809,7 @@ AUDITED_VARIADIC = {
         "_guard_native_factory.build",
     ): "upstream from_config and from_pretrained classmethods declare *model_args and **kwargs; bind against original signature before validation and forward unchanged",
     (
-        "transformer_engine.py",
+        "transformer_engine/gelu.py",
         "_bf16_gelu_extension.bind.call",
     ): "Vendor TE GELU/dGELU forward all arguments to their pybind kernels. Only the original unquantized positional contract selects ATen.",
     (
@@ -1038,7 +1038,7 @@ AUDITED_VARIADIC = {
         "replace_index_put_capture._CaptureSafeIndexPutPacket.__call__",
     ): "upstream OpOverloadPacket.__call__ is the audited generic packet pass-through (self, /, *args, **kwargs); the proxy redeclares it verbatim so the aten packet protocol survives while only deterministic-capture calls divert",
     (
-        "transformer_engine.py",
+        "transformer_engine/legacy_utils.py",
         "_install_safe_te_utils_module.musa_assert_dim_for_fp8_exec",
     ): "upstream FP8 utility takes arbitrary tensors",
     (

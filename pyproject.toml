@@ -121,14 +121,18 @@ exclude = ["build", "dist"]
 # These modules exist to setattr on foreign modules (the runtime patches);
 # the dynamic-attribute categories are disabled here, everything else is
 # still checked.
-module = ["training_musa_adaptor.patches.transformer_engine"]
-disable_error_code = ["attr-defined", "union-attr", "misc"]
+module = [
+    "training_musa_adaptor.patches.transformer_engine.megatron",
+    "training_musa_adaptor.patches.transformer_engine.runtime",
+]
+disable_error_code = ["attr-defined", "union-attr"]
 
 [[tool.mypy.overrides]]
 # Ports and self-checks that attach attributes to foreign objects (TE utils,
 # torch.Tensor weak refs) and fallback classes whose attributes mirror
 # foreign bases: same exemption, scoped to the dynamic-attribute categories.
 module = [
+    "training_musa_adaptor.patches.transformer_engine.legacy_utils",
     "training_musa_adaptor.patches.megatron.cuda_graphs",
     "training_musa_adaptor.patches.megatron.rope",
 ]

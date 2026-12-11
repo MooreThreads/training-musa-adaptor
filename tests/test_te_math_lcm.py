@@ -18,7 +18,7 @@ import pytest
 
 from tests.conftest import integration_env
 from training_musa_adaptor._engine import compat as _compat
-from training_musa_adaptor.patches import transformer_engine as patch
+from training_musa_adaptor.patches.transformer_engine import runtime as patch
 
 _ID = "transformer_engine.math-lcm.restore-variadic"
 _PATCH = next(p for p in patch.PATCHES if p.id == _ID)

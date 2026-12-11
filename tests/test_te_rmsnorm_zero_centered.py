@@ -8,7 +8,7 @@ from unittest.mock import Mock
 import pytest
 
 from training_musa_adaptor import backends
-from training_musa_adaptor.patches import transformer_engine as patch
+from training_musa_adaptor.patches.transformer_engine import rmsnorm as patch
 
 torch = pytest.importorskip("torch")
 
