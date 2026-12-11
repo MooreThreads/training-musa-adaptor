@@ -122,6 +122,19 @@ def check_rejections_and_kernel_failure():
             raise AssertionError("native kernel failure was hidden")
         assert len(calls) == 1
         torch.testing.assert_close(p, before, rtol=0, atol=0)
+        # Plain torch_musa form: DeepSpeed's CPU accelerator resolution
+        # places the dummy overflow flag on CPU; the wrapper must move it
+        # next to the tensors instead of rejecting the step, and must leave
+        # the caller's flag tensor untouched.
+        cpu_flag = torch.zeros(1, dtype=torch.int32)
+        try:
+            optimizer.multi_tensor_adam(65536, cpu_flag, values, *hyperparameters)
+        except RuntimeError as caught:
+            assert caught is failure
+        else:
+            raise AssertionError("cpu-flag call was silently dropped")
+        assert len(calls) == 2
+        assert cpu_flag.device.type == "cpu"
     finally:
         amp_C.multi_tensor_adam = kernel
 
@@ -218,6 +231,7 @@ def main():
     )
     records = {p["id"]: p["status"] for p in adaptor.report()["patches"]}
     assert records["deepspeed.fused-adam.local-musa-apex"] == "applied"
+    assert records["deepspeed.fused-adam.local-musa-apex.cpu-op-builder"] == "applied"
     print(
         json.dumps(
             {

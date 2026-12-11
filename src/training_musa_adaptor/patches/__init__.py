@@ -288,7 +288,7 @@ _REGISTRATION = (
     ("transformers", vision_rope),
     ("transformers", qwen_vision_shape_cache),
     ("peft", peft),
-    ("deepspeed", deepspeed),
+    *(("deepspeed", module) for module in deepspeed.MODULES),
     ("accelerate", accelerate_data_loader),
     ("accelerate", accelerate_ddp),
     ("mate", mate),

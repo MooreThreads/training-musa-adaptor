@@ -435,11 +435,11 @@ CONTRACTS = [
     ),
     ("transformers.rms_norm", "replace_rms_norm.forward", "self, hidden_states"),
     (
-        "deepspeed",
+        "deepspeed.lr_scheduler",
         "replace_warmup_lr_init.initialize",
         "self, optimizer, warmup_min_lr=0.0, warmup_max_lr=None, warmup_num_steps=1000, warmup_type='log', last_batch_iteration=-1",
     ),
-    ("deepspeed", "replace_fp16_supported.is_fp16_supported", "self"),
+    ("deepspeed.precision", "replace_fp16_supported.is_fp16_supported", "self"),
     (
         "transformers.flash_attention_probes",
         "replace_musa_availability.is_flash_attn_2_available",
@@ -456,7 +456,7 @@ CONTRACTS = [
         "kernels_fallback_ok=False",
     ),
     (
-        "deepspeed",
+        "deepspeed.fused_adam",
         "replace_fused_adam_load.load",
         (
             # OpBuilder.load declares verbose=False...
@@ -873,7 +873,7 @@ AUDITED_VARIADIC = {
         "replace_videoprism_pool_query.forward",
     ): "upstream VideoPrism pooling forward accepts attention backend **kwargs; preserve forwarding",
     (
-        "deepspeed.py",
+        "deepspeed/zero_gather.py",
         "replace_gathered_parameter_depth.GatheredParameters.__exit__",
     ): "native GatheredParameters.__exit__(self, *exc) contract; forward all exception information unchanged",
     (
