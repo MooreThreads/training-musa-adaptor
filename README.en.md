@@ -9,8 +9,8 @@ implementations at integrated call sites. Keep your existing model, training ent
 and configuration — no forked upstream source tree to maintain.
 
 Adaptations cover selected PyTorch device interfaces and operators, Transformers,
-Megatron-Core, Transformer Engine, DeepSpeed, PEFT, NeMo AutoModel, Megatron-Bridge and mcore-bridge
-call sites. **Support is per patch, per software stack and per workload**: see
+Megatron-Core, Transformer Engine, DeepSpeed, PEFT, LLaMA-Factory, NeMo AutoModel,
+Megatron-Bridge and mcore-bridge call sites. **Support is per patch, per software stack and per workload**: see
 [capabilities and limits](docs/compatibility.md) and the [per-patch validation
 ledger](docs/PATCH_LEDGER.md). Installing this package does not validate every model or
 training mode.
@@ -36,7 +36,7 @@ On S5000 with torch_musa 2.13, two-node runs cover Ulysses at 4096 tokens with Z
 No setup is required after installation. PyTorch's installed `torch.backends` entry point
 enables the automatic channel at the end of `import torch`. The packaged default
 configuration (`config.toml`) is `on-framework`: it waits for an allowlisted import of
-ms-swift or Megatron-Bridge and activates then, as if forced; an empty whitelist is
+ms-swift, Megatron-Bridge or LLaMA-Factory and activates then, as if forced; an empty whitelist is
 equivalent to `off`. To control the channel manually, set
 `TRAINING_MUSA_ADAPTOR_AUTOLOAD`: `1` forces activation, `0` disables the channel; the
 mode names `force` / `off` / `on-framework` are also accepted.
@@ -156,8 +156,9 @@ PY
 
 ### 3. Launch your existing training command
 
-Keep `TRAINING_MUSA_ADAPTOR_AUTOLOAD=1` and run your existing `python` or `torchrun`
-command in the same environment; each worker activates independently.
+Run your existing `python` or `torchrun` command in the same environment. Each worker
+activates independently. Auto-detected frameworks need no extra settings. For other
+entry points, set `TRAINING_MUSA_ADAPTOR_AUTOLOAD=1` to force activation.
 
 `examples/` contains sample launch scripts for Megatron-Bridge and ms-swift: the
 [Qwen3-VL multimodal](examples/megatron_bridge/qwen3_vl/README.md),
@@ -169,6 +170,8 @@ and validation boundaries in its README.
 
 See the [AutoModel example](examples/automodel/README.en.md) for the runtime requirements, device check and native VLM training command.
 
+For LLaMA-Factory 0.9.5, see the [quick start](examples/llamafactory/README.md) for installation and single- or multi-GPU recipes, and the [validation guide](examples/llamafactory/VALIDATION.md) for tested configurations and limitations (both in Chinese).
+
 ## Configuration
 
 Priority is **built-in defaults < packaged config.toml < user TOML file < environment**;
@@ -178,7 +181,7 @@ freezes at the first relevant execution boundary; use a new process for changes.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `TRAINING_MUSA_ADAPTOR_AUTOLOAD` | `on-framework` | Detect ms-swift / Megatron-Bridge (activation on the first hit); `1` forces activation, `0` disables the channel; the mode names `force` / `off` / `on-framework` are also accepted |
+| `TRAINING_MUSA_ADAPTOR_AUTOLOAD` | `on-framework` | Detect ms-swift / Megatron-Bridge / LLaMA-Factory (activation on the first hit); `1` forces activation, `0` disables the channel; the mode names `force` / `off` / `on-framework` are also accepted |
 | `TRAINING_MUSA_ADAPTOR_CONFIG` | unset | User TOML path that replaces the packaged defaults wholesale; no implicit search |
 | `TRAINING_MUSA_ADAPTOR_DISABLE` | empty | Comma-separated patch ID / suite exclusions |
 

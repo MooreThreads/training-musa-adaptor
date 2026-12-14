@@ -118,6 +118,21 @@ def test_metadata_contract_and_rewritten_actual_signature(fake_package, monkeypa
     with pytest.raises(TypeError):
         modified(trainer, 1)
     assert trainer.calls == 3
+    from training_musa_adaptor.patches.llamafactory import fp8
+
+    monkeypatch.setattr(fp8, "_board", lambda: True)
+    trainer.args = SimpleNamespace(fp8=False)
+    both = fp8.replace_constructor_arguments(modified)
+    assert both(trainer)["kwargs_handlers"] == [{"gradient_as_bucket_view": True}]
+    assert both(trainer, kwargs_handlers=["custom"])["kwargs_handlers"] == [{}]
+    trainer.options = {"gradient_as_bucket_view": False}
+    assert both(trainer)["kwargs_handlers"] == [{"gradient_as_bucket_view": False}]
+    assert (
+        patch.replace_build_accelerator_args(
+            fp8.replace_constructor_arguments(original)
+        )
+        is None
+    )
     for missing in ("transformers", "accelerate", "torch-musa"):
         monkeypatch.setattr(
             patch,

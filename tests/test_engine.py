@@ -352,7 +352,7 @@ def test_packaged_default_config_is_the_base_layer(engine):
 
     data = engine.report()["config"]
     assert data["autoload"] == "on-framework"
-    assert data["frameworks"] == ["ms-swift", "megatron-bridge"]
+    assert data["frameworks"] == ["ms-swift", "megatron-bridge", "llamafactory"]
     assert data["megatron_patches"] == "adaptor"
     assert data["patches"]["delegated_suites"] == []
     assert data["config_path"] is None

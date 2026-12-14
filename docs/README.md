@@ -8,6 +8,7 @@
 | 查阅 MUSA 硬件/软件栈能力限制、绕过补丁与对应失败用例 | [MUSA 能力限制清单](MUSA_CAPABILITY_LIMITATIONS.md) |
 | 开启、排除补丁或选择 attention 实现 | [配置参考](configuration.md)、[TOML 样例](../examples/configs/training-musa-adaptor.toml) |
 | 运行 Megatron-Bridge / ms-swift 示例 | [Qwen3-VL 多模态](../examples/megatron_bridge/qwen3_vl/README.md)、[Qwen3 文本 SFT](../examples/megatron_bridge/qwen3_sft/README.md)、[Qwen3.5 系列](../examples/megatron_bridge/qwen35_vl/README.md)、[ms-swift 快速开始](../examples/ms_swift/README.md) |
+| 运行 LLaMA-Factory 0.9.5 示例 | [LLaMA-Factory 快速开始](../examples/llamafactory/README.md)、[开发验证](../examples/llamafactory/VALIDATION.md) |
 | 理解补丁为何生效、何时生效和如何撤销 | [架构与生命周期](design.md) |
 | 开发一个补丁或修改公共机制 | [贡献指南](../CONTRIBUTING.md) |
 | 选择正确的测试层级 | [测试与验证](testing.md) |

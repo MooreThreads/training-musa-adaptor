@@ -37,6 +37,7 @@ class Network(torch.nn.Module):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", action="store_true")
+    parser.add_argument("--with-lf-fp8", action="store_true")
     parser.add_argument("--output", required=True)
     parser.add_argument("--resume")
     parser.add_argument("--save-at", type=int, default=3)
@@ -52,9 +53,17 @@ def main():
     directory.mkdir(parents=True, exist_ok=True)
     engine = Engine()
     if not options.baseline:
-        engine.register(patch.PATCHES)
+        if options.with_lf_fp8:
+            from training_musa_adaptor.patches import PATCHES
+
+            ids = {patch.PATCHES[0].id, "llamafactory.fp8.trainer-recipe"}
+            engine.register([p for p in PATCHES if p.id in ids])
+        else:
+            engine.register(patch.PATCHES)
         engine.install()
-        assert engine.report()["patches"][0]["status"] == "applied"
+        assert engine.is_applied(patch.PATCHES[0].id)
+        if options.with_lf_fp8:
+            assert engine.is_applied("llamafactory.fp8.trainer-recipe")
     try:
         torch.manual_seed(20261030)
         torch.musa.manual_seed_all(20261030)

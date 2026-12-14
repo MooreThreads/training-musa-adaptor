@@ -1,5 +1,6 @@
 """Fresh-process validation for translated DeepSpeed selection, pickle and vmap."""
 
+import multiprocessing as mp
 import os
 import pickle
 import sys
@@ -7,9 +8,37 @@ from unittest.mock import patch
 
 import torch
 
-if __name__ == "__main__":
+# Pickle resolves torch.tensor by name before invoking the worker. Each fresh
+# interpreter must therefore enter DeepSpeed's translation boundary first.
+if __name__ in ("__main__", "__mp_main__"):
     if not hasattr(torch, "musa") or not torch.musa.is_available():
         sys.exit(77)
+    from deepspeed.runtime.zero import partition_parameters as zero
+
+
+def _check_factory(factory):
+    assert factory is torch.tensor is zero._orig_torch_tensor
+    x = factory([1, 2], device="cuda")
+    assert x.device.type == "musa" and x.tolist() == [1, 2]
+    print(f"{mp.get_start_method()}: captured torch.tensor -> {x.device}", flush=True)
+
+
+def _round_trip(method, factory):
+    worker = mp.get_context(method).Process(target=_check_factory, args=(factory,))
+    try:
+        worker.start()
+        worker.join(timeout=150)
+        if worker.exitcode is None:
+            raise TimeoutError(f"{method} tensor factory worker timed out")
+        assert worker.exitcode == 0, (method, worker.exitcode)
+    finally:
+        if worker.is_alive():
+            worker.kill()
+            worker.join(timeout=10)
+        worker.close()
+
+
+if __name__ == "__main__":
     from deepspeed.accelerator import get_accelerator, is_current_accelerator_supported
     from deepspeed.accelerator import real_accelerator as real
 
@@ -47,9 +76,14 @@ if __name__ == "__main__":
         assert get_accelerator() is selected
 
     assert os.environ["DS_ACCELERATOR"] == "musa"
-    fn = torch.tensor
+    fn = zero._orig_torch_tensor
+    assert fn is torch.tensor
     assert pickle.loads(pickle.dumps(fn)) is fn
     assert fn([1], device="cuda").device.type == "musa"
+    # Never initialize the device runtime in the server before forking.
+    mp.set_forkserver_preload([])
+    for method in ("spawn", "forkserver"):
+        _round_trip(method, fn)
     repairs.restore_tensor_pickle_name()
     assert torch.tensor is fn and fn.__qualname__ == "_VariableFunctionsClass.tensor"
     assert repairs.repair_tensor_pickle_name()

@@ -19,6 +19,82 @@ from training_musa_adaptor.patches.transformers import rms_norm
 
 # Transformers v5.16.1, DeepSpeed 0.19.7, Torch/MUSA 2.7.1, TE vendor 2.0.
 CONTRACTS = [
+    # LF 0.9.5, both reviewed Transformers boards and Accelerate 1.11.0.
+    (
+        "llamafactory.checkpoint_rng",
+        "replace_get_accelerator_rng_state._get_accelerator_rng_state",
+        "",
+    ),
+    (
+        "llamafactory.checkpoint_rng",
+        "replace_set_accelerator_rng_state._set_accelerator_rng_state",
+        "state",
+    ),
+    (
+        "llamafactory.cp",
+        "replace_padding_and_split_data.padding_and_split_data",
+        "data, device_mesh=None",
+    ),
+    (
+        "llamafactory.distribution",
+        "replace_group_backend.get_process_group_backend",
+        "",
+    ),
+    (
+        "llamafactory.distribution",
+        "replace_norm_warmup._warmup_grad_norm",
+        "self, model",
+    ),
+    ("llamafactory.preference", "replace_test_utils_lookup.__getattr__", "self, name"),
+    ("llamafactory.fp8", "replace_lf_global_setup.patch_accelerator_for_fp8", ""),
+    ("llamafactory.fp8", "replace_creation.create_accelerator_and_postprocess", "self"),
+    ("llamafactory.fp8", "replace_capability.check_cuda_fp8_capability", ""),
+    (
+        "llamafactory.params",
+        "replace_check_version.check_version",
+        "requirement, mandatory=False",
+    ),
+    ("llamafactory.params", "replace_parse_train_args._parse_train_args", "args=None"),
+    (
+        "llamafactory.params",
+        "replace_training_options._parse_args",
+        "parser, args=None, allow_extra_keys=False",
+    ),
+    (
+        "llamafactory.preference",
+        "_replace_dpo_029.run_dpo",
+        "model_args, data_args, training_args, finetuning_args, callbacks=None",
+    ),
+    (
+        "llamafactory.preference",
+        "_replace_ppo_native.run_ppo",
+        "model_args, data_args, training_args, finetuning_args, generating_args, callbacks=None",
+    ),
+    (
+        "transformers.fa2_optional_sink",
+        "replace_attention_lookup.__getitem__",
+        "self, key",
+    ),
+    (
+        "llamafactory.distribution",
+        "replace_grad_norm_report._call",
+        "self, event, args, state, **kwargs",
+    ),
+    (
+        "llamafactory.cp",
+        "replace_ulysses_forward.forward",
+        "self, query, key, value, attention_mask, query_length, dropout_p=0.0, softmax_scale=None, position_ids=None, causal=True, deterministic=False, target_dtype=None, *args",
+    ),
+    (
+        "llamafactory.fp8",
+        "replace_constructor_arguments._build_accelerator_args",
+        "self, **kwargs",
+    ),
+    (
+        "transformers.fa2_optional_sink",
+        "replace_flash_forward.flash_attention_forward",
+        "module, query, key, value, attention_mask, dropout=0.0, scaling=None, sliding_window=None, softcap=None, is_causal=None, s_aux=None, **kwargs",
+    ),
     (
         "megatron.batch_invariant",
         "_persistent_matmul.matmul_persistent",
@@ -788,6 +864,26 @@ def test_validation_defaults_and_errors_precede_mutation(monkeypatch, factory_na
 
 # Every remaining variadic definition has an audited upstream/generic role.
 AUDITED_VARIADIC = {
+    (
+        "llamafactory/distribution.py",
+        "replace_grad_norm_report._call",
+    ): "LF v1 CallbackHandler._call takes event-specific **kwargs, including logs, model and optimizer; unrelated callback arguments are forwarded unchanged.",
+    (
+        "llamafactory/cp.py",
+        "replace_ulysses_forward.forward",
+    ): "Exact LF 0.9.5 UlyssesAttention.forward accepts trailing *args; original receives all values unaltered.",
+    (
+        "llamafactory/cp.py",
+        "replace_ulysses_forward.forward.run_with_layout",
+    ): "Call-local HF flash attention wrapper receives LF native query_length, scaling, causal flags and upstream keyword arguments; only token layout is changed.",
+    (
+        "llamafactory/fp8.py",
+        "replace_constructor_arguments._build_accelerator_args",
+    ): "Transformers 5.6.0 and 5.16.1 Trainer._build_accelerator_args(self, **kwargs) forwards DDP/FSDP plugins and kwargs to the single trainer instance.",
+    (
+        "transformers/fa2_optional_sink.py",
+        "replace_flash_forward.flash_attention_forward",
+    ): "Transformers 5.6.0 FA2 explicitly forwards **kwargs including position_ids. Only the absent optional sink's cast differs on MUSA.",
     (
         "automodel/deepep.py",
         "replace_buffer.MusaDeepEPBuffer.__init__",

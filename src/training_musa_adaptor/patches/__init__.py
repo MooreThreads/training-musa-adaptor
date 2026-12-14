@@ -39,6 +39,12 @@ from .automodel import recipe_collectives as automodel_recipe_collectives
 from .automodel import rng as automodel_rng
 from .automodel import signal as automodel_signal
 from .automodel import situ_triton as automodel_situ_triton
+from .llamafactory import checkpoint_rng as lf_checkpoint_rng
+from .llamafactory import cp as lf_cp
+from .llamafactory import distribution as lf_distribution
+from .llamafactory import fp8 as lf_fp8
+from .llamafactory import params as lf_params
+from .llamafactory import preference as lf_preference
 from .mcore_bridge import qwen35_gdn_compile as mcore_bridge_qwen35_gdn_compile
 from .mcore_bridge import qwen_mlp_spec as mcore_bridge_qwen_mlp_spec
 from .mcore_bridge import ssm as mcore_bridge_ssm
@@ -118,6 +124,7 @@ from .transformers import (
     cache_offload,
     diffusion_rope,
     dtensor_compat,
+    fa2_optional_sink,
     fa2_unequal,
     flash_attention_loader,
     flash_attention_probes,
@@ -162,6 +169,11 @@ from .transformers import (
 #: Megatron MUSA adaptation).
 _REGISTRATION = (
     ("platform", platform),
+    ("llamafactory", lf_params),
+    ("llamafactory", lf_checkpoint_rng),
+    ("llamafactory", lf_preference),
+    ("llamafactory", lf_cp),
+    ("llamafactory", lf_distribution),
     ("automodel", automodel_platform),
     ("automodel", automodel_distributed),
     ("automodel", automodel_rng),
@@ -260,6 +272,7 @@ _REGISTRATION = (
     ("transformers", image_codecs),
     ("transformers", hub_kernels),
     ("transformers", local_flash_attention),
+    ("transformers", fa2_optional_sink),
     ("transformers", fa2_unequal),
     ("transformers", mamba2),
     ("transformers", mimo_flash_attention),
@@ -293,6 +306,8 @@ _REGISTRATION = (
     *(("deepspeed", module) for module in deepspeed.MODULES),
     ("accelerate", accelerate_data_loader),
     ("accelerate", accelerate_ddp),
+    # DDP inspects the original HF constructor. LF must wrap its result.
+    ("llamafactory", lf_fp8),
     ("mate", mate),
 )
 

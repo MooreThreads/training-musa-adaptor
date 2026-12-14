@@ -21,9 +21,9 @@
 autoload = "on-framework"
 # Framework names the on-framework channel waits for; any one hit
 # activates.  Unknown names are configuration errors (supported set:
-# ms-swift, megatron-bridge).  An empty list makes "on-framework"
+# ms-swift, megatron-bridge, llamafactory).  An empty list makes "on-framework"
 # equivalent to "off".
-frameworks = ["ms-swift", "megatron-bridge"]
+frameworks = ["ms-swift", "megatron-bridge", "llamafactory"]
 # Megatron patch provider: "adaptor" (default -- this package's own
 # "megatron" suite applies) or "megatron-musa-titan" (the external
 # provider takes over that suite; the adaptor skips those patches and

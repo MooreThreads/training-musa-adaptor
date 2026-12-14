@@ -2,7 +2,7 @@
 #
 # 选择配置文件并启用适配器（二选一）：
 #   export TRAINING_MUSA_ADAPTOR_CONFIG=/absolute/path/to/this-file.toml
-#   （自动通道默认 AUTOLOAD=on-framework：导入 ms-swift / Megatron-Bridge 任一
+#   （自动通道默认 AUTOLOAD=on-framework：导入 ms-swift / Megatron-Bridge / LLaMA-Factory 任一
 #     框架时激活；TRAINING_MUSA_ADAPTOR_AUTOLOAD=1 在 import torch 时立即激活，
 #     0 关闭自动通道）
 #   （或）在训练入口显式安装：
@@ -38,7 +38,7 @@
 
 [activation]
 autoload = "on-framework"
-frameworks = ["ms-swift", "megatron-bridge"]
+frameworks = ["ms-swift", "megatron-bridge", "llamafactory"]
 megatron_patches = "adaptor"
 
 # ---------------------------------------------------------------------------

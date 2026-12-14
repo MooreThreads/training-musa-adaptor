@@ -191,6 +191,32 @@ def test_autoload_detects_ms_swift_at_real_module_boundary():
         """)
 
 
+@pytest.mark.parametrize("framework_first", [True, False])
+def test_packaged_allowlist_detects_lf_in_both_import_orders(tmp_path, framework_first):
+    package = tmp_path / "llamafactory"
+    package.mkdir()
+    (package / "__init__.py").write_text("value = 42\n")
+    _run(f"""
+        import importlib, sys
+        import training_musa_adaptor as m
+        from training_musa_adaptor import activation
+        sys.path.insert(0, {str(tmp_path)!r})
+        if {framework_first!r}:
+            import llamafactory
+            m.torch_backend_autoload()
+        else:
+            m.torch_backend_autoload()
+            assert not activation.ENGINE.is_installed
+            assert importlib.util.find_spec('llamafactory') is not None
+            assert not activation.ENGINE.is_installed
+            import llamafactory
+        assert llamafactory.value == 42
+        assert activation.detected_framework == 'llamafactory'
+        assert activation.ENGINE.is_installed and not activation.bootstrap_errors
+        m.uninstall()
+        """)
+
+
 def test_autoload_detects_megatron_bridge_child_boundary():
     _run("""
         import pathlib
@@ -377,7 +403,7 @@ def test_file_off_is_absolute_even_with_inherited_whitelist(tmp_path):
         assert activation.ENGINE.config.bootstrap_autoload() == "off"
         assert (
             activation.ENGINE.config.bootstrap_frameworks()
-            == ("ms-swift", "megatron-bridge")
+            == ("ms-swift", "megatron-bridge", "llamafactory")
         )
         assert not activation.ENGINE._installed
         assert not any(

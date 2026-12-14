@@ -7,7 +7,7 @@
 你继续使用原有模型、训练入口和配置，无需维护一份修改过的上游源码。
 
 适配范围包括 PyTorch 设备接口与算子、Transformers、Megatron-Core、Transformer Engine、
-DeepSpeed、PEFT，以及 NeMo AutoModel、Megatron-Bridge / mcore-bridge 的指定调用点。
+DeepSpeed、PEFT，以及 LLaMA-Factory、NeMo AutoModel、Megatron-Bridge / mcore-bridge 的指定调用点。
 **支持以具体补丁、软件栈和负载为单位**：参见[能力与兼容性](docs/compatibility.md)和
 [逐 ID 验证台账](docs/PATCH_LEDGER.md)。安装本库并不代表所有模型或训练模式都已验证。
 
@@ -31,7 +31,7 @@ AutoTP 首批输入检查在 TP 源 rank 发送 MUSA 输入的 CPU 快照，保�
 
 安装后无需额外设置。PyTorch 在 `import torch` 末尾通过 `torch.backends` entry point
 启用本库的自动通道；默认配置（包内置 `config.toml`）为 `on-framework`：按白名单侦测
-ms-swift / Megatron-Bridge，任一真实导入即激活（等效强制开启），白名单为空时等效
+ms-swift / Megatron-Bridge / LLaMA-Factory，任一真实导入即激活（等效强制开启），白名单为空时等效
 关闭。需要手动控制时设置 `TRAINING_MUSA_ADAPTOR_AUTOLOAD`：`1` 强制开启，`0` 关闭，
 也可直接写 `force` / `off` / `on-framework`。
 
@@ -130,8 +130,7 @@ PY
 
 ### 3. 启动原有训练任务
 
-保持 `TRAINING_MUSA_ADAPTOR_AUTOLOAD=1`，在同一环境执行原有 `python` 或 `torchrun`
-命令；每个 worker 独立激活。
+在同一环境执行原有的 `python` 或 `torchrun` 命令，每个 worker 独立激活。默认自动识别的框架无需额外设置；其他入口可用 `TRAINING_MUSA_ADAPTOR_AUTOLOAD=1` 强制激活。
 
 `examples/` 下提供 Megatron-Bridge 与 ms-swift 的样例启动脚本：Megatron-Bridge 侧见
 [Qwen3-VL 多模态](examples/megatron_bridge/qwen3_vl/README.md)、
@@ -142,6 +141,8 @@ PY
 
 NeMo AutoModel 原生 VLM recipe 的运行环境、设备验证和训练命令见 [AutoModel 接入示例](examples/automodel/README.md)。
 
+LLaMA-Factory 0.9.5 的安装、单卡及多卡配方见 [LLaMA-Factory 快速开始](examples/llamafactory/README.md)，验证方法和支持边界见[开发验证](examples/llamafactory/VALIDATION.md)。
+
 ## 配置
 
 配置优先级为 **内置默认值 < 包内置 `config.toml` < 用户 TOML 文件 < 环境变量**，
@@ -151,7 +152,7 @@ NeMo AutoModel 原生 VLM recipe 的运行环境、设备验证和训练命令�
 
 | 常用变量 | 默认值 | 用途 |
 |---|---|---|
-| `TRAINING_MUSA_ADAPTOR_AUTOLOAD` | `on-framework` | 自动识别 ms-swift / Megatron-Bridge（任一命中即激活）；`1` 强制开启，`0` 关闭自动通道；也可直接指定 `force` / `off` / `on-framework` |
+| `TRAINING_MUSA_ADAPTOR_AUTOLOAD` | `on-framework` | 自动识别 ms-swift / Megatron-Bridge / LLaMA-Factory（任一命中即激活）；`1` 强制开启，`0` 关闭自动通道；也可直接指定 `force` / `off` / `on-framework` |
 | `TRAINING_MUSA_ADAPTOR_CONFIG` | 未设置 | 指定用户 TOML 文件（整体覆盖包内置默认配置），无隐式文件搜索 |
 | `TRAINING_MUSA_ADAPTOR_DISABLE` | 空 | 排除补丁 ID 或 suite |
 

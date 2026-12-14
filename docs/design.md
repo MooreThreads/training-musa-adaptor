@@ -111,7 +111,7 @@ stock，配置错误由自动通道在 import 边界统一报告。editable
 `torch_backend_autoload()`。该回调只读取启动开关：`[activation] autoload` 三值
 `force / off / on-framework`（内置默认 force，包内置配置为 on-framework），
 `TRAINING_MUSA_ADAPTOR_AUTOLOAD` 以同名值加 0/1 别名覆盖文件值。on-framework 等待
-`frameworks` 白名单中任一框架（ms-swift / Megatron-Bridge）的真实导入边界，空白名单
+`frameworks` 白名单中任一框架（ms-swift / Megatron-Bridge / LLaMA-Factory）的真实导入边界，空白名单
 等效 off；force 跳过侦测并立即注册、惰性安装 watcher，再对宿主的
 `import torch` 挂守卫式完成（见导入中的补偿）；off 直接返回，后续导入空转通过、
 不产生副作用。
@@ -124,6 +124,10 @@ stock，配置错误由自动通道在 import 边界统一报告。editable
 
 自动入口只用轻量定义并安装 watcher，完整 TOML 与版本解析延后到安全边界；仅导入
 本包不安装任何补丁。
+
+### LLaMA-Factory 训练入口
+
+[LF 补丁](../src/training_musa_adaptor/patches/llamafactory/)负责导入时机、版本和设备选择。[偏好训练适配](../src/training_musa_adaptor/integrations/llamafactory/)是受限的过渡层：沿用 LF 的参数、数据和模型构造，交由对应版本的 TRL 执行损失及训练循环，不在通用引擎中引入框架分支。LF 原生支持相应 TRL 接口后，先禁用对应入口复验，再按版本退役；最后一个调用方移除时一并移除过渡层。
 
 ### 显式入口
 

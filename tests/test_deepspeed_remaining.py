@@ -20,7 +20,7 @@ from training_musa_adaptor.patches import deepspeed
             "2.13",
             "2.14",
         ),
-        ("deepspeed.tensor-factory.pickle-name", "torchada", "0.1.112", "0.1.121"),
+        ("deepspeed.tensor-factory.pickle-name", "torchada", "0.1.112", "0.1.122"),
         ("deepspeed.accelerator.explicit-musa", "deepspeed", "0.19.3", "0.20"),
         ("deepspeed.accelerator.supported-musa", "deepspeed", "0.19.3", "0.20"),
     ],
@@ -55,6 +55,25 @@ def test_campaign_gate(
     assert record["status"] == "skipped" and "does not match" in record["detail"]
     factory.assert_not_called()
     assert not hasattr(module, "absent")
+
+
+@pytest.mark.parametrize(
+    "version,blocked",
+    [
+        ("0.1.111", True),
+        ("0.1.120", False),
+        ("0.1.121", False),
+        ("0.1.121+musa", False),
+        ("0.1.121.post1", False),
+        ("0.1.122rc1", True),
+    ],
+)
+def test_tensor_pickle_gate(monkeypatch, version, blocked):
+    patch = next(
+        p for p in deepspeed.PATCHES if p.id == "deepspeed.tensor-factory.pickle-name"
+    )
+    monkeypatch.setattr(compat, "distribution_version", lambda _: version)
+    assert compat.check_version_gate(patch.version_gates[0])[0] is blocked
 
 
 def test_supported_list_requires_selector(engine, stub_module, monkeypatch):
@@ -103,8 +122,10 @@ def test_missing_musa_dispatch_declines(stub_module):
 @pytest.mark.musa
 def test_deepspeed_followup_hardware():
     import os
+    import signal
     import subprocess
     import sys
+    from contextlib import suppress
     from importlib import metadata
     from pathlib import Path
 
@@ -113,7 +134,7 @@ def test_deepspeed_followup_hardware():
     for package, spec in (
         ("torch-musa", ">=2.13,<2.14"),
         ("deepspeed", ">=0.19.3,<0.20"),
-        ("torchada", ">=0.1.112,<0.1.121"),
+        ("torchada", ">=0.1.112,<0.1.122"),
     ):
         try:
             version = metadata.version(package)
@@ -128,13 +149,16 @@ def test_deepspeed_followup_hardware():
         TRAINING_MUSA_ADAPTOR_AUTOLOAD="1",
         DS_ACCELERATOR="musa",
     )
-    result = subprocess.run(
-        [sys.executable, str(script)],
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=100,
-    )
-    if result.returncode == 77:
+    # The smoke starts its own workers. On timeout, reap the entire group.
+    with subprocess.Popen(
+        [sys.executable, str(script)], env=env, start_new_session=True
+    ) as proc:
+        try:
+            rc = proc.wait(timeout=480)
+        finally:
+            if proc.poll() is None:
+                with suppress(ProcessLookupError):
+                    os.killpg(proc.pid, signal.SIGKILL)
+    if rc == 77:
         pytest.skip("no visible MUSA device")
-    assert result.returncode == 0, result.stdout + result.stderr
+    assert rc == 0, f"{script.name} failed with exit code {rc}; see worker output"

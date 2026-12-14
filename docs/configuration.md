@@ -13,7 +13,7 @@
 ## 启动与冻结
 
 自动加载默认（包内置配置）为 `on-framework`：按 `frameworks` 白名单侦测
-ms-swift / Megatron-Bridge，任一真实导入即激活，等效 `AUTOLOAD=1`；
+ms-swift / Megatron-Bridge / LLaMA-Factory，任一真实导入即激活，等效 `AUTOLOAD=1`；
 白名单为空时等效 `off`。`[activation] autoload` 三值：`force` 在
 `import torch` 末尾立即激活，`off` 关闭自动通道，`on-framework` 即上述侦测。
 `TRAINING_MUSA_ADAPTOR_AUTOLOAD=1`（force）/ `=0`（off）覆盖文件值。
@@ -118,6 +118,7 @@ export TRAINING_MUSA_ADAPTOR_DISABLE=megatron
 | `transformers` | Transformers 探针、模型、加载、初始化与量化调用点 |
 | `megatron` | Megatron 适配目录的调用点，包括其中的 TE / torch 目标 |
 | `transformer_engine` | 独立 TE 接入模块的补丁 |
+| `llamafactory` | LLaMA-Factory 0.9.5 的版本与参数适配、TRL 偏好训练入口、FP8 及 v1 上下文并行和 RNG 恢复 |
 | `ms_swift` | Swift 主机 I/O 的分布式控制同步；不替换训练 tensor collective |
 | `flash_attn` | MUSA FlashAttention 的 dense GQA 梯度与匹配栈的单序列 varlen 兼容；不改变模型参数或 attention mask |
 | `deepspeed` | 优化器、ZeRO 及调度器相关适配 |
@@ -164,7 +165,7 @@ force / upstream 将 fallback 归一化为 error，并记录在配置 notes 中�
 ```toml
 [activation]
 autoload = "on-framework"
-frameworks = ["ms-swift", "megatron-bridge"]
+frameworks = ["ms-swift", "megatron-bridge", "llamafactory"]
 megatron_patches = "adaptor"
 
 [patches]

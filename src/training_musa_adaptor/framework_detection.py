@@ -20,6 +20,7 @@ __all__ = [
 FRAMEWORK_MARKERS: tuple[tuple[str, str], ...] = (
     ("megatron.bridge", "megatron-bridge"),
     ("swift", "ms-swift"),
+    ("llamafactory", "llamafactory"),
 )
 
 #: framework names the configuration may list under ``[activation]

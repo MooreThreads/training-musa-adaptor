@@ -16,7 +16,8 @@ PATCH_ID = "accelerate.seedable-random-sampler.cpu-generator-musa"
 @pytest.mark.parametrize(
     "package,version,allowed",
     [
-        ("accelerate", "1.11.0", False),
+        ("accelerate", "1.10.0", False),
+        ("accelerate", "1.11.0", True),
         ("accelerate", "1.12.0", True),
         ("accelerate", "1.15.0", True),
         ("accelerate", "1.16.0", True),

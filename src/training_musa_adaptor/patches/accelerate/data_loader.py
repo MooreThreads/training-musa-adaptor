@@ -24,10 +24,10 @@ class body is byte-identical); v1.16.0 only drops the ``hasattr`` fallback
 around ``torch.get_default_device()`` in the generator construction (a
 branch never taken on torch lines that define the API), and the installed
 1.16.0 distribution matches the v1.16.0 tag symbol byte-for-byte. The
->=1.12 lower bound follows the audited container stack, not a contract
-change, and <1.17 is a conservative review boundary (v1.16.0 is the latest
-upstream tag; no 1.17 release line has been audited), not an observed
-incompatibility. Device validation covers the
+``>=1.11`` lower bound is the LF 0.9.5 dependency and the first audited
+release in this adapter board; ``<1.17`` is a conservative review boundary
+(v1.16.0 is the latest upstream tag; no 1.17 release line has been audited),
+not an observed incompatibility. Device validation covers the
 Torch-MUSA 2.9.0 line only; later stacks need separate device checks.
 """
 
@@ -79,7 +79,7 @@ PATCHES = (
         id="accelerate.seedable-random-sampler.cpu-generator-musa",
         target="accelerate.data_loader:SeedableRandomSampler.__iter__",
         replace=replace_seedable_random_sampler_iter,
-        version_gates=("accelerate >=1.12,<1.17",),
+        version_gates=("accelerate >=1.11,<1.17",),
         rationale=(
             "SeedableRandomSampler.__iter__ builds its generator on "
             "torch.get_default_device() when none was passed; with a musa "

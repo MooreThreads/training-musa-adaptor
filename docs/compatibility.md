@@ -12,6 +12,7 @@
 |---|---|---|
 | 设备与 Torch | 与 torchada（**≥ 0.1.112**，环境侧前置依赖）硬绑定的设备接口适配；SDPA、FP64、UE8M0、SiLU、排序、checkpoint、FX 与分布式后端适配 | torchada 缺失或过旧时激活即报 `MusaUnavailable`（附安装指引），无原生 fallback；每项 dtype / 布局 / 设备条件仍需核实 |
 | NeMo AutoModel | 原生 recipe 的设备初始化、DeviceMesh 与通信、RNG、checkpoint 控制、梯度范数、DP 计数归约、非量化 BF16 MoE 运行时核验（`dispatcher="torch"` / `"deepep"`）以及 DeepEP 1.1/2.x 兼容与确定性置换归约 | MUSA 适配按[补丁版本范围](../src/training_musa_adaptor/backends/automodel_support.py)和实际目标绑定 TorchAda；默认套件拒绝 FP8/NVFP4/MXFP8 与 `nccl_ep`，不施加单机或 TP/PP/CP 限制（单机示例约束位于 [examples/automodel/_moe_recipe.py](../examples/automodel/_moe_recipe.py)）；`torch` 路由下含可训练专家 bias 时需显式挂载外部按需补丁 `automodel.moe.public-torch-bias-edges`。Torch 2.13 的单卡和多 rank 设备验证见[台账](PATCH_LEDGER.md#nemo-automodel-原生训练入口)。训练恢复须按模型、配置和拓扑验证 |
+| LLaMA-Factory 0.9.5 | TrainingSuite 3.0.0 主验收为 Transformers 5.16.1 / TRL 0.29.1；原生 CLI/YAML 已验文本 SFT、DPO、PPO、neat packing、NF4、CP2 和 TE FP8。 | MUSA 5.3.0 / torch 2.13.0.post1，NF4 实测 PyPI torchada 0.1.121；FA2/TE 需匹配 ABI。主组合超出 LF 发行依赖上限；普通 pip 组合为 5.6.0 / 0.24.0。见[安装](../examples/llamafactory/README.md)和[分版本验收](../examples/llamafactory/VALIDATION.md#2-验证两档-trl)。 |
 | Transformers | attention 探针及本地 FA3 接入，模型数值修复、设备映射、offload、ZeRO 初始化、量化和音频加载 | 模型类、框架版本、加载方式和所选 kernel |
 | Megatron-Core / TE | attention、norm、RoPE、MoE、GEMM、SSM，以及通信、checkpoint、图接口和训练系统适配 | Core / TE 版本组合、并行配置、dropout、重算和恢复语义 |
 | DeepSpeed / PEFT | 指定调度器、优化器、ZeRO 及 PEFT 调用点 | provider 的真实实现、参数分片、优化器状态和多 rank 验证 |
