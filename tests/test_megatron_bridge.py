@@ -263,6 +263,7 @@ BRIDGE_SCRIPT = textwrap.dedent("""
         "megatron.bridge.models.distillation_provider",
         "megatron.bridge.training.gpt_step",
         "megatron.bridge.training.post_training.checkpointing",
+        "megatron.bridge.diffusion.models.wan.wan_step",
         "swift.megatron.model.utils",
     ):
         try:

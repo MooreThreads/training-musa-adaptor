@@ -90,6 +90,7 @@ from .megatron_bridge import qwen3_vl_rope as megatron_bridge_qwen3_vl_rope
 from .megatron_bridge import qwen3_vl_step as megatron_bridge_qwen3_vl_step
 from .megatron_bridge import qwen3_vl_vision as megatron_bridge_qwen3_vl_vision
 from .megatron_bridge import training as megatron_bridge_training
+from .megatron_bridge import wan as megatron_bridge_wan
 from .ms_swift import attention_backend as swift_attention_backend
 from .ms_swift import cli_cleanup as swift_cli_cleanup
 from .ms_swift import control_collectives as swift_control_collectives
@@ -234,6 +235,7 @@ _REGISTRATION = (
     ("megatron_bridge", megatron_bridge_qwen3_vl_patch_embed),
     ("megatron_bridge", megatron_bridge_energon),
     ("megatron_bridge", megatron_bridge_training),
+    ("megatron_bridge", megatron_bridge_wan),
     ("megatron_bridge", megatron_bridge_muon_compat),
     ("megatron_bridge", megatron_bridge_muon_config),
     ("megatron_bridge", megatron_bridge_muon_model_provider),
