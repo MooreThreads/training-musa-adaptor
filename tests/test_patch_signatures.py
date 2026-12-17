@@ -376,6 +376,11 @@ CONTRACTS = [
     ),
     (
         "megatron.training",
+        "_skip_compile_helpers_if_prebuilt.compile_helpers",
+        "",
+    ),
+    (
+        "megatron.training",
         "_enable_pytorch_profile_validate_args.validate_args",
         "args, defaults=defaults",
     ),

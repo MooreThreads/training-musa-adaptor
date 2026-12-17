@@ -181,7 +181,61 @@ def _accept_fused_musa_l2(original):
     return accepts
 
 
+def _skip_compile_helpers_if_prebuilt(original: Any) -> Any:
+    """Skip ``make -C`` when wheel/shim installs ship prebuilt ``helpers_cpp``."""
+    import inspect
+
+    if inspect.signature(original).parameters:
+        return None
+
+    @functools.wraps(original)
+    def compile_helpers():
+        import importlib
+        import os
+
+        mod = sys.modules.get(original.__module__)
+        mod_file = getattr(mod, "__file__", None)
+        if mod_file:
+            datasets_dir = os.path.abspath(os.path.dirname(mod_file))
+            if not os.path.isfile(os.path.join(datasets_dir, "Makefile")):
+                try:
+                    importlib.import_module("megatron.core.datasets.helpers_cpp")
+                except ModuleNotFoundError as exc:
+                    if exc.name != "megatron.core.datasets.helpers_cpp":
+                        raise
+                else:
+                    return None
+        return original()
+
+    return compile_helpers
+
+
 PATCHES = (
+    AttrPatch(
+        id="megatron.datasets.skip-compile-helpers-prebuilt",
+        target="megatron.core.datasets.utils:compile_helpers",
+        # Audited on core_v0.19.2 (4b4acac), core_v0.20.0 (685fb8b), and
+        # core_v0.20.1 (f7aa73b): megatron/core/datasets/utils.py:compile_helpers()
+        # has an identical 0-arg signature across all three tags. Gate starts at
+        # >=0.20 because only the 0.20 release line is hardware-tested (0.19 is
+        # unverified on device); <0.21 is a conservative upper bound.
+        version_gates=("megatron-core >=0.20,<0.21",),
+        replace=_skip_compile_helpers_if_prebuilt,
+        rationale=(
+            "Megatron's compile_helpers() unconditionally runs make -C inside "
+            "megatron/core/datasets, which fails with exit(1) when megatron-core "
+            "is imported from a wheel or metadata shim without a Makefile even "
+            "though helpers_cpp is already built and importable."
+        ),
+        strategy=(
+            "Only skip make -C when the datasets directory has no Makefile and "
+            "megatron.core.datasets.helpers_cpp imports cleanly; source checkouts "
+            "with a Makefile and missing-binary builds delegate unchanged to upstream, "
+            "while broken ABI or missing shared-library ImportErrors propagate."
+        ),
+        upstream="NVIDIA/Megatron-LM core_v0.20.0/.1 megatron/core/datasets/utils.py:compile_helpers.",
+        remove_when="Upstream compile_helpers checks for a prebuilt helpers_cpp before invoking make -C.",
+    ),
     AttrPatch(
         id="megatron.training.tensor-metric.fused-l2",
         target="megatron.training.tensor_metrics.definitions:_accepts_fused_l2_norm",

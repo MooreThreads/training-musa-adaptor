@@ -78,6 +78,7 @@ _EXPECTED_GATES: dict[str, tuple[str, ...]] = {
         "megatron-core >=0.20,<0.21",
         "torch_musa >=2.13,<2.14",
     ),
+    "megatron.datasets.skip-compile-helpers-prebuilt": ("megatron-core >=0.20,<0.21",),
     "megatron.ddp.multiple-optimizer-reduction-wait": ("megatron-core >=0.20,<0.21",),
     "megatron.dist-ckpt.local-async-pageable": (
         "megatron-core >=0.20,<0.21",
