@@ -1,1 +1,1 @@
-"""LLaMA-Factory runtime adapters; imports remain lazy."""
+"""Framework runtime adapters (LLaMA-Factory, multi-modal hetero); imports remain lazy."""

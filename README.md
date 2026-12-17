@@ -17,6 +17,8 @@ AutoTP 首批输入检查在 TP 源 rank 发送 MUSA 输入的 CPU 快照，保�
 
 在 S5000 与 torch_musa 2.13 上，已验证双节点 Ulysses（4096 tokens / ZeRO-2、8192 tokens / ZeRO-3）以及 GLM-4-MoE 的 TP=4、EP=4。厂商 TransformerEngine 2.20.2+ce2766ea 的 eager DelayedScaling FP8 已通过 DeepSpeed ZeRO 0–3 的 Linear 训练与双卡 ZeRO-2 断点续训；缩小版 Kimi、GLM、MiniMax 等六种模型也完成了使用 FP8 Linear 的全参预训练步与 SFT 步。[配置与验收边界](docs/PATCH_LEDGER.md#双节点长上下文与-delayedscaling-fp82026-12-11)
 
+面向多模态异构并行的 `multi_modal_hetero` 套件默认随 Megatron-Bridge / Megatron-Core 激活（可通过 `TRAINING_MUSA_ADAPTOR_DISABLE=multi_modal_hetero` 关闭），在零改动上游源码前提下提供 Colocated MIMO、WinPlan、ViT-in-PP-Bubble 与异步 Encoder Offload 能力；详见[多模态异构说明](examples/multi_modal_hetero/README.md)与[套件台账](docs/PATCH_LEDGER.md#multi-modal-hetero-套件multi_modal_hetero28-项)。
+
 ## 功能与工作方式
 
 | 需求 | 本库提供的机制 |

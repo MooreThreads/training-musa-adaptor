@@ -57,3 +57,9 @@ the corresponding TileLang kernels from NVIDIA/Megatron-LM core_v0.20.1
 (f7aa73b2d9cdda75421be7067d221a5cb90e0f43), in
 megatron/core/transformer/experimental_attention_variant/ops/. Their source
 headers retain the upstream copyright and the cited TileLang example revisions.
+
+The Qwen3.5-VL multi-modal heterogeneous training runner in
+examples/multi_modal_hetero/qwen35/finetune_qwen35_vl.py adapts
+examples/megatron_mimo/qwen35_vl/finetune_qwen35_vl.py from
+NVIDIA/Megatron-Bridge v0.7.1 (e5e4889a28b996f731f18128080a5f67bb4ba21e).
+Its source header retains the upstream NVIDIA copyright notice.

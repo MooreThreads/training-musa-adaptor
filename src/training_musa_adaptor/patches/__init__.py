@@ -95,6 +95,11 @@ from .ms_swift import cli_cleanup as swift_cli_cleanup
 from .ms_swift import control_collectives as swift_control_collectives
 from .ms_swift import galore_svd as swift_galore_svd
 from .ms_swift import gradient_fusion as swift_gradient_fusion
+from .multi_modal_hetero import bridge_mimo_data as mmh_bridge_mimo_data
+from .multi_modal_hetero import bridge_mimo_model as mmh_bridge_mimo_model
+from .multi_modal_hetero import bridge_mimo_train as mmh_bridge_mimo_train
+from .multi_modal_hetero import bridge_qwen_vl as mmh_bridge_qwen_vl
+from .multi_modal_hetero import mcore_mimo as mmh_mcore_mimo
 from .torch import bmm as torch_bmm
 from .torch import checkpoint as torch_checkpoint
 from .torch import checkpoint_validation as torch_checkpoint_validation
@@ -309,6 +314,11 @@ _REGISTRATION = (
     # DDP inspects the original HF constructor. LF must wrap its result.
     ("llamafactory", lf_fp8),
     ("mate", mate),
+    ("multi_modal_hetero", mmh_mcore_mimo),
+    ("multi_modal_hetero", mmh_bridge_qwen_vl),
+    ("multi_modal_hetero", mmh_bridge_mimo_model),
+    ("multi_modal_hetero", mmh_bridge_mimo_data),
+    ("multi_modal_hetero", mmh_bridge_mimo_train),
 )
 
 #: Apply order; derived from ``_REGISTRATION`` (order is behavioural).

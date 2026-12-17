@@ -127,6 +127,7 @@ export TRAINING_MUSA_ADAPTOR_DISABLE=megatron
 | `mate` | MATE attention sink 梯度与限定版本的 TileLang backward 接口修复 |
 | `mcore_bridge` | mcore-bridge 的 SSM 调用点 |
 | `megatron_bridge` | Megatron-Bridge 训练与 Qwen3-VL 调用点 |
+| `multi_modal_hetero` | Colocated MIMO 多模态异构并行（WinPlan + ViT-in-PP-Bubble + Offload）与 Qwen3-VL 空图同步补丁（默认开启） |
 
 Suite 表示适配职责，不从补丁 ID 前缀或被替换的库名推导。比如 `torch.distributed.clean-teardown`
 属于 `megatron`，而早期排序准备属于 `platform`。保留 `torch_ops` 这个配置名及现有成员关系，

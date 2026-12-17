@@ -21,6 +21,8 @@ For the first AutoTP batch, the TP source rank sends CPU snapshots of MUSA tenso
 
 On S5000 with torch_musa 2.13, two-node runs cover Ulysses at 4096 tokens with ZeRO-2 and 8192 tokens with ZeRO-3, plus GLM-4-MoE with TP=4 and EP=4. The vendor TransformerEngine 2.20.2+ce2766ea build passed eager DelayedScaling FP8 Linear training with ZeRO stages 0–3 and two-device ZeRO-2 checkpoint continuation. Six reduced-size models, including Kimi, GLM and MiniMax, also completed full-parameter pretraining and SFT steps with FP8 linears. [Configurations and validation scope](docs/PATCH_LEDGER.md#双节点长上下文与-delayedscaling-fp82026-12-11)
 
+The `multi_modal_hetero` suite activates by default with Megatron-Bridge 0.7.x / Megatron-Core 0.20.x (exclude via `TRAINING_MUSA_ADAPTOR_DISABLE=multi_modal_hetero`), adding Colocated MIMO, WinPlan, ViT-in-PP-Bubble, and async encoder offload without modifying upstream source; see the [multimodal hetero guide](examples/multi_modal_hetero/README.md) and the [suite ledger](docs/PATCH_LEDGER.md#multi-modal-hetero-套件multi_modal_hetero28-项).
+
 ## What it does
 
 | Need | Mechanism |
