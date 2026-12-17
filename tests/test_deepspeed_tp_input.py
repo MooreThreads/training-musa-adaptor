@@ -16,7 +16,10 @@ from training_musa_adaptor.patches import deepspeed
         ("0.19.3rc1", False),
         ("0.19.3+vendor", True),
         ("0.19.9", True),
-        ("0.20.0", False),
+        ("0.20.0", True),
+        ("0.20.2+vendor", True),
+        ("0.20.3", False),  # native checker stages the broadcast payload
+        ("0.21.0", False),
     ],
 )
 def test_tp_input_gate(engine, stub_module, monkeypatch, version, applies):

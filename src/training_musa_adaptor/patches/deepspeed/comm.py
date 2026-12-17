@@ -63,10 +63,10 @@ PATCHES = (
         id="deepspeed.comm.mccl-local-rank-binding",
         target="deepspeed.comm.torch:TorchBackend.init_process_group",
         replace=replace_mccl_local_binding,
-        version_gates=("deepspeed >=0.19.7,<0.20", "torch_musa >=2.13,<2.14"),
+        version_gates=("deepspeed >=0.19.7,<0.21", "torch_musa >=2.13,<2.14"),
         rationale="A multi-host MCCL job with more visible cards than local workers can infer a different GPU from the global rank and hang in TP input validation.",
         strategy="For an explicit MCCL/NCCL request on translated MUSA with known multi-rank size, bind the launcher's LOCAL_RANK in the initial c10d call. Retain the single-rank exclusion and adopt previously initialized groups.",
-        upstream="DS known_world_size policy introduced in 0.19.7; 0.19.7-9 TorchBackend still limits device_id to CUDA. See two-host verification in the ledger.",
+        upstream="DS known_world_size policy introduced in 0.19.7; 0.19.7-9 TorchBackend still limits device_id to CUDA. See two-host verification in the ledger. Upper bound widened to <0.21 on 2026-12-15: TorchBackend.init_process_group and known_world_size are method-hash identical across the five audited sources (0.19.9/0.20.0/0.20.1/0.20.2/0.20.3).",
         remove_when="DS binds the correct MUSA device itself and inter-node TP+EP trains with more visible GPUs than local ranks.",
     ),
 )

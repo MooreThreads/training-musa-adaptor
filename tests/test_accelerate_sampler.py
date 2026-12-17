@@ -90,7 +90,10 @@ def test_musa_default_device_gets_a_cpu_generator(monkeypatch):
         == torch.randperm(8, generator=torch.Generator().manual_seed(1234)).tolist()
     )
     generator = sampler.generator
-    assert type(generator) is torch.Generator and generator.device.type == "cpu"
+    assert (
+        type(generator) is type(torch.Generator(device="cpu"))
+        and generator.device.type == "cpu"
+    )
     assert generator.initial_seed() == 1234
     assert seen == [generator]
 

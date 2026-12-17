@@ -186,7 +186,7 @@ def test_straggler_sensors_follow_runtime_pci_mapping_and_query_lazily(
 
 @pytest.mark.parametrize("initialized", [False, True])
 def test_teardown_is_independent_and_uninstall_does_not_destroy_groups(
-    engine, stub_module, monkeypatch, initialized, tmp_path, tracked_modules
+    engine, stub_module, monkeypatch, initialized, fake_package
 ):
     """the teardown hook fires at its trigger's real exec boundary."""
     monkeypatch.setattr(_distributed, "_musa_live", lambda: True)
@@ -199,15 +199,6 @@ def test_teardown_is_independent_and_uninstall_does_not_destroy_groups(
         is_initialized=lambda: initialized,
         destroy_process_group=Mock(),
     )
-    pkg = tmp_path / "megatron" / "core"
-    pkg.mkdir(parents=True)
-    (tmp_path / "megatron" / "__init__.py").write_text("")
-    (pkg / "__init__.py").write_text("")
-    (pkg / "parallel_state.py").write_text("X = 1\n")
-    monkeypatch.syspath_prepend(str(tmp_path))
-    tracked_modules.update(
-        ("megatron", "megatron.core", "megatron.core.parallel_state")
-    )
     stub_module("torch", distributed=dist)
     monkeypatch.setitem(sys.modules, "torch.distributed", dist)
     monkeypatch.setattr(atexit, "register", callbacks.append)
@@ -215,10 +206,14 @@ def test_teardown_is_independent_and_uninstall_does_not_destroy_groups(
     patch = next(
         p for p in _distributed.PATCHES if p.id == "torch.distributed.clean-teardown"
     )
-    engine.register([patch])
+    from dataclasses import replace
+    from importlib import import_module
+
+    trigger = fake_package("teardown_boundary", "X = 1")
+    engine.register([replace(patch, trigger=trigger)])
     engine.install()
     engine.install()
-    import megatron.core.parallel_state  # noqa: F401 - fires the boundary
+    import_module(trigger)
 
     assert len(callbacks) == 1
     callbacks[0]()

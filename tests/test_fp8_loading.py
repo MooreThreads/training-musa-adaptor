@@ -286,7 +286,8 @@ def test_native_musa_inferred_maps(validation, monkeypatch, device_map):
 
 
 @pytest.mark.parametrize(
-    "device_map", ["cuda", "cuda:0", {"": "cuda:0"}, torch.device("cuda", 0)]
+    "device_map",
+    ["cuda", "cuda:0", {"": "cuda:0"}, type(torch.device("cpu"))("cuda", 0)],
 )
 def test_cuda_spelling_requires_native_alias(validation, monkeypatch, device_map):
     wrapped, quantizer, calls, marker, _, capability = validation

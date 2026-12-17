@@ -79,10 +79,10 @@ PATCHES = (
         id="deepspeed.zero.musa-quant-reduce-fallback",
         target="deepspeed.runtime.comm.coalesced_collectives:all_to_all_quant_reduce",
         replace=replace_quant_reduce_fallback,
-        version_gates=("deepspeed >=0.19.3,<0.20",),
+        version_gates=("deepspeed >=0.19.3,<0.21",),
         rationale="ZeRO++ loads the CUDA quantizer even for batches where every tensor already takes reduce-scatter.",
         strategy="Before JIT, recognize uniform fallback batches by the upstream shape predicates. Keep one native collective per tensor in input order and delegate mixed/quantized requests intact.",
-        upstream="DeepSpeed coalesced_collectives.all_to_all_quant_reduce and stage3 gradient reduction; see PATCH_LEDGER.",
+        upstream="DeepSpeed coalesced_collectives.all_to_all_quant_reduce and stage3 gradient reduction; see PATCH_LEDGER. Upper bound widened to <0.21 on 2026-12-15: nvtx.py is byte-identical across the five audited sources and the 0.20.2 coalesced_collectives change stays inside the delegation path the wrapper preserves.",
         remove_when="Upstream loads the quantizer only when required and both fallback shapes reduce correctly on MUSA.",
     ),
 )

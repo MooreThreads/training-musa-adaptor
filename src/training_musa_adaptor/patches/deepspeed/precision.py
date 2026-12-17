@@ -101,17 +101,17 @@ PATCHES = (
         id="deepspeed.accelerator.musa-fp16-capability",
         target="deepspeed.accelerator.cuda_accelerator:CUDA_Accelerator.is_fp16_supported",
         replace=replace_fp16_supported,
-        version_gates=("deepspeed >=0.19.3,<0.20",),
+        version_gates=("deepspeed >=0.19.3,<0.21",),
         rationale="DeepSpeed's CUDA capability probe rejects tested MUSA mp_31 devices as compute capability 3.x even though torch_musa supports the fp16 tensor and kernel paths used by the distributed suite.",
         strategy="Only when the accelerator current device resolves to MUSA and the CUDA compatibility interface is available, return the device-tested fp16 capability; preserve the original CUDA/CPU probe and all arguments elsewhere. This changes capability discovery only and does not claim fused Adam, loss scaling or checkpoint support.",
-        upstream="deepspeed.accelerator.cuda_accelerator.CUDA_Accelerator.is_fp16_supported is byte-identical in 0.19.3-0.19.7 and the installed MUSA fork; torch_musa 2.7.1 fp16 runtime and distributed test failure signature. is_fp16_supported is byte-identical across the 0.19.7/0.19.8/0.19.9 sdists (the 0.19.8->0.19.9 diff in that file touches only nvtx domain compatibility).",
+        upstream="deepspeed.accelerator.cuda_accelerator.CUDA_Accelerator.is_fp16_supported is byte-identical in 0.19.3-0.19.7 and the installed MUSA fork; torch_musa 2.7.1 fp16 runtime and distributed test failure signature. is_fp16_supported is byte-identical across the 0.19.7/0.19.8/0.19.9 sdists (the 0.19.8->0.19.9 diff in that file touches only nvtx domain compatibility). Upper bound widened to <0.21 on 2026-12-15: is_fp16_supported is method-hash identical across the five audited sources.",
         remove_when="Remove when DeepSpeed has a MUSA accelerator capability implementation or its probe recognizes mp_31; verify mixed-precision overflow/skip, optimizer and checkpoint nodes with this patch disabled.",
     ),
     AttrPatch(
         id="deepspeed.zero.grad-norm.fp32",
         target="deepspeed.runtime.zero.utils:get_norm_dtype",
         replace=replace_get_norm_dtype,
-        version_gates=("deepspeed >=0.19.6,<0.20",),
+        version_gates=("deepspeed >=0.19.6,<0.21",),
         rationale=(
             "ZeRO-3's first optimizer step dies on MUSA with 'Norm only "
             "supports Float/Half/BFloat16 input, but now it is Double': "
@@ -143,6 +143,8 @@ PATCHES = (
             "get_norm_dtype is byte-identical across the 0.19.7/0.19.8/"
             "0.19.9 sdists and the installed editable 0.19.9 tree; both "
             "zero callers still bind the name by-value at module import."
+            " Upper bound widened to <0.21 on 2026-12-15: get_norm_dtype "
+            "is method-hash identical across the five audited sources."
         ),
         remove_when=(
             "Remove when torch_musa implements the fp64 norm kernel or "

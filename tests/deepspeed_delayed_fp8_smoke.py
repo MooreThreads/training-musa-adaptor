@@ -5,8 +5,10 @@ import os
 from pathlib import Path
 
 import deepspeed
+import pytest
 import torch
 from deepspeed.utils import safe_get_full_grad
+from packaging.version import Version
 from trainer_adamw_distributed_smoke import cpu_copy, equal
 from transformer_engine.common.recipe import DelayedScaling, Format
 from transformer_engine.pytorch import Linear, autocast
@@ -51,7 +53,7 @@ def fp8_ref(t, fmt):
     return t.detach().float().cpu().to(fmt).float()
 
 
-def check_stage_zero_adamw(device):
+def check_stage_zero_adamw(device, directory):
     layer = torch.nn.Linear(4, 2, bias=False, dtype=torch.float16)
     initial = (torch.arange(8, dtype=torch.float32) - 4) / 8
     with torch.no_grad():
@@ -59,6 +61,9 @@ def check_stage_zero_adamw(device):
     options = dict(lr=1 / 64, betas=(0.875, 0.96875), eps=1 / 1024, weight_decay=0.125)
     ref = torch.nn.Parameter(initial.clone())
     optimizer = torch.optim.AdamW([ref], **options)
+    # DeepSpeed started accumulating detached, unscaled train_loss in 0.20.2.
+    track_loss = Version(deepspeed.__version__) >= Version("0.20.2")
+    logged_loss = torch.tensor(0.0)
     engine, *_ = deepspeed.initialize(
         model=layer,
         model_parameters=layer.parameters(),
@@ -66,6 +71,7 @@ def check_stage_zero_adamw(device):
             "train_micro_batch_size_per_gpu": 1,
             "gradient_accumulation_steps": 2,
             "gradient_clipping": 0,
+            "csv_monitor": {"enabled": track_loss, "output_path": str(directory)},
             "fp16": {"enabled": True, "loss_scale": 8},
             "optimizer": {"type": "AdamW", "params": options},
         },
@@ -81,11 +87,22 @@ def check_stage_zero_adamw(device):
     for micro in range(2):
         x = torch.tensor([1, -2, 3, 4], dtype=torch.float16) + micro + rank
         loss = (engine(x.to(device)[None]).float() * dy.to(device)).sum()
-        returned = engine.backward(loss)
-        torch.testing.assert_close(returned.detach(), loss.detach() / 2, rtol=0, atol=0)
+        if micro == 0:
+            loss = loss.half()
+        scale_wrt_gas = micro == 0
+        divisor = 2 if scale_wrt_gas else 1
+        returned = engine.backward(loss, scale_wrt_gas=scale_wrt_gas)
+        torch.testing.assert_close(
+            returned.detach(), loss.detach() / divisor, rtol=0, atol=0
+        )
+        if not scale_wrt_gas:
+            assert returned is loss
+        if track_loss:
+            logged_loss += loss.detach().float().cpu() / divisor
+            torch.testing.assert_close(engine.losses.cpu(), logged_loss, rtol=0, atol=0)
         # Linear's dW is an outer product. Average the two ranks analytically.
         mean_x = x.float() - rank + 0.5
-        ref.grad.add_(torch.outer(dy.float(), mean_x).flatten() / 2)
+        ref.grad.add_(torch.outer(dy.float(), mean_x).flatten() / divisor)
         engine.step()
     optimizer.step()
     assert state["step"] == engine.global_steps == 1 and engine.skipped_steps == 0
@@ -93,6 +110,29 @@ def check_stage_zero_adamw(device):
         torch.testing.assert_close(state[key].cpu(), optimizer.state[ref][key])
     torch.testing.assert_close(master.cpu(), ref.detach())
     torch.testing.assert_close(layer.weight.flatten().cpu(), ref.detach().half())
+
+    # FP64 forward values and gradient seeds can carry bits absent from FP32.
+    leaf = torch.tensor(
+        1 + 2**-30, dtype=torch.float64, device=device, requires_grad=True
+    )
+    loss = leaf * 2
+    scale = 8 + 2**-30
+    engine.optimizer.loss_scale = scale
+    returned = engine.backward(loss, retain_graph=True)
+    assert returned.dtype == torch.float64 and returned.item() == leaf.item()
+    assert leaf.grad.item() == scale
+
+    # A graph built before no_grad can still run backward when GAS division
+    # is disabled. With division enabled, upstream rejects the detached loss.
+    leaf.grad = None
+    with torch.no_grad():
+        assert engine.backward(loss, scale_wrt_gas=False) is loss
+        assert leaf.grad.item() == 2 * scale
+        with pytest.raises(RuntimeError, match="does not require grad"):
+            engine.backward(loss)
+    complex_loss = (leaf * 1j).sum()
+    with pytest.raises(RuntimeError, match="real scalar outputs"):
+        engine.backward(complex_loss)
 
 
 def run(phase, directory):
@@ -103,7 +143,7 @@ def run(phase, directory):
     assert torch.distributed.get_world_size() == 2
     dev = torch.device("musa", local)
     if phase == "save":
-        check_stage_zero_adamw(dev)
+        check_stage_zero_adamw(dev, directory)
     check_cast(dev)
     torch.manual_seed(587)
     layer = Linear(64, 32, bias=True, params_dtype=torch.bfloat16)

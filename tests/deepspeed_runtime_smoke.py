@@ -2,6 +2,7 @@
 
 import inspect
 import os
+from importlib.metadata import version
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -10,6 +11,7 @@ import torch
 from deepspeed.inference.v2.kernels.core_ops import BlasLibLinear
 from deepspeed.runtime.comm import coalesced_collectives as comm
 from deepspeed.runtime.fp16.unfused_optimizer import FP16_UnfusedOptimizer
+from packaging.version import Version
 
 import training_musa_adaptor as adaptor
 
@@ -98,14 +100,19 @@ if __name__ == "__main__":
     deepspeed.init_distributed(dist_backend="mccl", auto_mpi_discovery=False)
     try:
         device = torch.device("musa", rank)
-        applied = {
-            p["id"] for p in adaptor.report()["patches"] if p["status"] == "applied"
-        }
-        assert {
+        states = {p["id"]: p for p in adaptor.report()["patches"]}
+        for name in (
             "deepspeed.inference-v2.musa-blas-linear",
             "deepspeed.zero.musa-quant-reduce-fallback",
-            "deepspeed.fp16.musa-initial-gradient-device",
-        } <= applied
+        ):
+            assert states[name]["status"] == "applied", states[name]
+        initializer = states["deepspeed.fp16.musa-initial-gradient-device"]
+        if Version(version("deepspeed")) >= Version("0.20"):
+            # Upstream now creates both FP16 and master gradients on param.device.
+            assert initializer["status"] == "skipped", initializer
+            assert "does not match" in initializer["detail"], initializer
+        else:
+            assert initializer["status"] == "applied", initializer
         check_blas(device)
         check_quant_reduce(device, rank)
         check_initial_state(device)

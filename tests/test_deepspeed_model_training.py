@@ -16,7 +16,7 @@ def training_env():
         pytest.skip("set TMA_RUN_INTEGRATION=1 for the two-rank model training matrix")
     for package, spec in (
         ("transformers", ">=5.17,<5.18"),
-        ("deepspeed", ">=0.19.9,<0.20"),
+        ("deepspeed", ">=0.19.9,<0.21"),
         ("torch-musa", ">=2.13,<2.14"),
         ("peft", ">=0.20,<0.21"),
     ):
@@ -25,7 +25,7 @@ def training_env():
         except metadata.PackageNotFoundError:
             pytest.skip(f"{package} missing")
         if version not in SpecifierSet(spec):
-            pytest.skip(f"{package} {version} outside the verified model matrix")
+            pytest.skip(f"{package} {version} outside the model test range")
     env = dict(
         os.environ,
         TRAINING_MUSA_ADAPTOR_AUTOLOAD="1",

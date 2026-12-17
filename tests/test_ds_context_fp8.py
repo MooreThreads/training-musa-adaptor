@@ -10,10 +10,10 @@ from training_musa_adaptor.patches import PATCHES
     "patch_id,package,low,high",
     [
         ("transformers.moe.grouped-mm-alignment", "transformers", "5.16", "5.20"),
-        ("deepspeed.comm.mccl-local-rank-binding", "deepspeed", "0.19.7", "0.20"),
-        ("deepspeed.zero3.ulysses-fetch-stream", "deepspeed", "0.19.3", "0.20"),
-        ("deepspeed.fp16.fused-adam-initial-state", "deepspeed", "0.19.8", "0.20"),
-        ("deepspeed.fp16.fused-adam-backward-scale", "deepspeed", "0.19.8", "0.20"),
+        ("deepspeed.comm.mccl-local-rank-binding", "deepspeed", "0.19.7", "0.21"),
+        ("deepspeed.zero3.ulysses-fetch-stream", "deepspeed", "0.19.3", "0.21"),
+        ("deepspeed.fp16.fused-adam-initial-state", "deepspeed", "0.19.8", "0.21"),
+        ("deepspeed.fp16.fused-adam-backward-scale", "deepspeed", "0.19.8", "0.21"),
         *[
             ("transformer_engine.fp8." + name, "transformer-engine", "2.20", "2.21")
             for name in (
@@ -42,6 +42,8 @@ def test_gate(monkeypatch, patch_id, package, low, high):
         (low, "2.14", ["torch-musa"] if includes_vendor_gate else []),
         (low, "2.13rc1", ["torch-musa"] if includes_vendor_gate else []),
     ]
+    if package == "deepspeed":
+        cases.append(("0.20.3+vendor", "2.13.0.post1", []))
     for version, vendor, rejected in cases:
         versions = {package: version, "torch-musa": vendor}
         monkeypatch.setattr(

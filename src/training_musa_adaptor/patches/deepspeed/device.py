@@ -109,7 +109,7 @@ PATCHES = (
             "deepspeed.accelerator.cuda_accelerator:CUDA_Accelerator" ".on_accelerator"
         ),
         replace=replace_on_accelerator,
-        version_gates=("deepspeed >=0.19.3,<0.20",),
+        version_gates=("deepspeed >=0.19.3,<0.21",),
         rationale=(
             "CUDA_Accelerator.on_accelerator matches str(tensor.device) "
             "against the 'cuda:' prefix only, so MUSA-device tensors answer "
@@ -151,6 +151,9 @@ PATCHES = (
             "guards that never run on MUSA. Gate floor follows the "
             "family-consistent 0.19.3 line; <0.20 is the documented "
             "conservative verification boundary."
+            " Upper bound widened to <0.21 on 2026-12-15: on_accelerator "
+            "is method-hash identical across the five audited sources "
+            "(0.19.9/0.20.0/0.20.1/0.20.2/0.20.3)."
         ),
         remove_when=(
             "Remove when DeepSpeed's CUDA accelerator recognizes MUSA "
@@ -163,7 +166,7 @@ PATCHES = (
         id="deepspeed.on-device.torchada-constructor-binding",
         target="deepspeed.utils.init_on_device:OnDevice.__enter__",
         replace=replace_on_device_enter,
-        version_gates=("deepspeed >=0.19.3,<0.20",),
+        version_gates=("deepspeed >=0.19.3,<0.21",),
         rationale=(
             "OnDevice captures torch.empty/zeros/ones/full as class "
             "attributes at class-definition time, and __enter__ passes "
@@ -211,6 +214,8 @@ PATCHES = (
             "follows the family-consistent 0.19.3 line; <0.20 is the "
             "documented conservative verification boundary (master already "
             "carries the identical file)."
+            " Upper bound widened to <0.21 on 2026-12-15: init_on_device.py "
+            "is byte-identical across the five audited sources."
         ),
         remove_when=(
             "Remove when torchada stops exposing the torch tensor "
@@ -227,7 +232,7 @@ PATCHES = (
             "CUDA_Accelerator.visible_devices_envs"
         ),
         replace=replace_visible_devices_envs,
-        version_gates=("deepspeed >=0.19.3,<0.20",),
+        version_gates=("deepspeed >=0.19.3,<0.21",),
         rationale=(
             "CUDA_Accelerator.visible_devices_envs reports only "
             "'CUDA_VISIBLE_DEVICES', a name no MUSA consumer reads. "
@@ -266,6 +271,10 @@ PATCHES = (
             "musa_accelerator.py. Gate floor follows the family-consistent "
             "0.19.3 line (the 0.19.2 fragments match but stay unclaimed); "
             "<0.20 is the documented conservative verification boundary."
+            " Upper bound widened to <0.21 on 2026-12-15: "
+            "visible_devices_envs is method-hash identical across the five "
+            "audited sources and the 0.20.3 launcher call sites keep the "
+            "[0] index and dict contract (runner.py:449, launch.py:172-173)."
         ),
         remove_when=(
             "Remove when DeepSpeed grows a MUSA accelerator that returns "
@@ -281,7 +290,7 @@ PATCHES = (
             "deepspeed.accelerator.cuda_accelerator:" "CUDA_Accelerator.device_name"
         ),
         replace=replace_device_name,
-        version_gates=("deepspeed >=0.19.3,<0.20",),
+        version_gates=("deepspeed >=0.19.3,<0.21",),
         rationale=(
             "CUDA_Accelerator.device_name() is DeepSpeed 0.19.x's only "
             "accelerator identity surface (no device_type() exists) and it "
@@ -332,6 +341,10 @@ PATCHES = (
             "family-consistent 0.19.3 line (0.19.2 fragments match but stay "
             "unclaimed); <0.20 is the documented conservative verification "
             "boundary."
+            " Upper bound widened to <0.21 on 2026-12-15: device_name is "
+            "method-hash identical across the five audited sources and "
+            "env_report.py still compares the returned name (0.20.3 "
+            "lines 139/146)."
         ),
         remove_when=(
             "Remove when DeepSpeed grows a MUSA accelerator whose "

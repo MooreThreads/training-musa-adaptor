@@ -1048,13 +1048,55 @@ def test_platform_hook_metadata(engine):
     assert (
         deepspeed_primary.version_gates
         == deepspeed_late.version_gates
-        == ("deepspeed >=0.19.3,<0.20",)
+        == ("deepspeed >=0.19.3,<0.21",)
     )
     for hook in platform.PATCHES:
         assert "torchada" in hook.strategy
         assert "undo only project-owned bindings" in hook.strategy
         assert hook.undo is torch_cuda.unapply
         assert hook.run is torch_cuda.ensure_cuda_compat
+
+
+@pytest.mark.parametrize(
+    "version,allowed",
+    [
+        ("0.19.2", False),
+        ("0.19.3", True),
+        ("0.20.0", True),
+        ("0.20.3+vendor", True),
+        ("0.21.0rc1", False),
+        ("0.21", False),
+    ],
+)
+def test_deepspeed_device_hook_gates(
+    engine, fake_package, monkeypatch, version, allowed
+):
+    from unittest.mock import Mock
+
+    from training_musa_adaptor._engine import compat
+    from training_musa_adaptor.patches import platform
+
+    monkeypatch.setattr(compat, "distribution_version", {"deepspeed": version}.get)
+    callbacks = {}
+    for index, hook in enumerate(platform.PATCHES[-2:]):
+        name = fake_package(f"ds_boundary_{index}", "ready = True")
+        callback = Mock(return_value=True)
+        callbacks[hook.id] = callback
+        engine.register(
+            [dataclasses.replace(hook, trigger=name, run=callback, undo=None)]
+        )
+    engine.install()
+    for i in range(2):
+        importlib.import_module(f"ds_boundary_{i}")
+    for record in engine.report()["patches"]:
+        callback = callbacks[record["id"]]
+        if allowed:
+            assert record["status"] == "applied"
+            callback.assert_called_once_with()
+        else:
+            assert record["status"] == "skipped"
+            assert "does not match" in record["detail"]
+            callback.assert_not_called()
 
 
 def test_hook_applies_at_real_import_boundary(fake_backend, engine, fake_package):

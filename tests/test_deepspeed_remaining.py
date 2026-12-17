@@ -21,8 +21,8 @@ from training_musa_adaptor.patches import deepspeed
             "2.14",
         ),
         ("deepspeed.tensor-factory.pickle-name", "torchada", "0.1.112", "0.1.122"),
-        ("deepspeed.accelerator.explicit-musa", "deepspeed", "0.19.3", "0.20"),
-        ("deepspeed.accelerator.supported-musa", "deepspeed", "0.19.3", "0.20"),
+        ("deepspeed.accelerator.explicit-musa", "deepspeed", "0.19.3", "0.21"),
+        ("deepspeed.accelerator.supported-musa", "deepspeed", "0.19.3", "0.21"),
     ],
 )
 def test_campaign_gate(
@@ -74,6 +74,28 @@ def test_tensor_pickle_gate(monkeypatch, version, blocked):
     )
     monkeypatch.setattr(compat, "distribution_version", lambda _: version)
     assert compat.check_version_gate(patch.version_gates[0])[0] is blocked
+
+
+@pytest.mark.parametrize(
+    "patch_id",
+    [
+        "deepspeed.accelerator.explicit-musa",
+        "deepspeed.accelerator.supported-musa",
+        "deepspeed.accelerator.musa-fp16-capability",
+        "deepspeed.lr-scheduler.zero-warmup",
+        "deepspeed.lr-scheduler.zero-warmup-initial-lr",
+        "deepspeed.fused-adam.local-musa-apex",
+        "deepspeed.fused-adam.local-musa-apex.top-level-op-builder",
+        "deepspeed.fused-adam.local-musa-apex.cpu-op-builder",
+    ],
+)
+def test_0203_accepts_accelerator_scheduler_and_adam(monkeypatch, patch_id):
+    versions = {"deepspeed": "0.20.3+vendor", "apex": "0.1"}
+    monkeypatch.setattr(compat, "distribution_version", versions.__getitem__)
+    spec = next(p for p in deepspeed.PATCHES if p.id == patch_id)
+    for gate in spec.version_gates:
+        blocked, reason = compat.check_version_gate(gate)
+        assert not blocked, reason
 
 
 def test_supported_list_requires_selector(engine, stub_module, monkeypatch):
@@ -133,7 +155,7 @@ def test_deepspeed_followup_hardware():
 
     for package, spec in (
         ("torch-musa", ">=2.13,<2.14"),
-        ("deepspeed", ">=0.19.3,<0.20"),
+        ("deepspeed", ">=0.19.3,<0.21"),
         ("torchada", ">=0.1.112,<0.1.122"),
     ):
         try:

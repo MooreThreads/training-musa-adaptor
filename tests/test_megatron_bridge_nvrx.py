@@ -39,7 +39,9 @@ def _pretrain(state, inprocess_call_wrapper: CallWrapper | None = None):
 @pytest.fixture
 def nvrx_absent(monkeypatch):
     monkeypatch.setitem(sys.modules, "nvidia_resiliency_ext", None)
-    monkeypatch.delitem(sys.modules, _SUB, raising=False)
+    for name in tuple(sys.modules):
+        if name.startswith("nvidia_resiliency_ext."):
+            monkeypatch.delitem(sys.modules, name)
     yield
     # Ownership-checked undo is what the tests assert; never leave a stub behind.
     patch._remove_nvrx_inprocess_stub()

@@ -69,10 +69,10 @@ PATCHES = (
         id="deepspeed.autotp.musa-input-consistency",
         target="deepspeed.runtime.engine:DeepSpeedEngine._configure_tensor_parallel_states",
         replace=replace_autotp_input_check,
-        version_gates=("deepspeed >=0.19.3,<0.20",),
+        version_gates=("deepspeed >=0.19.3,<0.20.3",),
         rationale="AutoTP pickles the TP source's MUSA input device into the first-batch broadcast. Peers reconstruct tensors on that device and can hang copying/comparing them while the source waits in the equality all-reduce.",
         strategy="Stage top-level plain MUSA tensors in the source rank's one-shot diagnostic args/kwargs on CPU. Run the native comparison, object broadcast and equality reduction on the original TP group. Keep the training tensors, existing setup restrictions and hook handle. No per-step copy after the native check succeeds.",
-        upstream="DeepSpeed v0.19.2-0.19.9 engine._configure_tensor_parallel_states and utils.compare_tensors_in_structures; setup and hook contracts within the supported 0.19.3 line onwards. 0.20.0 inspected outside the integrated release line. See PATCH_LEDGER.",
+        upstream="DeepSpeed 0.19.3-0.20.2 broadcasts device tensors in the TP input hook. In v0.20.3 (9ffa2e8), _configure_tensor_parallel_states calls _to_check_payload on every rank before broadcast and comparison. The native hook passed matching and mismatched inputs on two S5000s with this patch disabled. See PATCH_LEDGER.",
         remove_when="The original input check completes for matching and rejects differing TP inputs on S5000, including TP=2/EP=2 ZeRO training with this repair disabled.",
     ),
 )

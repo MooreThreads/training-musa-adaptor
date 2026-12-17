@@ -1,7 +1,8 @@
 # 契约要点: get_norm_dtype 在无 fp64 norm kernel 的设备上返回 fp32 (MUSA 加入
 # DeepSpeed 自身的 MPS 先例); 非 MUSA (CUDA/CPU) 保持 torch.double; torch 在工厂内
-# 导入; 门控 >=0.19.6,<0.20 (get_norm_dtype 0.19.6 sdist 引入, 0.19.3-0.19.5 与
-# 0.17.2/0.18.9 无此函数; 安装的 MUSA fork 0.19.3+3791c4da 在归约内自行规避 fp64);
+# 导入; 门控 >=0.19.6,<0.21 (get_norm_dtype 0.19.6 sdist 引入, 0.19.3-0.19.5 与
+# 0.17.2/0.18.9 无此函数; 0.20.0-0.20.3 方法级 hash 逐版全同, 2026-12-15 五版本审计
+# /tmp/tma-ds-0203-1215; 安装的 MUSA fork 0.19.3+3791c4da 在归约内自行规避 fp64);
 # stage3/stage_1_and_2 按值绑定该名字, 补丁在 zero.utils exec 边界先行生效。
 """DeepSpeed ZeRO grad-norm dtype patch tests."""
 
@@ -268,7 +269,11 @@ def test_metadata_and_boundary_documented():
         ("0.19.3+3791c4da", False),  # installed MUSA fork guards the reduction itself
         ("0.18.9", False),
         ("0.17.2", False),
-        ("0.20.0", False),  # conservative verification boundary
+        ("0.20.0", True),  # 0.20.x: get_norm_dtype method hash a568e354 all five tags
+        ("0.20.1", True),
+        ("0.20.2", True),
+        ("0.20.3", True),  # 2026-12-15 five-version audit /tmp/tma-ds-0203-1215
+        ("0.21.0", False),  # unverified future line: conservative boundary
     ],
 )
 def test_version_gate_bounds(monkeypatch, installed, applies):
@@ -280,7 +285,7 @@ def test_version_gate_bounds(monkeypatch, installed, applies):
     assert blocked is not applies
 
 
-@pytest.mark.parametrize("package,value", [("deepspeed", "0.20.0")])
+@pytest.mark.parametrize("package,value", [("deepspeed", "0.21.0")])
 def test_musa_fp16_gate_bounds(monkeypatch, package, value):
     versions = {"deepspeed": "0.19.7", "torch-musa": "2.7.1"}
     versions[package] = value
@@ -297,7 +302,7 @@ def test_musa_fp16_gate_bounds(monkeypatch, package, value):
     "package,value",
     [
         ("deepspeed", "0.19.2"),
-        ("deepspeed", "0.20.0"),
+        ("deepspeed", "0.21.0"),
     ],
 )
 def test_zero_warmup_gates_reject_before_factory(
@@ -484,7 +489,7 @@ def test_fused_adam_plain_musa_form_serves_amp_c(stub_module, monkeypatch):
     "package,value",
     [
         ("deepspeed", "0.19.2"),
-        ("deepspeed", "0.20.0"),
+        ("deepspeed", "0.21.0"),
         ("apex", "0.2"),
     ],
 )
@@ -826,7 +831,11 @@ def test_on_accelerator_applies_to_class_method(engine, stub_module, monkeypatch
         ("0.19.3", True),
         ("0.19.3+d9080f7f", True),  # vendor local build inside the 0.19.3 line
         ("0.19.9", True),  # audited: on_accelerator byte-identical across tags
-        ("0.20.0", False),  # conservative verification boundary
+        ("0.20.0", True),  # 0.20.x: four targets method-hash identical across tags
+        ("0.20.1", True),
+        ("0.20.2", True),
+        ("0.20.3", True),  # 2026-12-15 five-version audit /tmp/tma-ds-0203-1215
+        ("0.21.0", False),  # unverified future line: conservative boundary
     ],
 )
 @pytest.mark.parametrize(
@@ -851,7 +860,7 @@ def test_on_accelerator_and_on_device_gate_bounds(
     "package,value",
     [
         ("deepspeed", "0.19.2"),
-        ("deepspeed", "0.20.0"),
+        ("deepspeed", "0.21.0"),
     ],
 )
 @pytest.mark.parametrize(
@@ -1027,7 +1036,7 @@ def test_accelerator_family_registration_counts():
     ):
         patch = next(p for p in _deepspeed.PATCHES if p.id == patch_id)
         assert PATCH_SUITES[patch_id] == "deepspeed"
-        assert patch.version_gates == ("deepspeed >=0.19.3,<0.20",)
+        assert patch.version_gates == ("deepspeed >=0.19.3,<0.21",)
 
 
 # ---------------------------------------------------------------------------
@@ -1885,6 +1894,263 @@ def test_musa_compute_capability_args_musa_returns_empty_without_probes(
     assert {call[0] for call in self.method_calls} == {"is_rocm_pytorch"}
 
 
+def _cc_v2_original(result="stock-arch-flags"):
+    def compute_capability_args(self):
+        return result
+
+    compute_capability_args.__qualname__ = "CUDAOpBuilder.compute_capability_args"
+    return compute_capability_args
+
+
+def _mismatch_original():
+    def assert_no_cuda_mismatch():
+        return False
+
+    assert_no_cuda_mismatch.__qualname__ = "assert_no_cuda_mismatch"
+    return assert_no_cuda_mismatch
+
+
+@pytest.mark.parametrize(
+    "patch_id,original",
+    [
+        ("deepspeed.jit.musa-extension-loader", lambda: _record_stock_load()[0]),
+        ("deepspeed.jit.musa-nvcc-args", _nvcc_original),
+        ("deepspeed.jit.musa-compute-capability-args", lambda: _cc_original()[0]),
+        ("deepspeed.jit.musa-nvcc-args-v2", _nvcc_original),
+        ("deepspeed.jit.musa-compute-capability-args-v2", _cc_v2_original),
+        ("deepspeed.jit.musa-cuda-mismatch-bypass", _mismatch_original),
+    ],
+)
+def test_jit_keeps_native_cuda_toolchain_with_musa_binding(
+    patch_id, original, musa_form_stack, monkeypatch
+):
+    monkeypatch.setattr(torch._C, "_has_cuda", True)
+    assert _jit_patch(patch_id).replace(original()) is None
+
+
+@pytest.mark.parametrize(
+    "patch_id,qualified_name",
+    [
+        ("deepspeed.jit.musa-nvcc-args-v2", "CUDAOpBuilder.nvcc_args"),
+        (
+            "deepspeed.jit.musa-compute-capability-args-v2",
+            "CUDAOpBuilder.compute_capability_args",
+        ),
+    ],
+)
+@pytest.mark.parametrize("original", [lambda *, self: None, lambda self=None: None])
+def test_musa_jit_v2_refuses_incompatible_self(
+    patch_id, qualified_name, original, musa_form_stack, monkeypatch
+):
+    monkeypatch.setattr(original, "__qualname__", qualified_name)
+    assert _jit_patch(patch_id).replace(original) is None
+
+
+def test_musa_nvcc_args_v2_declines_without_musa(monkeypatch):
+    monkeypatch.delattr(torch, "musa", raising=False)
+    assert (
+        _jit_patch("deepspeed.jit.musa-nvcc-args-v2").replace(_nvcc_original()) is None
+    )
+
+
+def test_musa_nvcc_args_v2_declines_on_foreign_qualname(musa_form_stack):
+    original = _nvcc_original()
+    original.__qualname__ = "SomeOther.nvcc_args"
+    assert _jit_patch("deepspeed.jit.musa-nvcc-args-v2").replace(original) is None
+
+
+def test_musa_nvcc_args_v2_declines_on_signature_drift(musa_form_stack):
+    def original(self, extra):
+        raise AssertionError
+
+    original.__qualname__ = "CUDAOpBuilder.nvcc_args"
+    assert _jit_patch("deepspeed.jit.musa-nvcc-args-v2").replace(original) is None
+
+
+def test_musa_nvcc_args_v2_no_build_for_cpu_branch(musa_form_stack):
+    """The 0.20.1+ contract removed build_for_cpu; unlike the v1 wrapper,
+    a truthy attribute on the stub must not short-circuit into the stock
+    path because nothing on this contract reads it anymore."""
+    wrapped = _jit_patch("deepspeed.jit.musa-nvcc-args-v2").replace(_nvcc_original())
+    self = _musa_builder_self(archs=["arch=compute_31"])
+    self.build_for_cpu = True
+    args = wrapped(self)
+    assert args[-1] == "arch=compute_31"
+    self.compute_capability_args.assert_called_once_with()
+
+
+def test_musa_nvcc_args_v2_rocm_delegates(musa_form_stack):
+    original = _nvcc_original()
+    wrapped = _jit_patch("deepspeed.jit.musa-nvcc-args-v2").replace(original)
+    self = _musa_builder_self()
+    self.is_rocm_pytorch.return_value = True
+    assert wrapped(self) == "stock-nvcc-flags"
+    self.compute_capability_args.assert_not_called()
+
+
+def test_musa_nvcc_args_v2_flag_shape_without_cuda_probe(musa_form_stack, monkeypatch):
+    monkeypatch.delenv("DS_NVCC_THREADS", raising=False)
+    monkeypatch.delenv("DS_DEBUG_CUDA_BUILD", raising=False)
+    wrapped = _jit_patch("deepspeed.jit.musa-nvcc-args-v2").replace(_nvcc_original())
+    self = _musa_builder_self(archs=["arch=compute_31"])
+    args = wrapped(self)
+    assert "-O3" in args
+    assert "--use_fast_math" in args
+    assert "-U__CUDA_NO_HALF_OPERATORS__" in args
+    assert "-U__CUDA_NO_HALF_CONVERSIONS__" in args
+    assert "-U__CUDA_NO_HALF2_OPERATORS__" in args
+    assert not any(a.startswith("--threads=") for a in args)
+    assert args[-1] == "arch=compute_31"
+    self.compute_capability_args.assert_called_once_with()
+    major, minor = torch.__version__.split(".")[:2]
+    expected_std = "-std=c++20" if (int(major), int(minor)) >= (2, 12) else "-std=c++17"
+    assert expected_std in args
+
+
+def test_musa_nvcc_args_v2_ignores_ds_nvcc_threads(monkeypatch, musa_form_stack):
+    """DS_NVCC_THREADS fed the stock nvcc-only --threads=N flag, which mcc
+    (clang-14 family) rejects; the replacement leaves thread-count
+    decisions to the compiler driver."""
+    monkeypatch.setenv("DS_NVCC_THREADS", "3")
+    wrapped = _jit_patch("deepspeed.jit.musa-nvcc-args-v2").replace(_nvcc_original())
+    args = wrapped(_musa_builder_self())
+    assert not any(a.startswith("--threads=") for a in args)
+
+
+def test_musa_nvcc_args_v2_debug_build_flag(musa_form_stack, monkeypatch):
+    wrapped = _jit_patch("deepspeed.jit.musa-nvcc-args-v2").replace(_nvcc_original())
+    monkeypatch.setenv("DS_DEBUG_CUDA_BUILD", "1")
+    assert "--ptxas-options=-v" in wrapped(_musa_builder_self())
+    monkeypatch.setenv("DS_DEBUG_CUDA_BUILD", "0")
+    assert "--ptxas-options=-v" not in wrapped(_musa_builder_self())
+
+
+def test_musa_nvcc_args_v2_wraps_metadata(musa_form_stack):
+    import inspect
+
+    original = _nvcc_original()
+    wrapped = _jit_patch("deepspeed.jit.musa-nvcc-args-v2").replace(original)
+    assert wrapped is not None
+    assert wrapped.__name__ == "nvcc_args"
+    params = [
+        p.name
+        for p in inspect.signature(wrapped, follow_wrapped=False).parameters.values()
+    ]
+    assert params == ["self"]
+
+
+def test_musa_compute_capability_args_v2_declines_without_musa(monkeypatch):
+    monkeypatch.delattr(torch, "musa", raising=False)
+    assert (
+        _jit_patch("deepspeed.jit.musa-compute-capability-args-v2").replace(
+            _cc_v2_original()
+        )
+        is None
+    )
+
+
+def test_musa_compute_capability_args_v2_declines_on_foreign_qualname(musa_form_stack):
+    original = _cc_v2_original()
+    original.__qualname__ = "SomeOther.compute_capability_args"
+    assert (
+        _jit_patch("deepspeed.jit.musa-compute-capability-args-v2").replace(original)
+        is None
+    )
+
+
+def test_musa_compute_capability_args_v2_declines_on_old_contract_signature(
+    musa_form_stack,
+):
+    """0.19.9 and 0.20.0 still carry the cross_compile_archs parameter;
+    the v2 factory must refuse that tree so only the v1 family fits it."""
+    original, _ = _cc_original()
+    assert (
+        _jit_patch("deepspeed.jit.musa-compute-capability-args-v2").replace(original)
+        is None
+    )
+
+
+def test_musa_compute_capability_args_v2_declines_on_signature_drift(musa_form_stack):
+    def original(self, extra):
+        raise AssertionError
+
+    original.__qualname__ = "CUDAOpBuilder.compute_capability_args"
+    assert (
+        _jit_patch("deepspeed.jit.musa-compute-capability-args-v2").replace(original)
+        is None
+    )
+
+
+def test_musa_compute_capability_args_v2_rocm_delegates(musa_form_stack):
+    original = _cc_v2_original(result="stock-arch-flags")
+    wrapped = _jit_patch("deepspeed.jit.musa-compute-capability-args-v2").replace(
+        original
+    )
+    self = Mock()
+    self.is_rocm_pytorch.return_value = True
+    assert wrapped(self) == "stock-arch-flags"
+
+
+def test_musa_compute_capability_args_v2_musa_returns_empty_without_probes(
+    musa_form_stack,
+):
+    """The 0.20.1+ body keeps the whole probe chain and the cc[0] >= 6
+    filter still prunes MUSA cc (3, 1) to an empty list and raises; the
+    v2 replacement answers [] under the new (self) signature without
+    touching any device probe."""
+    wrapped = _jit_patch("deepspeed.jit.musa-compute-capability-args-v2").replace(
+        _cc_v2_original()
+    )
+    self = Mock()
+    self.is_rocm_pytorch.return_value = False
+    assert wrapped(self) == []
+    assert {call[0] for call in self.method_calls} == {"is_rocm_pytorch"}
+
+
+def test_musa_cuda_mismatch_bypass_declines_without_musa(monkeypatch):
+    monkeypatch.delattr(torch, "musa", raising=False)
+    assert (
+        _jit_patch("deepspeed.jit.musa-cuda-mismatch-bypass").replace(
+            _mismatch_original()
+        )
+        is None
+    )
+
+
+def test_musa_cuda_mismatch_bypass_declines_on_foreign_qualname(musa_form_stack):
+    original = _mismatch_original()
+    original.__qualname__ = "SomeOther.assert_no_cuda_mismatch"
+    assert (
+        _jit_patch("deepspeed.jit.musa-cuda-mismatch-bypass").replace(original) is None
+    )
+
+
+def test_musa_cuda_mismatch_bypass_declines_on_old_contract_signature(
+    musa_form_stack,
+):
+    """0.19.9 still passes the builder name (name=""); the bypass only
+    fits the 0.20.1+ no-argument module-level assert site."""
+
+    def original(name=""):
+        raise AssertionError
+
+    original.__qualname__ = "assert_no_cuda_mismatch"
+    assert (
+        _jit_patch("deepspeed.jit.musa-cuda-mismatch-bypass").replace(original) is None
+    )
+
+
+def test_musa_cuda_mismatch_bypass_returns_stock_success_value(musa_form_stack):
+    import inspect
+
+    original = _mismatch_original()
+    wrapped = _jit_patch("deepspeed.jit.musa-cuda-mismatch-bypass").replace(original)
+    assert wrapped is not None
+    assert wrapped() is True
+    assert wrapped.__name__ == "assert_no_cuda_mismatch"
+    assert list(inspect.signature(wrapped, follow_wrapped=False).parameters) == []
+
+
 def _run_ds_ignore_probe(preset):
     import os
     import subprocess
@@ -1934,6 +2200,7 @@ def test_ds_ignore_cuda_detection_respects_explicit_value():
         ("0.19.3+3791c4da", True),
         ("0.19.9", True),
         ("0.20.0", False),
+        ("0.20.1", False),  # v1 hands the 0.20.1+ tree to the -v2 family
     ],
 )
 def test_musa_jit_gate_bounds(monkeypatch, value, applies):
@@ -1947,11 +2214,44 @@ def test_musa_jit_gate_bounds(monkeypatch, value, applies):
     assert blocked is not applies
 
 
+@pytest.mark.parametrize(
+    "value,applies",
+    [
+        ("0.19.9", False),  # the v1 family owns the old contract
+        ("0.20.0", False),  # documented gap: nvcc_args drift, unexecuted
+        ("0.20.1", True),
+        ("0.20.3", True),
+        ("0.21.0", False),  # unverified future line: conservative boundary
+    ],
+)
+@pytest.mark.parametrize(
+    "patch_id",
+    [
+        "deepspeed.jit.musa-nvcc-args-v2",
+        "deepspeed.jit.musa-nvcc-args-v2.top-level-op-builder",
+        "deepspeed.jit.musa-compute-capability-args-v2",
+        "deepspeed.jit.musa-compute-capability-args-v2.top-level-op-builder",
+        "deepspeed.jit.musa-cuda-mismatch-bypass",
+        "deepspeed.jit.musa-cuda-mismatch-bypass.top-level-op-builder",
+    ],
+)
+def test_musa_jit_v2_gate_bounds(monkeypatch, value, applies, patch_id):
+    monkeypatch.setattr(
+        _compat,
+        "distribution_version",
+        lambda name: value if name == "deepspeed" else "2.13.0.post1",
+    )
+    patch = _jit_patch(patch_id)
+    blocked, _ = _compat.check_version_gate(patch.version_gates[0])
+    assert blocked is not applies
+
+
 def test_musa_jit_patch_registration_metadata():
     """The loader bridge targets a torch module and carries no deepspeed
     clause (its contract is enforced by the factory's signature probes);
-    the four builder-side entries share the family gate and pair the
-    top-level/deepspeed.ops module instances with one factory each."""
+    the four v1 builder-side entries share the >=0.19.3,<0.20 family gate
+    and the six v2 entries the >=0.20.1,<0.21 one, each pairing the
+    top-level/deepspeed.ops module instances with one factory."""
     loader = _jit_patch("deepspeed.jit.musa-extension-loader")
     assert not loader.version_gates
     base_nvcc = _jit_patch("deepspeed.jit.musa-nvcc-args")
@@ -1966,24 +2266,59 @@ def test_musa_jit_patch_registration_metadata():
     assert base_nvcc.replace is top_nvcc.replace
     assert base_cc.target != top_cc.target
     assert base_cc.replace is top_cc.replace
+    v2_nvcc = _jit_patch("deepspeed.jit.musa-nvcc-args-v2")
+    v2_top_nvcc = _jit_patch("deepspeed.jit.musa-nvcc-args-v2.top-level-op-builder")
+    v2_cc = _jit_patch("deepspeed.jit.musa-compute-capability-args-v2")
+    v2_top_cc = _jit_patch(
+        "deepspeed.jit.musa-compute-capability-args-v2.top-level-op-builder"
+    )
+    v2_bypass = _jit_patch("deepspeed.jit.musa-cuda-mismatch-bypass")
+    v2_top_bypass = _jit_patch(
+        "deepspeed.jit.musa-cuda-mismatch-bypass.top-level-op-builder"
+    )
+    for patch in (
+        v2_nvcc,
+        v2_top_nvcc,
+        v2_cc,
+        v2_top_cc,
+        v2_bypass,
+        v2_top_bypass,
+    ):
+        assert patch.version_gates == ("deepspeed >=0.20.1,<0.21",)
+    assert v2_nvcc.target != v2_top_nvcc.target
+    assert v2_nvcc.replace is v2_top_nvcc.replace
+    assert v2_cc.target != v2_top_cc.target
+    assert v2_cc.replace is v2_top_cc.replace
+    assert v2_bypass.target != v2_top_bypass.target
+    assert v2_bypass.replace is v2_top_bypass.replace
+    assert v2_nvcc.replace is not base_nvcc.replace
+    assert v2_bypass.target != v2_nvcc.target
+    assert v2_bypass.target != v2_cc.target
 
 
 @pytest.mark.parametrize(
-    "patch_id",
+    "patch_id,version,applies",
     [
-        "deepspeed.inference-v2.musa-blas-linear",
-        "deepspeed.zero.musa-quant-reduce-fallback",
-        "deepspeed.fp16.musa-initial-gradient-device",
-    ],
-)
-@pytest.mark.parametrize(
-    "version,applies",
-    [
-        ("0.19.2", False),
-        ("0.19.3rc1", False),
-        ("0.19.3+vendor", True),
-        ("0.19.9", True),
-        ("0.20.0", False),
+        ("deepspeed.inference-v2.musa-blas-linear", "0.19.2", False),
+        ("deepspeed.inference-v2.musa-blas-linear", "0.19.3rc1", False),
+        ("deepspeed.inference-v2.musa-blas-linear", "0.19.3+vendor", True),
+        ("deepspeed.inference-v2.musa-blas-linear", "0.19.9", True),
+        ("deepspeed.inference-v2.musa-blas-linear", "0.20.0", True),
+        ("deepspeed.inference-v2.musa-blas-linear", "0.20.3", True),
+        ("deepspeed.inference-v2.musa-blas-linear", "0.21.0", False),
+        ("deepspeed.zero.musa-quant-reduce-fallback", "0.19.2", False),
+        ("deepspeed.zero.musa-quant-reduce-fallback", "0.19.3rc1", False),
+        ("deepspeed.zero.musa-quant-reduce-fallback", "0.19.3+vendor", True),
+        ("deepspeed.zero.musa-quant-reduce-fallback", "0.19.9", True),
+        ("deepspeed.zero.musa-quant-reduce-fallback", "0.20.0", True),
+        ("deepspeed.zero.musa-quant-reduce-fallback", "0.20.3", True),
+        ("deepspeed.zero.musa-quant-reduce-fallback", "0.21.0", False),
+        ("deepspeed.fp16.musa-initial-gradient-device", "0.19.2", False),
+        ("deepspeed.fp16.musa-initial-gradient-device", "0.19.3rc1", False),
+        ("deepspeed.fp16.musa-initial-gradient-device", "0.19.3+vendor", True),
+        ("deepspeed.fp16.musa-initial-gradient-device", "0.19.9", True),
+        ("deepspeed.fp16.musa-initial-gradient-device", "0.20.0", False),
+        ("deepspeed.fp16.musa-initial-gradient-device", "0.21.0", False),
     ],
 )
 def test_ds_runtime_repair_gate(
@@ -1993,7 +2328,12 @@ def test_ds_runtime_repair_gate(
 
     patch = next(p for p in _deepspeed.PATCHES if p.id == patch_id)
     monkeypatch.setattr(_compat, "distribution_version", lambda name: version)
-    assert patch.version_gates == ("deepspeed >=0.19.3,<0.20",)
+    expected_gates = {
+        "deepspeed.inference-v2.musa-blas-linear": ("deepspeed >=0.19.3,<0.21",),
+        "deepspeed.zero.musa-quant-reduce-fallback": ("deepspeed >=0.19.3,<0.21",),
+        "deepspeed.fp16.musa-initial-gradient-device": ("deepspeed >=0.19.3,<0.20",),
+    }
+    assert patch.version_gates == expected_gates[patch_id]
     original = object()
     target = stub_module("ds_candidate_gate", operation=original)
     factory = Mock()

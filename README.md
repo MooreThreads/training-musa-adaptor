@@ -13,6 +13,8 @@ DeepSpeed、PEFT，以及 LLaMA-Factory、NeMo AutoModel、Megatron-Bridge / mco
 
 DeepSpeed 0.19.9 在 MUSA 上可直接运行 v2 BLAS Linear；ZeRO++ 对整批已满足 reduce-scatter 回退条件的梯度跳过量化扩展构建，FP16 unfused optimizer 按参数设备初始化梯度。在已激活的 torchada 翻译栈可显式指定 `DS_ACCELERATOR=musa`。验证范围见 [DeepSpeed 补丁台账](docs/PATCH_LEDGER.md#deepspeed)。
 
+在 DeepSpeed 0.20.3 上，启用适配器后，无论先导入 torch 还是 DeepSpeed，都可以选择 MUSA。新版 op builder 可通过 mcc 构建并加载 MUSA 扩展。双卡 S5000 已验证 Llama、DeepSeek-V3、Kimi-K2.5、Kimi Linear、GLM-4-MoE 和 MiniMax-M2 六种缩小配置的 BF16 ZeRO-3 预训练、ZeRO-2 LoRA SFT、ZeRO-3 LoRA DPO 及各自的断点续训。AutoTP 使用该版本上游的首批输入一致性检查。[0.20.3 验收记录](docs/PATCH_LEDGER.md#deepspeed-0203-续验2026-12-16)
+
 AutoTP 首批输入检查在 TP 源 rank 发送 MUSA 输入的 CPU 快照，保留逐值一致性检查。双卡 BF16 的全参预训练、LoRA SFT/DPO 及断点续训有独立的[模型训练验收矩阵](docs/PATCH_LEDGER.md#deepspeed-模型训练验收2026-12-11)，涵盖 Llama、DeepSeek-V3、Kimi-K2.5、Kimi Linear、GLM-4-MoE 和 MiniMax-M2 的缩小配置。
 
 在 S5000 与 torch_musa 2.13 上，已验证双节点 Ulysses（4096 tokens / ZeRO-2、8192 tokens / ZeRO-3）以及 GLM-4-MoE 的 TP=4、EP=4。厂商 TransformerEngine 2.20.2+ce2766ea 的 eager DelayedScaling FP8 已通过 DeepSpeed ZeRO 0–3 的 Linear 训练与双卡 ZeRO-2 断点续训；缩小版 Kimi、GLM、MiniMax 等六种模型也完成了使用 FP8 Linear 的全参预训练步与 SFT 步。[配置与验收边界](docs/PATCH_LEDGER.md#双节点长上下文与-delayedscaling-fp82026-12-11)

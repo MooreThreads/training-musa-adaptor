@@ -98,10 +98,10 @@ PATCHES = (
         id="deepspeed.inference-v2.musa-blas-linear",
         target="deepspeed.inference.v2.kernels.core_ops.blas_kernels.blas_linear:BlasLibLinear",
         replace=replace_blas_lib_linear,
-        version_gates=("deepspeed >=0.19.3,<0.20",),
+        version_gates=("deepspeed >=0.19.3,<0.21",),
         rationale="The vendor BLAS linear wrapper eagerly builds unrelated CUDA inference kernels on MUSA.",
         strategy="For MUSA inference use torch.mm into the supplied flattened output view, preserving transposed weights and the inherited return contract.",
-        upstream="DeepSpeed BlasLibLinear, blas.h and BlasFPLinear; see the DS 0.19 source audit in PATCH_LEDGER.",
+        upstream="DeepSpeed BlasLibLinear, blas.h and BlasFPLinear; see the DS 0.19 source audit in PATCH_LEDGER. Upper bound widened to <0.21 on 2026-12-15: inference/blas_linear.py is byte-identical across the five audited sources.",
         remove_when="Native InferenceCoreBuilder on MUSA passes the direct linear layout and dtype cases.",
     ),
 )
