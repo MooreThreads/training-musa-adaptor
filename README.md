@@ -134,7 +134,8 @@ PY
 
 在同一环境执行原有的 `python` 或 `torchrun` 命令，每个 worker 独立激活。默认自动识别的框架无需额外设置；其他入口可用 `TRAINING_MUSA_ADAPTOR_AUTOLOAD=1` 强制激活。
 
-`examples/` 下提供 Megatron-Bridge 与 ms-swift 的样例启动脚本：Megatron-Bridge 侧见
+`examples/` 下提供 Megatron-Core、Megatron-Bridge 与 ms-swift 的样例启动脚本：Megatron-Core 原生入口见
+[Qwen3-30B-A3B MoE 预训练](examples/megatron_core/qwen3_30b_a3b/README.md)；Megatron-Bridge 侧见
 [Qwen3-VL 多模态](examples/megatron_bridge/qwen3_vl/README.md)、
 [Qwen3 文本 SFT](examples/megatron_bridge/qwen3_sft/README.md)和
 [Qwen3.5 系列](examples/megatron_bridge/qwen35_vl/README.md)示例；ms-swift 侧见

@@ -162,7 +162,9 @@ Run your existing `python` or `torchrun` command in the same environment. Each w
 activates independently. Auto-detected frameworks need no extra settings. For other
 entry points, set `TRAINING_MUSA_ADAPTOR_AUTOLOAD=1` to force activation.
 
-`examples/` contains sample launch scripts for Megatron-Bridge and ms-swift: the
+`examples/` contains sample launch scripts for Megatron-Core, Megatron-Bridge and ms-swift:
+the [Qwen3-30B-A3B MoE pretraining](examples/megatron_core/qwen3_30b_a3b/README.md) example under
+`examples/megatron_core/`, the
 [Qwen3-VL multimodal](examples/megatron_bridge/qwen3_vl/README.md),
 [Qwen3 text SFT](examples/megatron_bridge/qwen3_sft/README.md) and
 [Qwen3.5-series](examples/megatron_bridge/qwen35_vl/README.md) examples under
