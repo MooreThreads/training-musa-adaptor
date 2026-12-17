@@ -1,6 +1,6 @@
 # Wan2.1-14B 训练示例
 
-[项目首页](../../../README.md) · [兼容性](../../../docs/compatibility.md) · [逐 ID 台账](../../../docs/PATCH_LEDGER.md) · [500 步精度对齐](ACCURACY.md)
+[项目首页](../../../README.md) · [兼容性](../../../docs/compatibility.md) · [逐 ID 台账](../../../docs/PATCH_LEDGER.md) · [500 步精度对齐与 SOP](ACCURACY.md)
 
 本示例使用 `training-musa-adaptor` 与 Megatron-Bridge（`wan_14b_pretrain_config()` + `WanForwardStep(mode="pretrain")`）在单机 8 × MTT S5000 上运行随机初始化的 **Wan2.1-14B**（40 层、40 头、hidden size 5120、FFN 13824、cross-attention 5120）预训练。示例读取已预处理的视频 latent 与 T5 text embedding，同时支持官方 **TP2 / CP4 / SP** 与 **MFSDPv2（TP1 / CP4 / DP2）** 两种并行形态。
 
@@ -8,7 +8,8 @@
 |---|---|
 | [pretrain_wan21.py](pretrain_wan21.py) | 显式安装适配器，通过 Bridge 公开 API 构造模型、数据与 TP/CP/MFSDPv2 配置 |
 | [run_wan21_14b_bridge.sh](run_wan21_14b_bridge.sh) | 预检数据与依赖，隔离 Core 构建，设置 MUSA/TE 运行环境并启动 8 个 worker |
-| [ACCURACY.md](ACCURACY.md) | S5000 与 H20 的 500 步跨平台精度对齐（TP2/CP4）及配对数据 |
+| [ACCURACY.md](ACCURACY.md) | S5000 与 H20 的 500 步跨平台精度对齐（TP2/CP4 与 MFSDPv2）、配对数据与复现 SOP |
+| [accuracy/align_mfsdp.py](accuracy/align_mfsdp.py) | MFSDPv2 确定性精度对齐单文件工具（语料准备、无权重传输对齐运行与误差核验） |
 
 ## 版本与最新实测
 
@@ -25,6 +26,7 @@ MFSDPv2 下实测 `40/40` 个 `WanLayerWithAdaLN` 在 `dp_cp=8` 上完成 `Shard
 
 500 步跨平台精度对齐（8 × S5000 vs 8 × H20，共享随机初始权重与确定性输入重放，详见 [ACCURACY.md](ACCURACY.md)）：
 - **TP2 / CP4 / SP**：lm loss MARE **`0.02045%`**、grad norm MARE **`0.11335%`**（H20 双轮重跑噪声底 `0.02263%` / `0.13588%`）
+- **MFSDPv2（TP1 / CP4 / DP2）**：lm loss MARE **`0.02788%`**、grad norm MARE **`0.17741%`**（H20 双轮重跑噪声底 `0.02645%` / `0.15529%`）
 
 ## 前提
 

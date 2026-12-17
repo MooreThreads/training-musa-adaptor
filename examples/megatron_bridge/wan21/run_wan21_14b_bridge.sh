@@ -8,6 +8,7 @@ DATASET_PATH="${DATASET_PATH:-/mnt/his_test/OpenVid-1M-sample/prepared_dataset_w
 OUT="${OUT:-/tmp/wan21_14b_${TAG:-$(date +%Y%m%d_%H%M%S)_$$}}"
 USE_MOCK="${USE_MOCK:-0}"
 MFSDP_V2="${MFSDP_V2:-0}"
+ALIGN_CORPUS="${ALIGN_CORPUS:-}"
 args=()
 # Resolve launcher-owned paths before changing cwd. Other CLI options pass through.
 while (($#)); do
@@ -26,15 +27,21 @@ command -v "${PYTHON_BIN}" >/dev/null || { echo "Missing interpreter: ${PYTHON_B
 OUT="$(realpath -m "${OUT}")"
 [[ "${OUT}" != "${REPO}" && "${OUT}" != "${REPO}/"* ]] || { echo "Choose an OUT outside the adaptor repository" >&2; exit 1; }
 [[ ! -e "${OUT}/train.log" ]] || { echo "Choose a new OUT; train.log already exists in ${OUT}" >&2; exit 1; }
-case "${USE_MOCK}" in
-    0) DATASET_PATH="$(realpath -m "${DATASET_PATH}")"
-       [[ -f "${DATASET_PATH}/.nv-meta/dataset.yaml" ]] || { echo "Missing Energon metadata under ${DATASET_PATH}" >&2; exit 1; } ;;
-    1) args=(--mock "${args[@]}") ;;
-    *) echo "USE_MOCK must be 0 or 1" >&2; exit 1 ;;
-esac
+if [[ -n "${ALIGN_CORPUS}" ]]; then
+    ALIGN_CORPUS="$(realpath -m "${ALIGN_CORPUS}")"
+    [[ -f "${ALIGN_CORPUS}/manifest.json" ]] || { echo "Missing ${ALIGN_CORPUS}/manifest.json" >&2; exit 1; }
+    MFSDP_V2=1
+else
+    case "${USE_MOCK}" in
+        0) DATASET_PATH="$(realpath -m "${DATASET_PATH}")"
+           [[ -f "${DATASET_PATH}/.nv-meta/dataset.yaml" ]] || { echo "Missing Energon metadata under ${DATASET_PATH}" >&2; exit 1; } ;;
+        1) args=(--mock "${args[@]}") ;;
+        *) echo "USE_MOCK must be 0 or 1" >&2; exit 1 ;;
+    esac
+fi
 case "${MFSDP_V2}" in
     0) export CUDA_DEVICE_MAX_CONNECTIONS=1 ;;
-    1) unset CUDA_DEVICE_MAX_CONNECTIONS; args=(--mfsdp-v2 "${args[@]}") ;;
+    1) unset CUDA_DEVICE_MAX_CONNECTIONS; [[ -n "${ALIGN_CORPUS}" ]] || args=(--mfsdp-v2 "${args[@]}") ;;
     *) echo "MFSDP_V2 must be 0 or 1" >&2; exit 1 ;;
 esac
 
@@ -107,9 +114,15 @@ for name in ("megatron.bridge", "megatron.core"):
 PY
 } 2>&1 | tee "${OUT}/train.log"
 
-"${PYTHON_BIN}" -m torch.distributed.run --standalone --nproc_per_node="${NPROC_PER_NODE:-8}" \
-    "${HERE}/pretrain_wan21.py" --dataset-path "${DATASET_PATH}" --output-path "${OUT}" \
-    --train-iters "${TRAIN_ITERS:-20}" --global-batch-size "${GLOBAL_BATCH_SIZE:-2}" \
-    --micro-batch-size "${MICRO_BATCH_SIZE:-1}" --seq-length "${SEQ_LENGTH:-40000}" \
-    --packing-buffer-size "${PACKING_BUFFER_SIZE:-200}" --num-workers "${NUM_WORKERS:-8}" \
-    --save-interval "${SAVE_INTERVAL:-0}" "${args[@]}" 2>&1 | tee -a "${OUT}/train.log"
+if [[ -n "${ALIGN_CORPUS}" ]]; then
+    "${PYTHON_BIN}" -m torch.distributed.run --standalone --nproc_per_node="${NPROC_PER_NODE:-8}" \
+        "${HERE}/accuracy/align_mfsdp.py" --device musa --corpus "${ALIGN_CORPUS}" \
+        --output-path "${OUT}" --train-iters "${TRAIN_ITERS:-10}" "${args[@]}" 2>&1 | tee -a "${OUT}/train.log"
+else
+    "${PYTHON_BIN}" -m torch.distributed.run --standalone --nproc_per_node="${NPROC_PER_NODE:-8}" \
+        "${HERE}/pretrain_wan21.py" --dataset-path "${DATASET_PATH}" --output-path "${OUT}" \
+        --train-iters "${TRAIN_ITERS:-20}" --global-batch-size "${GLOBAL_BATCH_SIZE:-2}" \
+        --micro-batch-size "${MICRO_BATCH_SIZE:-1}" --seq-length "${SEQ_LENGTH:-40000}" \
+        --packing-buffer-size "${PACKING_BUFFER_SIZE:-200}" --num-workers "${NUM_WORKERS:-8}" \
+        --save-interval "${SAVE_INTERVAL:-0}" "${args[@]}" 2>&1 | tee -a "${OUT}/train.log"
+fi
