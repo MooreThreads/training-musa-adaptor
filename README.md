@@ -81,10 +81,15 @@ adaptor 在 `import torch` 时布防该 provider 自己的启动开关。provide
 缺失或版本过旧时，激活报 `MusaUnavailable` 并附安装/升级指引，不提供无 torchada 的
 原生 CUDA 兼容回退。
 
-在本仓库根目录执行：
+在训练环境中选择一种安装方式。
+
+- 从源码安装时，在本仓库根目录执行 `python3 -m pip install --no-deps .`。
+- 正式版发布到 [PyPI](https://pypi.org/project/training-musa-adaptor/) 后，可执行
+  `python3 -m pip install training-musa-adaptor` 安装 wheel。
+
+安装后检查补丁套件和配置。
 
 ```bash
-python3 -m pip install --no-deps .
 python3 -m training_musa_adaptor list --suites
 python3 -m training_musa_adaptor config
 ```
@@ -95,15 +100,15 @@ python3 -m training_musa_adaptor config
 需要时手动复制 `src/training_musa_adaptor.pth` 到 site-packages。各 worker 应使用
 一致的软件栈和配置。
 
-#### 最新开发版 Wheel（master）
+#### 内部 GitLab 开发版 wheel（master）
 
 - [浏览最新 Wheel 构建产物](https://sh-code.mthreads.com/ai/training-musa-adaptor/-/jobs/artifacts/master/browse?job=build-wheel)
 - [下载最新 Wheel 构建产物（ZIP）](https://sh-code.mthreads.com/ai/training-musa-adaptor/-/jobs/artifacts/master/download?job=build-wheel)
 
 以上链接自动指向 `master` 最近一次成功 Pipeline 的 `build-wheel` Job。下载的是
 Artifacts ZIP 包（不是 `.whl` 本身）：解压后 `dist/` 目录内为带短 Git hash 的
-`.whl` 文件，用 `python3 -m pip install --no-deps dist/<文件名>.whl` 安装。本仓库
-为内部 GitLab 项目，需登录具有访问权限的账号。Job Artifacts 有保留期限（当前
+`.whl` 文件，用 `python3 -m pip install --no-deps dist/<文件名>.whl` 安装。
+以上链接仅供有内部 GitLab 访问权限的用户使用。Job Artifacts 有保留期限（当前
 7 天），链接长期有效依赖实例“保留各 ref 最近一次成功 Pipeline 产物”的设置。
 
 ### 2. 在新进程中检查一个真实调用点

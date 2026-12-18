@@ -196,13 +196,17 @@ bash scripts/ci/pre-push.sh
 ```
 
 运行依赖与质量工具需事先可用，`--no-deps` 不安装它们。工具版本/范围以
-[pyproject.toml](pyproject.toml)、[CI workflow](.github/workflows/quality.yml) 和
+[pyproject.toml](pyproject.toml)、[GitHub 质量工作流](.github/workflows/quality.yml)、
+[PyPI 发布工作流](.github/workflows/release-pypi.yml) 和
 [scripts/ci](scripts/ci) 为准。可选执行 `bash scripts/setup-dev-hooks.sh` 安装本地 hooks；
 这是工作区配置操作，不是验证结果，也不能代替 CI。
 
 `quick-check.sh` / `lint.sh` 同时执行 `check_docs.py`，检查本地链接、锚点和现行示例语法。
 `fast-tests.sh` 用显式文件列表跑不依赖设备的快速核心（引擎、生命周期、激活、门控、台账、
 导入顺序、签名等）；它是全量测试的子集，通过不代表完整 UT 通过。
+GitHub 的 PR 和 `main` 推送只运行 `lint.sh`。官方仓库发布 GitHub Release 时，
+独立工作流会从对应 `vX.Y.Z` tag 构建并检查 wheel，详见
+[发布流程](CONTRIBUTING.md#发布到-pypi)。未要求发版时保留现有版本号。
 GitLab 的单机无卡 Job 自动收集整个 `tests/`，仅以 `-m "not musa and not multinode"`
 筛除需要真卡或多台主机的用例。按用例的实际需求标记；单机 CPU 多进程、CPU 集成和模拟
 MUSA 的桩测试默认参加。可选软件依赖只在使用它的用例中检查。

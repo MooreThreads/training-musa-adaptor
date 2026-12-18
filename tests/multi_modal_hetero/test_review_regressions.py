@@ -390,16 +390,18 @@ def test_r16_readme_benchmark_command_parses_for_8_ranks(monkeypatch):
     assert opts.pp * opts.dp * opts.tp * opts.cp == ranks
 
 
-# ── R17: Upstream copyright header & NOTICE attribution ────────────────────
+# ── R17: Upstream copyright header & project NOTICE ─────────────────────────
 
 
-def test_r17_finetune_runner_retains_upstream_header_and_notice():
+def test_r17_finetune_runner_retains_upstream_header_and_project_notice():
     runner = _REPO_ROOT / "examples/multi_modal_hetero/qwen35/finetune_qwen35_vl.py"
     header = "# Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved."
     assert header in runner.read_text().splitlines()[:10]
     notice = (_REPO_ROOT / "NOTICE").read_text()
-    assert "finetune_qwen35_vl.py" in notice
-    assert "e5e4889a28b996f731f18128080a5f67bb4ba21e" in notice
+    assert "training-musa-adaptor" in notice
+    assert "Copyright (c) 2026 Moore Threads Technology Co., Ltd." in notice
+    assert "MIT License" in notice
+    assert "third-party dependencies" in notice
 
 
 # ── R11 & R13: Subprocess patch-lifecycle regressions (skip if no Bridge) ─

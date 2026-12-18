@@ -1,65 +1,11 @@
-Additional runtime-provider attribution
+training-musa-adaptor
 
-The optional DeepSpeed FusedAdam bridge invokes multi_tensor_adam from the
-separately installed Apex MUSA amp_C extension. Relevant provider sources are
-Apex's csrc_musa/multi_tensor_adam.mu and apex/optimizers/fused_adam.py.
+Copyright (c) 2026 Moore Threads Technology Co., Ltd.
 
-The integration preserves the DeepSpeed FusedAdam optimizer and uses its
-FusedAdamBuilder loading interface. Relevant reference sources are
-DeepSpeed's deepspeed/ops/adam/fused_adam.py and
-csrc/adam/multi_tensor_adam.cu.
+This project is distributed under the MIT License. See LICENSE for the full
+license text.
 
-Provider code, binaries, licenses and notices are supplied by their respective
-installed distributions. This repository's bridge and numerical acceptance
-code are maintained independently; native provider kernels are runtime
-requirements of this optional patch.
-
-The CPU GDN routing integration wraps the Transformers
-use_kernel_func_from_hub_with_fallback API and preserves the kernels package's
-generated function-module and kernel replacement interfaces. Numerical CPU
-implementations remain the Torch functions supplied by Transformers.
-
-The optional FLA precision integration adjusts compile options for explicitly
-listed fla-core kernels through the installed Triton JIT runtime. FLA kernel
-implementations and the Triton compiler remain in their respective runtime
-distributions; no kernel source is copied into this integration.
-
-The sampling integration uses torchada's documented per-operator registration
-switch and preserves native torch_musa sampling. The independent FP64 repair
-uses exponential-race and inverse-CDF sampling, with reference to PyTorch and
-torch_musa Multinomial.cpp; provider kernels remain in their distributions.
-
-The optional offload fallback calls Accelerate's existing infer_auto_device_map
-with fallback_allocation after matching Transformers sizing and tied groups.
-The planner implementation remains in the installed Accelerate distribution.
-
-The optional TLS ownership repair contains an independently maintained small
-host binding to the installed PyTorch ThreadLocalPythonObjects, SafePyObject
-and getPyInterpreter APIs. It follows their documented owning-reference
-contract; PyTorch libraries and headers remain supplied by the runtime
-distribution. The adaptor does not redistribute a modified PyTorch binary.
-
-The optional HF image/annotation codec fallback calls separately installed
-Pillow and, for 16-bit color PNG, OpenCV through their CPU decoding APIs.
-Their codec implementations, binaries and licenses remain in their respective
-distributions. Reference contracts are torchvision/io/image.py and its PNG/JPEG
-implementations; no native codec source or binary is vendored by this package.
-
-The checkpoint metadata validators migrate the SFT workspace's
-hook/ckpt_fast_validation.py NumPy overlap implementation. Their contracts are
-checked against PyTorch (BSD-3-Clause), Copyright Meta Platforms, Inc. and
-affiliates. NumPy remains an optional runtime dependency supplied by the image;
-no NumPy or PyTorch implementation module is vendored.
-
-The S5000 sparse-attention kernels in ops/dsa_indexer_backward.py,
-ops/dsa_sparse_mla_forward.py and ops/dsa_sparse_mla_backward.py adapt
-the corresponding TileLang kernels from NVIDIA/Megatron-LM core_v0.20.1
-(f7aa73b2d9cdda75421be7067d221a5cb90e0f43), in
-megatron/core/transformer/experimental_attention_variant/ops/. Their source
-headers retain the upstream copyright and the cited TileLang example revisions.
-
-The Qwen3.5-VL multi-modal heterogeneous training runner in
-examples/multi_modal_hetero/qwen35/finetune_qwen35_vl.py adapts
-examples/megatron_mimo/qwen35_vl/finetune_qwen35_vl.py from
-NVIDIA/Megatron-Bridge v0.7.1 (e5e4889a28b996f731f18128080a5f67bb4ba21e).
-Its source header retains the upstream NVIDIA copyright notice.
+The project can integrate with third-party software and may be distributed
+alongside third-party dependencies. Those projects and dependencies remain
+under their own licenses and copyright notices. This file does not modify or
+replace those terms.

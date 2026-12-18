@@ -284,6 +284,41 @@ editable checkout，仅 import 本包无副作用、显式 install / uninstall �
 的 `.so`、对象文件或 Ninja 缓存。系统环境已有安装的通过结果不算 wheel 验证；
 entry point 是否存在由发行元数据决定，仅在源码上设置 `PYTHONPATH` 不能覆盖这一项。
 
+### 发布到 PyPI
+
+[`quality.yml`](.github/workflows/quality.yml) 在 PR 和 `main` 推送上只运行
+`bash scripts/ci/lint.sh`。它不安装 Torch/MUSA，也不运行全量测试。
+[`release-pypi.yml`](.github/workflows/release-pypi.yml) 只响应已发布的 GitHub Release。
+构建任务 checkout 该 Release 的 tag，核对 tag 与 `pyproject.toml` 的版本完全一致，
+构建并检查 wheel，再把同一个构建产物交给发布任务。工作流不上传 sdist。
+
+首次发布前，核对 [LICENSE](LICENSE) 与 [NOTICE](NOTICE) 已包含获批的许可和归属信息，
+再完成一次性配置。
+
+1. 在 GitHub 仓库的 Settings → Environments 创建 `pypi`，将部署 tag 限制为 `v*`，
+   并按需要添加人工审批。
+2. 在 PyPI 配置 [Trusted Publishing](https://docs.pypi.org/trusted-publishers/using-a-publisher/)。
+   新项目在[账号的 Publishing 页面](https://pypi.org/manage/account/publishing/)添加
+   [pending publisher](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/)，
+   已有项目从项目的 Publishing 页面添加。选择 GitHub，填写下表中的值。
+
+| PyPI 字段 | 值 |
+|---|---|
+| PyPI Project Name（新项目） | `training-musa-adaptor` |
+| Owner | `MooreThreads` |
+| Repository name | `training-musa-adaptor` |
+| Workflow name（文件名） | `release-pypi.yml` |
+| Environment name | `pypi` |
+
+发版时先按[本包自身的版本](#本包自身的版本)提升 `pyproject.toml` 的
+`[project].version`，合入 `main` 后创建对应的 GitHub Release，tag 必须精确写成
+`v<version>`，例如 `v3.0.0`。只有已发布的 Release 会触发构建和发布。创建分支、
+普通 push、PR、没有匹配版本的 tag、draft Release 和 fork 都不会发布。发布任务用
+OIDC 获取临时凭据，无需保存 PyPI API token。
+
+发布失败时先核查 PyPI 上该版本的文件。若文件尚未上传，修复配置后可在原运行中重试失败的
+发布任务。若文件已存在，核对其 SHA256 与构建产物，需替换内容时发布新版本。
+
 ## 6. 提交、升级与退役
 
 ### 可审查的改动

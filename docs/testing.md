@@ -17,7 +17,7 @@ python3 -m training_musa_adaptor list
 bash scripts/ci/quick-check.sh
 ```
 
-工具与配置以 [`pyproject.toml`](../pyproject.toml)、[CI workflow](../.github/workflows/quality.yml)
+工具与配置以 [`pyproject.toml`](../pyproject.toml)、[GitHub 工作流](../.github/workflows/quality.yml)
 和 [`scripts/ci/`](../scripts/ci) 为准；本地 hooks 使用环境已有工具，版本不会自动与 CI
 对齐。在隔离开发环境准备缺少的 ruff、black、isort、mypy、pytest、pre-commit，
 不升级厂商栈。
@@ -35,7 +35,7 @@ Megatron-Core、Bridge、ms-swift、Transformers、fla。HF 的 `kernels` 包可
 | `bash scripts/ci/lint.sh` | 上述检查 + mypy |
 | `python3 scripts/ci/check_docs.py` | 离线检查 Markdown 本地链接 / 锚点及现行 Python / TOML 示例语法 |
 | `bash scripts/ci/unit-tests.sh` | `python3 -u -m pytest tests -v`，逐条显示用例与进度，每进程线程预算受限且降低 nice |
-| `bash scripts/ci/pre-push.sh` | lint + unit-tests，CI 复用 |
+| `bash scripts/ci/pre-push.sh` | 本地完整检查，依次执行 lint 和 unit-tests |
 | `bash scripts/setup-dev-hooks.sh` | 可选：安装当前仓库的 pre-commit/pre-push hooks |
 
 使用入口时注意三件事：
@@ -229,8 +229,14 @@ graph capture 并非 RC5 引入：torch_musa 2.7.1 与 2.9.0 在相同 MUSA 4.3.
 轮次选择有契约差异的代表版本及变体边界，设备轮次覆盖必要的软件栈与训练风险。
 不要对所有版本和数值输入作全组合，也不能用单版本通过宣称整个 gate 区间兼容。
 
-当前 `quality.yml` 使用 CPU 环境，`unit-tests.sh` 收集整个 `tests`，尚不能据此宣称已有
-完整上游版本矩阵或专用验收的必跑检查。专用版本/设备验收应明确关键用例、要求实际执行，
+GitHub Actions 在公共 Ubuntu runner 上使用 Python 3.12 执行 `lint.sh`，不安装
+Torch/MUSA，也不运行 pytest。PyPI 发布由独立的
+[`release-pypi.yml`](../.github/workflows/release-pypi.yml) 响应已发布的 GitHub Release，
+先核对 `vX.Y.Z` tag 与包版本，再构建并检查 wheel。发布条件见
+[发布到 PyPI](../CONTRIBUTING.md#发布到-pypi)。
+
+[GitLab CI](../.gitlab-ci.yml) 使用内部镜像执行 lint 和单机无卡测试，收集整个 `tests`，
+通过 `-m "not musa and not multinode"` 筛选。专用版本/设备验收应明确关键用例、要求实际执行，
 并检查补丁确实生效；关键场景全 skip、未收集或未执行都不算完成。报告分别列出通过、失败、
 跳过及未验证范围，不能把减少执行数当作测试精简成果。
 

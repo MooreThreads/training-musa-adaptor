@@ -100,10 +100,15 @@ does not install or upgrade the vendor stack. The torchada binding is hard: when
 missing or too old, activation raises `MusaUnavailable` with install guidance — there is
 no native CUDA-compat fallback.
 
-From this repository, using the training interpreter:
+Choose one installation method in your training environment.
+
+- To install from source, run `python3 -m pip install --no-deps .` from the repository root.
+- Once a published release is available on [PyPI](https://pypi.org/project/training-musa-adaptor/),
+  run `python3 -m pip install training-musa-adaptor` to install the wheel.
+
+Check the installed patch suites and configuration.
 
 ```bash
-python3 -m pip install --no-deps .
 python3 -m training_musa_adaptor list --suites
 python3 -m training_musa_adaptor config
 ```
@@ -116,7 +121,7 @@ is no install for `site` to process); copy `src/training_musa_adaptor.pth` into
 site-packages by hand when needed. Use identical software and configuration
 across workers.
 
-#### Latest development wheel (master)
+#### Internal GitLab development wheel (master)
 
 - [Browse the latest wheel build artifacts](https://sh-code.mthreads.com/ai/training-musa-adaptor/-/jobs/artifacts/master/browse?job=build-wheel)
 - [Download the latest wheel build artifacts (ZIP)](https://sh-code.mthreads.com/ai/training-musa-adaptor/-/jobs/artifacts/master/download?job=build-wheel)
@@ -125,10 +130,10 @@ The links always resolve to the `build-wheel` job of the most recent successful
 pipeline on `master`. The download is the artifacts ZIP, not the `.whl` itself:
 unpack it, find the wheel — its filename carries the short Git hash — in the
 `dist/` directory, and install with `python3 -m pip install --no-deps
-dist/<filename>.whl`. This repository is internal, so a signed-in GitLab account
-with access is required. Job artifacts have a retention limit (currently 7 days);
-the links staying valid long-term depends on the instance keeping artifacts from
-the most recent successful pipeline.
+dist/<filename>.whl`. These links require access to the internal GitLab project.
+Job artifacts have a retention limit (currently 7 days).
+The links remain valid beyond that period if the instance retains the artifacts
+from the most recent successful pipeline.
 
 ### 2. Check a real call site in a fresh process
 
