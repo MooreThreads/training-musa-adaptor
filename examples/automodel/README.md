@@ -70,6 +70,17 @@ NPROC_PER_NODE=4 bash "$MOE_SCRIPT" "${args[@]}"
 沿用各自精度规则，显式指定 `torch_mm` / `gmm` 或分布式 MoE 仍严格检查。可用 `PYTHON` 指定解释器，启动器会设置
 `PYTHON_EXEC` 和 `PYTHONSAFEPATH=1`，避免 worker 误用其他解释器或从工作目录加载同名模块。
 
+### 按需启用离线 MATE 分组 GEMM
+
+如需在 BF16 前向与输入梯度路径启用离线 MATE 分组 GEMM（底层调用 `mate-mubin` 预编译核，仅限 `experts="torch_mm"`），
+可在上方命令中追加 `--mate-grouped-mm`，或在自定义脚本中按需挂载外部补丁对 `grouped_gemm_mate.PATCHES`。
+仅直接挂载外部补丁时，缺少 `mate >=0.2.8,<0.2.9` 或本地 `gemm` 资产不完整会自动跳过并保留原生 `torch._grouped_mm`
+（运行期低于 MP31 或窗口外输入亦透传原生）；显式传入 `--mate-grouped-mm` 或调用 `require_mate_patches()` 时，
+补丁未生效会在模型构造前报错并提示安装包版本或离线缓存路径，移除该开关即可回到原生实现。
+只读 `$HOME` 环境下，[moe_worker.py](moe_worker.py) 会自动为 Triton、Inductor 与 TileLang（及开启 MATE 时的
+`MATE_WORKSPACE_BASE`）提供可写本地默认缓存并保留已有环境变量覆盖，开启 `--mate-grouped-mm` 时强制设置
+`MATE_MUBIN_NO_DOWNLOAD=1`。
+
 ## Frontier 模型示例
 
 下列链接需要内部 GitLab 访问权限，运行上述原生示例无需访问 Frontier。模型裁剪、权重准备及模型专用补丁见

@@ -17,7 +17,11 @@ from typing import Any
 
 import training_musa_adaptor as tma
 from training_musa_adaptor.patches import automodel
-from training_musa_adaptor.patches.automodel import deepep, public_torch_bias
+from training_musa_adaptor.patches.automodel import (
+    deepep,
+    grouped_gemm_mate,
+    public_torch_bias,
+)
 
 
 def _load_moe_recipe_validator() -> Any:
@@ -81,6 +85,14 @@ def _parse_args(argv: list[str]) -> tuple[argparse.Namespace, list[str]]:
         "--experts-backend",
         choices=("torch", "torch_mm"),
         help="Optional explicit MoE expert GEMM backend override (must not conflict with YAML)",
+    )
+    parser.add_argument(
+        "--mate-grouped-mm",
+        action="store_true",
+        help=(
+            "Opt into offline MATE grouped GEMM (MUBIN) for BF16 forward and input gradient "
+            "(requires experts='torch_mm' and locally complete mate-mubin gemm artifacts)"
+        ),
     )
     parser.add_argument(
         "--preflight",
@@ -257,18 +269,50 @@ def _install_config_path(external_patches: tuple[Any, ...]) -> Iterator[str]:
         yield str(cfg)
 
 
-def install_patches(effective_dispatcher: str) -> bool:
-    """Install the built-in AutoModel suite, adding the torch bias patch when needed."""
-    external = public_torch_bias.PATCHES if effective_dispatcher == "torch" else ()
-    suites = {patch.id: "automodel" for patch in external}
-    with _install_config_path(external) as config_path:
-        if external:
+def _configure_readonly_home_caches(*, mate_grouped_mm: bool) -> None:
+    """Provide writable local cache defaults when $HOME is not writable."""
+    if mate_grouped_mm:
+        os.environ["MATE_MUBIN_NO_DOWNLOAD"] = "1"
+    try:
+        home_writable = os.access(Path.home(), os.W_OK)
+    except (OSError, RuntimeError):
+        home_writable = False
+    if home_writable:
+        return
+    base = Path(tempfile.gettempdir()) / f"tma_automodel_cache_{os.getuid()}"
+    defaults = [
+        ("TRITON_CACHE_DIR", str(base / "triton")),
+        ("TORCHINDUCTOR_CACHE_DIR", str(base / "inductor")),
+        ("TILELANG_CACHE_DIR", str(base / "tilelang")),
+        ("TILELANG_TMP_DIR", str(base / "tilelang" / "tmp")),
+    ]
+    if mate_grouped_mm:
+        defaults.append(("MATE_WORKSPACE_BASE", str(base / "mate_ws")))
+    for key, value in defaults:
+        if not os.environ.get(key):
+            os.environ[key] = value
+
+
+def install_patches(
+    effective_dispatcher: str, *, mate_grouped_mm: bool = False
+) -> bool:
+    """Install the built-in AutoModel suite plus opt-in bias/MATE patches when requested."""
+    external: list[Any] = []
+    bias_enabled = effective_dispatcher == "torch"
+    if bias_enabled:
+        external.extend(public_torch_bias.PATCHES)
+    if mate_grouped_mm:
+        external.extend(grouped_gemm_mate.PATCHES)
+    external_tuple = tuple(external)
+    with _install_config_path(external_tuple) as config_path:
+        if external_tuple:
+            suites = {patch.id: "automodel" for patch in external_tuple}
             automodel.install(
                 config_path=config_path,
-                external_patches=external,
+                external_patches=external_tuple,
                 patch_suites=suites,
             )
-            return True
+            return bias_enabled
         automodel.install(config_path=config_path)
         return False
 
@@ -322,7 +366,14 @@ def main(argv: list[str] | None = None) -> int:
         world_size=world_size,
         local_world_size=local_world_size,
     )
-    bias_patch_enabled = install_patches(selection.effective_dispatcher)
+    if args.mate_grouped_mm and selection.effective_experts != "torch_mm":
+        raise ValueError(
+            f"--mate-grouped-mm requires experts='torch_mm', got {selection.effective_experts!r}"
+        )
+    _configure_readonly_home_caches(mate_grouped_mm=args.mate_grouped_mm)
+    bias_patch_enabled = install_patches(
+        selection.effective_dispatcher, mate_grouped_mm=args.mate_grouped_mm
+    )
 
     if args.preflight:
         payload = {
@@ -335,6 +386,10 @@ def main(argv: list[str] | None = None) -> int:
             "world_size": world_size,
             "local_world_size": local_world_size,
             "public_torch_bias_enabled": bias_patch_enabled,
+            "mate_grouped_mm_enabled": bool(args.mate_grouped_mm),
+            "required_mate_patches": (
+                list(grouped_gemm_mate.PATCH_IDS) if args.mate_grouped_mm else []
+            ),
             "required_deepep_patches": (
                 list(deepep.required_patch_ids())
                 if selection.effective_dispatcher == "deepep"
@@ -349,12 +404,16 @@ def main(argv: list[str] | None = None) -> int:
         raise RuntimeError("AutoModel MUSA root hook did not apply")
     if selection.effective_dispatcher == "deepep":
         deepep.require_deepep_patches()
+    if args.mate_grouped_mm:
+        grouped_gemm_mate.require_mate_patches()
 
     recipe_argv = [sys.argv[0], "--config", str(config_path), *forwarded]
     if args.dispatcher is not None:
         recipe_argv.extend(["--model.backend.dispatcher", args.dispatcher])
     if args.experts_backend is not None:
         recipe_argv.extend(["--model.backend.experts", args.experts_backend])
+    elif args.mate_grouped_mm and selection.requested_experts is None:
+        recipe_argv.extend(["--model.backend.experts", "torch_mm"])
     sys.argv = recipe_argv
     recipe_mod.main()
     return 0

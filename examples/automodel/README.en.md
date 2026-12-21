@@ -77,6 +77,19 @@ rules and explicit `torch_mm` / `gmm` mappings or distributed MoE builds remain 
 interpreter. The launcher sets `PYTHON_EXEC` and `PYTHONSAFEPATH=1` to keep workers on that interpreter and avoid
 loading modules from the working directory.
 
+### Optional offline MATE grouped GEMM
+
+To opt into offline MATE grouped GEMM (backed by prebuilt `mate-mubin` kernels, `experts="torch_mm"` only) for BF16
+forward and input-gradient execution, append `--mate-grouped-mm` to the command above or mount the external
+`grouped_gemm_mate.PATCHES` pair in custom scripts. When mounted directly, missing `mate >=0.2.8,<0.2.9` or incomplete
+local `gemm` artifacts skip both patches cleanly and retain native `torch._grouped_mm` (pre-MP31 devices and
+out-of-window inputs also pass through to native). Passing `--mate-grouped-mm` or calling `require_mate_patches()`
+raises an error before model construction if required patches are inactive, reporting the required package version or
+local cache path; omit the flag to return to the native implementation. On read-only `$HOME` systems,
+[moe_worker.py](moe_worker.py) supplies writable local defaults for Triton, Inductor, and TileLang caches (plus
+`MATE_WORKSPACE_BASE` when MATE is enabled) while preserving explicit overrides, and forces `MATE_MUBIN_NO_DOWNLOAD=1`
+when `--mate-grouped-mm` is set.
+
 ## Frontier model examples
 
 The native examples above run independently of Frontier. The following links require internal GitLab access. For model cropping, weight preparation and model-specific patches, see the
