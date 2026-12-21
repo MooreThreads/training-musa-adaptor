@@ -7,7 +7,26 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     import torch
 
-__all__ = ["empty_route_output", "run_empty_gather", "zero_edges"]
+__all__ = [
+    "empty_route_output",
+    "empty_route_row_matmul",
+    "run_empty_gather",
+    "zero_edges",
+]
+
+
+def empty_route_row_matmul(lhs: Any, rhs: Any) -> Any:
+    """Promote MUSA 1D empty-route dummy matmul to 2D.
+
+    Upstream ``GroupedExperts._forward_grouped_mm`` runs ``torch.matmul(x[0] * 0, W[0])``
+    on empty local routes, producing a 1D tensor that bypasses 2D Triton expert
+    activations and performs an in-place squeeze under selective checkpointing.
+    """
+    import torch
+
+    if lhs.device.type == "musa" and lhs.ndim == 1 and rhs.ndim == 2:
+        return lhs.unsqueeze(0).mm(rhs)
+    return torch.matmul(lhs, rhs)
 
 
 def zero_edges(output: torch.Tensor, *tensors: torch.Tensor | None) -> torch.Tensor:

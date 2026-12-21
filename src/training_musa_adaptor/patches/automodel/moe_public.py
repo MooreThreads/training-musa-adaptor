@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import functools
 import inspect
+import json
 import sys
+from collections.abc import Callable, Mapping
 from contextvars import ContextVar
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from ..._engine import AttrPatch
@@ -33,9 +37,10 @@ FROM_PRETRAINED_TARGET = (
     "nemo_automodel._transformers.auto_model:_BaseNeMoAutoModelClass.from_pretrained"
 )
 
-_BUILD: ContextVar[tuple[str, int] | None] = ContextVar(
+_BUILD: ContextVar[tuple[str, int, Callable[[], None] | None] | None] = ContextVar(
     "automodel_musa_moe_build", default=None
 )
+_UNCHECKED = object()
 _DEFAULT_ID = "automodel.moe.default-torch"
 _POST_ID = "automodel.moe.validate-backend"
 _MOE_ID = "automodel.moe.require-ep"
@@ -55,9 +60,11 @@ def replace_backend_init(original: Any) -> Any:
     if (
         not isinstance(init.__kwdefaults__, dict)
         or "dispatcher" not in init.__kwdefaults__
+        or "experts" not in init.__kwdefaults__
     ):
         return None
     init.__kwdefaults__["dispatcher"] = "torch"
+    init.__kwdefaults__["experts"] = "torch_mm"
     return init
 
 
@@ -91,6 +98,9 @@ def replace_moe_init(original: Any) -> Any:
         build = _BUILD.get()
         if build is not None and build[0] == "other":
             return original(self, config, backend)
+        if build is not None and build[2] is not None:
+            # A custom model can declare its routing only inside MoE.__init__.
+            build[2]()
         selection = resolve_backend_selection(backend)
         if selection.effective_dispatcher == "deepep":
             ep = build[1] if build is not None else 1
@@ -109,10 +119,121 @@ def replace_moe_init(original: Any) -> Any:
                 )
         result = original(self, config, backend)
         if build is None:
-            check_expert_features(self.experts)
+            check_expert_features(
+                self.experts, requested_experts=selection.requested_experts
+            )
         return result
 
     return init
+
+
+_ROUTING_OVERRIDE_KEYS = (
+    "n_routed_experts",
+    "num_experts",
+    "num_local_experts",
+    "num_hidden_layers",
+    "mlp_only_layers",
+    "first_k_dense_replace",
+    "decoder_sparse_step",
+    "text_config",
+    "architectures",
+)
+
+
+class _ConfigOverlay:
+    """Read-only attribute overlay for evaluating routing overrides without mutating config."""
+
+    def __init__(self, base: Any, overrides: Mapping[str, Any]) -> None:
+        self._base = base
+        self._overrides = overrides
+
+    def __getattr__(self, name: str) -> Any:
+        if name in self._overrides:
+            return self._overrides[name]
+        return getattr(self._base, name)
+
+
+def _merge_mapping_override(existing: Any, override: Any) -> Any:
+    if existing is None or not isinstance(override, Mapping):
+        return override
+    if isinstance(existing, Mapping):
+        merged = dict(existing)
+        merged.update(override)
+        return merged
+    return _ConfigOverlay(existing, dict(override))
+
+
+def _apply_config_overrides(config: Any, kwargs: Mapping[str, Any]) -> Any:
+    if config is None:
+        return None
+    overrides = {key: kwargs[key] for key in _ROUTING_OVERRIDE_KEYS if key in kwargs}
+    if not overrides:
+        return config
+    if "text_config" in overrides:
+        overrides["text_config"] = _merge_mapping_override(
+            get_field(config, "text_config"), overrides["text_config"]
+        )
+    if isinstance(config, Mapping):
+        merged = dict(config)
+        merged.update(overrides)
+        return merged
+    return _ConfigOverlay(config, overrides)
+
+
+def _local_config(
+    source: Any,
+    *,
+    subfolder: Any = None,
+    revision: Any = None,
+) -> Any:
+    """Inspect a local checkpoint only. Let NeMo handle remote or invalid sources."""
+    if not isinstance(source, (str, Path)) or not source:
+        return source
+    if revision:
+        return None
+    try:
+        base = Path(source)
+        if subfolder:
+            if not isinstance(subfolder, (str, Path)):
+                return None
+            base = base / subfolder
+        path = base / "config.json"
+        if path.is_file():
+            return json.loads(path.read_bytes())
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def _declares_routing(config: Any) -> bool:
+    """Recognize native expert counts, including multimodal text configs."""
+    for section in (config, get_field(config, "text_config")):
+        counts = (
+            get_field(section, key)
+            for key in ("n_routed_experts", "num_experts", "num_local_experts")
+        )
+        if not any(type(count) is int and count > 0 for count in counts):
+            continue
+        layers = get_field(section, "num_hidden_layers")
+        if type(layers) is int:
+            dense = get_field(section, "mlp_only_layers") or ()
+            first = get_field(section, "first_k_dense_replace", 0) or 0
+            step = get_field(section, "decoder_sparse_step", 1) or 1
+            if not any(
+                i not in dense and (i + 1) % step == 0 for i in range(first, layers)
+            ):
+                continue
+        if get_field(config, "architectures") is not None or hasattr(
+            config, "architectures"
+        ):
+            from nemo_automodel._transformers.model_init import get_is_hf_model
+
+            native = (
+                SimpleNamespace(**config) if isinstance(config, Mapping) else config
+            )
+            return not get_is_hf_model(native, False)
+        return True
+    return False
 
 
 def _guard_native_factory(original: Any) -> Any:
@@ -131,7 +252,7 @@ def _guard_native_factory(original: Any) -> Any:
         mesh = get_field(setup, "mesh_context")
         devices = get_field(mesh, "device_mesh", kwargs.get("device_mesh"))
         if devices is not None and devices.device_type not in ("musa", "cuda"):
-            token = _BUILD.set(("other", 1))
+            token = _BUILD.set(("other", 1, None))
             try:
                 return original(cls, *args, **kwargs)
             finally:
@@ -141,7 +262,11 @@ def _guard_native_factory(original: Any) -> Any:
         backend = kwargs.get("backend")
         requested = resolve_backend_selection(backend)
         dist = torch.distributed
-        if requested.effective_dispatcher == "deepep" or ep > 1:
+        distributed_moe = requested.effective_dispatcher == "deepep" or ep > 1
+        explicit_mapping_torch_mm = isinstance(backend, Mapping) and (
+            requested.requested_experts in ("torch_mm", "gmm")
+        )
+        if distributed_moe:
             if type(ep) is not int or ep < 1:
                 raise ValueError(f"distributed.ep_size={ep!r} must be a positive int")
             if ep <= 1 and requested.effective_dispatcher == "deepep":
@@ -150,21 +275,66 @@ def _guard_native_factory(original: Any) -> Any:
                 raise ValueError(
                     f"distributed.ep_size={ep!r} must divide world_size={dist.get_world_size()}"
                 )
+
+        require_routed = distributed_moe or explicit_mapping_torch_mm
+        raw_config = kwargs.get("config")
+        if raw_config is None:
+            raw_config = (
+                args[0] if args else kwargs.get("pretrained_model_name_or_path")
+            )
+        resolved_config = _apply_config_overrides(
+            _local_config(
+                raw_config,
+                subfolder=kwargs.get("subfolder"),
+                revision=kwargs.get("revision"),
+            ),
+            kwargs,
+        )
+        checked_config: Any = _UNCHECKED
+
+        def preflight() -> None:
+            nonlocal checked_config
+            if checked_config is resolved_config:
+                return
             recipe_flags = {
                 "peft": kwargs.get("peft_config"),
                 "fp8": kwargs.get("fp8_config"),
                 "qat": {"enabled": kwargs.get("qat_config") is not None},
             }
-            model_meta = {
-                **kwargs,
-                "config": kwargs.get("config", args[0] if args else None),
-            }
-            check_quantization(recipe_flags, model_meta, backend)
+            check_quantization(
+                recipe_flags, {**kwargs, "config": resolved_config}, backend
+            )
+            checked_config = resolved_config
+
+        # BackendConfig() defaults to torch_mm even for dense models. Only an
+        # explicit mapping or distributed topology requires routed layers.
+        if require_routed or (
+            not kwargs.get("force_hf") and _declares_routing(resolved_config)
+        ):
+            preflight()
         if requested.effective_dispatcher == "deepep":
             require_deepep_patches()
-        token = _BUILD.set(("musa", ep))
+        orig_get_hf_config = original.__globals__.get("get_hf_config")
+        target_call = original
+        if callable(orig_get_hf_config):
+
+            @functools.wraps(orig_get_hf_config)
+            def _observed_get_hf_config(*cfg_args: Any, **cfg_kwargs: Any) -> Any:
+                loaded = orig_get_hf_config(*cfg_args, **cfg_kwargs)
+                nonlocal resolved_config
+                resolved_config = _apply_config_overrides(loaded, kwargs)
+                if require_routed or (
+                    not kwargs.get("force_hf") and _declares_routing(resolved_config)
+                ):
+                    preflight()
+                return loaded
+
+            target_call = _support.bind_function_globals(
+                original, get_hf_config=_observed_get_hf_config
+            )
+        token = _BUILD.set(("musa", ep, preflight))
         try:
-            model = original(cls, *args, **kwargs)
+            model = target_call(cls, *args, **kwargs)
         finally:
             _BUILD.reset(token)
         moe_mesh = get_field(mesh, "moe_mesh")
@@ -175,13 +345,17 @@ def _guard_native_factory(original: Any) -> Any:
             and "ep" in (getattr(moe_mesh, "mesh_dim_names", None) or ("ep",))
             else None
         )
-        check_moe_model(
+        count = check_moe_model(
             model,
             dispatcher=requested.effective_dispatcher,
             ep_size=ep,
             ep_group=group,
             allow_empty_layers=get_field(mesh, "pp_size", 1) > 1,
+            requested_experts=requested.requested_experts,
+            require_routed_layers=require_routed,
         )
+        if count:
+            preflight()
         return model
 
     return build
@@ -211,8 +385,8 @@ PATCHES = (
         target=BACKEND_INIT_TARGET,
         replace=replace_backend_init,
         version_gates=_support.VERSION_GATES,
-        rationale="The CUDA availability alias can silently select installed DeepEP.",
-        strategy="Change only the omitted dispatcher keyword default on the verified MUSA dataclass constructor.",
+        rationale="The CUDA availability alias can silently select DeepEP, while disabling it drifts experts away from torch_mm.",
+        strategy="Set omitted dispatcher='torch' and experts='torch_mm' defaults on the verified MUSA dataclass constructor.",
         upstream=_UPSTREAM,
         remove_when=_REMOVE_WHEN,
     ),

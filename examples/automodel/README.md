@@ -44,13 +44,14 @@ NPROC_PER_NODE=1 bash /path/to/training-musa-adaptor/examples/automodel/run_vlm.
 ## 启动单机原生 MoE / DeepEP 训练
 
 准备 Python ≥ 3.11、PyYAML 和单机 BF16 FSDP2 MoE 配方。支持 `TrainFinetuneRecipeForNextTokenPrediction`
-和 `FinetuneRecipeForVLM`。可选 `torch` 或 `deepep`，命令行的 `--dispatcher` 必须与 YAML 中已指定的值一致。
+和 `FinetuneRecipeForVLM`。通信后端可选 `torch` 或 `deepep`，专家计算后端可通过 `--experts-backend` 或
+YAML 中的 `model.backend.experts` 指定（默认 `torch_mm`）；命令行参数必须与 YAML 中已指定的值一致。
 以下示例用单进程预检四卡 DeepEP 配方，检查参数和待启用的补丁。
 
 ```bash
 MOE_SCRIPT=/path/to/training-musa-adaptor/examples/automodel/run_moe.sh
 args=(--config /path/to/moe_recipe.yaml --dispatcher deepep
-      --distributed.ep_size 4 --model.backend.experts torch_mm
+      --experts-backend torch_mm --distributed.ep_size 4
       --step_scheduler.max_steps 5)
 NPROC_PER_NODE=4 bash "$MOE_SCRIPT" "${args[@]}" --preflight
 ```
@@ -61,9 +62,12 @@ NPROC_PER_NODE=4 bash "$MOE_SCRIPT" "${args[@]}" --preflight
 NPROC_PER_NODE=4 bash "$MOE_SCRIPT" "${args[@]}"
 ```
 
-[moe_worker.py](moe_worker.py) 使用 [_moe_recipe.py](_moe_recipe.py) 校验配方，拒绝 TE、FP8/NVFP4/MXFP8、
-`nccl_ep`、多机、TP/PP/CP 大于 1 或 `ep_size` 无法整除进程数等组合。使用 `torch` 时会额外注册专家偏置补丁，
-使用 `deepep` 时会在正式训练前核对 DeepEP 补丁是否生效。可用 `PYTHON` 指定解释器，启动器会设置
+[moe_worker.py](moe_worker.py) 使用 [_moe_recipe.py](_moe_recipe.py) 校验配方，支持关闭、`full` 和 `selective`
+激活检查点，拒绝 TE、FP8/NVFP4/MXFP8、`nccl_ep`、多机、TP/PP/CP 大于 1 或 `ep_size` 无法整除进程数等组合，
+并在模型构造后核验路由专家实现与 16 字节 BF16 对齐。使用 `torch` 时会额外注册专家偏置补丁，使用 `deepep` 时
+会在正式训练前核对 DeepEP 补丁是否生效。启用 AutoModel 公共 MoE 补丁后，EP=1 的原生 MoE 即使省略 `experts`
+也会检查非量化基座（已识别配置在工厂入口检查，未知配置在首层原生 MoE 初始化前检查）；默认 Dense 与纯 HF 模型
+沿用各自精度规则，显式指定 `torch_mm` / `gmm` 或分布式 MoE 仍严格检查。可用 `PYTHON` 指定解释器，启动器会设置
 `PYTHON_EXEC` 和 `PYTHONSAFEPATH=1`，避免 worker 误用其他解释器或从工作目录加载同名模块。
 
 ## Frontier 模型示例

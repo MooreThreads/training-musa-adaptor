@@ -47,13 +47,15 @@ The script completed one AdamW update on a single S5000 with Torch 2.13.0.post1,
 ## Launch a single-node MoE recipe
 
 Use Python ≥ 3.11, PyYAML and a single-node BF16 FSDP2 MoE recipe for `TrainFinetuneRecipeForNextTokenPrediction`
-or `FinetuneRecipeForVLM`. Choose `torch` or `deepep`. The `--dispatcher` option must match any value set in the YAML.
-This example uses one process to check the configuration and pending patches for a four-device DeepEP run.
+or `FinetuneRecipeForVLM`. Choose `torch` or `deepep` for the dispatcher and set the experts backend via
+`--experts-backend` or `model.backend.experts` in the YAML (`torch_mm` by default); CLI flags must match any
+values already set in the YAML. This example uses one process to check the configuration and pending patches
+for a four-device DeepEP run.
 
 ```bash
 MOE_SCRIPT=/path/to/training-musa-adaptor/examples/automodel/run_moe.sh
 args=(--config /path/to/moe_recipe.yaml --dispatcher deepep
-      --distributed.ep_size 4 --model.backend.experts torch_mm
+      --experts-backend torch_mm --distributed.ep_size 4
       --step_scheduler.max_steps 5)
 NPROC_PER_NODE=4 bash "$MOE_SCRIPT" "${args[@]}" --preflight
 ```
@@ -64,11 +66,16 @@ After `PREFLIGHT_OK`, run the following command in the same Bash session. The pr
 NPROC_PER_NODE=4 bash "$MOE_SCRIPT" "${args[@]}"
 ```
 
-[moe_worker.py](moe_worker.py) uses [_moe_recipe.py](_moe_recipe.py) to reject TE, FP8/NVFP4/MXFP8, `nccl_ep`, multiple nodes,
-TP/PP/CP greater than one, and `ep_size` values that do not divide the world size. The `torch` path registers an extra
-expert bias patch. The `deepep` path checks that the required DeepEP patches applied before training.
-Set `PYTHON` to select an interpreter. The launcher sets `PYTHON_EXEC` and `PYTHONSAFEPATH=1` to keep workers on
-that interpreter and avoid loading modules from the working directory.
+[moe_worker.py](moe_worker.py) uses [_moe_recipe.py](_moe_recipe.py) to allow disabled, `full` and `selective`
+activation checkpointing while rejecting TE, FP8/NVFP4/MXFP8, `nccl_ep`, multiple nodes, TP/PP/CP greater than one,
+and `ep_size` values that do not divide the world size, and checks routed expert modules and 16-byte BF16 alignment
+after model construction. The `torch` path registers an extra expert bias patch; the `deepep` path checks that the
+required DeepEP patches applied before training. With the public AutoModel MoE patches, native MoE models require a
+nonquantized base even at EP=1 with omitted `experts` (checked at factory entry for recognized configurations or
+before the first native MoE layer initializes), while default dense and HF-only models retain their own precision
+rules and explicit `torch_mm` / `gmm` mappings or distributed MoE builds remain strict. Set `PYTHON` to select an
+interpreter. The launcher sets `PYTHON_EXEC` and `PYTHONSAFEPATH=1` to keep workers on that interpreter and avoid
+loading modules from the working directory.
 
 ## Frontier model examples
 

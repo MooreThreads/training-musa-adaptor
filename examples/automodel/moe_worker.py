@@ -8,7 +8,9 @@ import importlib.util
 import json
 import os
 import sys
-from collections.abc import Mapping
+import tempfile
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -74,6 +76,11 @@ def _parse_args(argv: list[str]) -> tuple[argparse.Namespace, list[str]]:
         "--dispatcher",
         choices=("torch", "deepep"),
         help="Optional explicit MoE dispatcher override (must not conflict with YAML)",
+    )
+    parser.add_argument(
+        "--experts-backend",
+        choices=("torch", "torch_mm"),
+        help="Optional explicit MoE expert GEMM backend override (must not conflict with YAML)",
     )
     parser.add_argument(
         "--preflight",
@@ -145,6 +152,7 @@ def _validate_and_resolve(
     overrides: list[str],
     *,
     dispatcher: str | None,
+    experts_backend: str | None = None,
     world_size: int,
     local_world_size: int,
 ) -> tuple[dict[str, Any], str, str, Any]:
@@ -169,6 +177,25 @@ def _validate_and_resolve(
             "dispatcher"
         ] = dispatcher
         backend_map["dispatcher"] = dispatcher
+
+    configured_experts = backend_map.get("experts")
+    normalized_experts = (
+        "torch_mm" if configured_experts == "gmm" else configured_experts
+    )
+    if (
+        experts_backend is not None
+        and normalized_experts is not None
+        and normalized_experts != experts_backend
+    ):
+        raise ValueError(
+            f"experts conflict: recipe requests {configured_experts!r}, "
+            f"CLI requests {experts_backend!r}"
+        )
+    if experts_backend is not None:
+        resolved.setdefault("model", {}).setdefault("backend", {})[
+            "experts"
+        ] = experts_backend
+        backend_map["experts"] = experts_backend
 
     for key in ("attn", "rms_norm", "linear", "grad_norm_backend"):
         value = backend_map.get(key)
@@ -197,20 +224,53 @@ def _validate_and_resolve(
     return resolved, recipe_name, recipe_module, selection
 
 
+# Model-specific Kimi-K3 TileLang/muDNN operator patches require optional
+# external packages and a Kimi-K3 specific model profile; exclude them from
+# the generic public MoE launcher so importing recipe infrastructure stays
+# decoupled from Kimi-K3 operator bindings.
+_MODEL_SPECIFIC_KIMI_K3_PATCH_IDS: frozenset[str] = frozenset(
+    {
+        "automodel.kimi-k3.kda-gate-stash.tilelang",
+        "automodel.kimi-k3.kda-chunk.tilelang",
+        "automodel.kimi-k3.dsa-indexer.tilelang",
+    }
+)
+
+
+@contextmanager
+def _install_config_path(external_patches: tuple[Any, ...]) -> Iterator[str]:
+    """Select the generic AutoModel suite (plus requested opt-in external patches)."""
+    from training_musa_adaptor.patches import PATCH_SUITES
+
+    selected = [
+        patch_id
+        for patch_id, suite in PATCH_SUITES.items()
+        if suite == "automodel" and patch_id not in _MODEL_SPECIFIC_KIMI_K3_PATCH_IDS
+    ]
+    selected.extend(patch.id for patch in external_patches)
+    with tempfile.TemporaryDirectory(prefix="tma_moe_cfg_") as tmpdir:
+        cfg = Path(tmpdir) / "automodel.toml"
+        cfg.write_text(
+            f"[patches]\nonly = {json.dumps(selected)}\n",
+            encoding="utf-8",
+        )
+        yield str(cfg)
+
+
 def install_patches(effective_dispatcher: str) -> bool:
     """Install the built-in AutoModel suite, adding the torch bias patch when needed."""
-    config_path = str(Path(__file__).with_name("automodel.toml"))
-    if effective_dispatcher == "torch":
-        external = public_torch_bias.PATCHES
-        suites = {patch.id: "automodel" for patch in external}
-        automodel.install(
-            config_path=config_path,
-            external_patches=external,
-            patch_suites=suites,
-        )
-        return True
-    automodel.install(config_path=config_path)
-    return False
+    external = public_torch_bias.PATCHES if effective_dispatcher == "torch" else ()
+    suites = {patch.id: "automodel" for patch in external}
+    with _install_config_path(external) as config_path:
+        if external:
+            automodel.install(
+                config_path=config_path,
+                external_patches=external,
+                patch_suites=suites,
+            )
+            return True
+        automodel.install(config_path=config_path)
+        return False
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -258,6 +318,7 @@ def main(argv: list[str] | None = None) -> int:
         document,
         forwarded,
         dispatcher=args.dispatcher,
+        experts_backend=args.experts_backend,
         world_size=world_size,
         local_world_size=local_world_size,
     )
@@ -292,6 +353,8 @@ def main(argv: list[str] | None = None) -> int:
     recipe_argv = [sys.argv[0], "--config", str(config_path), *forwarded]
     if args.dispatcher is not None:
         recipe_argv.extend(["--model.backend.dispatcher", args.dispatcher])
+    if args.experts_backend is not None:
+        recipe_argv.extend(["--model.backend.experts", args.experts_backend])
     sys.argv = recipe_argv
     recipe_mod.main()
     return 0

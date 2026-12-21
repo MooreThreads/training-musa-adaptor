@@ -9,7 +9,7 @@ from typing import Any
 
 from ..._engine import AttrPatch
 from ...backends import automodel_support as _support
-from ...ops.moe_routes import zero_edges
+from ...ops.moe_routes import empty_route_row_matmul, zero_edges
 
 FORWARD_TARGET = "nemo_automodel.components.moe.experts:GroupedExperts.forward"
 _GROUPED_MM_TARGET = (
@@ -56,6 +56,7 @@ def replace_forward(original: Any) -> Any:
     grouped_forward = _support.bind_function_globals(
         grouped_mm_orig,
         _permute_tokens_for_grouped_mm=_cached_layout,
+        torch=_support.ScopedAttributes(torch, matmul=empty_route_row_matmul),
     )
 
     def _run_forward(
@@ -195,7 +196,7 @@ PATCHES = (
         replace=replace_forward,
         version_gates=_support.VERSION_GATES,
         rationale="Missing bias gradients on an empty FSDP peer can silently misalign the expert reduce-scatter.",
-        strategy="Keep local zero edges on torch grouped-MM bias and safely handle globally empty gathered inputs.",
+        strategy="Keep local zero edges on torch grouped-MM bias, safely handle globally empty gathered inputs, and promote MUSA 1D empty-route dummy matmul to 2D for Triton activations and selective AC.",
         upstream="NeMo AutoModel 85ba620e GroupedExperts.forward and _forward_grouped_mm",
         remove_when="Remove when all supported torch expert biases agree with per-shard reductions on asymmetric routes.",
     ),

@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import importlib.util
 import inspect
+import json
 import os
 import subprocess
 import sys
@@ -60,7 +61,6 @@ def recipe() -> dict:
         ("distributed", "pp_size", 2),
         ("distributed", "strategy", "ddp"),
         ("distributed", "activation_checkpointing", "moe"),
-        ("distributed", "activation_checkpointing", "selective"),
         ("distributed", "checkpoint_moe_only", True),
         ("distributed", "activation_checkpointing_scope", ["vision"]),
         ("backend", "experts", "te"),
@@ -118,7 +118,7 @@ def test_recipe_refuses_before_construction(section, key, value):
         validate_moe_recipe(raw, world_size=4, local_world_size=4)
 
 
-@pytest.mark.parametrize("ac", [None, False, "off", True, "full"])
+@pytest.mark.parametrize("ac", [None, False, "off", True, "full", "selective"])
 def test_recipe_uses_effective_values_and_preserves_input(ac):
     raw = recipe()
     raw["distributed"]["activation_checkpointing"] = ac
@@ -134,10 +134,14 @@ def test_recipe_uses_effective_values_and_preserves_input(ac):
     assert (choices.requested_experts, choices.effective_experts) == ("gmm", "torch_mm")
     assert raw == original
     del raw["model"]["backend"]["dispatcher"]
+    del raw["model"]["backend"]["experts"]
     raw["distributed"]["ep_size"] = 1
     choices = validate_moe_recipe(raw, world_size=4, local_world_size=4)
     assert (
-        choices.requested_dispatcher is None and choices.effective_dispatcher == "torch"
+        choices.requested_dispatcher is None
+        and choices.effective_dispatcher == "torch"
+        and choices.requested_experts is None
+        and choices.effective_experts == "torch_mm"
     )
 
 
@@ -267,6 +271,36 @@ def test_guard_native_factory_allows_multinode_and_pp_topologies(monkeypatch):
             backend=SimpleNamespace(dispatcher="torch", experts="torch_mm"),
         )
     next_return[0] = FakeAutoPipeline([dense_stage])
+    dense_stage.config = SimpleNamespace(quantization_config={})
+    next_return[0].config = SimpleNamespace(dtype=torch.float16)
+    assert (
+        check_moe_model(
+            next_return[0],
+            dispatcher="torch",
+            ep_size=1,
+            allow_empty_layers=True,
+            require_routed_layers=False,
+        )
+        == 0
+    )
+    with pytest.raises(ValueError, match="float16"):
+        check_moe_model(
+            next_return[0],
+            dispatcher="torch",
+            ep_size=4,
+            allow_empty_layers=True,
+            require_routed_layers=True,
+        )
+    del next_return[0].config
+    with pytest.raises(ValueError, match="quantization_config"):
+        check_moe_model(
+            next_return[0],
+            dispatcher="torch",
+            ep_size=4,
+            allow_empty_layers=True,
+            require_routed_layers=True,
+        )
+    del dense_stage.config
 
     # With allow_empty_layers=False (e.g. pp_size=1), empty parts still fail.
     with pytest.raises(
@@ -366,6 +400,7 @@ def test_foreign_generated_backend_init_is_rejected(monkeypatch):
     class Source:
         __module__ = module.__name__
         dispatcher: str = "deepep"
+        experts: str = "torch"
 
     module.BackendConfig = dataclass(kw_only=True)(Source)
     monkeypatch.setattr(_support, "_active", Path(__file__).resolve().parent)
@@ -376,6 +411,665 @@ def test_foreign_generated_backend_init_is_rejected(monkeypatch):
     monkeypatch.setattr(_support, "_active", None)
     monkeypatch.setattr(_support, "visible_musa", lambda: False)
     assert moe_public.replace_backend_init(module.BackendConfig.__init__) is None
+
+
+def test_replace_backend_init_pins_musa_dispatcher_and_experts_defaults(monkeypatch):
+    module = types.ModuleType("verified_backend_defaults")
+    module.torch = SimpleNamespace(musa=SimpleNamespace(is_available=lambda: True))
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+
+    class FakeBackendConfig:
+        __module__ = module.__name__
+        dispatcher: str = "deepep"
+        experts: str = "torch"
+
+    FakeBackendConfig = dataclass(kw_only=True)(FakeBackendConfig)
+    monkeypatch.setattr(_support, "require_class_or_method_target", lambda *a: True)
+
+    patched_init = moe_public.replace_backend_init(FakeBackendConfig.__init__)
+    assert patched_init is not None
+    sig = inspect.signature(patched_init, follow_wrapped=False)
+    assert sig.parameters["dispatcher"].default == "torch"
+    assert sig.parameters["experts"].default == "torch_mm"
+
+    cfg = FakeBackendConfig.__new__(FakeBackendConfig)
+    patched_init(cfg)
+    assert (cfg.dispatcher, cfg.experts) == ("torch", "torch_mm")
+
+    explicit = FakeBackendConfig.__new__(FakeBackendConfig)
+    patched_init(explicit, dispatcher="torch", experts="torch")
+    assert (explicit.dispatcher, explicit.experts) == ("torch", "torch")
+
+
+@pytest.mark.parametrize(
+    "replace,kwargs,error",
+    [
+        (
+            moe_public.replace_from_config,
+            {"config": {"num_experts": 4}, "fp8_config": {"enabled": True}},
+            "fp8",
+        ),
+        (
+            moe_public.replace_from_config,
+            {
+                "config": SimpleNamespace(n_routed_experts=8),
+                "backend": {},
+                "qat_config": {},
+            },
+            "qat",
+        ),
+        (
+            moe_public.replace_from_config,
+            {
+                "config": {"text_config": {"num_local_experts": 8}},
+                "backend": {"dispatcher": "torch"},
+                "load_in_4bit": True,
+            },
+            "load_in_4bit",
+        ),
+        (
+            moe_public.replace_from_pretrained,
+            {"config": {"n_routed_experts": 4}, "quantization_config": {}},
+            "quantization_config",
+        ),
+        (
+            moe_public.replace_from_pretrained,
+            {
+                "backend": SimpleNamespace(dispatcher="torch"),
+                "config": {
+                    "text_config": {"num_experts": 4, "quantization_config": {}}
+                },
+            },
+            "quantization_config",
+        ),
+        (
+            moe_public.replace_from_pretrained,
+            {"backend": {"experts": "gmm"}, "load_in_8bit": True},
+            "load_in_8bit",
+        ),
+    ],
+)
+def test_ep1_grouped_rejects_quantization_before_factory(
+    monkeypatch, replace, kwargs, error
+):
+    monkeypatch.setattr(_support, "require_target", lambda *args: True)
+    monkeypatch.setattr(_support, "musa_module", lambda _: object())
+
+    def factory(cls, *args, **options):
+        pytest.fail("quantized request reached native construction")
+
+    wrapped = replace(factory)
+    with pytest.raises(ValueError, match=error):
+        if replace is moe_public.replace_from_config:
+            wrapped(object, **kwargs)
+        else:
+            wrapped(object, "local-model", **kwargs)
+
+
+def test_unknown_config_checks_before_first_moe_and_restores_context(monkeypatch):
+    monkeypatch.setattr(_support, "require_target", lambda *args: True)
+    monkeypatch.setattr(_support, "musa_module", lambda _: object())
+    calls = []
+
+    def init(self, config, backend):
+        pytest.fail("allocated an expert before rejecting quantization")
+
+    guarded = moe_public.replace_moe_init(init)
+
+    def factory(cls, source, **options):
+        calls.append(source)
+        guarded(object(), SimpleNamespace(n_routed_experts=2), None)
+
+    wrapped = moe_public.replace_from_pretrained(factory)
+    for source in ("unresolved/model", {"custom_router": True}):
+        with pytest.raises(ValueError, match="fp8 must be disabled"):
+            wrapped(object, source, fp8_config={"enabled": True})
+        assert moe_public._BUILD.get() is None
+    assert len(calls) == 2
+
+
+def test_guard_native_factory_respects_subfolder_revision_and_config_overrides(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(_support, "require_target", lambda *args: True)
+    monkeypatch.setattr(_support, "musa_module", lambda _: object())
+
+    # Local checkpoint layout: root config.json is quantized MoE, bf16/ is nonquantized,
+    # and quant/ is quantized.
+    repo = tmp_path / "repo"
+    (repo / "bf16").mkdir(parents=True)
+    (repo / "quant").mkdir(parents=True)
+    base_moe = {
+        "model_type": "qwen3_moe",
+        "num_experts": 4,
+        "num_hidden_layers": 2,
+    }
+    (repo / "config.json").write_text(
+        json.dumps({**base_moe, "quantization_config": {"quant_method": "fp8"}}),
+        encoding="utf-8",
+    )
+    (repo / "bf16" / "config.json").write_text(
+        json.dumps(base_moe),
+        encoding="utf-8",
+    )
+    (repo / "quant" / "config.json").write_text(
+        json.dumps({**base_moe, "quantization_config": {"quant_method": "fp8"}}),
+        encoding="utf-8",
+    )
+
+    class _FakeMoE:
+        pass
+
+    layers_mod = ModuleType("nemo_automodel.components.moe.layers")
+    layers_mod.MoE = _FakeMoE
+    experts_mod = ModuleType("nemo_automodel.components.moe.experts")
+    experts_mod.GroupedExperts = type("GroupedExperts", (), {})
+    experts_mod.GroupedExpertsDeepEP = type("GroupedExpertsDeepEP", (), {})
+    monkeypatch.setitem(sys.modules, layers_mod.__name__, layers_mod)
+    monkeypatch.setitem(sys.modules, experts_mod.__name__, experts_mod)
+
+    dense_model = torch.nn.Sequential(torch.nn.Linear(8, 8))
+    mod_name = "_tma_test_auto_model_stub"
+    stub_mod = ModuleType(mod_name)
+    stub_mod.torch = SimpleNamespace(
+        musa=SimpleNamespace(is_available=lambda: True),
+        distributed=SimpleNamespace(
+            is_initialized=lambda: False, get_world_size=lambda: 1
+        ),
+    )
+    next_loaded_cfg: list[object] = [SimpleNamespace(**base_moe)]
+    factory_body_calls: list[tuple[object, dict[str, object]]] = []
+
+    def _get_hf_config(src, attn_impl=None, **kw):
+        return next_loaded_cfg[0]
+
+    stub_mod.get_hf_config = _get_hf_config
+
+    def _init_moe(self, config, backend):
+        pytest.fail("allocated an expert before rejecting resolved quantized config")
+
+    guarded_moe_init = moe_public.replace_moe_init(_init_moe)
+
+    exec(
+        "def from_pretrained(cls, pretrained_model_name_or_path, *args, **kwargs):\n"
+        "    loaded = get_hf_config(pretrained_model_name_or_path, **kwargs)\n"
+        "    factory_body_calls.append((pretrained_model_name_or_path, dict(kwargs), loaded))\n"
+        "    if kwargs.get('_trigger_moe_init'):\n"
+        "        guarded_moe_init(object(), SimpleNamespace(n_routed_experts=2), None)\n"
+        "    return dense_model\n"
+        "def from_config(cls, config, *args, **kwargs):\n"
+        "    factory_body_calls.append((config, dict(kwargs)))\n"
+        "    return dense_model\n",
+        stub_mod.__dict__
+        | {
+            "factory_body_calls": factory_body_calls,
+            "guarded_moe_init": guarded_moe_init,
+            "dense_model": dense_model,
+            "SimpleNamespace": SimpleNamespace,
+        },
+        stub_mod.__dict__,
+    )
+    stub_mod.from_pretrained.__module__ = mod_name
+    stub_mod.from_config.__module__ = mod_name
+    monkeypatch.setitem(sys.modules, mod_name, stub_mod)
+
+    wrapped_pre = moe_public.replace_from_pretrained(stub_mod.from_pretrained)
+    wrapped_cfg = moe_public.replace_from_config(stub_mod.from_config)
+
+    # 1) subfolder="bf16" reads bf16/config.json (not quantized root) and passes.
+    factory_body_calls.clear()
+    next_loaded_cfg[0] = SimpleNamespace(**base_moe)
+    assert wrapped_pre(object, str(repo), subfolder="bf16") is dense_model
+    assert len(factory_body_calls) == 1
+
+    # 2) subfolder="quant" and root (no subfolder) reject before factory body runs.
+    factory_body_calls.clear()
+    with pytest.raises(ValueError, match="quantization_config must be disabled"):
+        wrapped_pre(object, str(repo), subfolder="quant")
+    with pytest.raises(ValueError, match="quantization_config must be disabled"):
+        wrapped_pre(object, str(repo))
+    assert factory_body_calls == []
+
+    # 3) revision skips local root guess and defers to NeMo get_hf_config:
+    #    BF16 resolved config passes; quantized resolved config rejects inside get_hf_config
+    #    before reaching model construction.
+    factory_body_calls.clear()
+    next_loaded_cfg[0] = SimpleNamespace(**base_moe)
+    assert wrapped_pre(object, str(repo), revision="bf16-branch") is dense_model
+    assert len(factory_body_calls) == 1
+
+    factory_body_calls.clear()
+    next_loaded_cfg[0] = SimpleNamespace(
+        **base_moe, quantization_config={"quant_method": "fp8"}
+    )
+    with pytest.raises(ValueError, match="quantization_config must be disabled"):
+        wrapped_pre(object, "remote/quant-moe", revision="v2")
+    assert factory_body_calls == []
+
+    # Combined revision + explicit torch_mm (or EP>1) must STILL check the NeMo-resolved
+    # config inside get_hf_config rather than marking checked=True on initial None config.
+    factory_body_calls.clear()
+    with pytest.raises(ValueError, match="quantization_config must be disabled"):
+        wrapped_pre(
+            object,
+            "remote/quant-moe",
+            revision="v2",
+            backend={"dispatcher": "torch", "experts": "torch_mm"},
+        )
+    assert factory_body_calls == []
+
+    factory_body_calls.clear()
+    with pytest.raises(ValueError, match="quantization_config must be disabled"):
+        wrapped_pre(
+            object,
+            "remote/quant-moe",
+            revision="v2",
+            distributed_setup=SimpleNamespace(
+                mesh_context=SimpleNamespace(ep_size=2, device_mesh=None)
+            ),
+        )
+    assert factory_body_calls == []
+
+    # 4) Unrecognized resolved config defers to first MoE.__init__, which checks the
+    #    actual NeMo-resolved config (not stale None or root config.json).
+    factory_body_calls.clear()
+    next_loaded_cfg[0] = SimpleNamespace(
+        custom_router=True, quantization_config={"quant_method": "fp8"}
+    )
+    with pytest.raises(ValueError, match="quantization_config must be disabled"):
+        wrapped_pre(object, "remote/custom-moe", _trigger_moe_init=True)
+    assert len(factory_body_calls) == 1
+    assert moe_public._BUILD.get() is None
+
+    # 5) Config override mlp_only_layers turning all layers dense is not misclassified as MoE,
+    #    while leaving at least one MoE layer still rejects FP16 before construction.
+    moe_cfg = SimpleNamespace(num_experts=4, num_hidden_layers=2, mlp_only_layers=[])
+    factory_body_calls.clear()
+    assert (
+        wrapped_cfg(
+            object,
+            moe_cfg,
+            mlp_only_layers=[0, 1],
+            torch_dtype=torch.float16,
+        )
+        is dense_model
+    )
+    assert moe_cfg.mlp_only_layers == []
+    assert len(factory_body_calls) == 1
+
+    factory_body_calls.clear()
+    with pytest.raises(ValueError, match="dtype"):
+        wrapped_cfg(
+            object,
+            moe_cfg,
+            mlp_only_layers=[0],
+            torch_dtype=torch.float16,
+        )
+    assert factory_body_calls == []
+
+    # Same override on local subfolder checkpoint in from_pretrained.
+    factory_body_calls.clear()
+    next_loaded_cfg[0] = SimpleNamespace(**base_moe, mlp_only_layers=[0, 1])
+    assert (
+        wrapped_pre(
+            object,
+            str(repo),
+            subfolder="bf16",
+            mlp_only_layers=[0, 1],
+            torch_dtype=torch.float16,
+        )
+        is dense_model
+    )
+    assert len(factory_body_calls) == 1
+
+    # 6) Partial nested text_config dict override must merge into existing text_config
+    #    rather than discarding nested quantization_config / expert counts.
+    vlm_repo = tmp_path / "vlm_quant_repo"
+    vlm_repo.mkdir()
+    vlm_text_quant = {
+        **base_moe,
+        "quantization_config": {"quant_method": "fp8"},
+    }
+    (vlm_repo / "config.json").write_text(
+        json.dumps({"model_type": "qwen3_vl_moe", "text_config": vlm_text_quant}),
+        encoding="utf-8",
+    )
+    vlm_cfg = SimpleNamespace(
+        model_type="qwen3_vl_moe",
+        text_config=SimpleNamespace(**vlm_text_quant),
+    )
+
+    factory_body_calls.clear()
+    with pytest.raises(ValueError, match="quantization_config must be disabled"):
+        wrapped_cfg(
+            object,
+            vlm_cfg,
+            backend={"experts": "torch_mm"},
+            text_config={"router_aux_loss_coef": 0.0},
+        )
+    with pytest.raises(ValueError, match="quantization_config must be disabled"):
+        wrapped_pre(
+            object,
+            str(vlm_repo),
+            backend={"experts": "torch_mm"},
+            text_config={"router_aux_loss_coef": 0.0},
+        )
+    # Also rejects when only EP=1 (no explicit torch_mm) because merged text_config
+    # still declares routed experts and nested quantization_config.
+    with pytest.raises(ValueError, match="quantization_config must be disabled"):
+        wrapped_pre(
+            object,
+            str(vlm_repo),
+            text_config={"router_aux_loss_coef": 0.0},
+        )
+    assert factory_body_calls == []
+    assert not hasattr(vlm_cfg.text_config, "router_aux_loss_coef")
+
+    # Partial text_config override setting mlp_only_layers=[0, 1] turns a BF16 VLM
+    # all-dense without losing num_hidden_layers.
+    vlm_bf16_cfg = SimpleNamespace(
+        model_type="qwen3_vl_moe",
+        text_config=SimpleNamespace(**base_moe, mlp_only_layers=[]),
+    )
+    factory_body_calls.clear()
+    assert (
+        wrapped_cfg(
+            object,
+            vlm_bf16_cfg,
+            text_config={"mlp_only_layers": [0, 1]},
+            torch_dtype=torch.float16,
+        )
+        is dense_model
+    )
+    assert len(factory_body_calls) == 1
+    assert vlm_bf16_cfg.text_config.mlp_only_layers == []
+
+
+def test_ep1_torch_mm_guardrails_alignment_and_dense_safety(monkeypatch):
+    class FakeGroupedExperts:
+        pass
+
+    class FakeGroupedExpertsDeepEP:
+        pass
+
+    class FakeGroupedExpertsLoRA:
+        pass
+
+    class FakeGroupedExpertsDeepEPLoRA:
+        pass
+
+    class FakeMoE(torch.nn.Module):
+        def __init__(self, expert):
+            super().__init__()
+            self.experts = expert
+
+    experts_mod = ModuleType("nemo_automodel.components.moe.experts")
+    experts_mod.GroupedExperts = FakeGroupedExperts
+    experts_mod.GroupedExpertsDeepEP = FakeGroupedExpertsDeepEP
+    peft_mod = ModuleType("nemo_automodel.components._peft.lora_experts")
+    peft_mod.GroupedExpertsLoRA = FakeGroupedExpertsLoRA
+    peft_mod.GroupedExpertsDeepEPLoRA = FakeGroupedExpertsDeepEPLoRA
+    layers_mod = ModuleType("nemo_automodel.components.moe.layers")
+    layers_mod.MoE = FakeMoE
+    monkeypatch.setitem(sys.modules, experts_mod.__name__, experts_mod)
+    monkeypatch.setitem(sys.modules, peft_mod.__name__, peft_mod)
+    monkeypatch.setitem(sys.modules, layers_mod.__name__, layers_mod)
+
+    # 1) Alignment and use_torch_mm checks on expert instances.
+    aligned = FakeGroupedExperts()
+    aligned.use_torch_mm = True
+    aligned.gate_and_up_projs = SimpleNamespace(dtype=torch.bfloat16, shape=(4, 16, 32))
+    aligned.down_projs = SimpleNamespace(dtype=torch.bfloat16, shape=(4, 16, 16))
+    check_expert_features(aligned, requested_experts="torch_mm")
+
+    with pytest.raises(ValueError, match="does not match requested experts='torch'"):
+        check_expert_features(aligned, requested_experts="torch")
+
+    unaligned = FakeGroupedExperts()
+    unaligned.use_torch_mm = True
+    unaligned.gate_and_up_projs = SimpleNamespace(
+        dtype=torch.bfloat16, shape=(4, 10, 32)
+    )
+    unaligned.down_projs = SimpleNamespace(dtype=torch.bfloat16, shape=(4, 16, 10))
+    with pytest.raises(ValueError, match="not divisible by 8"):
+        check_expert_features(unaligned, requested_experts="torch_mm")
+
+    unaligned.use_torch_mm = False
+    check_expert_features(unaligned, requested_experts="torch")
+
+    # 2) Direct check_moe_model rejects 0 routed layers when torch_mm is requested.
+    dense_model = torch.nn.Sequential(torch.nn.Linear(16, 16))
+    with pytest.raises(
+        ValueError, match="requires at least one public routed MoE layer"
+    ):
+        check_moe_model(
+            dense_model, dispatcher="torch", ep_size=1, requested_experts="torch_mm"
+        )
+
+    # 3) _guard_native_factory enforces EP=1 quantization and explicit mapping routed layers,
+    #    without falsely rejecting dense models passing a defaulted BackendConfig object.
+    next_return: list[object] = [dense_model]
+    fake_dist = SimpleNamespace(is_initialized=lambda: False, get_world_size=lambda: 1)
+    fake_torch = SimpleNamespace(
+        musa=SimpleNamespace(is_available=lambda: True), distributed=fake_dist
+    )
+    namespace: dict[str, object] = {"torch": fake_torch, "next_return": next_return}
+    exec(
+        "def from_config(cls, config, *args, distributed_setup=None, device_mesh=None, "
+        "qat_config=None, peft_config=None, fp8_config=None, **kwargs):\n"
+        "    return next_return[0]\n",
+        namespace,
+    )
+    monkeypatch.setattr(_support, "require_target", lambda *args: True)
+    wrapped = moe_public.replace_from_config(namespace["from_config"])
+    assert wrapped is not None
+
+    with pytest.raises(ValueError, match="fp8 must be disabled"):
+        wrapped(
+            object,
+            SimpleNamespace(),
+            fp8_config={"enabled": True},
+            backend={"dispatcher": "torch", "experts": "torch_mm"},
+        )
+
+    with pytest.raises(
+        ValueError, match="requires at least one public routed MoE layer"
+    ):
+        wrapped(
+            object,
+            SimpleNamespace(),
+            backend={"dispatcher": "torch", "experts": "torch_mm"},
+        )
+
+    # Defaulted dataclass BackendConfig on a dense model stays allowed at EP=1.
+    built_dense = wrapped(
+        object,
+        SimpleNamespace(),
+        backend=SimpleNamespace(dispatcher="torch", experts="torch_mm"),
+    )
+    assert built_dense is dense_model
+    dense_model.config = SimpleNamespace(dtype=torch.float16)
+    for kwargs in ({}, {"backend": {}}, {"backend": {"dispatcher": "torch"}}):
+        assert wrapped(object, {}, torch_dtype=torch.float16, **kwargs) is dense_model
+    assert (
+        wrapped(
+            object,
+            {},
+            backend=SimpleNamespace(experts="torch_mm"),
+            peft_config=SimpleNamespace(lora_dtype=torch.float32),
+        )
+        is dense_model
+    )
+    assert (
+        wrapped(object, {}, fp8_config={"enabled": True}, quantization_config={})
+        is dense_model
+    )
+    assert wrapped(object, {"num_experts": 0}, torch_dtype=torch.float16) is dense_model
+    assert (
+        wrapped(object, {"num_experts": 8}, force_hf=True, torch_dtype=torch.float16)
+        is dense_model
+    )
+    with pytest.raises(ValueError, match="float16"):
+        wrapped(
+            object,
+            {},
+            force_hf=True,
+            backend={"experts": "torch_mm"},
+            torch_dtype=torch.float16,
+        )
+    assert (
+        wrapped(
+            object,
+            {"num_experts": 4, "num_hidden_layers": 2, "mlp_only_layers": [0, 1]},
+            torch_dtype=torch.float16,
+        )
+        is dense_model
+    )
+
+    # An actual MoE model at EP=1 passes with aligned torch_mm and fails when unaligned.
+    next_return[0] = torch.nn.Sequential(FakeMoE(aligned))
+    next_return[0].add_module("dense_sibling", torch.nn.Identity())
+    next_return[0].dense_sibling._nvfp4_resident = True
+    with pytest.raises(ValueError, match="_nvfp4_resident"):
+        wrapped(object, {})
+    del next_return[0].dense_sibling._nvfp4_resident
+    with pytest.raises(ValueError, match="fp8 must be disabled"):
+        wrapped(object, {}, fp8_config={"enabled": True})
+    assert wrapped(object, {}) is next_return[0]
+    assert wrapped(object, {}, backend={"dispatcher": "torch"}) is next_return[0]
+    aligned.use_torch_mm = False
+    assert wrapped(object, {}, backend={"experts": "torch"}) is next_return[0]
+    aligned.use_torch_mm = True
+    wrapped(
+        object,
+        SimpleNamespace(),
+        backend={"dispatcher": "torch", "experts": "torch_mm"},
+    )
+    unaligned.use_torch_mm = True
+    next_return[0] = torch.nn.Sequential(FakeMoE(unaligned))
+    with pytest.raises(ValueError, match="not divisible by 8"):
+        wrapped(
+            object,
+            SimpleNamespace(),
+            backend={"dispatcher": "torch", "experts": "torch_mm"},
+        )
+
+
+def test_grouped_experts_empty_route_dummy_promotes_to_2d(monkeypatch):
+    class FakeMusaTensor(torch.Tensor):
+        @property
+        def device(self):
+            return SimpleNamespace(type="musa")
+
+    seen_act_shapes: list[tuple[int, ...]] = []
+    seen_non_musa_shapes: list[tuple[int, ...]] = []
+
+    def activation_requiring_2d(x, probs):
+        seen_act_shapes.append(tuple(x.shape))
+        assert x.ndim == 2 and probs.ndim == 2
+        gate, up = torch.chunk(x, 2, dim=-1)
+        return (torch.nn.functional.silu(gate) * up) * probs
+
+    def activation_recording(x, probs):
+        seen_non_musa_shapes.append(tuple(x.shape))
+        gate, up = torch.chunk(x, 2, dim=-1)
+        return (torch.nn.functional.silu(gate) * up) * probs
+
+    namespace: dict[str, object] = {"torch": torch}
+    exec(
+        "def _forward_grouped_mm(\n"
+        "    self, x, token_mask, weights, indices,\n"
+        "    gate_and_up_projs, down_projs, gate_up_proj_bias, down_proj_bias,\n"
+        "    n_local_experts, experts_start_idx, post_expert_output,\n"
+        "):\n"
+        "    y = torch.zeros_like(x)\n"
+        "    output1 = torch.matmul(x[0] * 0, gate_and_up_projs[0])\n"
+        "    probs = weights[0, 0, None].unsqueeze(0) if output1.ndim == 2 else weights[0, 0, None]\n"
+        "    output1_ = self.expert_activation_grouped(output1, probs)\n"
+        "    output2 = torch.matmul(output1_, down_projs[0])\n"
+        "    y[0] += output2[0] if output2.ndim == 2 else output2\n"
+        "    return y\n",
+        namespace,
+    )
+    monkeypatch.setattr(_support, "require_target", lambda *args: True)
+    wrapped = moe_permute_zerosync.replace_torch_grouped(
+        namespace["_forward_grouped_mm"]
+    )
+    assert wrapped is not None
+
+    # 1) Physical zero rows on MUSA -> run_empty_gather + 2D dummy matmul.
+    x_zero = torch.empty(0, 16).as_subclass(FakeMusaTensor).requires_grad_(True)
+    gate_up = torch.randn(2, 16, 32, requires_grad=True)
+    down = torch.randn(2, 16, 16, requires_grad=True)
+    w_zero = torch.empty(0, 2, requires_grad=True)
+    m_zero = torch.empty(0, dtype=torch.bool)
+    i_zero = torch.empty(0, 2, dtype=torch.long)
+    owner = SimpleNamespace(
+        expert_activation_grouped=activation_requiring_2d,
+        expert_bias=False,
+        use_mxfp8=False,
+    )
+    out_zero = wrapped(
+        owner, x_zero, m_zero, w_zero, i_zero, gate_up, down, None, None, 2, 0, None
+    )
+    assert out_zero.shape == (0, 16)
+    assert seen_act_shapes == [(1, 32)]
+    out_zero.sum().backward()
+    assert (
+        gate_up.grad is not None and down.grad is not None and x_zero.grad is not None
+    )
+
+    # 2) Nonempty physical rows with post_expert_output callback on MUSA ->
+    #    _reason() declines zero-sync and runs fallback with 2D dummy matmul.
+    seen_act_shapes.clear()
+    gate_up = torch.randn(2, 16, 32, requires_grad=True)
+    down = torch.randn(2, 16, 16, requires_grad=True)
+    x = torch.randn(2, 16).as_subclass(FakeMusaTensor).requires_grad_(True)
+    weights = torch.full((2, 2), 0.5, requires_grad=True)
+    mask = torch.zeros(2, dtype=torch.bool)
+    indices = torch.zeros(2, 2, dtype=torch.long)
+    out_cb = wrapped(
+        owner,
+        x,
+        mask,
+        weights,
+        indices,
+        gate_up,
+        down,
+        None,
+        None,
+        2,
+        0,
+        lambda t: t,
+    )
+    assert out_cb.shape == (2, 16)
+    assert seen_act_shapes == [(1, 32)]
+    out_cb.sum().backward()
+    assert gate_up.grad is not None and down.grad is not None and x.grad is not None
+
+    # 3) Non-MUSA (CPU) input stays on unmodified original implementation (1D dummy).
+    cpu_owner = SimpleNamespace(
+        expert_activation_grouped=activation_recording,
+        expert_bias=False,
+        use_mxfp8=False,
+    )
+    x_cpu = torch.randn(2, 16, requires_grad=True)
+    out_cpu = wrapped(
+        cpu_owner,
+        x_cpu,
+        torch.zeros(2, dtype=torch.bool),
+        torch.full((2, 2), 0.5, requires_grad=True),
+        torch.zeros(2, 2, dtype=torch.long),
+        torch.randn(2, 16, 32, requires_grad=True),
+        torch.randn(2, 16, 16, requires_grad=True),
+        None,
+        None,
+        2,
+        0,
+        None,
+    )
+    assert out_cpu.shape == (2, 16)
+    assert seen_non_musa_shapes == [(32,)]
 
 
 def test_validate_backend_normalizes_disabled_te_flags_and_rejects_nccl_ep(monkeypatch):
@@ -547,10 +1241,18 @@ def test_public_torch_bias_edges_attaches_bias_grads_on_empty_routes(monkeypatch
     class FakeGroupedExperts:
         pass
 
+    seen_bias_shapes: list[tuple[int, ...]] = []
+
+    def _record_2d_act(t):
+        seen_bias_shapes.append(tuple(t.shape))
+        assert t.ndim == 2
+        return t
+
     namespace: dict[str, object] = {
         "torch": torch,
         "_permute_tokens_for_grouped_mm": _route,
         "GroupedExperts": FakeGroupedExperts,
+        "_record_2d_act": _record_2d_act,
     }
     exec(
         "def forward(self, x, token_mask, weights, indices, post_expert_output=None):\n"
@@ -571,7 +1273,9 @@ def test_public_torch_bias_edges_attaches_bias_grads_on_empty_routes(monkeypatch
         "    )\n"
         "    assert layout[0].numel() == 0\n"
         "    y = torch.zeros_like(x)\n"
-        "    y[0] = y[0] + (x[0] * 0 @ gate_and_up_projs[0] @ down_projs[0])\n"
+        "    out1 = _record_2d_act(torch.matmul(x[0] * 0, gate_and_up_projs[0]))\n"
+        "    out2 = torch.matmul(out1, down_projs[0])\n"
+        "    y[0] = y[0] + out2[0]\n"
         "    return y\n",
         namespace,
     )
@@ -609,6 +1313,7 @@ def test_public_torch_bias_edges_attaches_bias_grads_on_empty_routes(monkeypatch
         assert down_bias.grad is not None and torch.equal(
             down_bias.grad, torch.zeros_like(down_bias)
         )
+    assert seen_bias_shapes == [(1, 8), (1, 8)]
 
 
 def test_public_torch_bias_and_empty_repairs_support_per_expert_output(monkeypatch):
@@ -990,7 +1695,7 @@ def test_public_expert_feature_admission_and_nvfp4_rejection(monkeypatch):
             with pytest.raises(ValueError, match="bias must be frozen"):
                 check_expert_features(obj)
 
-    # check_moe_model rejects _nvfp4_resident on any submodule of a model.
+    # A dense-only stage still needs the resident check in a routed PP build.
     class _ResidentChild(torch.nn.Module):
         def __init__(self):
             super().__init__()
@@ -1001,8 +1706,16 @@ def test_public_expert_feature_admission_and_nvfp4_rejection(monkeypatch):
             super().__init__()
             self.child = _ResidentChild()
 
+    model = _ModelWithResident()
+    assert check_moe_model(model, dispatcher="torch", ep_size=1) == 0
     with pytest.raises(ValueError, match="_nvfp4_resident"):
-        check_moe_model(_ModelWithResident(), dispatcher="torch", ep_size=1)
+        check_moe_model(
+            model,
+            dispatcher="torch",
+            ep_size=1,
+            allow_empty_layers=True,
+            require_routed_layers=True,
+        )
 
 
 _MUSA_BIAS_REGRESSION_SCRIPT = """
@@ -1172,6 +1885,535 @@ def test_musa_native_segment_reduce_and_grouped_experts_bias_backward(tmp_path):
     if proc.returncode == 77:
         pytest.skip("requires a visible MUSA device")
     assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+_MUSA_FACTORY_REGRESSION_SCRIPT = """
+import importlib.util
+import json
+import sys
+import tempfile
+from pathlib import Path
+import pytest
+import torch
+import torch_musa
+if not torch.musa.is_available():
+    raise SystemExit(77)
+from training_musa_adaptor.patches import PATCH_SUITES, automodel
+
+omitted = {
+    "automodel.kimi-k3.kda-gate-stash.tilelang",
+    "automodel.kimi-k3.kda-chunk.tilelang",
+    "automodel.kimi-k3.dsa-indexer.tilelang",
+}
+selected = [
+    pid for pid, suite in PATCH_SUITES.items()
+    if suite == "automodel" and pid not in omitted
+]
+with tempfile.TemporaryDirectory(prefix="tma_factory_cfg_") as tmpdir:
+    cfg_file = Path(tmpdir) / "automodel.toml"
+    cfg_file.write_text(
+        f"[patches]\\nonly = {json.dumps(selected)}\\n",
+        encoding="utf-8",
+    )
+    automodel.install(config_path=str(cfg_file))
+from nemo_automodel import NeMoAutoModelForCausalLM as Model
+from nemo_automodel.components.models.common import BackendConfig
+from nemo_automodel.components.moe.layers import MoE
+from nemo_automodel.shared.peft_config import PeftConfig
+from transformers import Qwen3Config, Qwen3MoeConfig
+from unittest.mock import patch
+
+tiny = dict(vocab_size=128, hidden_size=64, intermediate_size=128, num_attention_heads=2,
+            num_key_value_heads=2, head_dim=32, num_hidden_layers=1)
+options = dict(use_liger_kernel=False, use_sdpa_patching=False, attn_implementation="sdpa",
+               trust_remote_code=False)
+moe = Qwen3MoeConfig(**tiny, num_experts=4, num_experts_per_tok=2, moe_intermediate_size=64,
+                     architectures=["Qwen3MoeForCausalLM"])
+moe.save_pretrained(sys.argv[1])
+with patch.object(Model, "_build_model", side_effect=AssertionError("reached model construction")):
+    with pytest.raises(ValueError, match="quantization_config must be disabled"):
+        Model.from_config(moe, quantization_config={})
+    for entry in (Model.from_config, Model.from_pretrained):
+        with pytest.raises(ValueError, match="quantization_config must be disabled"):
+            entry(sys.argv[1], quantization_config={}, local_files_only=True)
+
+for force_hf, extra in ((True, {}), (False, {}), (False, {"backend": BackendConfig(attn="sdpa")})):
+    for dtype in (torch.float16, torch.bfloat16):
+        cfg = Qwen3Config(**tiny, architectures=["Qwen3ForCausalLM"])
+        peft = PeftConfig(lora_dtype=torch.float32, target_modules=["*.q_proj"],
+                          use_memory_efficient_lora=False) if dtype == torch.bfloat16 else None
+        model = Model.from_config(cfg, force_hf=force_hf, dtype=dtype, peft_config=peft, **options, **extra)
+        assert next(model.parameters()).dtype == dtype
+        if peft:
+            adapters = [p for n, p in model.named_parameters() if "lora_" in n]
+            assert adapters and all(p.dtype == torch.float32 for p in adapters)
+
+for forced in (True, False):
+    cfg = Qwen3MoeConfig(**tiny, num_experts=4, num_experts_per_tok=2, moe_intermediate_size=64,
+                          architectures=["Qwen3MoeForCausalLM" if forced else "UnknownHFOnlyForCausalLM"])
+    hf = Model.from_config(cfg, force_hf=forced, dtype=torch.float16, **options)
+    assert next(hf.parameters()).dtype == torch.float16
+    assert not any(isinstance(m, MoE) for m in hf.modules())
+
+for expert in (None, "torch", "torch_mm"):
+    backend = BackendConfig(attn="sdpa", linear="torch", rms_norm="torch_fp32", rope_fusion=False,
+                            **({"experts": expert} if expert else {}))
+    model = Model.from_config(moe, backend=backend, dtype=torch.float32, **options)
+    assert [m.experts.use_torch_mm for m in model.modules() if isinstance(m, MoE)] == [expert != "torch"]
+
+# Subfolder & mlp_only_layers override on real NeMoAutoModelForCausalLM:
+# root config.json is quantized MoE, bf16/ is nonquantized BF16 MoE.
+sub_root = Path(sys.argv[1]).parent / "sub_repo"
+(sub_root / "bf16").mkdir(parents=True, exist_ok=True)
+moe.save_pretrained(str(sub_root / "bf16"))
+root_cfg = json.loads((sub_root / "bf16" / "config.json").read_text(encoding="utf-8"))
+root_cfg["quantization_config"] = {"quant_method": "fp8"}
+(sub_root / "config.json").write_text(json.dumps(root_cfg), encoding="utf-8")
+
+reached_build = []
+with patch.object(Model, "_build_model", side_effect=lambda *a, **kw: reached_build.append(a[0]) or torch.nn.Linear(4, 4)):
+    Model.from_pretrained(str(sub_root), subfolder="bf16", local_files_only=True, **options)
+    assert len(reached_build) == 1
+    with pytest.raises(ValueError, match="quantization_config must be disabled"):
+        Model.from_pretrained(str(sub_root), local_files_only=True, **options)
+    # Combined revision + explicit torch_mm must reject on resolved quantized config
+    # BEFORE reaching _build_model / weight loading.
+    with pytest.raises(ValueError, match="quantization_config must be disabled"):
+        Model.from_pretrained(
+            str(sub_root),
+            revision="v2",
+            backend={"dispatcher": "torch", "experts": "torch_mm"},
+            local_files_only=True,
+            **options,
+        )
+    assert len(reached_build) == 1
+
+# Overriding all layers to dense via mlp_only_layers permits FP16 without MoE rejection.
+dense_override = Model.from_config(moe, mlp_only_layers=[0], dtype=torch.float16, **options)
+assert not any(isinstance(m, MoE) for m in dense_override.modules())
+
+# Partial nested text_config dict override on a multimodal MoE checkpoint must retain
+# nested quantization_config and reject BEFORE _build_model / weight loading.
+vlm_sub = Path(sys.argv[1]).parent / "vlm_quant_repo"
+vlm_sub.mkdir(parents=True, exist_ok=True)
+(vlm_sub / "config.json").write_text(
+    json.dumps({
+        "model_type": "qwen3_vl_moe",
+        "architectures": ["Qwen3VLMoeForConditionalGeneration"],
+        "text_config": root_cfg,
+    }),
+    encoding="utf-8",
+)
+with patch.object(Model, "_build_model", side_effect=AssertionError("reached model construction")):
+    with pytest.raises(ValueError, match="quantization_config must be disabled"):
+        Model.from_pretrained(
+            str(vlm_sub),
+            backend={"experts": "torch_mm"},
+            text_config={"router_aux_loss_coef": 0.0},
+            local_files_only=True,
+            **options,
+        )
+"""
+
+
+_MUSA_GROUPED_MM_REGRESSION_SCRIPT = """
+import torch
+try:
+    import torch_musa  # noqa: F401
+except ImportError:
+    raise SystemExit(77)
+
+if not hasattr(torch, "musa") or not torch.musa.is_available():
+    raise SystemExit(77)
+
+import training_musa_adaptor as tma
+from training_musa_adaptor.patches import automodel
+
+automodel.install()
+from nemo_automodel.components.models.common.utils import BackendConfig
+from nemo_automodel.components.moe import experts as experts_mod
+from nemo_automodel.components.moe.config import MoEConfig
+from torch.utils.checkpoint import (
+    CheckpointPolicy,
+    checkpoint,
+    create_selective_checkpoint_contexts,
+)
+
+# 1) Even with TORCHADA_FORCE_CUDA_AVAILABLE=0, MUSA BackendConfig defaults stay consistent.
+default_backend = BackendConfig()
+assert default_backend.dispatcher == "torch", default_backend
+assert default_backend.experts == "torch_mm", default_backend
+assert tma.is_applied("automodel.moe.default-torch")
+assert tma.is_applied("automodel.moe.torch-empty-gather")
+
+device = torch.device("musa")
+cfg = MoEConfig(
+    n_routed_experts=4,
+    n_shared_experts=0,
+    n_activated_experts=2,
+    n_expert_groups=1,
+    n_limited_groups=1,
+    train_gate=True,
+    gate_bias_update_factor=0.0,
+    aux_loss_coeff=0.0,
+    score_func="softmax",
+    route_scale=1.0,
+    dim=64,
+    inter_dim=128,
+    moe_inter_dim=128,
+    norm_topk_prob=False,
+    expert_bias=False,
+    expert_activation="swiglu",
+    swiglu_limit=10.0,
+    dtype=torch.bfloat16,
+)
+
+# 2) Empty local routes under clamped SwiGLU + selective AC split by actual path:
+#    2a) physical zero rows -> run_empty_gather + 2D dummy matmul;
+#    2b) nonempty physical rows, all masked -> _zerosync_dispatch;
+#    2c) nonempty physical rows, all masked + post_expert_output callback -> fallback + 2D dummy matmul.
+def _forbid_compiled(*args, **kwargs):
+    raise AssertionError("empty local route bypassed 2D Triton clamped SwiGLU")
+
+experts_mod._swiglu_clamped_deepep_compiled = _forbid_compiled
+empty_experts = experts_mod.GroupedExperts(
+    cfg, backend=BackendConfig(dispatcher="torch", experts="torch_mm")
+).to(device=device, dtype=torch.bfloat16)
+gen = torch.Generator(device="cpu").manual_seed(19)
+with torch.no_grad():
+    for param in empty_experts.parameters():
+        param.copy_(
+            torch.randn(param.shape, generator=gen, dtype=torch.float32).to(
+                device=device, dtype=torch.bfloat16
+            )
+            * 0.02
+        )
+
+def _sac_policy(ctx, op, *args, **kwargs):
+    if op in (torch.ops.aten.mm.default, torch.ops.aten._grouped_mm.default):
+        return CheckpointPolicy.MUST_SAVE
+    return CheckpointPolicy.PREFER_RECOMPUTE
+
+def _assert_zero_grads(mod):
+    assert mod.gate_and_up_projs.grad is not None
+    assert mod.down_projs.grad is not None
+    assert torch.equal(
+        mod.gate_and_up_projs.grad,
+        torch.zeros_like(mod.gate_and_up_projs),
+    )
+    assert torch.equal(
+        mod.down_projs.grad,
+        torch.zeros_like(mod.down_projs),
+    )
+
+# 2a) Physical zero rows -> run_empty_gather + 2D dummy.
+empty_experts.zero_grad(set_to_none=True)
+x_zero = torch.empty((0, 64), device=device, dtype=torch.bfloat16, requires_grad=True)
+mask_zero = torch.empty((0,), device=device, dtype=torch.bool)
+weights_zero = torch.empty((0, 2), device=device, dtype=torch.float32, requires_grad=True)
+indices_zero = torch.empty((0, 2), device=device, dtype=torch.long)
+y_zero = checkpoint(
+    empty_experts,
+    x_zero,
+    mask_zero,
+    weights_zero,
+    indices_zero,
+    use_reentrant=False,
+    context_fn=lambda: create_selective_checkpoint_contexts(_sac_policy),
+)
+assert y_zero.shape == (0, 64)
+y_zero.backward(torch.ones_like(y_zero))
+_assert_zero_grads(empty_experts)
+
+# 2b) Nonempty physical rows, all masked -> _zerosync_dispatch.
+empty_experts.zero_grad(set_to_none=True)
+x_empty = torch.randn(4, 64, generator=gen, dtype=torch.float32).to(
+    device=device, dtype=torch.bfloat16
+).requires_grad_()
+mask_empty = torch.zeros(4, device=device, dtype=torch.bool)
+weights_empty = torch.full((4, 2), 0.5, device=device, dtype=torch.float32, requires_grad=True)
+indices_empty = torch.zeros(4, 2, device=device, dtype=torch.long)
+y_empty = checkpoint(
+    empty_experts,
+    x_empty,
+    mask_empty,
+    weights_empty,
+    indices_empty,
+    use_reentrant=False,
+    context_fn=lambda: create_selective_checkpoint_contexts(_sac_policy),
+)
+assert y_empty.shape == (4, 64) and torch.equal(y_empty, torch.zeros_like(y_empty))
+y_empty.backward(torch.ones_like(y_empty))
+_assert_zero_grads(empty_experts)
+
+# 2c) Nonempty physical rows, all masked + post_expert_output callback -> fallback + 2D dummy.
+empty_experts.zero_grad(set_to_none=True)
+x_cb = x_empty.detach().clone().requires_grad_()
+w_cb = weights_empty.detach().clone().requires_grad_()
+y_cb = checkpoint(
+    lambda x_, m_, w_, i_: empty_experts(
+        x_, m_, w_, i_, post_expert_output=lambda t: t
+    ),
+    x_cb,
+    mask_empty,
+    w_cb,
+    indices_empty,
+    use_reentrant=False,
+    context_fn=lambda: create_selective_checkpoint_contexts(_sac_policy),
+)
+assert y_cb.shape == (4, 64) and torch.equal(y_cb, torch.zeros_like(y_cb))
+y_cb.backward(torch.ones_like(y_cb))
+_assert_zero_grads(empty_experts)
+
+# 3) Single-variable torch vs torch_mm equivalence and operator-level bitwise determinism.
+mod_mm = experts_mod.GroupedExperts(
+    cfg, backend=BackendConfig(dispatcher="torch", experts="torch_mm")
+).to(device=device, dtype=torch.bfloat16)
+mod_loop = experts_mod.GroupedExperts(
+    cfg, backend=BackendConfig(dispatcher="torch", experts="torch")
+).to(device=device, dtype=torch.bfloat16)
+with torch.no_grad():
+    for param in mod_mm.parameters():
+        param.copy_(
+            torch.randn(param.shape, generator=gen, dtype=torch.float32).to(
+                device=device, dtype=torch.bfloat16
+            )
+            * 0.02
+        )
+    mod_loop.load_state_dict(mod_mm.state_dict())
+
+x_base = torch.randn(16, 64, generator=gen, dtype=torch.float32).to(
+    device=device, dtype=torch.bfloat16
+)
+mask = torch.ones(16, device=device, dtype=torch.bool)
+weights_base = torch.full((16, 2), 0.5, device=device, dtype=torch.float32)
+indices = torch.tensor(
+    [[i % 4, (i + 1) % 4] for i in range(16)], device=device, dtype=torch.long
+)
+
+def _run(mod):
+    mod.zero_grad(set_to_none=True)
+    x = x_base.detach().clone().requires_grad_()
+    w = weights_base.detach().clone().requires_grad_()
+    y = mod(x, mask, w, indices)
+    y.backward(torch.ones_like(y))
+    return (
+        y.detach().clone(),
+        x.grad.detach().clone(),
+        mod.gate_and_up_projs.grad.detach().clone(),
+        mod.down_projs.grad.detach().clone(),
+    )
+
+mm_a = _run(mod_mm)
+mm_b = _run(mod_mm)
+loop_ref = _run(mod_loop)
+for a, b in zip(mm_a, mm_b, strict=True):
+    assert torch.equal(a, b)
+for a, ref in zip(mm_a, loop_ref, strict=True):
+    torch.testing.assert_close(a.float(), ref.float(), atol=5e-2, rtol=5e-2)
+"""
+
+
+_MUSA_PUBLIC_TORCH_BIAS_WITH_ZEROSYNC_SCRIPT = """
+import torch
+try:
+    import torch_musa  # noqa: F401
+except ImportError:
+    raise SystemExit(77)
+
+if not hasattr(torch, "musa") or not torch.musa.is_available():
+    raise SystemExit(77)
+
+import training_musa_adaptor as tma
+from training_musa_adaptor.patches import automodel
+from training_musa_adaptor.patches.automodel import public_torch_bias
+
+automodel.install(
+    external_patches=public_torch_bias.PATCHES,
+    patch_suites={p.id: "automodel" for p in public_torch_bias.PATCHES},
+)
+from nemo_automodel.components.models.common.utils import BackendConfig
+from nemo_automodel.components.moe import experts as experts_mod
+from nemo_automodel.components.moe.config import MoEConfig
+from torch.utils.checkpoint import (
+    CheckpointPolicy,
+    checkpoint,
+    create_selective_checkpoint_contexts,
+)
+
+assert tma.is_applied("automodel.moe.torch-empty-gather")
+assert tma.is_applied("automodel.moe.public-torch-bias-edges")
+
+device = torch.device("musa")
+gen = torch.Generator(device="cpu").manual_seed(29)
+
+
+def _sac_policy(ctx, op, *args, **kwargs):
+    if op in (torch.ops.aten.mm.default, torch.ops.aten._grouped_mm.default):
+        return CheckpointPolicy.MUST_SAVE
+    return CheckpointPolicy.PREFER_RECOMPUTE
+
+
+x_base = torch.randn(16, 64, generator=gen, dtype=torch.float32).to(
+    device=device, dtype=torch.bfloat16
+)
+mask_all = torch.ones(16, device=device, dtype=torch.bool)
+w_base = torch.full((16, 2), 0.5, device=device, dtype=torch.float32)
+indices_all = torch.tensor(
+    [[i % 4, (i + 1) % 4] for i in range(16)], device=device, dtype=torch.long
+)
+x_empty_base = torch.randn(4, 64, generator=gen, dtype=torch.float32).to(
+    device=device, dtype=torch.bfloat16
+)
+
+for act, limit in (("swiglu", 0.0), ("swiglu", 10.0), ("quick_geglu", 7.0)):
+    bias_cfg = MoEConfig(
+        n_routed_experts=4,
+        n_shared_experts=0,
+        n_activated_experts=2,
+        n_expert_groups=1,
+        n_limited_groups=1,
+        train_gate=True,
+        gate_bias_update_factor=0.0,
+        aux_loss_coeff=0.0,
+        score_func="softmax",
+        route_scale=1.0,
+        dim=64,
+        inter_dim=128,
+        moe_inter_dim=128,
+        norm_topk_prob=False,
+        expert_bias=True,
+        expert_activation=act,
+        swiglu_limit=limit,
+        activation_limit=limit if limit else 7.0,
+        dtype=torch.bfloat16,
+    )
+    bias_experts = experts_mod.GroupedExperts(
+        bias_cfg, backend=BackendConfig(dispatcher="torch", experts="torch_mm")
+    ).to(device=device, dtype=torch.bfloat16)
+    with torch.no_grad():
+        for param in bias_experts.parameters():
+            param.copy_(
+                torch.randn(param.shape, generator=gen, dtype=torch.float32).to(
+                    device=device, dtype=torch.bfloat16
+                )
+                * 0.02
+            )
+
+    # 1) Active routing through real public GroupedExperts.forward under Selective AC.
+    x_b = x_base.detach().clone().requires_grad_()
+    w_b = w_base.detach().clone().requires_grad_()
+    y_b = checkpoint(
+        bias_experts,
+        x_b,
+        mask_all,
+        w_b,
+        indices_all,
+        use_reentrant=False,
+        context_fn=lambda: create_selective_checkpoint_contexts(_sac_policy),
+    )
+    y_b.backward(torch.ones_like(y_b))
+    assert bias_experts.gate_up_proj_bias.grad is not None and torch.isfinite(bias_experts.gate_up_proj_bias.grad).all()
+    assert bias_experts.down_proj_bias.grad is not None and torch.isfinite(bias_experts.down_proj_bias.grad).all()
+
+    # 2) Physical zero rows under Selective AC -> 2D dummy matmul + exact zero bias/weight grads.
+    bias_experts.zero_grad(set_to_none=True)
+    x_bz = torch.empty((0, 64), device=device, dtype=torch.bfloat16, requires_grad=True)
+    w_bz = torch.empty((0, 2), device=device, dtype=torch.float32, requires_grad=True)
+    y_bz = checkpoint(
+        bias_experts,
+        x_bz,
+        torch.empty((0,), device=device, dtype=torch.bool),
+        w_bz,
+        torch.empty((0, 2), device=device, dtype=torch.long),
+        use_reentrant=False,
+        context_fn=lambda: create_selective_checkpoint_contexts(_sac_policy),
+    )
+    assert y_bz.shape == (0, 64)
+    y_bz.backward(torch.ones_like(y_bz))
+    assert torch.equal(bias_experts.gate_up_proj_bias.grad, torch.zeros_like(bias_experts.gate_up_proj_bias))
+    assert torch.equal(bias_experts.down_proj_bias.grad, torch.zeros_like(bias_experts.down_proj_bias))
+    assert torch.equal(bias_experts.gate_and_up_projs.grad, torch.zeros_like(bias_experts.gate_and_up_projs))
+    assert torch.equal(bias_experts.down_projs.grad, torch.zeros_like(bias_experts.down_projs))
+
+    # 3) Nonempty physical rows, all masked, under Selective AC -> 2D dummy matmul + exact zero grads.
+    bias_experts.zero_grad(set_to_none=True)
+    x_be = x_empty_base.detach().clone().requires_grad_()
+    w_be = torch.full((4, 2), 0.5, device=device, dtype=torch.float32, requires_grad=True)
+    y_be = checkpoint(
+        bias_experts,
+        x_be,
+        torch.zeros(4, device=device, dtype=torch.bool),
+        w_be,
+        torch.zeros(4, 2, device=device, dtype=torch.long),
+        use_reentrant=False,
+        context_fn=lambda: create_selective_checkpoint_contexts(_sac_policy),
+    )
+    assert y_be.shape == (4, 64) and torch.equal(y_be, torch.zeros_like(y_be))
+    y_be.backward(torch.ones_like(y_be))
+    assert torch.equal(bias_experts.gate_up_proj_bias.grad, torch.zeros_like(bias_experts.gate_up_proj_bias))
+    assert torch.equal(bias_experts.down_proj_bias.grad, torch.zeros_like(bias_experts.down_proj_bias))
+    assert torch.equal(bias_experts.gate_and_up_projs.grad, torch.zeros_like(bias_experts.gate_and_up_projs))
+    assert torch.equal(bias_experts.down_projs.grad, torch.zeros_like(bias_experts.down_projs))
+"""
+
+
+def _run_musa_regression(tmp_path, script):
+    if hasattr(torch, "musa"):
+        if not torch.musa.is_available():
+            pytest.skip("requires a visible MUSA device")
+    elif importlib.util.find_spec("torch_musa") is None:
+        pytest.skip("requires torch_musa and a visible MUSA device")
+    if importlib.util.find_spec("nemo_automodel") is None:
+        pytest.skip("requires nemo_automodel on PYTHONPATH")
+
+    repo_root = Path(__file__).resolve().parents[1]
+    pythonpath = [str(repo_root / "src")]
+    if os.environ.get("PYTHONPATH"):
+        pythonpath.append(os.environ["PYTHONPATH"])
+    env = dict(
+        os.environ,
+        PYTHONDONTWRITEBYTECODE="1",
+        TRAINING_MUSA_ADAPTOR_AUTOLOAD="0",
+        TORCHADA_FORCE_CUDA_AVAILABLE="0",
+        TORCHADA_DISABLE_OP_OVERRIDE_multinomial="1",
+        TORCH_DEVICE_BACKEND_AUTOLOAD="0",
+        PYTHONPATH=os.pathsep.join(pythonpath),
+        HF_HUB_OFFLINE="1",
+        HF_HOME=str(tmp_path / "hf"),
+        TILELANG_CACHE_DIR=str(tmp_path / "tilelang"),
+        TILELANG_TMP_DIR=str(tmp_path / "tilelang" / "tmp"),
+        TRITON_CACHE_DIR=str(tmp_path / "triton"),
+        TORCHINDUCTOR_CACHE_DIR=str(tmp_path / "inductor"),
+        # torch_musa._inductor pins compile_threads=1 on the main thread, but
+        # PyTorch's autograd worker thread reads decide_compile_threads() fresh.
+        TORCHINDUCTOR_COMPILE_THREADS="1",
+    )
+    proc = subprocess.run(
+        [sys.executable, "-B", "-c", script, str(tmp_path / "local-model")],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    if proc.returncode == 77:
+        pytest.skip("requires a visible MUSA device")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+@pytest.mark.musa
+def test_musa_grouped_experts_defaults_empty_route_and_determinism(tmp_path):
+    _run_musa_regression(tmp_path, _MUSA_GROUPED_MM_REGRESSION_SCRIPT)
+
+
+@pytest.mark.musa
+def test_musa_public_torch_bias_entry_with_zerosync_mounted(tmp_path):
+    _run_musa_regression(tmp_path, _MUSA_PUBLIC_TORCH_BIAS_WITH_ZEROSYNC_SCRIPT)
+
+
+@pytest.mark.musa
+def test_musa_native_factory_dense_and_moe_boundaries(tmp_path):
+    _run_musa_regression(tmp_path, _MUSA_FACTORY_REGRESSION_SCRIPT)
 
 
 def test_automodel_moe_example_preflight_and_rejection(tmp_path):
@@ -1462,4 +2704,102 @@ def test_automodel_moe_example_preflight_and_rejection(tmp_path):
     )
     assert (
         bad_recipe_run.returncode != 0 and "unsupported recipe" in bad_recipe_run.stderr
+    )
+
+    # 7) --experts-backend CLI flag, omitted-experts torch_mm default, conflict checks, and selective AC.
+    no_experts_recipe = tmp_path / "no_experts_recipe.yaml"
+    no_experts_recipe.write_text(
+        recipe_file.read_text(encoding="utf-8").replace("    experts: torch_mm\n", ""),
+        encoding="utf-8",
+    )
+    default_experts_run = subprocess.run(
+        [
+            "bash",
+            str(script),
+            "--config",
+            str(no_experts_recipe),
+            "--dispatcher",
+            "torch",
+            "--distributed.ep_size",
+            "1",
+            "--distributed.activation_checkpointing",
+            "selective",
+            "--preflight",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert default_experts_run.returncode == 0, (
+        default_experts_run.stdout + default_experts_run.stderr
+    )
+    assert json.loads(default_experts_run.stdout)["experts"] == "torch_mm"
+
+    explicit_torch_experts = subprocess.run(
+        [
+            "bash",
+            str(script),
+            "--config",
+            str(no_experts_recipe),
+            "--dispatcher",
+            "torch",
+            "--experts-backend",
+            "torch",
+            "--distributed.ep_size",
+            "1",
+            "--preflight",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert explicit_torch_experts.returncode == 0, (
+        explicit_torch_experts.stdout + explicit_torch_experts.stderr
+    )
+    assert json.loads(explicit_torch_experts.stdout)["experts"] == "torch"
+
+    conflict_experts = subprocess.run(
+        [
+            "bash",
+            str(script),
+            "--config",
+            str(recipe_file),
+            "--dispatcher",
+            "torch",
+            "--experts-backend",
+            "torch",
+            "--preflight",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert (
+        conflict_experts.returncode != 0
+        and "experts conflict" in conflict_experts.stderr
+    )
+
+    bad_deepep_experts = subprocess.run(
+        [
+            "bash",
+            str(script),
+            "--config",
+            str(no_experts_recipe),
+            "--dispatcher",
+            "deepep",
+            "--experts-backend",
+            "torch",
+            "--preflight",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert (
+        bad_deepep_experts.returncode != 0
+        and "model.backend.experts" in bad_deepep_experts.stderr
     )

@@ -910,6 +910,10 @@ AUDITED_VARIADIC = {
         "_guard_native_factory.build",
     ): "upstream from_config and from_pretrained classmethods declare *model_args and **kwargs; bind against original signature before validation and forward unchanged",
     (
+        "automodel/moe_public.py",
+        "_guard_native_factory.build._observed_get_hf_config",
+    ): "upstream get_hf_config declares **kwargs; observe resolved config via bind_function_globals and forward arguments unchanged",
+    (
         "transformer_engine/gelu.py",
         "_bf16_gelu_extension.bind.call",
     ): "Vendor TE GELU/dGELU forward all arguments to their pybind kernels. Only the original unquantized positional contract selects ATen.",

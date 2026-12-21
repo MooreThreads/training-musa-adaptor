@@ -58,7 +58,7 @@ from typing import Any
 
 from ..._engine import AttrPatch
 from ...backends import automodel_support as _support
-from ...ops.moe_routes import run_empty_gather
+from ...ops.moe_routes import empty_route_row_matmul, run_empty_gather
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +92,15 @@ def replace_torch_grouped(original: Any) -> Any:
         raise RuntimeError(
             "_apply_per_expert_output is unavailable; unsupported AutoModel snapshot"
         )
+    torch_mod = g.get("torch")
+    compute = (
+        _support.bind_function_globals(
+            original,
+            torch=_support.ScopedAttributes(torch_mod, matmul=empty_route_row_matmul),
+        )
+        if torch_mod is not None
+        else original
+    )
 
     def _reason(
         self,
@@ -144,7 +153,7 @@ def replace_torch_grouped(original: Any) -> Any:
                 weights,
                 indices,
                 post_expert_output,
-                lambda px, pm, pw, pi: original(
+                lambda px, pm, pw, pi: compute(
                     self,
                     px,
                     pm,
@@ -190,7 +199,8 @@ def replace_torch_grouped(original: Any) -> Any:
                 _WARNED.add(key)
                 logger.warning("%s: running the original dispatch: %s", MOE_ID, why)
         extra = (per_expert_output,) if accepts_per_expert else ()
-        return original(
+        fallback = compute if on_musa else original
+        return fallback(
             self,
             x,
             token_mask,
@@ -336,14 +346,15 @@ PATCHES = (
         replace=replace_torch_grouped,
         version_gates=_support.VERSION_GATES,
         rationale=(
-            "An empty EP gather indexes x[0] in the upstream dummy branch. "
+            "An empty EP gather indexes x[0] in the upstream dummy branch and runs a "
+            "1D dummy matmul that bypasses 2D Triton activations and mutates selective AC caches. "
             "Nonempty Kimi dispatches spend time synchronizing the host for "
             "boolean indexing and bincount during expert permutation."
         ),
         strategy=(
-            "Run the original empty computation on a masked private row and "
-            "retain the backward edges. Eligible nonempty MUSA batches use "
-            "a fixed-shape stable sort, searchsorted and masked tail rows."
+            "Keep dummy computation 2D via unsqueeze/mm on MUSA empty/fallback local routes "
+            "and run the empty computation on a masked private row to retain backward edges. "
+            "Eligible nonempty MUSA batches use a fixed-shape stable sort, searchsorted and masked tail rows."
         ),
         upstream=_UPSTREAM,
         remove_when=(

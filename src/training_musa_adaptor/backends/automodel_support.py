@@ -395,14 +395,18 @@ def _check_call(original, target):
     if qualname == "BackendConfig.__init__":
         self_param = params.get("self")
         dispatcher_param = params.get("dispatcher")
+        experts_param = params.get("experts")
         kwdefaults = getattr(original, "__kwdefaults__", None)
         if (
             self_param is None
             or self_param.kind != self_param.POSITIONAL_OR_KEYWORD
             or dispatcher_param is None
             or dispatcher_param.kind != dispatcher_param.KEYWORD_ONLY
+            or experts_param is None
+            or experts_param.kind != experts_param.KEYWORD_ONLY
             or not isinstance(kwdefaults, dict)
             or "dispatcher" not in kwdefaults
+            or "experts" not in kwdefaults
         ):
             raise RuntimeError(
                 f"unsupported AutoModel call signature: {target} {tuple(params)}"

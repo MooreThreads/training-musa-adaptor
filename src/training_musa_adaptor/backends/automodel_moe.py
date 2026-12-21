@@ -108,11 +108,12 @@ def resolve_backend_selection(backend: Any) -> MoESelection:
         require_choice(
             f"model.backend.{key}", get_field(backend, key, allowed[0]), allowed
         )
+    effective_experts = "torch_mm" if experts in (None, "gmm") else str(experts)
     return MoESelection(
         requested,
         dispatcher,
         experts,
-        "torch_mm" if experts == "gmm" else experts or "torch",
+        effective_experts,
     )
 
 
@@ -433,7 +434,7 @@ def check_mp_policy(prefix: str, policy: Any) -> None:
     )
 
 
-def check_expert_features(expert: Any) -> None:
+def check_expert_features(expert: Any, *, requested_experts: str | None = None) -> None:
     """Inspect the actual expert after PEFT injection, before optimization."""
     from nemo_automodel.components._peft.lora_experts import (
         GroupedExpertsDeepEPLoRA,
@@ -473,11 +474,36 @@ def check_expert_features(expert: Any) -> None:
         raise ValueError(
             "expert LoRA + trainable routed expert_bias is unsupported; expert bias must be frozen"
         )
+    uses_grouped_mm = cls in (
+        GroupedExpertsDeepEP,
+        GroupedExpertsDeepEPLoRA,
+    ) or bool(getattr(expert, "use_torch_mm", False))
+    if requested_experts is not None:
+        expected_grouped = requested_experts in ("torch_mm", "gmm")
+        if (
+            cls in (GroupedExperts, GroupedExpertsLoRA)
+            and uses_grouped_mm != expected_grouped
+        ):
+            raise ValueError(
+                f"{cls.__name__}.use_torch_mm={uses_grouped_mm} does not match "
+                f"requested experts={requested_experts!r}"
+            )
     for name in ("gate_and_up_projs", "down_projs"):
-        if format_dtype(getattr(expert, name).dtype) not in ("float32", "bfloat16"):
+        param = getattr(expert, name)
+        if format_dtype(param.dtype) not in ("float32", "bfloat16"):
             raise ValueError(
                 f"{cls.__name__}.{name} dtype must be BF16 or FP32 master storage"
             )
+        shape = getattr(param, "shape", None)
+        if uses_grouped_mm and shape is not None and len(shape) == 3:
+            k_dim, n_dim = int(shape[-2]), int(shape[-1])
+            if k_dim % 8 != 0 or n_dim % 8 != 0:
+                raise ValueError(
+                    f"{cls.__name__}.{name} shape {tuple(shape)} has matrix dims "
+                    f"({k_dim}, {n_dim}) not divisible by 8 (16-byte BF16 alignment "
+                    "required for torch._grouped_mm; configure "
+                    "model.backend.experts='torch' for unaligned dimensions)"
+                )
     if not (bias or lora):
         return
 
@@ -538,6 +564,8 @@ def check_moe_model(
     ep_size: int,
     ep_group: Any = None,
     allow_empty_layers: bool = False,
+    requested_experts: str | None = None,
+    require_routed_layers: bool | None = None,
 ) -> int:
     """Check every routed layer after PEFT/FSDP and before the first update."""
     import torch.distributed as dist
@@ -553,19 +581,14 @@ def check_moe_model(
         and isinstance(getattr(model, "parts", None), (list, tuple))
         else [model]
     )
-    if len(parts) != 1 or parts[0] is not model:
-        check_quantization({}, model, getattr(model, "backend", None))
     expected = GroupedExpertsDeepEP if dispatcher == "deepep" else GroupedExperts
     count = 0
     for part in parts:
-        check_quantization(
-            {}, part, getattr(part, "backend", getattr(model, "backend", None))
-        )
         for name, module in part.named_modules():
             if not isinstance(module, MoE):
                 continue
             expert = module.experts
-            check_expert_features(expert)
+            check_expert_features(expert, requested_experts=requested_experts)
             if not isinstance(expert, expected):
                 raise ValueError(
                     f"{name}: dispatcher={dispatcher} requires {expected.__name__}, got {type(expert).__name__}"
@@ -604,8 +627,24 @@ def check_moe_model(
                         f"{name}: expected a DeepEP token dispatcher on EP ranks {members}"
                     )
             count += 1
-    if not count and not allow_empty_layers and (ep_size > 1 or dispatcher == "deepep"):
+    must_have_routed = (
+        ep_size > 1
+        or dispatcher == "deepep"
+        or requested_experts in ("torch_mm", "gmm")
+        if require_routed_layers is None
+        else require_routed_layers
+    )
+    # Check the entire PP model for routed builds, not unrelated dense builds.
+    if count or must_have_routed:
+        if len(parts) != 1 or parts[0] is not model:
+            check_quantization({}, model, getattr(model, "backend", None))
+        for part in parts:
+            check_quantization(
+                {}, part, getattr(part, "backend", getattr(model, "backend", None))
+            )
+    if not count and not allow_empty_layers and must_have_routed:
         raise ValueError(
-            f"dispatcher={dispatcher}, ep_size={ep_size} requires at least one public routed MoE layer"
+            f"dispatcher={dispatcher}, experts={requested_experts}, ep_size={ep_size} "
+            "requires at least one public routed MoE layer"
         )
     return count

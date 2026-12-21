@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-    echo "Usage: $0 --config <LLM/VLM MoE recipe.yaml> [--dispatcher torch|deepep] [--preflight] [--dotted.key value ...]"
+    echo "Usage: $0 --config <LLM/VLM MoE recipe.yaml> [--dispatcher torch|deepep] [--experts-backend torch|torch_mm] [--preflight] [--dotted.key value ...]"
     echo "Set NPROC_PER_NODE to the number of local devices (default: 1)."
 }
 

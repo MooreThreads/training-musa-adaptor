@@ -66,6 +66,7 @@ def validate_moe_recipe(
             "true",
             "on",
             "full",
+            "selective",
             "enabled",
             "yes",
         ),
