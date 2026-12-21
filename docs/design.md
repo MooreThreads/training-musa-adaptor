@@ -2,12 +2,9 @@
 
 [文档导航](README.md) · [补丁开发](../CONTRIBUTING.md) · [配置参考](configuration.md)
 
-一次激活如何变成一次安全的属性替换：四个协作层各自的职责、两种补丁的执行时机、
-真实导入边界的处理，以及失败与撤销的语义。使用本库运行训练只需 [README](../README.md)；
-配置字段见[配置参考](configuration.md)。
-
-本库由四个协作层组成：激活入口决定何时启动；引擎管理导入、配置和目标绑定；
-patches 描述具体框架的适配；ops / backends 承载有真实共享调用方的计算或设备逻辑。
+TMA 在每个 Python 进程中独立工作。激活入口决定何时启动，引擎负责监听导入和绑定目标，
+框架补丁定义要修改的调用点，`ops/` 与 `backends/` 提供共享计算和设备接口。
+想确认某个补丁是否生效，可直接[查询训练进程](troubleshooting.md#查看配置与补丁状态)。
 
 ## 代码地图
 
@@ -15,6 +12,7 @@ patches 描述具体框架的适配；ops / backends 承载有真实共享调用
 src/training_musa_adaptor/
 ├── __init__.py          公开 API 与补丁作者类型
 ├── activation.py        自动 / 显式入口和进程级引擎
+├── framework_detection.py   按已导入的框架或即将执行的模块触发激活
 ├── _site_bootstrap.py   .pth 阶段的 CUDA→MUSA 环境变量引导
 ├── __main__.py          只读诊断 CLI
 ├── _engine/
@@ -32,16 +30,16 @@ src/training_musa_adaptor/
 │   ├── transformers/    模型、加载与集成调用点
 │   ├── megatron/        Megatron-Core 调用点
 │   ├── megatron_bridge/ Megatron-Bridge 调用点
-│   └── mcore_bridge/    mcore-bridge 调用点
-├── backends/            设备契约与 torchada 硬绑定（无原生回退）
+│   └── …                其他框架及算子库的补丁模块
+├── integrations/        LLaMA-Factory 训练接口与多模态异构调度等框架逻辑
+├── backends/            设备接口与 torchada 适配
 └── ops/                 共享 attention / GDN 计算与选择
 ```
 
-其他独立领域（TE、DeepSpeed、PEFT、MATE、Python typing）保留在各自补丁模块中。
-目录只组织实现：suite 决定配置选择，`_REGISTRATION` 决定注册顺序，三者不能互相
-替代。Torch 文件集中在 `patches/torch/`，沿用 `torch_ops` 配置名和现有成员关系，
-早期排序 Hook 仍归 `platform`——按职责划分，避免把目标为 torch 的 Megatron 补丁
-误归到全局算子集合。
+目录组织源码，[套件](configuration.md#按-suite-或-id-选择)负责分组选择，
+[`_REGISTRATION`](../src/training_musa_adaptor/patches/__init__.py) 决定应用顺序。
+例如 `patches/torch/` 下的早期排序 Hook 属于 `platform`，有些以 torch 为目标的补丁
+则归 `megatron`。查询套件时使用 `list --suite`，不要从文件名或 ID 前缀推断。
 
 ## 两种补丁
 
@@ -49,13 +47,11 @@ src/training_musa_adaptor/
 完成后，引擎把当前对象交给工厂；工厂只负责构造新对象，`None` 表示主动拒绝，异常
 表示失败。绑定、幂等、状态和撤销由引擎负责。
 
-工厂可能在任意导入阶段被调用——自动通道的已导入补偿可能落在另一个包的半初始化
-窗口（2026-12-07 实证：src egg-info 翻转 backend entry 顺序时，already-imported
-sweep 落在 torch_musa 半初始化窗口，apply 时裸探 `torch.musa.is_available()`
-穿透部分模块 `__getattr__` 抛 AttributeError 并连带 `import torch` 崩溃）。因此
-工厂只探测任意导入阶段稳定的状态（属性是否绑定、栈形态）；设备可用性等可能穿过
-半初始化 `__getattr__` 的探针属于 wrapper 调用时的判定（getattr 带默认），不在
-apply 时裸探。
+工厂运行时，其他包可能只初始化了一部分。2026-12-07 的导入顺序排查发现，
+本地 egg-info 改变了 PyTorch 后端入口的顺序，补偿已导入目标时恰遇 `torch_musa`
+尚在初始化。此时直接调用 `torch.musa.is_available()` 会触发模块的 `__getattr__`，
+抛出 `AttributeError` 并影响 `import torch`。工厂应只检查已经稳定的属性或接口，
+将依赖设备初始化的判断放到实际调用时。
 
 `HookPatch` 处理必须在目标模块执行前完成的准备。Hook 自己管理副作用和 undo，只有
 返回 `False` 才表示拒绝。普通适配用函数和显式 `PATCHES` 表达，不需要插件发现或
@@ -68,62 +64,41 @@ apply 时裸探。
 
 ```mermaid
 flowchart TD
-    A[安装后的 torch.backends 自动入口] --> B[检查开关并注册轻量 PATCHES]
-    B --> C[安装 import watcher，延后完整配置解析]
-    D[显式 tma.install] --> E[注册并立即冻结配置，处理已加载目标]
-    E --> F[等待后续相关模块导入]
-    C --> F
-    C --> M[当前导入栈中已开始的属性目标]
-    M --> N[模块体完成，仍保持初始化锁]
-    N --> J
-    F --> G[find_spec 只定位和包装 loader]
-    G --> H[真实 exec_module 边界：冻结配置、运行 HookPatch]
-    H --> I[执行上游模块原来的模块体]
-    I --> J[定位目标并组合 AttrPatch 工厂]
-    J --> K[确认目标未被改写，提交绑定并记录状态]
-    K --> L[框架调用 replacement]
+    A["Python 启动，.pth 按配置补齐环境变量"] --> B["PyTorch 在 import torch 末尾调用自动入口"]
+    B --> C{"自动加载模式"}
+    C -->|off| D["不自动安装"]
+    C -->|on-framework| E["检测已导入或即将执行的目标框架"]
+    E -->|命中| F["注册补丁并监听导入"]
+    C -->|force| F
+    G["显式 tma.install()"] --> H["注册补丁，立即冻结配置并处理已加载目标"]
+    H --> I["监听后续模块导入"]
+    F --> I
+    F --> J["观察当前导入栈上的属性目标"]
+    I --> K["find_spec 只查找并包装 loader"]
+    K --> L["相关模块执行前冻结配置并运行 HookPatch"]
+    L --> M["执行上游模块"]
+    M --> N["模块执行成功后，按条件应用 AttrPatch"]
+    J --> N
+    N --> O["检查目标所有权并记录绑定结果"]
 ```
 
 ### 自动入口
 
-在 entry point 之前还有一个更早的启动阶段：wheel 安装在 site-packages 放置
-`training_musa_adaptor.pth`，解释器启动的 site 阶段（早于任何 import）执行
-[`_site_bootstrap.bootstrap()`](../src/training_musa_adaptor/_site_bootstrap.py)，
-以 setdefault 语义引导环境变量——`CUDA_VISIBLE_DEVICES` 翻译为
-`MUSA_VISIBLE_DEVICES`（显式空串是有效值），`CUDA_LAUNCH_BLOCKING` 与
-`PYTORCH_CUDA_ALLOC_CONF` 翻译为 `MUSA_LAUNCH_BLOCKING` 与
-`PYTORCH_MUSA_ALLOC_CONF`（torch_musa 的孪生实现），`NCCL_ALGO` /
-`NCCL_PROTO` / `NCCL_BUFFSIZE` / `NCCL_CHECK_POINTERS` 翻译为同名 `MCCL_*`
-旋钮（值原样透传、由消费者自行解析；MCCL 2.30.4 是 NCCL 2.30.4 的 fork，
-读取单数名，没有 `MCCL_ALGOS` / `MCCL_PROTOS` 消费者），`MUSA_HOME` 未设置且
-默认前缀存在时补齐，`TORCHADA_FORCE_CUDA_AVAILABLE` 默认设为 `1`，已有显式值
-一律优先。翻译对仅收录两侧消费者均已核实的名字（torch_musa / libmccl /
-NCCL 源码与字符串表审计，2026-12-07）；`MUSA_EXECUTION_TIMEOUT` 与
-`MUSA_BLOCK_*` 调优旋钮无 CUDA 对应、本栈亦未找到消费者，不翻译。这一步
-必须早于 `import torch`：torch_musa 的 C 扩展在加载时快照 `MUSA_VISIBLE_DEVICES`，
-torchada 在导入时一次性读取可用性开关，import 边界的 setdefault 已经来不及。门控
-与自动通道共用（AUTOLOAD 非 off；bootstrap 不探测 torch_musa——写下的 MUSA 专用名
-在无相应消费者的栈上只是无效名）；门控关闭或配置错误时什么都不写、进程环境保持
-stock，配置错误由自动通道在 import 边界统一报告。editable
-安装不装这一行（手动启用见 README），引擎与补丁不读写这些变量。
-
-安装后的 `torch.backends` entry point 在 `import torch` 的末尾调用
-`torch_backend_autoload()`。该回调只读取启动开关：`[activation] autoload` 三值
-`force / off / on-framework`（内置默认 force，包内置配置为 on-framework），
-`TRAINING_MUSA_ADAPTOR_AUTOLOAD` 以同名值加 0/1 别名覆盖文件值。on-framework 等待
-`frameworks` 白名单中任一框架（ms-swift / Megatron-Bridge / LLaMA-Factory）的真实导入边界，空白名单
-等效 off；force 跳过侦测并立即注册、惰性安装 watcher，再对宿主的
-`import torch` 挂守卫式完成（见导入中的补偿）；off 直接返回，后续导入空转通过、
-不产生副作用。
-
-回调在处理模式之前布防外部 Megatron provider：`megatron_patches =
-"megatron-musa-titan"` 把本库 megatron 套件让渡给外部实现（让渡优先于 only/disable
-门控），并以 `setdefault` 布防 provider 自身的启动开关，已设置的同名开关不被覆盖。
-布防与通道模式正交，通道 off 时同样生效。provider 须自进程启动起位于 PYTHONPATH，
-缺失记为配置错误：自动通道记录后跳过模式处理，显式 install 在该错误上抛出。
-
-自动入口只用轻量定义并安装 watcher，完整 TOML 与版本解析延后到安全边界；仅导入
-本包不安装任何补丁。
+1. **解释器启动。** wheel 和 editable 安装都将 [`training_musa_adaptor.pth`](../src/training_musa_adaptor.pth)
+   放入 `site-packages`。Python 的 `site` 模块调用 [`bootstrap()`](../src/training_musa_adaptor/_site_bootstrap.py)，
+   按启动配置[映射环境变量](configuration.md#cuda-与-nccl-环境变量映射)。这一步早于用户脚本，
+   因为 `torch_musa` 和 `torchada` 会在导入时读取设备掩码和可用性开关。这里只决定是否补齐变量，
+   不会安装补丁或初始化设备。关闭自动通道或读取启动配置出错时跳过映射。
+2. **导入 PyTorch。** PyTorch 在 `import torch` 末尾通过 `torch.backends` 入口调用
+   [`torch_backend_autoload()`](../src/training_musa_adaptor/activation.py)。如果已经显式安装，
+   回调直接返回。否则先处理[外部 Megatron 提供方](configuration.md#megatron-补丁提供方)，
+   再根据自动加载模式决定是否等待框架。外部提供方有独立开关，`off` 模式下也会处理。
+3. **识别框架。** 包内默认配置为 `on-framework`。[检测器](../src/training_musa_adaptor/framework_detection.py)
+   先检查 `sys.modules`，其中可能已有正在执行的框架。尚未命中时，等待白名单中任一框架的
+   模块实际执行，在模块体开始前触发激活。仅查询 `find_spec` 不会激活。`force` 跳过检测直接激活，
+   `off` 或空白名单下的 `on-framework` 关闭自动激活。
+4. **按需应用。** 激活时注册轻量声明、监听后续导入，并观察尚未完成的宿主导入。
+   到首次处理相关目标时再冻结完整配置，按目标检查版本。单独导入 `training_musa_adaptor` 不会安装补丁。
 
 ### LLaMA-Factory 训练入口
 
@@ -133,7 +108,7 @@ stock，配置错误由自动通道在 import 边界统一报告。editable
 
 `tma.install(config_path=...)` 立即解析并冻结配置，处理已经完整导入的属性目标。它
 不能补跑已经错过导入前边界的 Hook；此类 Hook 记录 `skipped` 和 `phase_missed`。
-`apply(patch_ids=(... ,))` 按指定 ID 主动导入目标，不能省略 ID 请求全量导入；它
+`tma.apply(patch_ids=(patch_id,))` 按指定 ID 主动导入目标，不能省略 ID 请求全量导入；它
 不是独立的补丁白名单，相关模块导入时仍按正常配置调度其他补丁。
 
 ### 导入中的补偿（inflight）
@@ -197,7 +172,8 @@ setattr；Hook 自己管理的变更则必须有所有权保护，失败时自�
 
 框架签名、布局和返回结构的转换留在各自 patch；只有语义相同且有多个真实调用方的
 逻辑才进入 `ops/` 或 `backends/`。多实现选择先检查能力，再执行唯一实现；执行错误
-不重试其他 kernel。普通单实现补丁通过 only / disable 控制，不另建配置协议。
+不重试其他 kernel。普通单实现补丁通过 `only` / `disable` 控制。
+具体候选顺序、拒绝条件和分派范围见 [Attention 实现选择](configuration.md#attention-实现选择)。
 
 ## 稳定接口与内部布局
 

@@ -1,9 +1,12 @@
 # Checkpoint 元数据向量化校验
 
-原 SFT 工作区 `hook/ckpt_fast_validation.py` 已迁入
-[`patches/torch/checkpoint_validation.py`](../src/training_musa_adaptor/patches/torch/checkpoint_validation.py)。
-两个 AttrPatch 属于 `torch_ops` suite，沿用 adaptor 自动激活、only/disable、report 和 uninstall。
-训练入口不再导入外部 `hook`，无需修改 PyTorch 文件。
+[文档导航](README.md) · [兼容性说明](compatibility.md) · [Qwen3 训练与恢复示例](../examples/megatron_bridge/qwen3_sft/README.md)
+
+这两项补丁在 CPU 上用 NumPy 分块检查分片重叠与保存计划，适用于 `torch_musa >=2.9.0,<2.10.0`。
+它们只处理 checkpoint 元数据。训练恢复还需在新进程比对模型、优化器和 RNG 状态。
+
+[实现](../src/training_musa_adaptor/patches/torch/checkpoint_validation.py)属于 `torch_ops` 套件。
+可用[配置](configuration.md#按-suite-或-id-选择)按 ID 禁用，并在[训练进程中查看状态](troubleshooting.md#查看配置与补丁状态)。
 
 | Patch ID | 目标 |
 |---|---|
@@ -40,20 +43,24 @@
 历史源码核查的两个摘要分别为
 `82f72bec78f4488d60b5315cb146ae937215e899f4b6f4aa016cd137486d9634`（shard）和
 `b2b25f563e58a1946419054a75618158085a4d21aea78f20d00065b05754c27e`（plan）。
-不对其他 build、未知源码或后续版本作兼容承诺。旧 hook 没有这些门控，且在单 plan、
+不对其他 build、未知源码或后续版本作兼容承诺。原 SFT 工作区的 `hook/ckpt_fast_validation.py` 没有这些门控，且在单 plan、
 空 chunks、零尺寸 shard 和大体积上存在语义偏差；迁移以原始 PyTorch 为参考修正。
 
 ## 验证
 
-环境：`yl_megatron_bridge_sft`，Python 3.12.13，torch / torch_musa 2.9.0.post1，
+以下为 2026-11-11 的历史验证记录。环境为 `yl_megatron_bridge_sft`，Python 3.12.13，torch / torch_musa 2.9.0.post1，
 NumPy 为镜像自带版本；测试使用 CPU 元数据和 CPU tensor。
+
+复现时请安装 TMA、匹配的 Megatron-Bridge 和 Core，确认未禁用自动加载。
+以下命令在仓库根目录运行。使用 Core 源码时，先将其根目录加入 `PYTHONPATH`。
 
 ```bash
 python3 -m pytest tests/test_checkpoint_validation.py -q
-PYTHONPATH=/home/Megatron-LM NVTE_FRAMEWORK=musa OMP_NUM_THREADS=1 \
+export NVTE_FRAMEWORK=musa OMP_NUM_THREADS=1
 python3 tests/checkpoint_validation_smoke.py --order torch-first --benchmark
-PYTHONPATH=/home/Megatron-LM NVTE_FRAMEWORK=musa OMP_NUM_THREADS=1 \
 python3 tests/checkpoint_validation_smoke.py --order bridge-first
+TRAINING_MUSA_ADAPTOR_DISABLE=torch.checkpoint.fast-shard-validation,torch.checkpoint.fast-plan-validation \
+  python3 tests/checkpoint_validation_smoke.py --order torch-first --disabled
 ```
 
 单元覆盖空输入、标量、零尺寸、越界、重叠、单/多 plan、int64 边界、体积溢出、
@@ -61,7 +68,7 @@ python3 tests/checkpoint_validation_smoke.py --order bridge-first
 独立进程 smoke 检查真实 Bridge 自动激活、禁用、CPU DCP 保存/读取及撤销。
 CPU roundtrip 包含模型 tensor、嵌套 optimizer 状态、标量、空 tensor 和 iteration。
 
-本轮结果：定向测试 59 项通过；torch-first、Bridge-first、按两个 ID 禁用的三个
+当时定向测试 59 项通过；torch-first、Bridge-first、按两个 ID 禁用的三个
 新进程 smoke 均通过。联合 Bridge Muon、suite 和 ledger 回归为 763 passed、1 failed；
 唯一失败是既有 8 个无关补丁缺少台账记录，本次两个 ID 均已登记。
 变更文件 Ruff、Black、isort 与文档检查通过。
@@ -74,4 +81,4 @@ CPU roundtrip 包含模型 tensor、嵌套 optimizer 状态、标量、空 tenso
 | plan | 0.328325 | 0.024101 |
 
 这是元数据函数微基准，不代表训练吞吐或多卡 checkpoint 保存耗时。
-未启动训练，尚未验证本次迁移后的多 rank 保存及新进程续训。
+该轮未启动训练，也未验证这两个补丁在多 rank 保存及新进程续训中的行为。

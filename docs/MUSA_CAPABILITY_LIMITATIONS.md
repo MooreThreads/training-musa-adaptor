@@ -1,11 +1,14 @@
-# MUSA 硬件与软件栈能力限制清单（Patch 与 UT 失败全量汇总）
+# MUSA 能力限制与复现记录（2026-12-05）
 
 [文档导航](README.md) · [能力与兼容性](compatibility.md) · [逐 ID 台账](PATCH_LEDGER.md)
 
-本文集中盘点 **MTT S5000（`mp_31`，compute capability `3.1`）及当前 MUSA 软件栈**上的能力限制，包括：
+本文保存 2026-12-05 的 MTT S5000（`mp_31`）和当时的软件栈快照。
+文中的失败、未绕过项和补丁数均以该轮为准。升级后请按构建核对[逐项记录](PATCH_LEDGER.md)，
+尤其注意后续的 [DeepSpeed DelayedScaling FP8](PATCH_LEDGER.md#双节点长上下文与-delayedscaling-fp82026-12-11)
+与 [AutoModel DeepEP](PATCH_LEDGER.md#nemo-automodel-原生训练入口) 验证范围。
 
 1. **导致上游单元测试失败 / 超时的未绕过能力限制**（含 Megatron-Core `0.20.1` 与 Megatron-Bridge `0.7.1` 具体失败文件、报错位置及业务调用场景）；
-2. **已通过 `training-musa-adaptor` 补丁绕过或降级补偿的能力限制**（覆盖全部能力补偿类 Patch、原因、策略及上游使用位置）；
+2. **已通过 `training-musa-adaptor` 补丁绕过或降级补偿的能力限制**（列出补丁、原因、策略及上游使用位置）；
 3. **底层源码编译期显式排除的符号清单**（重点为 MUSA TE `2.20.2` 的 `NVTE_SKIP_MUSA_UNCOMPATIBLE` / `NVTE_WITH_NCCL_EP` 及 `flash_attn` MUSA backend）；
 4. **按底层组件归口的解除条件汇总**（便于向 `torch_musa` / `muDNN` / `TE` / `MCCL` / `FA2` / `MATE` / `Triton` / `TileLang` 团队提单追踪）。
 
@@ -28,7 +31,7 @@
 
 ---
 
-## 一、导致测试失败 / 超时的能力限制（当前未绕过）
+## 一、导致测试失败 / 超时的能力限制（采集时）
 
 ### 1.1 FP8 / MXFP8 / NVFP4 量化与低精度计算能力
 
@@ -80,7 +83,7 @@
 
 ---
 
-## 二、已通过 `training-musa-adaptor` Patch 补偿的能力限制全量清单
+## 二、已有补丁补偿的能力限制
 
 下表列出仓库中**因 MUSA 硬件、驱动、TE、MCCL、muDNN、FA2、MATE、Triton、TileLang 或 CUDA 专属扩展能力限制而存在的全部补丁**，区分 **当前 2.13 / TE 2.20.2 栈激活（ON）** 与 **仅旧栈 2.7.1 / 2.9 / TE 2.0 / 2.13 激活（OFF）**。完整验证状态见[逐 ID 台账](PATCH_LEDGER.md)。
 
@@ -230,7 +233,6 @@ print("max_diff  (o,dq,dk,dv):", [(outs[0][i] - outs[1][i]).abs().max().item() f
 ```python
 # 在裸 MUSA 环境运行（关闭 adaptor: TRAINING_MUSA_ADAPTOR_AUTOLOAD=off）
 import torch
-import torch_musa  # noqa: F401
 
 e = torch.empty((0, 3), device="musa", dtype=torch.float32)
 

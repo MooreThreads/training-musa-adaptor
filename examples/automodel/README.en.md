@@ -1,39 +1,26 @@
 # Run NeMo AutoModel on MUSA
 
-TMA checks the reviewed package ranges (`nemo-automodel >=0.8,<0.9`, `torch-musa >=2.13,<2.14`) and the bound callables. Use the same compatible environment on every worker. Frontier pins the training checkout separately.
+[Project home](../../README.en.md) · [中文](README.md) · [VLM training](#launch-the-native-vlm-recipe) · [MoE training](#launch-a-single-node-moe-recipe)
 
-## Verify device adaptation
+TMA checks the reviewed package ranges (`nemo-automodel >=0.8,<0.9`, `torch-musa >=2.13,<2.14`) and the bound callables. Use the same compatible environment on every worker. AutoModel does not trigger automatic activation by default. The examples install patches explicitly in each worker.
 
-This example checks the root hook and the RNG patch. Save the configuration as `rng-only.toml`
-and start a fresh process in the same directory. For training, use `only = ["automodel"]` to
-select the full built-in suite. When selecting individual IDs, include the root hook and the
-prerequisites of the selected patches.
+## Install TMA and check device visibility
 
-```toml
-[patches]
-only = ["automodel.import-boundary.device-compat", "automodel.rng.seed.musa"]
-```
+Install TMA from [PyPI](https://pypi.org/project/training-musa-adaptor/) in a MUSA environment with TorchAda and AutoModel.
+Get a checkout of this repository for [run_vlm.sh](run_vlm.sh) and [run_moe.sh](run_moe.sh).
+Replace the example paths with absolute paths on your machine.
 
 ```bash
-export TRAINING_MUSA_ADAPTOR_AUTOLOAD=0
-export TORCHADA_DISABLE_OP_OVERRIDE_multinomial=1
-export PYTHONDONTWRITEBYTECODE=1
-python3 - <<'PYTHON'
-import training_musa_adaptor as tma
-from training_musa_adaptor.patches import automodel
-
-automodel.install(config_path="rng-only.toml")
-from nemo_automodel.shared import rng
-
-assert tma.is_applied("automodel.rng.seed.musa")
-print([row["id"] for row in tma.report()["patches"] if row["status"] == "applied"])
-PYTHON
+pip install training-musa-adaptor
+python3 - <<'PY'
+import torch
+print(torch.musa.is_available(), torch.musa.device_count())
+PY
 ```
 
-With a visible MUSA device, the root hook checks the import boundary and leaves CUDA availability
-under TorchAda's control. Separately, `TORCHADA_DISABLE_OP_OVERRIDE_multinomial=1` disables
-TorchAda's multinomial override so sampling uses the native RNG path. The output lists the applied patches in the current process. Projects with additional
-patches can use the [external patch registration API](../../docs/configuration.md#automodel-外部补丁).
+Expect `True` and the visible device count. This only checks that PyTorch can see the devices.
+Both launchers set `TORCHADA_DISABLE_OP_OVERRIDE_multinomial=1` to keep sampling on the native RNG path.
+For custom patches, see the [external patch registration API](../../docs/configuration.md#automodel-外部补丁).
 
 ## Launch the native VLM recipe
 
@@ -57,9 +44,35 @@ Check the update count, loss and grad norm in the training log. The root hook ve
 
 The script completed one AdamW update on a single S5000 with Torch 2.13.0.post1, a reduced, randomly initialized Qwen2.5-VL model and real MedPix image–text data. Eager attention can run without the optional Transformer Engine package. If the recipe import fails inside that package, use a compatible TE build or a separate environment with only the dependencies your recipe needs.
 
+## Launch a single-node MoE recipe
+
+Use Python ≥ 3.11, PyYAML and a single-node BF16 FSDP2 MoE recipe for `TrainFinetuneRecipeForNextTokenPrediction`
+or `FinetuneRecipeForVLM`. Choose `torch` or `deepep`. The `--dispatcher` option must match any value set in the YAML.
+This example uses one process to check the configuration and pending patches for a four-device DeepEP run.
+
+```bash
+MOE_SCRIPT=/path/to/training-musa-adaptor/examples/automodel/run_moe.sh
+args=(--config /path/to/moe_recipe.yaml --dispatcher deepep
+      --distributed.ep_size 4 --model.backend.experts torch_mm
+      --step_scheduler.max_steps 5)
+NPROC_PER_NODE=4 bash "$MOE_SCRIPT" "${args[@]}" --preflight
+```
+
+After `PREFLIGHT_OK`, run the following command in the same Bash session. The preflight skips training and device communication.
+
+```bash
+NPROC_PER_NODE=4 bash "$MOE_SCRIPT" "${args[@]}"
+```
+
+[moe_worker.py](moe_worker.py) uses [_moe_recipe.py](_moe_recipe.py) to reject TE, FP8/NVFP4/MXFP8, `nccl_ep`, multiple nodes,
+TP/PP/CP greater than one, and `ep_size` values that do not divide the world size. The `torch` path registers an extra
+expert bias patch. The `deepep` path checks that the required DeepEP patches applied before training.
+Set `PYTHON` to select an interpreter. The launcher sets `PYTHON_EXEC` and `PYTHONSAFEPATH=1` to keep workers on
+that interpreter and avoid loading modules from the working directory.
+
 ## Frontier model examples
 
-For model cropping, weight preparation and model-specific patches, see the
+The native examples above run independently of Frontier. The following links require internal GitLab access. For model cropping, weight preparation and model-specific patches, see the
 [Frontier launcher](https://sh-code.mthreads.com/ai/musa-frontier/-/blob/master/scripts/README.md)
 and the [Kimi K3.1 Pro example](https://sh-code.mthreads.com/ai/musa-frontier/-/blob/master/docs/kimi_k31.md).
 Frontier pins the companion versions in its source lock.

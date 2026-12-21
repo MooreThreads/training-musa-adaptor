@@ -1,197 +1,200 @@
 # 配置参考
 
-[文档导航](README.md) · [逐 ID 台账](PATCH_LEDGER.md)
+[文档导航](README.md) · [诊断与排查](troubleshooting.md) · [完整 TOML 样例](../examples/configs/training-musa-adaptor.toml)
 
-本页逐字段说明配置取值、优先级与冻结语义；常见用法见 [README](../README.md)。
+使用 Megatron-Bridge、ms-swift 或 LLaMA-Factory 的常规训练入口时，默认无需配置。
+如需调整，**在启动 Python 前设置环境变量**。多卡任务的各个 worker 应使用相同的 TMA 配置，修改后重启任务。
 
-配置来自内置默认值、包内置 `config.toml`、用户 TOML 文件和 `AUTOLOAD` / `DISABLE`
-环境变量，按此顺序覆盖；用户文件整体替换包内置配置，不做逐字段合并。同一来源内，
-单补丁配置优先于通用 attention 配置；更高来源的通用字段仍覆盖更低来源的单补丁字段。
-列表整体替换，不合并。完整样例见
-[training-musa-adaptor.toml](../examples/configs/training-musa-adaptor.toml)。
+| 想做什么 | 如何设置 |
+|---|---|
+| 直接运行 Megatron-Core、DeepSpeed 或 Transformers 等其他入口 | `export TRAINING_MUSA_ADAPTOR_AUTOLOAD=1` |
+| 做一次关闭自动适配的对照 | `export TRAINING_MUSA_ADAPTOR_AUTOLOAD=0` |
+| 只禁用多模态异构并行补丁 | `export TRAINING_MUSA_ADAPTOR_DISABLE=multi_modal_hetero` |
+| [指定 attention 实现](#attention-实现选择)或[只启用部分补丁](#按-suite-或-id-选择) | [使用 TOML 文件](#toml-示例) |
 
-## 启动与冻结
-
-自动加载默认（包内置配置）为 `on-framework`：按 `frameworks` 白名单侦测
-ms-swift / Megatron-Bridge / LLaMA-Factory，任一真实导入即激活，等效 `AUTOLOAD=1`；
-白名单为空时等效 `off`。`[activation] autoload` 三值：`force` 在
-`import torch` 末尾立即激活，`off` 关闭自动通道，`on-framework` 即上述侦测。
-`TRAINING_MUSA_ADAPTOR_AUTOLOAD=1`（force）/ `=0`（off）覆盖文件值。
-`TORCH_DEVICE_BACKEND_AUTOLOAD=0` 会关闭 PyTorch 整个设备后端自动加载通道，包括本库。
-不再有统一总开关：不安装本库或 `AUTOLOAD=0` 即保持原路径。
-
-Megatron 补丁 provider（`[activation] megatron_patches`，仅文件层生效）：
-
-- 默认 `adaptor`：本库 `megatron` 套件按正常门控适配。
-- `megatron-musa-titan`：该套件让渡给外部 provider——相关补丁一律记 `skipped`
-  （让渡优先于 `only` / `disable` 门控），并在 `import torch` 时布防 provider
-  自己的启动开关（`PRETRAIN_MUSA_PATCH_AT_STARTUP`，仅在该开关未设置时写入 `1`）。
-- provider 须自进程启动起位于 `PYTHONPATH`（以包含 `titan` 的非空路径条目识别），
-  否则按配置错误处理：自动通道记录错误并跳过后续模式处理。
-- 该选择与 autoload 模式正交：通道 `off` 时同样布防。
-
-启动阶段只用标准库 tomllib 读取所选文件的 `[activation]`，另读 `AUTOLOAD` 环境变量；
-完整配置在首次相关执行边界解析并冻结。所有 rank 应在
-启动前得到相同配置；后续实验使用新进程。
-
-### AutoModel 外部补丁
-
-下游项目可以自行维护随模型版本演进的绑定。例如，musa-frontier 的 Kimi
-`torch_basic` 路线使用 TMA 提供的纯 Torch KDA 计算，并在 Frontier 中声明
-`frontier.kimi-k31.basic.*` 系列补丁，把这些实现绑定到 AutoModel 的 Kimi 模型。
-TOML 的 `only` 通过 ID 或 suite 选择补丁，具体替换函数由这些声明提供。
-每个训练 worker 在配置冻结前登记项目声明，选择本次需要的内置和外部 ID，再安装并导入目标。
-Frontier 在同一 worker 中逐 ID 核对状态，将结果写入逐 rank 回执。
-原生后端能直接提供全部所需实现时，可直接安装内置补丁。[Kimi 绑定](https://sh-code.mthreads.com/ai/musa-frontier/-/blob/master/src/musa_frontier/models/kimi_k31/patches.py)
-
-外部声明遵循引擎的版本门控和依赖检查。`AttrPatch.requires` 只支持同一模块中作用于不同属性的前置
-`AttrPatch`。按白名单选择时须同时列入所需前置。`report()` 和 `is_applied()` 可核对绑定状态，
-训练结果仍需单独验证。卸载遵循引擎的所有权与撤销规则，缺少撤销函数的 hook 会记录为需要重启。
-
-`training_musa_adaptor.patches.automodel.install(config_path=None, *, external_patches=(), patch_suites=None)`
-在每个 worker 内检查配置、登记项目补丁并安装监听器，再由调用方导入目标模块。
-仅使用内置补丁时省略 `external_patches`。配置预检通过后，如果激活失败，启动新 worker 再试。此时全局引擎可能保留已登记的外部 ID 与冻结配置，安装异常的 `__cause__` 保留底层错误（撤销成功时）。
-
-- `external_patches` 接受由 `tma.AttrPatch` 或 `tma.HookPatch` 组成的可迭代对象。登记只校验并记录声明，目标模块在后续导入时才触发补丁。
-- 可选的 `patch_suites` 是 **补丁 ID → suite 名称** 的映射。设置后可在 TOML 中按 suite 或 ID 选择；省略映射时按 ID 选择。
-- ID 须在内置和已登记的补丁中唯一。重复 ID 抛出 `ValueError`，不支持的声明类型抛出 `TypeError`。在引擎已安装或配置已冻结后登记会抛出 `RuntimeError`。显式控制顺序时，在启动进程前关闭自动加载。
-
-下例在空目录中创建一个项目模块和配置文件。该项目选择用自己的补丁覆盖模块的默认日志间隔。
-
-```bash
-export TRAINING_MUSA_ADAPTOR_AUTOLOAD=0
-printf 'LOG_INTERVAL = 10\n' > example_job.py
-printf '[patches]\nonly = ["automodel.import-boundary.device-compat", "example_job"]\n' > selection.toml
-
-python3 - <<'PYTHON'
-import sys
-import training_musa_adaptor as tma
-from training_musa_adaptor.patches import automodel
-
-patch = tma.AttrPatch(
-    id="example_job.log-interval",
-    target="example_job:LOG_INTERVAL",
-    replace=lambda original: 5,
-)
-automodel.install("selection.toml", external_patches=[patch], patch_suites={patch.id: "example_job"})
-assert "example_job" not in sys.modules
-import example_job
-
-assert tma.is_applied(patch.id) and example_job.LOG_INTERVAL == 5
-tma.uninstall()
-assert example_job.LOG_INTERVAL == 10
-PYTHON
-```
+运行 `python3 -m training_musa_adaptor config` 查看当前环境的有效配置、字段来源（`sources`）
+和归一化说明（`notes`）。检查实际训练进程中应用了哪些补丁，见[诊断与排查](troubleshooting.md)。
 
 ## 环境变量
 
-| 变量 | 默认值 | 取值与含义 |
+| 变量 | 默认值 | 取值 |
 |---|---|---|
-| `TRAINING_MUSA_ADAPTOR_AUTOLOAD` | `on-framework` | 自动通道模式：`force` 在 `import torch` 立即激活，`off` 关闭，`on-framework` 按白名单侦测（空白名单等效 `off`）；`1` / `0` 分别为 `force` / `off` 别名 |
-| `TRAINING_MUSA_ADAPTOR_CONFIG` | 未设置 | 用户 TOML 文件路径，整体替换包内置 `config.toml`，不搜索默认位置 |
-| `TRAINING_MUSA_ADAPTOR_DISABLE` | 空 | 逗号分隔补丁 ID / suite 排除列表 |
+| `TRAINING_MUSA_ADAPTOR_AUTOLOAD` | `on-framework` | `on-framework`、`force`（或 `1`）、`off`（或 `0`） |
+| `TRAINING_MUSA_ADAPTOR_CONFIG` | 未设置 | 用户 TOML 路径，建议用绝对路径。TMA 不搜索当前目录 |
+| `TRAINING_MUSA_ADAPTOR_DISABLE` | 空 | 用逗号分隔的补丁 ID 或套件名，空字符串清空排除列表 |
 
-只有上表三个环境变量；其他 `TRAINING_MUSA_ADAPTOR_*` 名称（包括已退役的
-`ENABLED` / `ONLY` / `DEBUG` / `ATTN_*`）一律报 `ConfigError`，防止拼写错误静默失效。
-`AUTOLOAD` 只接受三种模式名与 0/1 别名，其余取值（含 `true` / `false`）报错；
-`megatron_patches` / `frameworks` / `only` 仅文件层可设。
-列表使用逗号，不使用 JSON 数组。
-未知字段、ID、实现名、重复项或列表中的空项同样报错。
+仅支持以上三个 `TRAINING_MUSA_ADAPTOR_*` 变量。未知名称（例如 `TRAINING_MUSA_ADAPTOR_ONLY`）、
+非法模式（例如 `true` 或 `false`）、未知字段、无效 ID、列表重复项或空项会触发 `ConfigError`。
+
+## 启动与冻结
+
+1. **Python 启动时**，安装包中的 `.pth` 文件根据自动加载模式[翻译环境变量](#cuda-与-nccl-环境变量映射)。
+2. **导入 PyTorch 时**，PyTorch 通过 `torch.backends` 入口读取启动配置，按下表决定何时激活 TMA。
+3. **激活后首次处理相关模块时**，TMA 解析并冻结完整配置。显式调用 `training_musa_adaptor.install()`
+   会立即冻结配置。单独导入 `training_musa_adaptor` 不会安装补丁。
+
+| `[activation]` 中的 `autoload` | 何时自动激活 |
+|---|---|
+| `"on-framework"` | 检测到 `frameworks` 中任一框架的实际导入时。列表为空等效 `"off"` |
+| `"force"` | 在 `import torch` 结束时，无需等待框架导入 |
+| `"off"` | 关闭自动激活与启动时的环境变量映射。仍可调用显式安装 API |
+
+`[activation]` 的 `frameworks` 仅在 TOML 中设置。允许的名称为 `"ms-swift"`、`"megatron-bridge"`、
+`"llamafactory"`，分别检测 `swift`、`megatron.bridge`、`llamafactory` 及其子模块。
+该列表决定何时激活。要限制激活后可用的补丁，请使用 [`only` / `disable`](#按-suite-或-id-选择)。
+
+PyTorch 自身的 `TORCH_DEVICE_BACKEND_AUTOLOAD=0` 会关闭所有设备后端的自动入口，包括 TMA。
+它不影响更早执行的 `.pth`。只想关闭 TMA 的自动加载时，请用 `TRAINING_MUSA_ADAPTOR_AUTOLOAD=0`。
+
+### CUDA 与 NCCL 环境变量映射
+
+wheel 和 editable 安装都会在 Python 启动时执行[环境引导](../src/training_musa_adaptor/_site_bootstrap.py)。
+默认模式下，即使尚未导入训练框架，以下映射也已生效。仅设置 `PYTHONPATH` 不会安装这个启动文件。
+
+| shell 中导出的变量 | Python 进程中补齐的变量 |
+|---|---|
+| `CUDA_VISIBLE_DEVICES` | `MUSA_VISIBLE_DEVICES` |
+| `CUDA_LAUNCH_BLOCKING` | `MUSA_LAUNCH_BLOCKING` |
+| `PYTORCH_CUDA_ALLOC_CONF` | `PYTORCH_MUSA_ALLOC_CONF` |
+| `NCCL_ALGO` | `MCCL_ALGO` |
+| `NCCL_PROTO` | `MCCL_PROTO` |
+| `NCCL_BUFFSIZE` | `MCCL_BUFFSIZE` |
+| `NCCL_CHECK_POINTERS` | `MCCL_CHECK_POINTERS` |
+
+只有源变量存在且目标变量未设置时才原样复制，具体取值由 MUSA 或 MCCL 解析。
+显式空串也会保留，例如 `CUDA_VISIBLE_DEVICES=` 表示不暴露设备。TMA 不修改父 shell 的环境。
+
+另外，若 `/usr/local/musa` 目录存在，TMA 会用它补齐未设置的 `MUSA_HOME`。
+`TORCHADA_FORCE_CUDA_AVAILABLE` 默认补为 `1`，使 torchada 的 `torch.cuda.is_available()`
+反映 MUSA 设备可见性。显式设为 `0` 可保留 torchada 原有行为。
+
+## TOML 示例
+
+只需填写想更改的字段。例如，将以下内容保存为 `tma.toml`，只在导入 ms-swift 时自动激活，
+并优先使用 MATE 处理接入分派的 attention 调用。
+
+```toml
+[activation]
+frameworks = ["ms-swift"]
+
+[attention]
+policy = "prefer"
+implementations = ["mate"]
+```
+
+```bash
+export TRAINING_MUSA_ADAPTOR_CONFIG="$PWD/tma.toml"
+python3 -m training_musa_adaptor config
+```
+
+配置按 **内置默认值 < [包内配置](../src/training_musa_adaptor/config.toml) < 用户 TOML < 环境变量**
+逐字段覆盖，列表整体替换。上例继承包内的 `autoload = "on-framework"` 和 `fallback = "reference"`。
+如之前导出过 `TRAINING_MUSA_ADAPTOR_AUTOLOAD`，可用 `unset TRAINING_MUSA_ADAPTOR_AUTOLOAD` 恢复文件设置。
+显式安装时，`install(config_path=...)` 指定的文件优先于 `TRAINING_MUSA_ADAPTOR_CONFIG`。
+此时解释器已启动，环境变量映射不会重新执行。
 
 ## 按 suite 或 ID 选择
 
-**`only` 非空时忽略 `disable`，但两个列表仍会校验。** `only` 只能在 TOML 文件
-`[patches]` 中设置；它同时筛选设备 Hook 和前置补丁，不会自动补齐依赖。`disable`
-在文件与环境变量中均可设置。只排除局部功能时优先用 `disable`。
+套件（suite）将同一领域的补丁分组。以下命令列出套件及数量、查看其中的补丁，或单独排除一个 ID。
 
 ```bash
 python3 -m training_musa_adaptor list --suites
 python3 -m training_musa_adaptor list --suite torch_ops
-export TRAINING_MUSA_ADAPTOR_DISABLE=megatron
+export TRAINING_MUSA_ADAPTOR_DISABLE=transformers.qwen3-vl.text-rms-norm.fused-torch
 ```
 
-| Suite | 所有权范围 |
+在 TOML 的 `[patches]` 中，`only` 与 `disable` 都接受补丁 ID 或套件名。
+`only` 只能写在文件中。**非空的 `only` 会忽略 `disable`，两个列表仍会校验。**
+环境变量 `TRAINING_MUSA_ADAPTOR_DISABLE` 整体替换文件中的 `disable`。
+
+`only` 也会筛选设备 Hook 和前置补丁，依赖不会自动补齐。例如只检查 DeepSpeed 的
+零预热学习率修复时，应同时选中前置补丁和使用它的补丁。只选后者会得到 `skipped` 和前置缺失原因。
+
+```toml
+[patches]
+only = [
+    "deepspeed.lr-scheduler.zero-warmup-initial-lr",
+    "deepspeed.lr-scheduler.zero-warmup",
+]
+```
+
+套件归属见[注册表](../src/training_musa_adaptor/patches/__init__.py)。
+例如 `torch.distributed.clean-teardown` 属于 `megatron`，按补丁 ID 前缀推断归属可能选错套件。
+
+| 套件名 | 主要适配内容 |
 |---|---|
-| `automodel` | 通过包版本与调用接口检查的 NeMo AutoModel 原生 recipe、设备与分布式补丁 |
-| `platform` | 与 torchada 硬绑定的设备兼容入口（缺失或过旧报 `MusaUnavailable`，无原生 fallback）、早期 bool 排序 Hook |
-| `torch_ops` | `patches/torch/` 中的算子、checkpoint、FX、分布式后端与 Triton 接入；排序 Hook 除外 |
-| `transformers` | Transformers 探针、模型、加载、初始化与量化调用点 |
-| `megatron` | Megatron 适配目录的调用点，包括其中的 TE / torch 目标 |
-| `transformer_engine` | 独立 TE 接入模块的补丁 |
-| `llamafactory` | LLaMA-Factory 0.9.5 的版本与参数适配、TRL 偏好训练入口、FP8 及 v1 上下文并行和 RNG 恢复 |
-| `ms_swift` | Swift 主机 I/O 的分布式控制同步；不替换训练 tensor collective |
-| `flash_attn` | MUSA FlashAttention 的 dense GQA 梯度与匹配栈的单序列 varlen 兼容；不改变模型参数或 attention mask |
-| `deepspeed` | 优化器、ZeRO 及调度器相关适配 |
-| `accelerate` | Accelerate 数据加载、采样器和分布式数据迭代适配 |
-| `peft` | PEFT 指定调用点 |
-| `mate` | MATE attention sink 梯度与限定版本的 TileLang backward 接口修复 |
-| `mcore_bridge` | mcore-bridge 的 SSM 调用点 |
-| `megatron_bridge` | Megatron-Bridge 训练与 Qwen3-VL 调用点 |
-| `multi_modal_hetero` | Colocated MIMO 多模态异构并行（WinPlan + ViT-in-PP-Bubble + Offload）与 Qwen3-VL 空图同步补丁（默认开启） |
-
-Suite 表示适配职责，不从补丁 ID 前缀或被替换的库名推导。比如 `torch.distributed.clean-teardown`
-属于 `megatron`，而早期排序准备属于 `platform`。保留 `torch_ops` 这个配置名及现有成员关系，
-使目录重组不改变已有 only / disable 的含义。权威注册在
-[`patches/__init__.py`](../src/training_musa_adaptor/patches/__init__.py)。
-
-前置示例：`deepspeed.lr-scheduler.zero-warmup` 需要
-`deepspeed.lr-scheduler.zero-warmup-initial-lr`。用 `only` 手工选择时应包含二者或整个
-`deepspeed` suite。只选消费者会得到 `skipped` 和具体前置原因。
+| `platform` | torchada 设备兼容入口和早期布尔排序 Hook |
+| `torch_ops` | PyTorch 算子、checkpoint、分布式后端、编译与 Triton 接入 |
+| `transformers` | 模型、加载、初始化、量化与后端探测 |
+| `llamafactory` | 版本和参数检查、偏好训练、FP8、上下文并行和 RNG 恢复 |
+| `ms_swift` | 主机同步、进程组清理、Megatron 参数检查和 GaLore SVD |
+| `megatron_bridge` | Megatron-Bridge 训练、Qwen3-VL、Wan、Muon 和 PEFT |
+| `mcore_bridge` | mcore-bridge 的 GDN 和 Qwen3.5 MLP |
+| `megatron` | Megatron-Core 及其依赖的部分 Transformer Engine 和 PyTorch 调用点 |
+| `multi_modal_hetero` | [多模态异构并行](../examples/multi_modal_hetero/README.md)和 Qwen3-VL 空图同步 |
+| `automodel` | NeMo AutoModel 的设备、分布式、模型算子与训练流程 |
+| `deepspeed` | 设备选择、优化器、ZeRO、调度器及扩展构建 |
+| `accelerate` | 随机采样器与 DDP 配置 |
+| `peft` | LoRA 的 torchao 可用性探测 |
+| `transformer_engine` | 独立的 Transformer Engine 补丁 |
+| `flash_attn` | MUSA FlashAttention 的 GQA 梯度与单序列变长输入 |
+| `mate` | MATE 可学习 attention sink 的梯度修复 |
 
 ## Attention 实现选择
 
-该配置作用于已接入共享 dispatcher 的调用点，目前为
-`megatron.te.attention.capability-dispatch`。Core 0.20 的分页预填充补丁也遵守 `upstream` 和
-`force`；该页表调用点接入的实现为 `mate`。该配置不是所有 Transformers attention 或 PyTorch
-SDPA 的全局选择开关。Transformers 侧继续通过模型配置和公开接口选择 attention，本库只在
-已审查的模型、provider 和输入条件内接入本地实现；Torch SDPA 补丁按各自 ID 和输入条件生效。
+`[attention]` 控制已接入[共享分派器](../src/training_musa_adaptor/ops/attention.py)的
+Megatron 和 Transformer Engine 调用点。Transformers 模型和 PyTorch SDPA 仍按各自接口和补丁选择实现。
 
-| Policy | implementations | 行为 |
+| `policy` | `implementations` | 进入分派器后的行为 |
 |---|---|---|
-| `auto` | 必须为空 | 内置候选，再按 fallback 处理 |
-| `prefer` | 非空有序列表 | 指定候选、其余内置候选、fallback |
-| `force` | 恰好一个 | MUSA 输入不适用即报错，不降级 |
-| `upstream` | 必须为空 | 原参数交给捕获的原函数 |
+| `auto`（默认） | 空列表 | 依次检查 `mudnn`、`mate`，均不适用时按 `fallback` 处理 |
+| `prefer` | 非空有序列表 | 先检查指定项，再检查其余默认候选，最后按 `fallback` 处理 |
+| `force` | 恰好一个 | 只允许指定实现，不适用即报错 |
+| `upstream` | 空列表 | 原样传参给上游实现 |
 
-合法实现名为 `mudnn`、`mate`、`te_unfused`、`flash_attn`、`torch_sdpa_math`。
-名字合法不代表后端已安装或支持当前输入。默认加速候选顺序为 `mudnn → mate`，
-并非面向所有硬件与负载的性能排名。
+`fallback` 可选 `reference`（默认，检查参考实现 `te_unfused`）、`upstream`（原路径仍需适用）
+或 `error`（报错）。`force` 和 `upstream` 会把 `fallback` 归一化为 `error`。
+`flash_attn` 和 `torch_sdpa_math` 是合法配置名，但当前共享分派器会拒绝这两项。
+非 MUSA 输入保留原路径。内核开始执行后若报错，会直接抛出异常，不改用其他实现重试。
 
-`reference` 使用已接入的参考路径；`upstream` 回退仍要求原路径适用；`error` 直接报错。
-force / upstream 将 fallback 归一化为 error，并记录在配置 notes 中。
-非 MUSA 输入保留原路径；kernel 开始执行后的异常传播，不换实现重跑。
-
-## TOML 示例
+要覆盖通用策略，可在同一文件中增加以下配置。当前只有这个补丁 ID 接受 `patch_options`，
+可设置的字段与 `[attention]` 相同。复用这项配置的 Core 0.20 与 TE 变体也会读取覆盖值。
 
 ```toml
-[activation]
-autoload = "on-framework"
-frameworks = ["ms-swift", "megatron-bridge", "llamafactory"]
-megatron_patches = "adaptor"
-
-[patches]
-only = []
-disable = []
-
-[attention]
-policy = "prefer"
-implementations = ["mate", "mudnn"]
-fallback = "reference"
-
 [patch_options."megatron.te.attention.capability-dispatch"]
 policy = "force"
 implementations = ["mate"]
 ```
 
-```bash
-export TRAINING_MUSA_ADAPTOR_AUTOLOAD=1
-export TRAINING_MUSA_ADAPTOR_CONFIG=/absolute/path/config.toml
-python3 -m training_musa_adaptor config
-```
+Core 0.20 的[分页预填充和解码](../src/training_musa_adaptor/patches/megatron/inference.py)
+直接读取通用 `[attention]` 的 `force` 和 `upstream`，不读取上述覆盖值。分页路径仅接入 `mate`。
 
-TOML 没有 `[runtime]` 表。启动开关在 `[activation]` 中：`autoload` 取
-`force / off / on-framework`（`AUTOLOAD` 环境变量覆盖，含 0/1 别名）；
-`frameworks` 为 on-framework 白名单（空表等效 `off`）；`megatron_patches` 取
-`adaptor / megatron-musa-titan`。三者中只有 `autoload` 有环境变量覆盖。
-`patch_options` 仅接受补丁明确声明的选项；当前只有上述 attention 调用点。
-配置输出包含字段来源、suite 展开结果和归一化原因，只冻结当前诊断进程。
+## 外部适配
+
+### Megatron 补丁提供方
+
+`[activation]` 的 `megatron_patches` 默认为 `"adaptor"`，由 TMA 应用 `megatron` 套件。
+若环境已配置外部项目 `megatron-musa-titan`，可在 TOML 中设为 `"megatron-musa-titan"`。
+
+- 进程启动前须将外部项目加入 `PYTHONPATH`。TMA 检查是否存在包含 `titan` 的非空路径项。
+  缺失时，自动入口会记录配置错误并停止后续激活。
+- 即使 `autoload = "off"`，PyTorch 调用 TMA 自动入口时也会将尚未设置的 `PRETRAIN_MUSA_PATCH_AT_STARTUP` 补为 `1`。
+- TMA 的 `megatron` 套件补丁会标记为 `skipped`，该规则优先于 `only` 和 `disable`。
+
+### AutoModel 外部补丁
+
+[NeMo AutoModel 训练](../examples/automodel/README.md)可直接使用内置补丁。
+下游若需维护自己的模型绑定，可在每个新 worker 内、导入 `nemo_automodel` 之前调用
+`training_musa_adaptor.patches.automodel.install(config_path=None, *, external_patches=(), patch_suites=None)`。
+
+- `external_patches` 接受由 `tma.AttrPatch` 或 `tma.HookPatch` 组成的可迭代对象。
+  ID 必须唯一，重复时抛出 `ValueError`，声明类型错误时抛出 `TypeError`。
+- `patch_suites` 可将外部补丁 ID 映射到套件名。未设置时，按 ID 选择外部补丁。
+- 用 `only` 时须包含 `automodel.import-boundary.device-compat` 及选中补丁需要的所有前置。
+  安装前会预检配置和依赖，外部补丁同样遵守[版本门控与撤销规则](design.md)。
+- 引擎已安装、配置已冻结或已导入 AutoModel 时，安装会抛出 `RuntimeError`。
+  预检通过后若激活失败，进程中可能已登记外部 ID 并冻结配置，请在新 worker 中重试。
+
+完整的调用顺序和配置见 [MoE 训练入口](../examples/automodel/moe_worker.py)和
+[安装前检查](../src/training_musa_adaptor/patches/automodel/_install.py)。
+日常训练直接使用[示例启动脚本](../examples/automodel/README.md)，由脚本处理每个 worker 的激活。

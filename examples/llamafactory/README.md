@@ -1,10 +1,8 @@
 # 在 MUSA 上使用 LLaMA-Factory 0.9.5
 
-TrainingSuite 3.0.0 主验收使用 **Transformers 5.16.1 / TRL 0.29.1**。这不是 pip 为 LLaMA-Factory 0.9.5 默认解析的版本。
+[项目首页](../../README.md) · [首次训练](#1-首次训练单卡-lora-sft) · [选择其他任务](#2-选择模型和任务) · [验证边界](VALIDATION.md#2-验证两档-trl)
 
 使用社区原版 LLaMA-Factory（LF）的 `llamafactory-cli` 和 YAML 即可。Training MUSA Adaptor（TMA）检测到 LF 后自动启用适配，无需修改上游源码，也无需运行仓库验收脚本。
-
-[首次训练](#1-首次训练单卡-lora-sft) · [选择其他任务](#2-选择模型和任务) · [查看验证边界](VALIDATION.md#2-验证两档-trl)
 
 ## 1. 首次训练：单卡 LoRA SFT
 
@@ -41,20 +39,10 @@ python -m pip install 'llamafactory==0.9.5' 'transformers==5.6.0' \
 
 ### 安装与自检
 
-两种环境都需要**包含 LF 适配的 TMA 构建**。TMA 与 TrainingSuite 独立编号，不能只看版本号。以下两个安装命令选一个执行。
-
-**制品源已提供所需构建：**
+两种环境都需要包含 LF 适配的 TMA 版本。已安装 TMA 可直接自检，否则从 [PyPI](https://pypi.org/project/training-musa-adaptor/) 安装。
 
 ```bash
-python -m pip install training-musa-adaptor
-```
-
-**或使用指定 wheel：** 适用于未发布或已安装同版本旧包的环境。先备齐 `packaging` 等依赖，目录中只放一个待安装的 TMA wheel。
-
-```bash
-WHEEL_DIR=/path/to/wheelhouse
-python -m pip install --no-deps --force-reinstall \
-  "$WHEEL_DIR"/training_musa_adaptor-*.whl
+pip install training-musa-adaptor
 ```
 
 **检查当前解释器和安装内容，不启动训练。** 注意：A 环境的 `pip check` 预期返回非零，按下方说明判断。
@@ -65,7 +53,7 @@ export MUSA_VISIBLE_DEVICES=0  # 换成分配给你的单张卡
 export PYTHON_EXEC="$(python -c 'import sys; print(sys.executable)')"
 command -v llamafactory-cli
 llamafactory-cli version
-python -m training_musa_adaptor list --suite llamafactory
+training-musa-adaptor list --suite llamafactory
 python -m pip check
 ```
 
@@ -86,13 +74,13 @@ export WORK
 python - <<'PY'
 import os
 from pathlib import Path
-import torch, torch_musa
+import torch
 
 model, data = Path(os.environ['MODEL']), Path(os.environ['DATA'])
 for path in (model / 'config.json', data / 'dataset_info.json', data / 'alpaca_zh_demo.json'):
     if not path.is_file():
         raise SystemExit(f'缺少输入文件：{path}')
-if not torch.musa.is_available() or torch.musa.device_count() != 1:
+if not hasattr(torch, "musa") or not torch.musa.is_available() or torch.musa.device_count() != 1:
     raise SystemExit('请检查 MUSA 环境和 MUSA_VISIBLE_DEVICES，应只看到一张卡')
 print('设备：', torch.musa.get_device_name(0))
 PY
@@ -422,7 +410,7 @@ llamafactory-cli export --model_name_or_path "$MODEL" \
 ### 分布式训练
 
 - **DeepSpeed 设备选择**：需要时安装 `python -m pip install 'deepspeed==0.19.9'`。普通 LF 入口无需强设 `DS_ACCELERATOR`，不要照搬[独立 smoke 的环境设置](VALIDATION.md#6-维护者检查)。
-- **DeepSpeed 版本不符**：`0.20.3` 不在本次支持范围，请先核对实际加载的版本。
+- 此处的 LLaMA-Factory 0.9.5 配方只验证了 **DeepSpeed `0.19.9`**。`0.20.3` 的[独立训练与恢复验证](../../docs/PATCH_LEDGER.md#deepspeed-0203-续验2026-12-16)未覆盖这组 LF 配方。
 - **ZeRO-3 首步后超时**：社区 `0.19.9` 在 S5000 双卡 Qwen2-1.5B 已用默认预取完成 SFT、DPO 和 SFT 续训。仅排查旧厂商栈时对照 `stage3_prefetch_bucket_size: 0`，不要无条件关闭预取。
 - **FSDP2 + SDPA + dropout 出现 `SIGFPE`**：保留日志，用相同数据和 dropout 做 eager 对照。eager 通过不代表 SDPA 已修复。
 

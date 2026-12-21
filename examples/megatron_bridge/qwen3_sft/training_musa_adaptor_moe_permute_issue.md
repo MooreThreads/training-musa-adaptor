@@ -1,6 +1,6 @@
 # training_musa_adaptor 在 mcore 0.19 上重复应用 MoE permute 变体导致 TypeError
 
-本文保留原工作区的历史故障证据；路径和行号对应当时版本。当前启动步骤见 [运行说明](how_to_run_sft_with_megatron_bridge_on_musa_platform.md)。
+本文保留原工作区的历史故障证据，路径和行号对应当时版本。当前版本已移除第 5 节禁用的旧补丁 ID，请勿沿用该配置。当前启动步骤见 [运行说明](how_to_run_sft_with_megatron_bridge_on_musa_platform.md)。
 
 - 日期：2026-11-09
 - 现象日志：`outputs/megatron_bridge_sft/logs/20261109-204418/run-node0.log`
@@ -84,10 +84,7 @@ layer2  megatron/core/.../moe_utils.py:337     sig=(..., tokens_per_expert, alig
 
 ### 3.4 证据二：adaptor 自报状态
 
-```python
-import megatron.bridge, training_musa_adaptor as t
-t.report()
-```
+当时在同一进程中导入 `megatron.bridge` 后，补丁报告中有以下四条记录。
 
 ```
 applied  megatron.moe.permutation.unfused-musa
@@ -147,7 +144,7 @@ TRAINING_MUSA_ADAPTOR_DISABLE=megatron.moe.permutation.unfused-musa \
 cd /ipfs/rupert/sft_wksp/megatron_bridge_sft_example
 export PYTHONPATH=$PWD/Megatron-Bridge/src:/home/Megatron-LM:/home/megatron-lm-musa-patch
 
-# 1) 看包装链（会触发 adaptor）
+# 查看包装链（导入 Megatron-Bridge 时触发适配）
 python3 - <<'PY'
 import inspect, megatron.bridge
 from megatron.core.transformer.moe import token_dispatcher as td
@@ -160,13 +157,9 @@ for i in range(4):
         break
     f = f.__wrapped__
 PY
-
-# 2) 看 adaptor 自报状态
-python3 -c "import megatron.bridge, training_musa_adaptor as t; print(t.report()['patches'])"
-
-# 3) 加规避变量后重复 1)，应只剩两层
-TRAINING_MUSA_ADAPTOR_DISABLE=megatron.moe.permutation.unfused-musa python3 ...
 ```
+
+在当时的环境里，按第 5 节禁用旧变体后，在新进程重新执行检查，包装链只剩两层。
 
 ## 8. 关键代码位置
 

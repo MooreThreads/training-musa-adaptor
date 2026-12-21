@@ -30,10 +30,10 @@
 
 ## 前提
 
-- 使用已预装 Megatron-Bridge 0.7.1、Megatron-Core 0.20.1、TMA 3.0.0 及 `torch_musa`（`/opt/venvs/py312/bin/python`）的容器环境。
+- 使用已预装 Megatron-Bridge 0.7.1、Megatron-Core 0.20.1、TMA 3.0.0 及匹配的 `torch_musa` 的训练环境。
 - 8 张 MTT S5000 卡空闲（执行前用 `mthreads-gmi` 确认无残留进程）。
 - 本地已就绪对应的 HF 模型配置/Tokenizer/Processor 目录（`MODEL_PATH/config.json`）以及 DCVLM B20 打包数据集与索引文件（`DATASET_ROOT`、`DCVLM_CACHE`、`DCVLM_B20_GRID_MANIFEST`）。脚本不下载模型或数据，也不安装依赖。
-- **切勿在 `/home` 目录下直接启动 Python**（容器内 `/home` 存在同名目录会遮蔽 `torch_musa`）；脚本内部会先切换到 `OUT` 输出目录再拉起 `torchrun`。
+- 从 TMA 仓库根目录运行以下命令，避免当前目录存在同名源码而遮蔽已安装的 `torch_musa`。
 - `multi_modal_hetero` 与其他 TMA 3.0.0 补丁一样**默认开启**；脚本默认 `TORCHDYNAMO_DISABLE=1`、`TRAINING_MUSA_ADAPTOR_AUTOLOAD=1`、`VB_LEGACY_MUSA_OPS=0`（底层 GDN / RoPE / FlashAttention 完全由 TMA 3.0.0 原生接管）。
 
 ## 运行 Qwen3.5-9B
@@ -41,12 +41,14 @@
 先设置自己的本机路径（换机器时修改路径变量即可；始终使用新的 `OUT`，避免覆盖已有结果）：
 
 ```bash
-export ADAPTOR=/path/to/training-musa-adaptor
+export ADAPTOR="$PWD"
+export PYTHON_BIN="$(command -v python3)"
+export OUT_ROOT=/path/to/runs
 export MODEL_PATH=/path/to/Qwen3.5-9B
 export DATASET_ROOT=/path/to/dcvlm
 export DCVLM_CACHE=/path/to/metadata_b20_verified
 export DCVLM_B20_GRID_MANIFEST=/path/to/pack_grids.jsonl.xz
-export OUT=/path/to/runs/qwen35_9b_$(date +%Y%m%d_%H%M%S)
+export OUT="$OUT_ROOT/qwen35_9b_$(date +%Y%m%d_%H%M%S)"
 
 mthreads-gmi
 TRAIN_ITERS=3 bash "$ADAPTOR/examples/multi_modal_hetero/qwen35/run_qwen35_9b.sh"
@@ -92,7 +94,7 @@ OUT=${OUT_ROOT:-./runs}/qwen35_9b_custom \
 
 ```bash
 OUT=${OUT_ROOT:-./runs}/qwen35_27b_$(date +%Y%m%d_%H%M%S) \
-  MODEL_PATH=/ipfs/models/Qwen3.5-27B \
+  MODEL_PATH=/path/to/models/Qwen3.5-27B \
   TRAIN_ITERS=3 \
   bash examples/multi_modal_hetero/qwen35/run_qwen35_27b.sh
 ```
@@ -101,7 +103,7 @@ OUT=${OUT_ROOT:-./runs}/qwen35_27b_$(date +%Y%m%d_%H%M%S) \
 
 ```bash
 OUT=${OUT_ROOT:-./runs}/qwen35_27b_nobubble_$(date +%Y%m%d_%H%M%S) \
-  MODEL_PATH=/ipfs/models/Qwen3.5-27B \
+  MODEL_PATH=/path/to/models/Qwen3.5-27B \
   VB_MODE=off VB_OFFLOAD=0 TRAIN_ITERS=3 \
   bash examples/multi_modal_hetero/qwen35/run_qwen35_27b.sh
 ```
@@ -114,7 +116,7 @@ OUT=${OUT_ROOT:-./runs}/qwen35_27b_nobubble_$(date +%Y%m%d_%H%M%S) \
 
 ```bash
 OUT=${OUT_ROOT:-./runs}/qwen35_35b_a3b_$(date +%Y%m%d_%H%M%S) \
-  MODEL_PATH=/ipfs/models/Qwen3.5-35B-A3B \
+  MODEL_PATH=/path/to/models/Qwen3.5-35B-A3B \
   TRAIN_ITERS=3 \
   bash examples/multi_modal_hetero/qwen35/run_qwen35_35b_a3b.sh
 ```
@@ -123,7 +125,7 @@ OUT=${OUT_ROOT:-./runs}/qwen35_35b_a3b_$(date +%Y%m%d_%H%M%S) \
 
 ```bash
 OUT=${OUT_ROOT:-./runs}/qwen35_35b_a3b_nobubble_$(date +%Y%m%d_%H%M%S) \
-  MODEL_PATH=/ipfs/models/Qwen3.5-35B-A3B \
+  MODEL_PATH=/path/to/models/Qwen3.5-35B-A3B \
   VB_MODE=off VB_OFFLOAD=0 TRAIN_ITERS=3 \
   bash examples/multi_modal_hetero/qwen35/run_qwen35_35b_a3b.sh
 ```
@@ -134,7 +136,7 @@ OUT=${OUT_ROOT:-./runs}/qwen35_35b_a3b_nobubble_$(date +%Y%m%d_%H%M%S) \
 
 ```bash
 export ADAPTOR="$(pwd)"
-export MODEL_PATH=/ipfs/models/Qwen3.5-9B
+export MODEL_PATH=/path/to/models/Qwen3.5-9B
 export OUT="${OUT_ROOT:-./runs}/qwen35_9b_bg_$(date +%Y%m%d_%H%M%S)"
 export TRAIN_ITERS=10
 mkdir -p "$OUT"
@@ -151,7 +153,7 @@ tail -20 "$OUT/launcher.log"
 每次启动后按以下 6 项核对：
 
 1. **首步耗时（TileLang 缓存）**：冷缓存时 Step 1 包含 TileLang GDN 算子编译，9B / 35B-A3B 约 160–210 s、27B 约 325 s，期间日志会暂时静默；监控停滞超时应设在 600 s 以上，并以 `iteration` 编号推进为准。
-2. **首步与稳态 Loss**：随机初始化（`--allow-random-init`）下首步 LM Loss 应落在 9B `~13.27`、27B `~13.50`、35B-A3B `~12.85`，随后稳定下降；同配置下 `Bubble + Offload` 与 `NoBubble` 的逐 step Loss 应数值对齐（误差 `< 1e-3`）。
+2. **首步与稳态 Loss**：随机初始化（`--allow-random-init`）下首步 LM Loss 应落在 9B `~13.27`、27B `~13.50`、35B-A3B `~12.85`，随后稳定下降。逐步对齐需固定初始权重和输入，单独核对 `Bubble + Offload` 与 `NoBubble` 的 loss 误差是否满足 `< 1e-3`。按上表日志，9B、27B、35B 的首步绝对差分别为 `0.00122`、`0.00469`、`0.01484`，这些短跑不能证明满足该标准。
 3. **有效算力日志**：Rank 0 每步结束后应打印 `[vb_tflops]` JSON（含 `step_s`、`tokens_per_s_per_gpu`、`eff_tflops_per_gpu`、`vision_patches`）。
 4. **显存水位**：开启 `Bubble + Offload` 后，最重 stage 的 `mem-max-allocated-gigabytes` 应显著低于 NoBubble 基线（9B ~39.2 GB、27B ~49.9 GB、35B-A3B ~52.3 GB，距离 80 GiB 有充足余量）。
 5. **稳态步时**（`SEQ=8192, GBS=16`）：参考 Step 2–3 稳态值——9B `~11.2 s`、27B `~36.1–37.7 s`、35B-A3B `~26.0–28.9 s`。
@@ -189,14 +191,14 @@ OUT=${OUT_ROOT:-./runs}/qwen35_9b_nobubble_trace \
 cd /path/to/training-musa-adaptor
 
 # 单臂分析 Bubble + Offload
-PYTHONPATH=src:examples/multi_modal_hetero /opt/venvs/py312/bin/python \
+PYTHONPATH=src:examples/multi_modal_hetero "$PYTHON_BIN" \
   -m vit_bubble.scripts.plot_pp_gantt \
   --trace-run ${OUT_ROOT:-./runs}/qwen35_9b_bubble_trace \
   --arm-label "Bubble + Offload" \
   --step 3
 
 # 与 NoBubble 左右对比 + 从纯 LLM 窗口生成最精准的标定参数
-PYTHONPATH=src:examples/multi_modal_hetero /opt/venvs/py312/bin/python \
+PYTHONPATH=src:examples/multi_modal_hetero "$PYTHON_BIN" \
   -m vit_bubble.scripts.plot_pp_gantt \
   --trace-run ${OUT_ROOT:-./runs}/qwen35_9b_bubble_trace \
   --baseline-trace-run ${OUT_ROOT:-./runs}/qwen35_9b_nobubble_trace \

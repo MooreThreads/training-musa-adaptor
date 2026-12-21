@@ -35,14 +35,25 @@
 
 从 **TMA 仓库根目录**开始，在同一 Bash 会话中操作。激活已安装 LF、PyYAML 和 TMA 的环境，准备本地 Qwen2-1.5B-Instruct、LF v0.9.5 源码及完整示例数据。只使用已分配的卡号。切换版本或重新验收时，新开会话并使用新目录。
 
-**检查输入并创建工作目录，不训练。** `WHEEL_DIR` 只放一个与当前非 editable 安装一致的 TMA wheel。审计器校验发行清单、实际文件及 wheel 内容；版本号相同不够，也不能据此证明 wheel 相对源码完整。
+**准备待验 wheel。** `WHEEL_DIR` 只放一个与当前非 editable 安装一致的 TMA wheel。
+若本次验证的是 [PyPI 发行版](https://pypi.org/project/training-musa-adaptor/)，可按当前安装版本下载到新目录。
+验证自建版本时应直接使用对应的构建产物。
+
+```bash
+WHEEL_DIR=$(mktemp -d "$HOME/lf-wheel.XXXXXXXX")
+TMA_VERSION=$(python -c 'from importlib.metadata import version; print(version("training-musa-adaptor"))')
+python -m pip download --only-binary=:all: --no-deps --dest "$WHEEL_DIR" "training-musa-adaptor==$TMA_VERSION"
+```
+
+**检查输入并创建工作目录，不训练。** 自建版本请先设置 `WHEEL_DIR`。审计器校验发行清单、实际文件及 wheel 内容。
+版本号相同不足以证明文件一致，还需[比对 wheel 与源码](../../CONTRIBUTING.md#构建-wheel-与发布验收)。
 
 ```bash
 unset USE_V1 FORCE_TORCHRUN NPROC_PER_NODE DISABLE_VERSION_CHECK
 TOOLS=scripts/llamafactory
 MODEL=/path/to/Qwen2-1.5B-Instruct
 LF_ROOT=/path/to/LlamaFactory
-WHEEL_DIR=/path/to/wheelhouse
+: "${WHEEL_DIR:?请指定包含待验 wheel 的目录}"
 DATA="$LF_ROOT/data"
 Z2="$LF_ROOT/examples/deepspeed/ds_z2_config.json"
 CARD=0

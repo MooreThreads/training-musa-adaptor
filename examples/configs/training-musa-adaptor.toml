@@ -1,13 +1,10 @@
 # training-musa-adaptor 配置样例（覆盖全部 TOML 字段；按需取消注释并修改）。
 #
-# 选择配置文件并启用适配器（二选一）：
+# 启动训练前选择配置文件。
 #   export TRAINING_MUSA_ADAPTOR_CONFIG=/absolute/path/to/this-file.toml
-#   （自动通道默认 AUTOLOAD=on-framework：导入 ms-swift / Megatron-Bridge / LLaMA-Factory 任一
-#     框架时激活；TRAINING_MUSA_ADAPTOR_AUTOLOAD=1 在 import torch 时立即激活，
-#     0 关闭自动通道）
-#   （或）在训练入口显式安装：
-#       import training_musa_adaptor as tma
-#       tma.install(config_path="/absolute/path/to/this-file.toml")
+# 默认在导入 ms-swift、Megatron-Bridge 或 LLaMA-Factory 时自动激活。
+# 其他入口可设置 TRAINING_MUSA_ADAPTOR_AUTOLOAD=1，在 import torch 时激活。
+# 设为 0 可关闭自动通道。
 #
 # 生效验证：
 #   training-musa-adaptor config
@@ -71,10 +68,12 @@ megatron_patches = "adaptor"
 # ]
 
 # ---------------------------------------------------------------------------
-# Attention 实现选择（当前作用域：megatron.te.attention.capability-dispatch）
+# Attention 实现选择（已接入共享分派器的 Megatron 和 TE 调用点）
 # 这不是 Transformers attention / PyTorch SDPA 的全局选择开关。
 # ---------------------------------------------------------------------------
-# 可用实现：mudnn / mate / te_unfused / flash_attn / torch_sdpa_math
+# 默认候选依次为 mudnn、mate，参考实现为 te_unfused。
+# flash_attn、torch_sdpa_math 是合法配置名，但当前共享分派器会拒绝这两项。
+# 如需切换策略，用下方示例替换默认 [attention] 段，避免重复定义。
 # 策略与约束：
 #   auto     — implementations 必须为空；按内置候选顺序选择，全部拒绝后按 fallback
 #   prefer   — implementations 非空有序；先试指定项，再试其余内置候选，最后按 fallback
@@ -90,7 +89,7 @@ policy = "auto"
 implementations = []
 fallback = "reference"
 
-# 例：优先 mate，其次 mudnn，其余内置候选兜底
+# 例：优先 mate，其次 mudnn，最后检查参考实现
 # [attention]
 # policy = "prefer"
 # implementations = ["mate", "mudnn"]

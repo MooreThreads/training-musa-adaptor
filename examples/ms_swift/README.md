@@ -1,18 +1,19 @@
 # ms-swift 视频 SFT / LoRA、文本 CPT / DPO 快速开始
 
-本目录提供 **4 个模型 × 4 类任务，共 16 个训练脚本**。以下命令均在
-`training-musa-adaptor` 仓库根目录、同一个 Bash 会话中执行。
+[项目首页](../../README.md) · [选择脚本](#2-选择训练脚本) · [准备数据](#3-准备权重和数据) · [启动训练](#4-启动训练)
+
+本目录提供 **4 个模型 × 4 类任务，共 16 个训练脚本**。请在 TMA 仓库根目录、同一个 Bash 会话中操作。
+初次试跑可以选 Qwen3.5-9B 文本 CPT，备好模型后，数据只需 [WikiText-2 训练切片](#文本-cpt--dpo-数据集)，无需准备视频或 FFmpeg。
 
 ## 1. 准备运行环境
 
-使用已配齐依赖的 RC5 更新版训练镜像：Python 3.12、Torch/Torch-MUSA 2.9.0.post1，
-以及厂商 DeepSpeed、TransformerEngine、MATE / FlashAttention、TileLang、Triton。
-镜像已预装 ms-swift、mcore-bridge、Transformers、FLA、training-musa-adaptor，
-以及视频任务所需的 CPU TorchCodec 和 FFmpeg 共享库；不再执行旧版镜像的 pip 安装、
-constraints 补依赖或卸载包步骤。具体镜像 tag 和包构建以交付信息及下方输出为准。
-默认训练使用单机 8 卡；Megatron 脚本还需要足够的主机内存用于 optimizer CPU offload。
+先按[项目首页](../../README.md)在训练环境安装 TMA，再核对所选任务的依赖。
+第 6 节的训练记录使用 RC5 更新版镜像、Python 3.12、Torch / Torch-MUSA 2.9.0.post1、
+ms-swift 4.5.3 和 Transformers 5.16.1。其他版本的适配范围见[兼容性说明](../../docs/compatibility.md)。
+脚本默认使用单机 8 卡。Megatron 后端还需要足够的主机内存用于 optimizer CPU offload。
 
-先在训练容器内核对解释器与预装依赖，不加载模型权重：
+以下命令只读取包元数据。按所选后端核对结果，9B 的 Trainer 路径使用 DeepSpeed，
+其余脚本使用 Megatron-Core 和 mcore-bridge。文本切片需要 PyArrow，视频任务需要 CPU TorchCodec 和 FFmpeg。
 
 ```bash
 python3 - <<'PYENV'
@@ -20,11 +21,14 @@ import sys
 from importlib import metadata
 
 print("Python:", sys.executable, sys.version.split()[0])
-for name in ("torch", "torch-musa", "deepspeed", "transformer-engine", "mate",
+for name in ("torch", "torch-musa", "torchada", "deepspeed", "transformer-engine", "mate",
              "flash-attn", "tilelang-musa", "triton", "ms-swift", "mcore-bridge",
-             "megatron-core", "transformers", "flash-linear-attention",
+             "megatron-core", "transformers", "flash-linear-attention", "pyarrow",
              "training-musa-adaptor"):
-    print(name, metadata.version(name))
+    try:
+        print(name, metadata.version(name))
+    except metadata.PackageNotFoundError:
+        print(name, "未找到发行包元数据")
 PYENV
 ```
 
@@ -74,24 +78,16 @@ LoRA SFT 与视频全参数 SFT 使用相同的数据、并行配置和 DRY_RUN 
 
 ```bash
 export MODEL_DIR=/path/to/models/Qwen3.5-9B
-export DATASET_ROOT=/path/to/datasets/nextvideo-training
-export RUN_DIR=/path/to/runs/qwen35-9b-sft-001
+export DATASET_ROOT=/path/to/datasets/ms-swift
+export RUN_DIR=/path/to/runs/qwen35-9b-001
 ```
 
-`DATASET_ROOT` 用于视频 SFT / LoRA；文本 CPT / DPO 可用独立的 `DATA_ROOT`，
-或直接指定 `PT_SOURCE` / `DPO_SOURCE`。文本脚本未设置 `DATA_ROOT` 时会回退到
-`DATASET_ROOT`，所以切换自 Bridge / LLaVA 或视频任务时要显式填写当前任务的数据路径。
-例如团队已有数据目录可分别使用：
-
-```bash
-# 视频任务：目录内有 train.jsonl 和相对路径引用的视频。
-export DATASET_ROOT=/mnt/his_test/datasets/NeXTVideo
-# 文本 CPT / DPO：目录内有 raw/ 和 raw_hf2/。
-export DATA_ROOT=/mnt/his_test/sam.chen/datasets/ms_swift_preference
-```
+下文统一将数据下载到 `DATASET_ROOT`。文本任务会优先读取 `DATA_ROOT`，
+未设置时使用 `DATASET_ROOT`。如需指定单个本地文件，可用 `PT_SOURCE` 或 `DPO_SOURCE`。
+切换任务时检查这些变量，避免读到其他任务的数据。
 
 模型目录需要完整的 HF 权重、`config.json`、tokenizer / processor 配置及权重索引、全部分片。
-可从团队模型库复制，或从对应模型仓库下载；例如
+可从本地模型库复制，或从对应模型仓库下载，例如
 [Qwen3.5-9B](https://huggingface.co/Qwen/Qwen3.5-9B)：
 
 ```bash
@@ -109,7 +105,9 @@ $DATASET_ROOT/
 └── raw_hf2/data/train-00000-of-00001.parquet  # 文本 DPO
 ```
 
-**视频 SFT：下载并整理 NeXTVideo。** 上游
+### 视频 SFT 和 LoRA 数据集
+
+上游
 [rhymes-ai/NeXTVideo](https://huggingface.co/datasets/rhymes-ai/NeXTVideo/tree/7e8ea8e056742292b95688d92a0773e05df00393)
 提供 `train.jsonl` 和约 **24.3 GB** 的 `NExTVideo.zip`，需同时预留压缩包和解压后的空间。
 已有整理好的 NeXTVideo 子集可跳过下面两步，保留标注中的相对视频路径。
@@ -158,20 +156,28 @@ PY
 
 脚本不会覆盖已有的 `train.jsonl`；重新取样时先将旧文件改名备份。
 
-**文本 CPT / DPO 数据集** 使用本地切片，训练时不访问数据集 Hub。下表路径相对于 `$DATASET_ROOT`：
+### 文本 CPT / DPO 数据集
+
+文本任务使用本地切片，训练时不访问数据集 Hub。下表路径相对于 `$DATASET_ROOT`：
 
 | 任务 / 数据集 | 本地文件 | 下载大小（约） | 许可证 / 固定 revision |
 |---|---|---|---|
 | CPT：[Salesforce/wikitext](https://huggingface.co/datasets/Salesforce/wikitext)，`wikitext-2-raw-v1` | `raw/wikitext2-train.parquet` | 6.1 MB | CC-BY-SA-3.0 / GFDL；`b08601e04326c79dfdd32d625aee71d232d685c3` |
 | DPO：[trl-lib/ultrafeedback_binarized](https://huggingface.co/datasets/trl-lib/ultrafeedback_binarized) | `raw_hf2/data/train-00000-of-00001.parquet` | 130.7 MB | 原数据记录中数据集卡未声明许可证；`47124cb5778f5d50de1c7676a412828f3ea7c555` |
 
-下载上述固定版本的训练文件：
+按任务选择下载命令。
 
 ```bash
-mkdir -p "$DATASET_ROOT/raw" "$DATASET_ROOT/raw_hf2/data"
+# CPT
+mkdir -p "$DATASET_ROOT/raw"
 curl -fL --retry 3 \
   'https://huggingface.co/datasets/Salesforce/wikitext/resolve/b08601e04326c79dfdd32d625aee71d232d685c3/wikitext-2-raw-v1/train-00000-of-00001.parquet' \
   -o "$DATASET_ROOT/raw/wikitext2-train.parquet"
+```
+
+```bash
+# DPO
+mkdir -p "$DATASET_ROOT/raw_hf2/data"
 curl -fL --retry 3 \
   'https://huggingface.co/datasets/trl-lib/ultrafeedback_binarized/resolve/47124cb5778f5d50de1c7676a412828f3ea7c555/data/train-00000-of-00001.parquet' \
   -o "$DATASET_ROOT/raw_hf2/data/train-00000-of-00001.parquet"
@@ -185,19 +191,21 @@ curl -fL --retry 3 \
 环境和三个路径准备好后，选择上表中与模型对应的脚本即可：
 
 ```bash
-SCRIPT=examples/ms_swift/run_qwen3_5_9b_full_sft.sh
-DRY_RUN=1 bash "$SCRIPT"   # 检查路径、转换数据并打印命令，不加载训练权重
-bash "$SCRIPT"             # 正式训练；已在脚本内启用 adaptor 自动加载
+SCRIPT=examples/ms_swift/run_qwen3_5_9b_continued_pretrain.sh
+DRY_RUN=1 bash "$SCRIPT"       # 检查路径、转换数据并打印命令
+MAX_STEPS=1 bash "$SCRIPT"     # 试跑一步，脚本已开启 TMA 自动加载
 ```
 
 所有脚本均支持 `CHECK_ONLY=1 bash "$SCRIPT"`：文本任务只转换数据，视频 SFT 还检查 CPU 解码。
 `CHECK_ONLY` 和 `DRY_RUN` 均只接受 `0/1`，不能同时开启。这些检查不加载模型，也不验证
-训练中的模板编码与前反向；需要时可先用 `MAX_STEPS=1` 运行所选脚本。
+训练中的模板编码与前反向。试跑通过后，设置新的 `RUN_DIR`，运行 `bash "$SCRIPT"` 使用默认步数。
 所有脚本默认 `--logging_steps 1`，逐步记录 loss / grad_norm 和累计训练计时。
 
-35B CPT 的基础环境短跑示例，使用前面设置的新输出目录：
+35B CPT 使用另一套模型和输出目录。
 
 ```bash
+export MODEL_DIR=/path/to/models/Qwen3.5-35B-A3B
+export RUN_DIR=/path/to/runs/qwen35-35b-cpt-001
 SCRIPT=examples/ms_swift/run_qwen3_5_35b_continued_pretrain.sh
 DRY_RUN=1 bash "$SCRIPT"
 MAX_STEPS=1 MASTER_PORT=29673 bash "$SCRIPT" --logging_steps 1
@@ -240,9 +248,8 @@ Qwen3.5 的基础训练先使用环境原有 MATE、FlashAttention、TileLang �
 `tilelang-musa==0.1.12+musa.4`、`apache-tvm-ffi==0.1.11.post1+musa.1`。
 不要套用旧镜像的 `tilelang-musa==0.1.12+musa.2` 安装命令；这会降级当前环境。
 
-如需尝试开发中的 [torch_musa_op_extension](https://sh-code.mthreads.com/ai/torch_musa_op_extension)，
-先核对源码 revision 与镜像原有编译栈的兼容性，再单独做训练验收。
-本轮基础训练不安装该扩展、不修改 MATE、FlashAttention、TileLang。
+如有内部 GitLab 访问权限，可查阅开发中的 [torch_musa_op_extension](https://sh-code.mthreads.com/ai/torch_musa_op_extension)。
+基础训练无需这个扩展。试用时需核对源码 revision 与镜像编译栈的兼容性，并单独做训练验收。
 历史训练结果见 2026-10-20 NextVideo 修复轮实测；升级镜像的基础环境范围即上述 2026-10-26 轮镜像。
 
 

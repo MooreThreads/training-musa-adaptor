@@ -2,8 +2,7 @@
 
 [项目首页](../../../README.md) · [运行说明](how_to_run_sft_with_megatron_bridge_on_musa_platform.md) · [checkpoint 校验](../../../docs/CHECKPOINT_VALIDATION.md)
 
-使用 Megatron-Bridge 在 MUSA 上进行 Tulu 3 全参数 SFT。使用已配齐依赖并预装新版
-`training_musa_adaptor` 的镜像，使用原始 Bridge 源码；原物理 patch 和外部 `hook` 的功能由 adaptor 提供。
+本例用 Megatron-Bridge 在 MUSA 上进行 Tulu 3 全参数 SFT。请按[项目首页](../../../README.md)安装 TMA，并准备匹配的 Megatron-LM 和 Megatron-Bridge 源码目录。
 已验证组合包括 Core 0.19.1 / Bridge 0.6.2 和 Core 0.20.1 / Bridge 0.7.1，均使用 Python 3.12 和 torch / torch_musa 2.9.0.post1。
 
 | 文件 | 用途 |
@@ -24,14 +23,14 @@
 ```bash
 export EXAMPLE_DIR=/path/to/training-musa-adaptor/examples/megatron_bridge/qwen3_sft
 export WORKSPACE_ROOT=/path/to/workspace
-export MODEL_PATH=/ipfs/models/Qwen3-30B-A3B
-export MEGATRON_HOME=/home/Megatron-LM
+export MODEL_PATH=/path/to/Qwen3-30B-A3B
+export MEGATRON_HOME=/path/to/Megatron-LM
 export BRIDGE_HOME=/path/to/Megatron-Bridge
 
 bash "$EXAMPLE_DIR/run_sft_multinodes.sh"
 ```
 
-默认 8 个 worker、20 步、GBS16、seq4096、BF16；使用镜像 adaptor 自动激活。
+默认 8 个 worker、20 步、GBS16、seq4096、BF16；导入 Megatron-Bridge 时自动激活 TMA。
 首次训练选择没有 checkpoint 的输出目录，已有 tracker 时会自动恢复。
 仅检查配置可设置 `NPROC_PER_NODE=1 DRY_RUN=1`，该检查不验证显存或训练数值。
 

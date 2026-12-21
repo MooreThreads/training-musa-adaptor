@@ -7,6 +7,9 @@
 `LF_ROOT` 指向上游 0.9.5 源码，`MODEL` 指向本地模型，`RUN_ROOT` 是尚不存在的输出目录。只生成配方不需要设备。示例使用 Qwen2 模板；其他模型按使用指南调整。
 
 ```bash
+LF_ROOT=/path/to/LLaMA-Factory
+MODEL=/path/to/Qwen2.5-0.5B-Instruct
+RUN_ROOT=/path/to/new-run
 python scripts/llamafactory/generate_matrix.py \
   --lf-root "$LF_ROOT" --dataset-dir "$LF_ROOT/data" \
   --model "$MODEL" --run-root "$RUN_ROOT"
@@ -19,7 +22,7 @@ bash scripts/llamafactory/run_case.sh --env "$VIRTUAL_ENV" \
   --run-root "$RUN_ROOT" --case cp --world-size 2 --devices 0,1
 ```
 
-运行器只为 `cp` 选择 v1 `sft`，其余任务使用 v0 `train`。它会清除继承的 v1 和强制启动设置，多卡进程数取自 `--world-size`。脚本不会强制指定 DeepSpeed 加速器，调用前请检查已有 `DS_ACCELERATOR`；社区 DeepSpeed 联合验证版本为 0.19.9，不能据此推断 0.20.x 支持显式 `musa`。
+运行器只为 `cp` 选择 v1 `sft`，其余任务使用 v0 `train`。它会清除继承的 v1 和强制启动设置，多卡进程数取自 `--world-size`。脚本不会强制指定 DeepSpeed 加速器，调用前请检查已有 `DS_ACCELERATOR`。LLaMA-Factory 联合验证使用社区 DeepSpeed 0.19.9。[DeepSpeed 0.20.3 的独立验证](../../docs/PATCH_LEDGER.md#deepspeed-0203-续验2026-12-16)未覆盖这组配方。
 
 ## 选择验证入口
 

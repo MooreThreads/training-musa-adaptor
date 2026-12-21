@@ -54,26 +54,15 @@ TRAIN_ITERS=5 GLOBAL_BATCH_SIZE=64 bash \
     "$ADAPTOR/examples/megatron_bridge/qwen35_vl/run_qwen35_vl_bridge.sh"
 ```
 
-worker35020 示例（`WORKDIR` 中的 `training_suit` 与 `ADAPTOR` 中的 `training_suite` 是两个不同目录）：
-
-```bash
-export ADAPTOR=/home/training-musa-adaptor
-export WORKDIR=/home/training-musa-adaptor
-export MODEL_PATH=/ipfs/models/Qwen3.5-4B
-export DATASET_ROOT=/mnt/his_test/datasets/LLaVA-Pretrain
-# export TORCH_MUSA_OP_EXTENSION_PATH=/ipfs/jingyuan/megatron_bridge_training_suite/torch_musa_op_extension
-```
-
-bash 会直接执行本目录的 `pretrain_qwen35_vl.py`。不需要再覆盖 TP / PP。
-未设置 `MODEL_PATH` 时，bash 和 Python 默认使用 worker35020 的 `/ipfs/models/Qwen3.5-4B`，其他机器须显式设置；
-Python 的 `--model-path` 也可覆盖默认值。
+启动器将本仓库的 `src/` 加入 `PYTHONPATH`，并运行 `pretrain_qwen35_vl.py`。4B 示例沿用默认 TP / PP。
+请显式设置 `MODEL_PATH`，也可通过 Python 参数 `--model-path` 覆盖默认值。
 `DATASET_ROOT` 为必填路径。Bridge / Core 默认使用已安装的包；`MBRIDGE_PATH` / `MEGATRON_LM_PATH`
 可选，设置后用该源码 checkout 覆盖（开发或上游单测时使用）。
 换机器时修改路径变量即可。始终使用新的 `OUT`，不要覆盖已有结果。
 
 | 参数 / 配置 | 默认值 |
 |---|---|
-| `MODEL_PATH` | `/ipfs/models/Qwen3.5-4B`（worker35020 路径） |
+| `MODEL_PATH` | `/ipfs/models/Qwen3.5-4B`（原测试机路径） |
 | worker / TP / PP / DP / CP | 8 / 2 / 1 / 4 / 1 |
 | `TRAIN_ITERS` / `GLOBAL_BATCH_SIZE` / micro batch | 20 / 64 / 2 |
 | 序列长度 / seed | 2048 / 1234 |
@@ -93,7 +82,7 @@ Python 的 `--model-path` 也可覆盖默认值。
 尾部 Python 参数和 Hydra `key=value` 覆盖均保留，例如：
 
 ```bash
-MODEL_PATH=/path/to/Qwen3.5-4B TRAIN_ITERS=1000 bash \
+OUT="$WORKDIR/runs/qwen35_4b_long_$(date +%Y%m%d_%H%M%S)" TRAIN_ITERS=1000 bash \
     "$ADAPTOR/examples/megatron_bridge/qwen35_vl/run_qwen35_vl_bridge.sh" \
     train.global_batch_size=64
 ```
@@ -105,7 +94,7 @@ Python 直接运行保留 `--save-interval`、`--save-optim` 等配置能力，
 
 ## Qwen3.8-27B
 
-先完成上面的路径和软件环境设置，再用以下明确的模型与并行配置（worker35020 上的模型为 `/mnt/his_test/models/Qwen3.8-27B`）：
+先完成上面的路径和软件环境设置，再用以下明确的模型与并行配置：
 
 ```bash
 MODEL_PATH=/path/to/Qwen3.8-27B \
@@ -122,7 +111,7 @@ TRAIN_ITERS=1000 GLOBAL_BATCH_SIZE=64 bash \
 
 ## Qwen3.5-35B-A3B MoE
 
-使用相同数据，明确切换模型、专家并行和卸载比例（worker35020 上的模型为 `/mnt/his_test/models/Qwen3.5-35B-A3B`）：
+使用相同数据，明确切换模型、专家并行和卸载比例：
 
 ```bash
 MODEL_PATH=/path/to/Qwen3.5-35B-A3B \
@@ -198,7 +187,7 @@ tail -20 "$OUT/launcher.log"
 5. **结束**：`train.exit_code` 为 0，`train.log` 中 LM / MTP loss、grad norm 有限，NaN / skipped 为 0。
    退出码文件由看门脚本生成；直接运行入口时可能没有该文件，应结合进程状态和日志结束标记判断，不能仅凭缺文件判定仍在运行或退出 0。
 
-入口显式调用 `tma.install()`；bash 检查已安装的 Bridge / Core（设置 `MEGATRON_LM_PATH` 时生成 Core shim），并设置 MUSA / MCCL / TE 参数。
+入口负责启用 TMA；bash 检查已安装的 Bridge / Core（设置 `MEGATRON_LM_PATH` 时生成 Core shim），并设置 MUSA / MCCL / TE 参数。
 Core tag `core_v0.19.0` 源码自报版本 `0.19.1`。
 
 几步或 100 步的运行只说明指定配置能执行、loss 正常下降；

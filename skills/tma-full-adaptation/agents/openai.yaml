@@ -1,0 +1,4 @@
+interface:
+  display_name: "TMA 框架全量适配"
+  short_description: "在 MUSA 上首次适配训练框架或升级既有适配，复跑上游测试并验证训练结果"
+  default_prompt: "使用 $tma-full-adaptation 完成指定训练框架的全量首次适配或版本升级，并报告验证范围与剩余失败。"

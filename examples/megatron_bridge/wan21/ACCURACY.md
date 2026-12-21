@@ -175,8 +175,7 @@ check("accuracy/mfsdp_v2_500.csv")
 
 ```bash
 export ADAPTOR=/path/to/training-musa-adaptor
-export ALIGN_WORK=/data/wan21_align_corpus          # 仓库外目录
-export HF_ENDPOINT=https://hf-mirror.com            # 直连 Hugging Face 可省略
+export ALIGN_WORK=/path/to/wan21_align  # 仓库外的可写目录
 
 python3 "${ADAPTOR}/examples/megatron_bridge/wan21/accuracy/align_mfsdp.py" \
     --prepare "${ALIGN_WORK}"
@@ -190,15 +189,17 @@ python3 "${ADAPTOR}/examples/megatron_bridge/wan21/accuracy/align_mfsdp.py" \
 
 ```bash
 mthreads-gmi  # 确认 8 卡空闲
+export PYTHON_BIN="$(command -v python3)"
 launcher="${ADAPTOR}/examples/megatron_bridge/wan21/run_wan21_14b_bridge.sh"
 
 # 10 步快速核验
 ALIGN_CORPUS="${ALIGN_WORK}/corpus" TRAIN_ITERS=10 \
-    OUT="/data/wan21_align/s5000_10_$(date +%Y%m%d_%H%M%S)" bash "$launcher"
+    OUT="$ALIGN_WORK/s5000_10_$(date +%Y%m%d_%H%M%S)" bash "$launcher"
 
 # 500 步完整对齐
+S5000_OUT="$ALIGN_WORK/s5000_500_$(date +%Y%m%d_%H%M%S)"
 ALIGN_CORPUS="${ALIGN_WORK}/corpus" TRAIN_ITERS=500 \
-    OUT="/data/wan21_align/s5000_500_$(date +%Y%m%d_%H%M%S)" bash "$launcher"
+    OUT="$S5000_OUT" bash "$launcher"
 ```
 
 ### 3. （可选）在 H20（8 卡 CUDA）重建双轮基准
@@ -206,6 +207,8 @@ ALIGN_CORPUS="${ALIGN_WORK}/corpus" TRAIN_ITERS=500 \
 仅当升级大版本框架或修改并行/超参需重测 H20 噪声底时执行（以不同 `H20_OUT` 跑两轮 A/B）：
 
 ```bash
+H20_OUT="$ALIGN_WORK/h20_500_$(date +%Y%m%d_%H%M%S)"
+mkdir -p "$H20_OUT"
 docker run --rm --gpus all --ipc=host --ulimit memlock=-1 --ulimit stack=67108864 \
     -v "${ADAPTOR}/examples/megatron_bridge/wan21/accuracy/align_mfsdp.py:/workspace/align_mfsdp.py:ro" \
     -v "${ALIGN_WORK}:/workspace/align_work:ro" \
@@ -213,7 +216,7 @@ docker run --rm --gpus all --ipc=host --ulimit memlock=-1 --ulimit stack=6710886
     -e TORCHDYNAMO_DISABLE=1 -e NVTE_FLASH_ATTN=1 -e NVTE_FUSED_ATTN=0 \
     -e NVTE_UNFUSED_ATTN=0 -e NVTE_BATCH_MHA_P2P_COMM=1 \
     nvcr.io/nvidia/nemo:26.10.01 \
-    bash -lc 'unset CUDA_DEVICE_MAX_CONNECTIONS; python -m torch.distributed.run --standalone --nproc_per_node=8 \
+    bash -lc 'set -o pipefail; unset CUDA_DEVICE_MAX_CONNECTIONS; python -m torch.distributed.run --standalone --nproc_per_node=8 \
         /workspace/align_mfsdp.py --device cuda --corpus /workspace/align_work/corpus \
         --output-path /workspace/out --train-iters 500 2>&1 | tee /workspace/out/train.log'
 ```
@@ -221,9 +224,9 @@ docker run --rm --gpus all --ipc=host --ulimit memlock=-1 --ulimit stack=6710886
 ### 4. 自动校验哈希与计算误差
 
 ```bash
-# 模式 A：单机 S5000 直接对照仓库固化 H20 基准 CSV（10 步与 500 步均适用）
+# 模式 A：对照仓库内的 H20 基准 CSV。只跑了 10 步时，将 S5000_OUT 设为对应的 10 步目录
 python3 "${ADAPTOR}/examples/megatron_bridge/wan21/accuracy/align_mfsdp.py" \
-    --compare /data/wan21_align/s5000_500_YYYYMMDD_HHMMSS
+    --compare "$S5000_OUT"
 
 # 模式 B：双机实测目录交叉对比（S5000 vs H20 A）
 python3 "${ADAPTOR}/examples/megatron_bridge/wan21/accuracy/align_mfsdp.py" \

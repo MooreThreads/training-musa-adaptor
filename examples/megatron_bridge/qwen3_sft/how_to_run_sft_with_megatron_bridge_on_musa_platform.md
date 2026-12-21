@@ -2,16 +2,15 @@
 
 [示例入口](README.md)
 
-使用已配齐厂商训练栈、Bridge v0.6.2、数据处理依赖和新版 `training_musa_adaptor` 的镜像。
-无需 pip 安装或补齐依赖；此入口仍需要原始 Bridge v0.6.2 源码目录，按镜像内实际位置设置 `BRIDGE_HOME`。
-以下命令在仓库之外的工作目录执行，模型、数据和输出均保存在工作目录或指定路径。
+按[项目首页](../../../README.md)安装 TMA，准备匹配的 Megatron-LM 与 Megatron-Bridge 源码。
+下文以 Core 0.19.1 / Bridge 0.6.2 为例。其他实测组合和恢复限制见[示例入口](README.md)。
+模型和数据下载命令使用 ModelScope CLI，已有本地文件可跳过下载。
 
 ## 环境准备
 
-1. 启动容器环境
+1. 在训练容器内设置本机绝对路径。以下命令在同一 Bash 会话中运行，工作目录放在仓库外。
+
    ```bash
-   docker run -it -d --ipc host --net host --shm-size 100g --privileged -v /ipfs/:/ipfs -v /data:/data --name <container_name> <image> bash
-   docker exec -it <container_name> bash
    export EXAMPLE_DIR=/path/to/training-musa-adaptor/examples/megatron_bridge/qwen3_sft
    export WORKSPACE_ROOT=/path/to/workspace
    mkdir -p "$WORKSPACE_ROOT"
@@ -21,12 +20,13 @@
 2. 核对镜像预装包和原始 Bridge v0.6.2 源码路径
    ```bash
    export BRIDGE_HOME=/path/to/Megatron-Bridge
-   export MEGATRON_HOME=/home/Megatron-LM
+   export MEGATRON_HOME=/path/to/Megatron-LM
+   export MODEL_PATH="$WORKSPACE_ROOT/models/Qwen3-30B-A3B"
    test -f "$BRIDGE_HOME/src/megatron/bridge/training/finetune.py"
    python3 -c 'from importlib.metadata import version; print("Bridge:", version("megatron-bridge")); print("adaptor:", version("training-musa-adaptor")); assert version("megatron-bridge") == "0.6.2"'
    python3 -c 'import datasets, polars, pyarrow; print("data dependencies OK")'
    ```
-   `BRIDGE_HOME` 指向镜像已准备好的源码，不要求克隆到工作目录或重新 editable 安装。
+   `BRIDGE_HOME` 指向原始 Bridge 源码目录，`MEGATRON_HOME` 指向配套的 Megatron-LM 源码目录。
    包版本正确仍需确认源码目录属于 v0.6.2；脚本会将 `$BRIDGE_HOME/src` 加入 `PYTHONPATH`。
 
 3. 下载数据 allenai/tulu-3-sft-mixture ：
@@ -36,7 +36,7 @@
 
 4. 下载模型 Qwen3-30B-A3B ：
    ```bash
-   modelscope download Qwen/Qwen3-30B-A3B --local_dir /ipfs/models/Qwen3-30B-A3B
+   modelscope download Qwen/Qwen3-30B-A3B --local_dir "$MODEL_PATH"
    ```
 
 5. 数据清洗：
@@ -55,7 +55,7 @@
    NVTE_FRAMEWORK=musa PYTHONPATH="$BRIDGE_HOME/src:$MEGATRON_HOME${PYTHONPATH:+:$PYTHONPATH}" \
    python3 "$EXAMPLE_DIR/clean_tulu3_dataset.py" \
        --src data/tulu3-sft-mixture --dst data/tulu3-sft-mixture-clean \
-       --tokenizer /ipfs/models/Qwen3-30B-A3B --seq-length 4096 --workers 16 --drop-all-masked
+       --tokenizer "$MODEL_PATH" --seq-length 4096 --workers 16 --drop-all-masked
    ```
 
 ## SFT 启动
@@ -76,7 +76,7 @@ bash "$EXAMPLE_DIR/run_sft_multinodes.sh"
 | 环境变量 | 作用 |
 |---|---|
 | `NVTE_FRAMEWORK=musa` | TransformerEngine 走 MUSA 后端 |
-| `USE_DEEPEP_ACE=1` / `SYNC_DEEPEP_A2AV=1` | musa_titan 的 DeepEP ACE 通信路径 |
+| `USE_DEEPEP_ACE=1` / `SYNC_DEEPEP_A2AV=1` | MUSA 下的 DeepEP 通信设置 |
 
 换配置：
 
@@ -93,9 +93,9 @@ OUTPUT_DIR=outputs/qwen3_muon_run1 bash "$EXAMPLE_DIR/run_sft_multinodes.sh"
 多机必须提供 `MASTER_ADDR`，各节点共享模型/数据/输出目录：
 
 ```bash
-# 每个节点执行（NODE_RANK 分别为 0,1,...）
-NNODES=2 NODE_RANK=0 MASTER_ADDR=<ip> bash "$EXAMPLE_DIR/run_sft_multinodes.sh"
-NNODES=2 NODE_RANK=1 MASTER_ADDR=<ip> bash "$EXAMPLE_DIR/run_sft_multinodes.sh"
+# 在两个节点分别执行，MASTER_ADDR 填主节点地址，NODE_RANK 在主节点填 0、另一节点填 1
+export MASTER_ADDR=192.0.2.1
+NNODES=2 NODE_RANK=0 bash "$EXAMPLE_DIR/run_sft_multinodes.sh"
 ```
 
 ### 3. 常用环境变量覆盖

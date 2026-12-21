@@ -2,133 +2,121 @@
 
 [文档导航](README.md) · [贡献指南](../CONTRIBUTING.md)
 
-本页回答三类问题：各测试入口实际执行什么、资源与进度如何控制、哪类改动需要哪一层
-验证。专项测试策略、单元测试实现原则和特殊验收入口分别成节；逐 ID 验证状态只在
-[台账](PATCH_LEDGER.md)维护。
+| 要做的事 | 从哪里开始 |
+|---|---|
+| 验证 TMA 本身 | [本地检查](#环境与入口) · [按改动选择验证范围](#与改动相称的验证) · [CI 范围](#ci-与结果解释) |
+| 给新框架做适配 | [从上游测试定位问题](#适配一个上游框架) · [编写回归](#单元测试实现原则精简且覆盖关键契约) |
+| 验收真实训练场景 | [导入时序、两卡恢复与 Transformers 测试](#特殊验收入口) · [已知缺口](#专项策略与已知缺口) · [补丁台账](PATCH_LEDGER.md) |
+
+## 适配一个上游框架
+
+以**上游项目自己的测试集**为起点。TMA 仓库的 `tests/` 主要验证本包行为，无法代替上游测试。
+
+1. **固定基线。** 记录上游 tag 和提交、实际导入路径、TMA 与厂商软件版本、设备及数据。
+   对照上游 CI 确认测试目录、marker、并行规模和依赖，先用一个文件验证环境和结果采集。
+2. **在 MUSA 上跑完整测试集。** 保存每个用例的标识、结果、首个异常和多卡日志。分开统计
+   失败、收集错误、超时、跳过和未运行项，列出默认筛选排除的范围，必要时分批补跑。
+3. **按根因归类。** 先排查缺包、数据和版本错配，再区分设备接口、算子、通信或恢复问题。
+   对每类选一个最小复现，在新进程对照启用和禁用相关补丁的结果，确认首个出错的调用点。
+4. **修复并复验。** 先为根因写回归，再[实现最小补丁](../CONTRIBUTING.md#2-实现一个-attrpatch)。
+   用原始断言复跑同类失败和完整测试集，按用例对比前后结果。涉及计算时补做梯度与训练对照，
+   涉及通信或恢复时按[验证范围](#与改动相称的验证)补验。将实测条件和剩余缺口写入[台账](PATCH_LEDGER.md)。
+
+Megatron-Core 和 Megatron-Bridge 可使用[批量验证脚本](../scripts/ut_sweep/README.md)。
+脚本默认各有排除项，结束后请核对实际执行的文件和用例。其他框架可参考
+[Transformers 的设备配置](#在-musa-上复跑上游-transformers-测试)或
+[LLaMA-Factory 的训练验证](../examples/llamafactory/VALIDATION.md)。
 
 ## 环境与入口
 
-在已有厂商开发环境内安装 editable 包。`--no-deps` 不安装 dev extra 的依赖；
-pytest、质量工具及运行时轻量依赖需预先准备。
+以下命令用于测试本地源码。请在配好运行依赖和开发工具的环境中，从本仓库根目录执行。
+只检查文档时可直接运行
+`python3 scripts/ci/check_docs.py`。
 
 ```bash
 python3 -m pip install --no-deps -e .
-python3 -m training_musa_adaptor list
+python3 -m training_musa_adaptor list --suites
 bash scripts/ci/quick-check.sh
+bash scripts/ci/fast-tests.sh
 ```
 
-工具与配置以 [`pyproject.toml`](../pyproject.toml)、[GitHub 工作流](../.github/workflows/quality.yml)
-和 [`scripts/ci/`](../scripts/ci) 为准；本地 hooks 使用环境已有工具，版本不会自动与 CI
-对齐。在隔离开发环境准备缺少的 ruff、black、isort、mypy、pytest、pre-commit，
-不升级厂商栈。
-
-全量 UT 还需要训练环境本身的依赖：使用已配齐依赖的训练镜像，按
-[ms-swift 快速开始](../examples/ms_swift/README.md#1-准备运行环境) 核对预装的
-Megatron-Core、Bridge、ms-swift、Transformers、fla。HF 的 `kernels` 包可选：
-未安装时 Qwen3.5 head8 补丁包装 Transformers 的普通函数回退；只有
-`test_transformers_fla_cpu_fallback.py` 中测 Hub 模块的 `[True]` 用例跳过。
+`--no-deps` 不会安装依赖。请预先准备 [运行依赖和 pytest](../pyproject.toml)，静态检查工具
+版本参考 [GitHub 工作流](../.github/workflows/quality.yml)。本地 hooks 使用当前环境的工具。
+需要真实框架的测试还要按用例准备相应的软件栈，参见 [ms-swift 环境检查](../examples/ms_swift/README.md#1-准备运行环境)。
+例如 HF 的 `kernels` 是可选依赖，缺少时
+[FLA 回退测试](../tests/test_transformers_fla_cpu_fallback.py)会跳过需要 Hub 模块的分支。
 
 | 入口 | 实际行为 |
 |---|---|
 | `bash scripts/ci/quick-check.sh` | ruff + black 检查 + isort 检查 + 文档检查 |
 | `bash scripts/ci/fast-tests.sh` | 显式文件列表的快速核心（引擎、生命周期、激活、门控、补丁独立性、台账、导入顺序、调用签名），不依赖设备 |
-| `bash scripts/ci/lint.sh` | 上述检查 + mypy |
+| `bash scripts/ci/lint.sh` | 与 `quick-check.sh` 相同的静态检查，加上 mypy，不运行 pytest |
 | `python3 scripts/ci/check_docs.py` | 离线检查 Markdown 本地链接 / 锚点及现行 Python / TOML 示例语法 |
-| `bash scripts/ci/unit-tests.sh` | `python3 -u -m pytest tests -v`，逐条显示用例与进度，每进程线程预算受限且降低 nice |
+| `bash scripts/ci/unit-tests.sh` | `python3 -u -m pytest tests -v`，逐条显示进度，限制线程并降低 CPU 调度优先级 |
 | `bash scripts/ci/pre-push.sh` | 本地完整检查，依次执行 lint 和 unit-tests |
 | `bash scripts/setup-dev-hooks.sh` | 可选：安装当前仓库的 pre-commit/pre-push hooks |
 
-使用入口时注意三件事：
+**执行范围。** `fast-tests.sh` 只跑一部分用例。`unit-tests.sh` 默认收集整个 `tests/`，
+自身不加 marker 过滤。有 MUSA 栈时可能启动设备测试和 `*_smoke.py` 子进程。
+`TMA_RUN_INTEGRATION` 仅影响显式读取它的测试。运行前检查设备占用和 `PYTEST_ADDOPTS`。
 
-- **`fast-tests.sh` 是子集**，通过不代表全量 UT 通过；完整验证仍用 `unit-tests.sh`。
-- **`unit-tests.sh` 没有 `-m` 或目录过滤**，收集整个 `tests`：有 MUSA 栈时部分硬件
-  与子进程测试会执行，`TMA_RUN_INTEGRATION` 仅控制显式检查它的用例，不能把这个
-  脚本理解成始终只跑 CPU。
-- **`*_smoke.py` 是 worker**，通常由测试启动，不直接按 pytest 默认文件名收集。
-
-任何入口都不要用修改 skip、断言或脚本过滤来隐藏本次失败。
-
-**实时进度。** 直接运行 `unit-tests.sh` 会逐条显示正在执行的用例，完成后给出
-PASSED / FAILED / SKIPPED 状态和百分比，长用例未结束时可看到它的名称；测试内部
-stdout / stderr 仍由 pytest 捕获，失败时按原方式展示。pre-commit 默认缓存 hook
-输出，因此 pre-push 的 unit-tests 入口使用 `--live`：有控制终端时实时镜像 pytest
-输出，同时保留 hook 的完整日志与失败退出码，失败时 pre-commit 可能再打印一次
-收集的日志；没有控制终端时回退标准输出，CI 要实时显示进度可直接调用测试脚本。
-已安装的 hooks 下次运行会读取新配置，无需重新安装；正在运行的测试不会切换
-显示模式。
+**实时进度。** `unit-tests.sh` 显示当前用例、结果与进度，pytest 仍捕获用例输出。
+[pre-push hook](../.pre-commit-config.yaml) 使用 `--live` 将进度同步到控制终端，
+并保留完整日志和失败退出码。失败时 pre-commit 可能重复输出日志，无终端时使用标准输出。
 
 ## 资源限制
 
 `quick-check.sh`、`lint.sh`、`fast-tests.sh` 和 `unit-tests.sh` 共用
-[`_resource_limits.sh`](../scripts/ci/_resource_limits.sh)。限制只作用于执行检查的
-shell 和其子进程，不修改启动它的交互 shell 或训练任务环境。已安装的 Git hooks
-会在下一次 commit / push 时自动使用这些设置，无需重新安装。
+[`_resource_limits.sh`](../scripts/ci/_resource_limits.sh)。限制适用于检查脚本及其子进程，
+包括编译器和数学库。直接运行 `python3 -m pytest` 不使用这些设置。
 
-| 资源 | 默认限制 |
-|---|---|
-| Linux CPU 亲和性 | 从当前允许集合中预留 4 个物理核及其全部超线程，其余 CPU 供所有后代进程共享；多插槽轮流预留 |
-| OpenMP / MKL / OpenBLAS / NumExpr 等线程池 | 每个池 1 个线程，覆盖继承的过大线程数 |
-| 编译 / Black 进程 | 最多 2 个，CPU 预算不足时进一步缩小 |
-| Ruff / tokenizers | Rayon 线程受限，关闭 tokenizers 的额外并行 |
-| pytest | 保留串行命令；如果外部启用 xdist auto，auto worker 数设为 1 |
-| CPU 调度优先级 | 支持的平台使用 nice 至少为 10，让常规交互进程优先 |
+| 变量 | 默认值 | 作用 |
+|---|---|---|
+| `TMA_CI_RESERVED_CORES` | `4` | 从继承的 CPU 集合中按插槽轮流预留物理核及其超线程，至少留一个核给检查。设为 `0` 不预留 |
+| `TMA_CI_MAX_CPUS` | 不额外限制 | 在预留之后进一步限制可用逻辑 CPU 数，取正整数 |
+| `TMA_CI_NUM_THREADS` | `1` | 覆盖继承的 OpenMP、MKL、OpenBLAS、NumExpr 和 Rayon 等线程池大小，取正整数，最多为可用 CPU 数 |
+| `TMA_UT_THREADS` | 沿用共享设置 | 仅在 `unit-tests.sh` 中额外设置 `OMP_NUM_THREADS`，不放宽共享的 `OMP_THREAD_LIMIT` 或其他已设线程池上限。设为 `0` 关闭这一步 |
+| `TMA_UT_NICE` | `10` | 仅在 `unit-tests.sh` 中给 pytest 追加 nice 增量，设为 `0` 关闭追加 |
 
-pytest 本身串行不代表底层数学库、编译器或子进程也是串行——真正占满机器的是每个
-测试进程及其子进程里 torch / OpenMP / BLAS 默认按物理核数开线程（128 核机器上
-torch 默认 64 线程）。Linux 的 CPU 亲和性限制为这些后代进程提供共同的 CPU 上限，
-线程设置进一步控制并发和空转；不支持 CPU 亲和性的平台会输出提示，只应用线程 /
-worker 限制。
-
-`TMA_CI_RESERVED_CORES` 默认 `4`，要求为非负整数；`0` 表示不预留。预留只从继承的
-CPU 亲和性集合中选择，至少保留一个物理核给 CI，不会扩大容器或父进程的允许范围：
-双路 64 物理核 / 128 逻辑 CPU 的机器每个插槽预留 2 核后，CI 可用 120 个逻辑 CPU。
-这只是让 CI 避开这些 CPU，不修改 sshd、其他任务或中断的亲和性，也不构成系统级
-独占分区；物理拓扑不可读取时提示并按逻辑 CPU 预留，不支持亲和性的平台无法预留
-实际 CPU。
-
-`TMA_CI_MAX_CPUS` 默认不额外设上限，显式设置时要求为正整数，在预留之后进一步
-收紧；`TMA_CI_NUM_THREADS` 默认 `1`，要求为正整数且不超过实际 CPU 预算。数学库
-线程与编译并发限制保留，开放 CPU 集合不增加 pytest worker 数。资源较紧时：
+共享脚本在系统支持时将 nice 值调到至少 10。无法获取物理拓扑时按逻辑 CPU 预留，
+不支持 CPU 亲和性时只限制线程和 worker 数。编译与 Black 最多使用 2 个 worker，
+tokenizers 关闭额外并行，pytest 默认串行，外部启用 xdist auto 时默认使用 1 个 worker。
 
 ```bash
-TMA_CI_MAX_CPUS=2 TMA_CI_NUM_THREADS=1 bash scripts/ci/unit-tests.sh
-TMA_CI_MAX_CPUS=2 git push
+# 限制整个测试进程树使用的 CPU 数
+TMA_CI_MAX_CPUS=2 bash scripts/ci/unit-tests.sh
+
+# 允许各线程池使用最多 4 个线程，保留共享脚本的 nice 设置
+TMA_CI_NUM_THREADS=4 TMA_UT_NICE=0 bash scripts/ci/unit-tests.sh
 ```
-
-测试收集范围仍为整个 `tests`，没有 marker 过滤、skip 或成功返回的旁路；这些设置
-影响运行速度，不代表全量 UT 已通过或所有 SSH 断连原因都已定位。
-
-**`unit-tests.sh` 的线程预算层。** 共享限制先把各线程池设为 1；此后脚本自身的
-旧参数层在 `OMP_NUM_THREADS` 未设置时为每个进程注入 `min(8, max(2, CPU/4))`
-个线程（128 核为 8），调用者已设置的沿用，并以 `nice +10` 降低调度优先级，避免
-pre-push 期间挤占登录会话导致 SSH 断开。需要调整时：
-
-```bash
-TMA_UT_THREADS=4 bash scripts/ci/unit-tests.sh   # 每进程线程预算
-TMA_UT_THREADS=0 bash scripts/ci/unit-tests.sh   # 不注入线程限制（旧行为）
-TMA_UT_NICE=0    bash scripts/ci/unit-tests.sh   # 不降低调度优先级
-```
-
-`TMA_UT_THREADS=0` 仅关闭这层预算，不撤销共享资源限制；旧 `TMA_UT_NICE` 在共享
-nice 基础上叠加。直接运行 `python3 -m pytest tests -q` 不经过这层保护。
 
 ## 专项策略与已知缺口
 
 ### FP8 硬件测试
 
-当前维护范围暂不验收 FP8 硬件执行，相关硬件测试使用带原因的无条件
-`pytest.mark.skip`，不按 TE 版本决定。范围包括 TE Float8 参数 / norm-linear、
-HF FP8 linear / experts、FP8 checkpoint / offload / byte routing，以及 MUSA
-UE8M0 的硬件存储与转换测试。这些 skip 表示未支持、未验收，不算作通过，也不据此
-证明这些路径原先的失败已修复。
+部分 FP8 设备测试带有明确原因的无条件 `pytest.mark.skip`，包括
+[TE Float8 参数迁移](../tests/test_torch_cuda.py)、[HF FP8 linear](../tests/test_fp8_block.py)、
+[experts](../tests/test_fp8_experts.py)、checkpoint 加载、offload、字节路由以及
+[UE8M0 存储与转换](../tests/test_ue8m0.py)。它们不随 TE 版本自动恢复，仍属未验收范围。
+恢复时应先核对依赖和设备，移除相应标记后保留原断言完整运行。
 
-FP8 的纯逻辑、参数、版本门控、签名、所有权和拒绝路径测试继续执行；普通
-BF16 / FP32 测试不受此策略影响。恢复 FP8 硬件验收时，应移除对应 skip，先验证
-依赖与运行环境，再保留原断言完整运行；不能用捕获任意异常后 skip 代替能力判断。
+FP8 的参数、门控、签名、所有权和拒绝路径测试继续执行。另有独立的设备验收，例如
+[DeepSpeed 双卡恢复](../tests/test_ds_context_fp8.py)要求 `TMA_RUN_INTEGRATION=1`、
+TE 2.20 和两张可见的 S5000，ZeRO-2 DelayedScaling FP8 的实测结果见
+[DeepSpeed 0.20.3 续验](PATCH_LEDGER.md#deepspeed-0203-续验2026-12-16)。
+[LLaMA-Factory 的 TE FP8 训练](../examples/llamafactory/VALIDATION.md#八卡-fp8)
+要求逐 rank 检查前向。各自的实测结果仅适用于对应组合。
+
+### 编译与图捕获
+
+按实际调用链区分 `torch.compile` 与 eager 图捕获。torch_musa 2.7.1 的编译相关失败
+单列为 `deferred_compile` 并保留原始结果。2.9.0 已有定向编译补丁和验收，不能沿用
+2.7.1 的延期分类。仅在预热后捕获 eager 图的用例仍需验收，详见
+[按软件栈区分的测试范围](../AGENTS.md#9-torchcompileinductor-按软件栈区分范围2026-10-21)。
 
 ### Qwen3-VL RMSNorm 镜像差异与覆盖缺口
 
-2026-11-16 按用户要求删除 `TestRMSNormMusa.test_forward_backward_and_delegation`：
+2026-11-16 移除 `TestRMSNormMusa.test_forward_backward_and_delegation`：
 镜像内 Transformers 5.16.1 将原始 RMSNorm 提前返回为 `torch.rms_norm`，BF16 输入
 和 FP32 weight 的输出变为 BF16，与官方链式实现的 FP32 不同。该差异尚未修复，
 潜在舍入、梯度和训练精度影响未完成对照验证。
@@ -136,7 +124,7 @@ BF16 / FP32 测试不受此策略影响。恢复 FP8 硬件验收时，应移除
 `tests/integration/test_rms_norm_musa.py` 保留自动激活、关闭自动通道
 （AUTOLOAD=0）和按 ID 禁用三项，不再提供所删方法的前反向有限性、前向误差及
 dtype 委托覆盖。adaptor 的混合 dtype 委托及按 ID 禁用会回到镜像中的原始方法，
-不能撤销镜像文件内这项改写。本轮仅确认三项可以收集，不能将用例减少或移除后
+不能撤销镜像文件内这项改写。当时仅确认三项可以收集，不能将用例减少或移除后
 无该失败项视为数值验收通过。逐 ID 状态见[台账](PATCH_LEDGER.md)。
 
 ### 历史临时 skip 均已恢复
@@ -146,7 +134,7 @@ replay 与不等长解码、Flash256、MATE reduction 梯度。原因多为 capt
 分配使默认模式失效，加上 MATE 0.2.4 backward 与 TileLang / TVM 接口不匹配；
 修复分别通过 `torch.musa-graph.relaxed-capture-allocation` 配置或 graph capture
 补丁，MATE 0.2.8 起原生 backward 可用后 `mate.tilelang.*` 已随 RC5 旧版退役。
-上述节点现均已恢复执行，不再有临时 skip；23 个 FP8 硬件 skip 策略独立保留。
+上述节点均已恢复执行。该轮另行登记的 23 个 FP8 硬件 skip 见[专项说明](#fp8-硬件测试)。
 graph capture 并非 RC5 引入：torch_musa 2.7.1 与 2.9.0 在相同 MUSA 4.3.8 上表现
 一致。逐节点决策证据见[台账](PATCH_LEDGER.md)。
 
@@ -253,9 +241,8 @@ from-import、失败重试、取消、多引擎、外部 profiler、第三方 sp
 
 RC5 的 Core / Bridge 直接导入曾暴露一类环境问题：训练 bash 的临时 `PYTHONPATH`
 不能修复独立 pytest 子进程的环境，正确做法是用已核验的 Core / Bridge 源码做
-editable 安装，再在无 `PYTHONPATH` 的新进程验证 import。仍开放的 graph / MATE
-依赖问题见[台账](PATCH_LEDGER.md)。不可将补丁按版本拒绝、用户要求的 FP8 skip
-或已有训练记录计作全量 UT 通过。
+editable 安装，再在无 `PYTHONPATH` 的新进程验证 import。graph / MATE
+的后续验证见[台账](PATCH_LEDGER.md)。门控拒绝、FP8 跳过和历史训练记录应单独列出。
 
 ### Trainer fused AdamW 两 rank 验收
 
@@ -285,7 +272,8 @@ FP32 主权重、loss scaler、scheduler 状态和 engine step。此入口不自
 FP8 kernel 已执行。多卡计数、seed 与清理应使用上游外部设备接口，已有
 [规范文件](../tests/transformers_musa_device_spec.py)提供真实 torch.musa 回调。
 
-安装本项目后，以下命令从规范文件所在目录运行（替换两个 checkout 的绝对路径）：
+安装 TMA 后，从设备规范文件所在目录运行以下命令。请替换两个 checkout 的绝对路径。
+这里单独测试 Transformers，因此用环境变量启用 TMA，无需更改上游测试代码。
 
 ```bash
 cd /path/to/training-musa-adaptor/tests
@@ -294,7 +282,7 @@ TRANSFORMERS_TEST_DEVICE=musa \
 TRANSFORMERS_TEST_DEVICE_SPEC=transformers_musa_device_spec.py \
 TORCH_DEVICE_BACKEND_AUTOLOAD=1 TRAINING_MUSA_ADAPTOR_AUTOLOAD=1 \
 MUSA_VISIBLE_DEVICES=0,1 \
-python -m pytest /path/to/transformers/tests/quantization/finegrained_fp8/test_fp8.py \
+python3 -m pytest /path/to/transformers/tests/quantization/finegrained_fp8/test_fp8.py \
   -q -k 'FineGrainedFP8ConfigTest or FP8LinearTest'
 ```
 

@@ -2,11 +2,15 @@
 
 [用户指南](README.md) · [Agent 规范](AGENTS.md) · [架构与生命周期](docs/design.md) · [补丁台账](docs/PATCH_LEDGER.md)
 
-本指南按一个补丁的完整生命周期组织：第 1 节上手与读代码，第 2–3 节实现补丁及其
-依赖与 Hook，第 4 节版本与配置边界，第 5 节验证，第 6 节提交、升级与退役。每个补丁
-的目标、条件、行为和退出依据应在一个文件内可以读懂，适用范围由验证证据限定。
-逐 ID 验证状态只在[台账](docs/PATCH_LEDGER.md)维护；coding agent 的流程约束另见
-[AGENTS.md](AGENTS.md)。
+第一次贡献可以从一个可复现的上游失败开始。修复一个调用点，保留其他输入的原有行为，
+并说明如何验证和何时可以移除补丁。
+
+| 任务 | 参考 |
+|---|---|
+| 为新框架找出兼容性问题 | [在 MUSA 上运行上游测试、归因和复验](docs/testing.md#适配一个上游框架) |
+| 新增或修改补丁 | [开发环境](#开发环境) · [完整示例](#一个完整的例子) · [前置依赖和 Hook](#3-前置依赖可选后端与-hook) |
+| 适配上游新版本 | [核对版本边界](#version_gates-的必做核查) · [补齐回归](#5-验证改动) · [更新台账](docs/PATCH_LEDGER.md) |
+| 提交改动或维护发行包 | [交付记录](#交付记录) · [构建和验收](#构建-wheel-与发布验收) · [发布到 PyPI](#发布到-pypi) |
 
 ## 1. 上手
 
@@ -17,14 +21,15 @@
 绑定等公共机制；`patches/` 按适配领域组织普通补丁工厂；`ops/` 与 `backends/` 只
 存放确有真实共享调用方的计算或设备逻辑。
 
-作者接口从 `training_musa_adaptor` 包根导入；补丁注册集中在
+补丁注册集中在
 [`patches/__init__.py`](src/training_musa_adaptor/patches/__init__.py) 的
 `_REGISTRATION` 序表，按应用顺序排列。新增普通适配通常只需四步：补丁模块、
 注册、测试和台账，不改引擎。
 
 ### 开发环境
 
-在已有且匹配的厂商环境内，从仓库根目录执行：
+日常训练用 `pip install training-musa-adaptor` 安装发行版即可，详见[快速上手](README.md#快速上手)。
+开发和测试本仓库时，在配好依赖的独立环境中，从仓库根目录执行以下命令。
 
 ```bash
 python3 -m pip install --no-deps -e .
@@ -32,22 +37,22 @@ python3 -m training_musa_adaptor list --suites
 bash scripts/ci/quick-check.sh
 ```
 
-轻量依赖、pytest 和质量工具需预先可用；`--no-deps` 不安装它们。各测试入口的
-实际执行范围、资源限制和验收层级见[测试与验证](docs/testing.md)。
+`--no-deps` 保留现有软件栈，运行依赖、pytest 和质量工具需预先准备。
+具体要求见[测试环境与入口](docs/testing.md#环境与入口)。
 
 ## 2. 实现一个 AttrPatch
 
 ### 先有证据
 
 先复现一个具体调用点，记录上游文件与符号、发行包与源码 revision、实际输入和
-失败现象。区分接口兼容、数值错误与性能优化：没有证据表明上游不支持的路径，
-不应先安装兜底。优先替换一个函数或方法，避免复制上游模块、修改 site-packages
-或替换整个框架。
+失败现象。区分接口兼容、数值错误与性能问题，先写能暴露问题的回归，再实现修复。
+优先替换一个函数或方法，避免复制上游模块、修改 site-packages 或替换整个框架。
 
 ### 一个完整的例子
 
-下面是仓库中 [RMSNorm 补丁](src/training_musa_adaptor/patches/transformers/rms_norm.py)
-的缩短版，展示完整写法；它已注册，请勿再次添加同一个 ID：
+下面的代码只用于在 TMA 仓库内开发补丁，训练脚本无需添加这些代码。
+示例节选自已注册的 [RMSNorm 补丁](src/training_musa_adaptor/patches/transformers/rms_norm.py)，
+相对导入以该文件所在的包为准。请勿重复注册同一 ID。
 
 ```python
 # 位于 patches/transformers/ 内的补丁模块。
@@ -55,7 +60,7 @@ from __future__ import annotations
 
 from functools import wraps
 
-from training_musa_adaptor import AttrPatch
+from ..._engine import AttrPatch
 
 
 def replace_rms_norm(original):
@@ -98,7 +103,8 @@ PATCHES = (
 输出提升规则。`wraps` 保留可读元信息，但不自动保证签名、返回结构、autograd 或
 RNG 等价。替换已有方法或函数时默认保持目标签名（参数名、顺序、种类、默认值、
 注解、返回结构与非法调用的拒绝行为）；确需覆盖多个已核实的上游签名时说明理由、
-限定范围并逐一验证调用契约。
+限定范围并逐一验证调用契约。用 `inspect.signature(wrapper, follow_wrapped=False)`
+检查包装函数自身声明，并验证合法和非法调用的实际行为。
 
 ### 工厂和字段约定
 
@@ -171,8 +177,8 @@ applied 状态。
 证明，已知越界也不能用探针绕过；没有生产用全局 ignore gate 开关。当前 Megatron
 门控依据见 [`patches/megatron/__init__.py`](src/training_musa_adaptor/patches/megatron/__init__.py)。
 
-新建补丁、改变目标 / 调用契约或调整 gate 前，按 [AGENTS.md 第 6 节](AGENTS.md)的
-version_gates 必做核查比较上游实际源码：定位发行 tag 对应 commit，阅读边界两侧的
+新建补丁、改变目标 / 调用契约或调整 gate 前，按[多版本核查清单](AGENTS.md#version_gates-的必做核查)
+比较上游实际源码。定位发行 tag 对应 commit，阅读边界两侧的
 目标与调用方源码，按契约确定上下界，记录边界依据与固定 revision。源码核对到某
 版本只证明对应接口仍存在，不代表整个版本硬件验证通过；源码核查、硬件验证和完整
 训练分别记录，不把开放版本上界当作兼容承诺。接口发生变化时，优先用独立、范围
@@ -224,21 +230,17 @@ version_gates 必做核查比较上游实际源码：定位发行 tag 对应 com
 
 ## 5. 验证改动
 
-优先运行与改动相关的现有测试；引擎、导入和配置变更覆盖公共机制与真实入口。
-完整检查入口是 `bash scripts/ci/pre-push.sh`（lint + pytest）：收集整个 `tests`，
-没有 marker 过滤，有硬件时会启动设备子进程。`unit-tests.sh` 默认限制每个测试
-进程的线程预算并降低调度优先级（`TMA_UT_THREADS=0` 恢复旧行为），避免全量测试
-挤占登录会话；各入口的实际执行范围与资源限制见[测试与验证](docs/testing.md)。
+按[改动类型](docs/testing.md#与改动相称的验证)选择验证范围。文档可单独运行
+`python3 scripts/ci/check_docs.py`，并人工核对命令、补丁 ID 和示例含义。
+`bash scripts/ci/fast-tests.sh` 适合开发中快速检查。提交前的完整检查
+`bash scripts/ci/pre-push.sh` 依次运行 lint 和整个 `tests/`，有设备时可能启动硬件测试。
+运行前核对[资源限制](docs/testing.md#资源限制)。
 
 ### 单元测试实现原则：精简且覆盖关键契约
 
 按真实契约与失效方式组织测试，最小桩不依赖本机上游版本，不用 skip 掩盖契约
 错误。参数化等价边界，避免复述实现和无意义组合；保留异常、非 MUSA、前反向和
-恢复的独有覆盖。详细规则、命令和验收层级见[测试与验证](docs/testing.md)。
-
-文档变更检查本地链接、命令、ID、示例语法和源码一致性；一次性 review/实验的结论
-以行内文字或台账条目写入对应文档并注明日期与环境，用户使用方式进入对应指南，
-逐 ID 状态只维护在[台账](docs/PATCH_LEDGER.md)。
+恢复的独有覆盖。具体要求见[测试分层与案例选择](docs/testing.md#单元测试实现原则精简且覆盖关键契约)。
 
 ### 构建 wheel 与发布验收
 
@@ -252,37 +254,26 @@ python3 -m pip wheel --no-deps --no-build-isolation --no-cache-dir \
   --wheel-dir "$release_root/dist" "$release_root"
 ```
 
-验收要点：wheel 内容与源码一致（含 `_engine/`、`patches/torch/`、`py.typed`、
-`_site_bootstrap.py` 和发行元数据，不含已删除的旧模块），wheel 根还必须包含
-`training_musa_adaptor.pth`：pyproject 的 data-files 只能落到 `.data/data/`
-子目录、进不了 wheel 根，仓库根 [`setup.py`](setup.py) 的 build_py 子类把它从
-`src/` 复制到构建产物根，源文件缺失时构建直接报错。`.pth` 引导行为本身由
-[`tests/test_site_bootstrap.py`](tests/test_site_bootstrap.py) 的 `-S` 子进程矩阵
-覆盖（临时 site 根执行真实 `.pth` 行），发布验收只需确认该行随 wheel 进入安装根。
+在临时环境分别验收 wheel 和 editable 安装，每次都从仓库外启动新进程。
 
-editable（PEP 660）安装与 wheel 的对齐由仓库根的 [`build_backend.py`](build_backend.py)
-承担：pyproject 以 `build-backend = "build_backend"` + `backend-path = ["."]` 启用
-in-tree 后端，模块级 `__getattr__` 把未覆盖的 hook 原样透传给
-`setuptools.build_meta`（`build_wheel` 仍走上面 build_py 的老路）；唯一覆盖的
-`build_editable` 在 setuptools 产出 editable wheel 后，把 `src/` 下的同名 `.pth`
-追加到 wheel 根并补一行 RECORD（sha256/size），pip 卸载时一并移除。根因是
-setuptools 的 editable_wheel 对 src 布局用 `_StaticPth` 策略、不收集任何 build_py
-产物；wrapper 只依赖 PEP 517 hook 签名、wheel zip 布局与 RECORD 行格式这些公开
-契约，不触碰 setuptools 私有内部（setuptools >= 64 即可）。`MANIFEST.in` 必须继续
-包含 `build_backend.py`，否则 sdist 安装导入不到自己的后端；后端契约由
-[`tests/test_build_backend.py`](tests/test_build_backend.py) 覆盖。维护注意：
-editable 安装后每次解释器启动都会 import 实时源码树（`__editable__` 指向
-checkout），源码处于编辑中间态时 site 会打印导入错误但不中断解释器（site 捕获
-`.pth` 行的异常）；`pip install -e .` 也会在 `src/` 下重建 egg-info。
-`torch.backends` 与诊断 CLI entry point 存在；
-在临时环境安装 wheel 后，于仓库外新进程确认 `training_musa_adaptor.__file__` 不是
-editable checkout，仅 import 本包无副作用、显式 install / uninstall 可用；editable
-安装同样在临时环境验收：site-packages 根同时出现 `__editable__` 路径行与
-`training_musa_adaptor.pth`，新进程的启动环境引导与 wheel 安装一致，`pip uninstall`
-后两者一并移除；并在具备 torch 的环境验证真实 `import torch` 自动入口、白名单
-自动侦测与 AUTOLOAD 的 0/1 覆盖。graph TLS 修复还要求 wheel 包含 `_native/tls_owned.cpp` 且不含临时编译
-的 `.so`、对象文件或 Ninja 缓存。系统环境已有安装的通过结果不算 wheel 验证；
-entry point 是否存在由发行元数据决定，仅在源码上设置 `PYTHONPATH` 不能覆盖这一项。
+| 检查项 | 通过条件 |
+|---|---|
+| wheel 内容 | 源码与发行元数据齐全，包括 `_engine/`、`patches/torch/`、`config.toml`、`py.typed`、`_site_bootstrap.py` 和 `_native/tls_owned.cpp`。不含旧模块、临时 `.so`、对象文件或 Ninja 缓存 |
+| 启动引导 | `training_musa_adaptor.pth` 安装在 `site-packages` 根目录。editable 安装还应有指向 checkout 的 `__editable__` 路径行，卸载后两者均移除 |
+| 模块与入口 | 核实 `training_musa_adaptor.__file__` 指向待测副本，检查 `torch.backends` 和 CLI 入口。单独导入包不安装补丁，显式 `install()` / `uninstall()` 可用 |
+| 运行时 | 两种安装方式启动时的环境引导一致。在有 torch 的环境验证真实 `import torch`、框架白名单和 `TRAINING_MUSA_ADAPTOR_AUTOLOAD` 的 `0` / `1` 覆盖 |
+
+只设 `PYTHONPATH` 无法验证发行元数据、入口或 `.pth`。两种构建都使用
+[同一份引导文件](src/training_musa_adaptor.pth)，但安装路径的处理方式不同。
+
+- **普通 wheel** 由 [`setup.py`](setup.py) 的 `build_py` 将文件复制到构建产物根目录。
+  使用 setuptools 的 `data-files` 会把文件放进 `.data/data/`，Python 启动时不会执行它。
+- **editable** 由 [`build_backend.py`](build_backend.py) 的 `build_editable` 将文件补入
+  PEP 660 wheel 根目录，并更新 `RECORD` 的哈希与大小。其他 hook 委托给
+  `setuptools.build_meta`。[MANIFEST.in](MANIFEST.in) 必须保留构建后端和引导文件。
+  editable 安装会重建 `src/` 下的 egg-info，源码编辑到一半时可能在解释器启动时报告导入错误。
+
+相关回归见[启动引导测试](tests/test_site_bootstrap.py)和[构建后端测试](tests/test_build_backend.py)。
 
 ### 发布到 PyPI
 
@@ -292,8 +283,8 @@ entry point 是否存在由发行元数据决定，仅在源码上设置 `PYTHON
 构建任务 checkout 该 Release 的 tag，核对 tag 与 `pyproject.toml` 的版本完全一致，
 构建并检查 wheel，再把同一个构建产物交给发布任务。工作流不上传 sdist。
 
-首次发布前，核对 [LICENSE](LICENSE) 与 [NOTICE](NOTICE) 已包含获批的许可和归属信息，
-再完成一次性配置。
+以下是官方仓库的发布配置，日常贡献无需操作。维护者调整发布流程时，请核对
+[LICENSE](LICENSE)、[NOTICE](NOTICE) 以及以下设置。
 
 1. 在 GitHub 仓库的 Settings → Environments 创建 `pypi`，将部署 tag 限制为 `v*`，
    并按需要添加人工审批。
@@ -323,8 +314,10 @@ OIDC 获取临时凭据，无需保存 PyPI API token。
 
 ### 可审查的改动
 
-一个补丁改动通常包含：复现与证据、实现和维护说明、对应回归、逐 ID 台账更新，
-以及受影响的配置/用户文档。先说明具体触发场景与结果，再列验证，不把工作日志当
+一个补丁改动通常包含复现与证据、实现和维护说明、对应回归、逐 ID 台账更新，
+以及受影响的配置和专题文档。根 README 保持简短，按[维护约定](AGENTS.md#7-文档与证据维护)决定是否需要同步中英文首页。
+实验结论注明日期与环境，逐 ID 验证状态只在
+[台账](docs/PATCH_LEDGER.md)维护。先说明具体触发场景与结果，再列验证，不把工作日志当
 PR 描述。尽量在一份补丁内完成普通功能；需要改公共机制时解释现有机制为何不足。
 
 ### 上游升级

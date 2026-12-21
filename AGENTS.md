@@ -251,6 +251,9 @@ TMA_RUN_INTEGRATION=1 MEGATRON_LM_PATH=/path/to/Megatron-LM \
 
 ### 新补丁或新框架
 
+首次全量适配框架或升级已有全量适配时，使用 [TMA 全量适配 skill](skills/tma-full-adaptation/SKILL.md)。
+单个补丁的开发和定向回归按下述流程执行。
+
 定位独立调用点 → 证明缺口 → 选择 AttrPatch（仅必要时 Hook）→ 写完整维护字段与门控
 → 明确注册 → 补相关回归 → 更新逐 ID 台账 → 验证实际入口。
 新增框架的自动激活至少覆盖 torch-first 与 framework-first；确认没有 Megatron 时仍可用。
@@ -295,9 +298,18 @@ mcore-bridge 与 Megatron-Bridge 是不同项目，不混用名称、模块路�
 
 ## 7. 文档与证据维护
 
+**非必要不修改根目录 `README.md` 和 `README.en.md`。** 首页面向首次使用者，保持简短。
+只有用户明确要求，或安装、默认启动、主要框架与版本范围等变化会让首页失实时，才同步修改中英文对应段落。
+日常补丁增删、单项门控变化、复测结果、排查步骤和内部开发流程，按下表更新对应文档。
+不要在首页累积逐版本变更记录或验收日志。
+
+公开安装示例使用 [PyPI](https://pypi.org/project/training-musa-adaptor/) 的 `pip install training-musa-adaptor`。
+训练示例依赖 PyTorch 的自动入口，通常只需 `import torch`。不要示范手动导入 torch_musa 或 TMA
+来激活适配。需要特殊初始化时，说明由哪个启动脚本负责，并将实现细节留在开发文档或源码中。
+
 | 变更内容 | 同步位置 |
 |---|---|
-| 用户可见配置/安装/行为 | README.md；英文入口 README.en.md 的对应说明 |
+| 用户可见的配置、安装和运行行为 | [配置参考](docs/configuration.md)、[兼容性说明](docs/compatibility.md)、[排查指南](docs/troubleshooting.md)或相应示例。仅在满足上面的条件时同步中英文首页 |
 | 机制、作者接口与开发步骤 | CONTRIBUTING.md；必要时设计入口/架构基线 |
 | Agent 流程、质量门禁和维护约束 | AGENTS.md，与实际 scripts/ci 一致 |
 | patch 新增、变体、退役与验证 | docs/PATCH_LEDGER.md 的明确 ID 条目 |

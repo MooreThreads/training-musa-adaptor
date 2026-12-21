@@ -30,15 +30,17 @@ MFSDPv2 下实测 `40/40` 个 `WanLayerWithAdaLN` 在 `dp_cp=8` 上完成 `Shard
 
 ## 前提
 
-- 使用已预装 `megatron-core 0.20.1`、`megatron-bridge 0.7.1`、`transformer-engine 2.20.2` 与 `training-musa-adaptor` 的 MUSA 镜像。
+- 准备与上述版本匹配的 MUSA 训练环境和 TMA 仓库。启动器会将仓库的 `src/` 加入 `PYTHONPATH`。若安装的 Core 缺少 `megatron/core/datasets/Makefile`，请将 `MEGATRON_LM_PATH` 指向匹配的 Megatron-LM 源码目录。
 - 8 张 MTT S5000 卡空闲（可通过 `mthreads-gmi` 确认）。
 - 环境中已安装 **`diffusers`**（必需：Bridge 的 `WanModel` 直接导入 `diffusers.models.embeddings.Timesteps`，实测 `0.43.0`）与 **`megatron-energon`**（加载真实 Energon WebDataset 时必需，实测 `7.4.1`）。脚本不自动下载模型/数据，也不安装依赖；如镜像未预装，请先在当前虚拟环境中安装：
 
 ```bash
-pip install diffusers megatron-energon
+python3 -m pip install diffusers megatron-energon
 ```
 
 - 启动脚本与 Python 入口默认设置 `TORCHDYNAMO_DISABLE=1`，不启用 `torch.compile`。
+
+首次试跑可直接跳到[运行](#运行)，使用合成数据检查启动和训练。要对照 H20 的结果，按[精度对齐步骤](ACCURACY.md#mfsdpv2-精度对齐复现-sop)准备固定输入。这两种方式都可以跳过下面的 OpenVid-1M 预处理。
 
 ## 数据下载与预处理（OpenVid-1M）
 
@@ -46,20 +48,19 @@ pip install diffusers megatron-energon
 
 ### 1. 从网上下载 OpenVid-1M 视频分片与标注表
 
-OpenVid-1M 托管在 Hugging Face [`nkp37/OpenVid-1M`](https://huggingface.co/datasets/nkp37/OpenVid-1M)，下载需先申请 Hugging Face Access Token（`HF_TOKEN`）；国内网络可将 `HF_ENDPOINT` 设为 `https://hf-mirror.com`：
+OpenVid-1M 托管在 Hugging Face [`nkp37/OpenVid-1M`](https://huggingface.co/datasets/nkp37/OpenVid-1M)。以下命令从官方站点下载，请先在本地设置有读取权限的 `HF_TOKEN`。
 
 ```bash
 export PROCESSED_DATA_PATH=/path/to/openvid_work
 mkdir -p "$PROCESSED_DATA_PATH" && cd "$PROCESSED_DATA_PATH"
 
-export HF_ENDPOINT="${HF_ENDPOINT:-https://huggingface.co}"  # 国内可改为 https://hf-mirror.com
-export HF_TOKEN=<your_hf_token>
+: "${HF_TOKEN:?请先设置 Hugging Face 访问令牌}"
 
 # 下载第 1 个视频分片压缩包与对应标注 CSV（可按需追加 part_2、part_3 等）
 wget --header="Authorization: Bearer ${HF_TOKEN}" \
-    "${HF_ENDPOINT}/datasets/nkp37/OpenVid-1M/resolve/main/OpenVidHD/OpenVidHD_part_1.zip"
+    "https://huggingface.co/datasets/nkp37/OpenVid-1M/resolve/main/OpenVidHD/OpenVidHD_part_1.zip"
 wget --header="Authorization: Bearer ${HF_TOKEN}" \
-    "${HF_ENDPOINT}/datasets/nkp37/OpenVid-1M/resolve/main/data/train/OpenVidHD.csv"
+    "https://huggingface.co/datasets/nkp37/OpenVid-1M/resolve/main/data/train/OpenVidHD.csv"
 ```
 
 ### 2. 下载数据编码所需的 Wan2.1 VAE 与文本编码器权重
@@ -69,8 +70,8 @@ wget --header="Authorization: Bearer ${HF_TOKEN}" \
 ```bash
 export WAN_ENCODER_MODEL=/path/to/Wan2.1-T2V-1.3B-Diffusers
 
-# 方式 A：Hugging Face（国内可先 export HF_ENDPOINT=https://hf-mirror.com）
-huggingface-cli download Wan-AI/Wan2.1-T2V-1.3B-Diffusers \
+# 方式 A：Hugging Face
+hf download Wan-AI/Wan2.1-T2V-1.3B-Diffusers \
     --local-dir "${WAN_ENCODER_MODEL}"
 
 # 方式 B：ModelScope
@@ -133,15 +134,25 @@ ls -la "${DATASET_PATH}" "${DATASET_PATH}/.nv-meta"
 
 ## 运行
 
-在仓库根目录设置路径与仓库外的输出目录（始终使用新的 `OUT`，不要覆盖已有 `train.log`）：
+在训练环境中设置仓库路径和解释器。以下命令默认由启动器为每次运行新建独立的 `/tmp` 输出目录。如需持久保存，请为每条命令指定仓库外的新 `OUT`。
 
 ```bash
 export ADAPTOR=/path/to/training-musa-adaptor
-export DATASET_PATH=/path/to/prepared_dataset_wds
-export OUT="/tmp/wan21_runs/run_$(date +%Y%m%d_%H%M%S)"
+export PYTHON_BIN="$(command -v python3)"
+unset OUT
 launcher="$ADAPTOR/examples/megatron_bridge/wan21/run_wan21_14b_bridge.sh"
 
 mthreads-gmi
+
+# 合成数据试跑（不读磁盘数据，仍使用完整 40 层 14B 模型和 8 张卡）
+USE_MOCK=1 TRAIN_ITERS=3 NUM_WORKERS=0 SEQ_LENGTH=1024 bash "$launcher" \
+    dataset.F_latents=1 dataset.H_latents=64 dataset.W_latents=64
+```
+
+真实数据训练需将 `DATASET_PATH` 指向上一步生成的目录。按需选择一种配置。
+
+```bash
+export DATASET_PATH=/path/to/prepared_dataset_wds
 
 # 官方并行配置（TP2 / PP1 / CP4 / SP，真实数据）
 TRAIN_ITERS=20 bash "$launcher"
@@ -150,22 +161,9 @@ TRAIN_ITERS=20 bash "$launcher"
 MFSDP_V2=1 TRAIN_ITERS=20 bash "$launcher"
 ```
 
-`worker35020` 示例：
+可在命令末尾覆盖 Hydra 配置（Python 入口另支持 `--help`）。
 
 ```bash
-export ADAPTOR=/home/training-musa-adaptor
-export DATASET_PATH=/mnt/his_test/OpenVid-1M-sample/prepared_dataset_wds
-export OUT="/data/wan21_runs/demo_$(date +%Y%m%d_%H%M%S)"
-```
-
-快速验证与参数覆盖示例：
-
-```bash
-# 合成数据快速冒烟（不读磁盘数据，仍保留完整 40 层 14B 模型；patchify 后为 1,024 token）
-USE_MOCK=1 TRAIN_ITERS=3 NUM_WORKERS=0 SEQ_LENGTH=1024 bash "$launcher" \
-    dataset.F_latents=1 dataset.H_latents=64 dataset.W_latents=64
-
-# 尾部 Hydra 覆盖（Python 入口另支持 --help）
 TRAIN_ITERS=5 bash "$launcher" rng.seed=1234 logger.log_interval=1
 ```
 

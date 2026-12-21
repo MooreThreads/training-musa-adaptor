@@ -1,6 +1,6 @@
 # Qwen3-30B-A3B MoE 预训练示例（纯 Megatron-Core）
 
-[项目首页](../../../README.md) · [兼容性](../../../docs/compatibility.md) · [逐 ID 台账](../../../docs/PATCH_LEDGER.md)
+[项目首页](../../../README.md) · [环境与启动](#三前提与运行方式) · [兼容性](../../../docs/compatibility.md) · [逐 ID 台账](../../../docs/PATCH_LEDGER.md)
 
 本示例使用 training-musa-adaptor 在 **8 × MTT S5000（80 GB）** 上通过上游 **Megatron-LM / Megatron-Core 0.20.1** 原生入口（`pretrain_gpt.py`）运行 **Qwen3-30B-A3B** 预训练。全流程不修改框架源码、不引入额外自定义计算 kernel，使用原生 MCCL `alltoall` 通信，并始终保持 **纯 BF16 + 无损 FP32 主权重 + 100% FP32 Adam 优化器状态（`exp_avg` / `exp_avg_sq` 均为 FP32）**。
 
@@ -94,7 +94,8 @@
 
 ### 前提
 
-- 已预装 MUSA 厂商栈（`torch_musa`、`TransformerEngine`、`MATE`、`safetensors`）以及带 `fused_weight_gradient_mlp_cuda` 扩展的 `apex`（开启 Megatron 默认梯度累积融合以获得 4K `~19.8%` / 8K `~26.7%` 0 重算性能；若环境未编译该扩展，启动脚本会自动附加 `--no-gradient-accumulation-fusion` 降级运行）。
+- 按[项目首页](../../../README.md#快速上手)准备训练环境，另需 Transformer Engine、MATE 和 `safetensors`。启动脚本会把本仓库的 `src/` 放入 `PYTHONPATH`，复现时请记录实际使用的 TMA 源码版本。
+- 梯度累积融合需要 Apex 的 `fused_weight_gradient_mlp_cuda` 扩展。缺少该扩展时，脚本自动追加 `--no-gradient-accumulation-fusion`。比较性能时请采用对应的基线。
 - 本地已有 Megatron-LM 0.20.1 源码目录（`MEGATRON_LM_PATH`，需包含 `pretrain_gpt.py` 与 `megatron/core/package_info.py`，并确保 Python 对应版本的 `megatron.core.datasets.helpers_cpp` 可导入）。
 - 本地已有完整的 `Qwen3-30B-A3B-Base` HF 目录（含 `config.json`、`model.safetensors.index.json`、全部分片及 tokenizer 文件）；使用真实数据时另需 Megatron 索引数据（`<DATA_PATH>.bin` 与 `<DATA_PATH>.idx`）。
 - 8 张 MTT S5000 空闲；脚本不自动下载模型或数据，也不安装依赖。

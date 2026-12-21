@@ -56,20 +56,10 @@ export OUT=/path/to/runs/qwen3-vl-check
 TRAIN_ITERS=5 bash examples/megatron_bridge/qwen3_vl/run_qwen3_vl_bridge.sh
 ```
 
-worker35020 示例：
-
-```bash
-export ADAPTOR=/home/training-musa-adaptor
-export WORKDIR=/home/training-suite-adaptor
-export MODEL_PATH=/mnt/his_test/models/Qwen3-VL-32B-Instruct
-export DATASET_ROOT=/mnt/his_test/datasets/LLaVA-Pretrain
-export OUT="$WORKDIR/runs/qwen3_vl_32b_$(date +%Y%m%d_%H%M%S)"
-```
-
 脚本在创建输出和启动 worker 前检查解释器、目录及必要输入文件，并将输入目录转为绝对路径；
 启动 worker 前还确认 `megatron.bridge` / `megatron.core` 可导入并打印其版本与位置。
 默认使用 PATH 中的 `python3`，可通过 `PYTHON_BIN`
-指定训练解释器。入口显式安装适配器，无需依赖自动加载。
+指定训练解释器。启动器将本仓库的 `src/` 加入 `PYTHONPATH`，Python 入口负责启用 TMA。
 
 | 参数 | 默认值 | 用途 |
 |---|---|---|
@@ -84,7 +74,7 @@ export OUT="$WORKDIR/runs/qwen3_vl_32b_$(date +%Y%m%d_%H%M%S)"
 尾部 `key=value` 作为 Bridge 配置覆盖，例如：
 
 ```bash
-bash examples/megatron_bridge/qwen3_vl/run_qwen3_vl_bridge.sh train.global_batch_size=32
+OUT=/path/to/runs/qwen3-vl-gbs32 bash examples/megatron_bridge/qwen3_vl/run_qwen3_vl_bridge.sh train.global_batch_size=32
 ```
 
 脚本带有指定栈的 MCCL / TE 运行参数，并在最后强制 `checkpoint.save=null`；

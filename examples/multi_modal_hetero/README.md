@@ -4,7 +4,7 @@
 
 **多模态异构**是一套面向多模态大模型（MLLM）训练的异构并行调度方案。它的核心思路是：**把视觉编码器（ViT）与语言模型（LLM）的并行策略彻底解耦**——让 LLM 沿用最适合自己的深流水线 / 专家并行（如 `PP8`、`PP4+EP2`），让 ViT 扩展到全卡做数据并行，再进一步将 ViT 计算藏入 LLM 的流水线气泡中，兼顾高吞吐与显存余量。
 
-> **快速上手**：如需直接在 8 × MTT S5000 上运行 Qwen3.5-VL（9B / 27B / 35B-A3B），直接查阅 [Qwen3.5-VL 运行 SOP](qwen35/README.md)（内置标定好的默认调度参数，开箱即跑）。
+> 初次试跑可用 [8 卡合成数据基准](#4-如何使用)。已准备 DCVLM 数据和索引时，参见 [Qwen3.5-VL 单机训练](qwen35/README.md)或[双机实验](vit_bubble/README.md)。
 
 ---
 
@@ -82,14 +82,14 @@
 | [run_colocated_bubble_benchmark.py](run_colocated_bubble_benchmark.py) | 零下载、纯合成的 5 模式对比与续训等价校验脚本 |
 | [variable_vlm_mock.py](variable_vlm_mock.py) | 变分辨率合成多模态数据生成器（供上述基准脚本使用） |
 
-- **启用方式**：安装 `training-musa-adaptor` 后与普通补丁一样**默认开启**（`import megatron.bridge` 时自动生效），无需额外开关。
+- **启用方式**：TMA 默认启用 `multi_modal_hetero` 套件。导入 Megatron-Bridge 可触发 TMA 自动激活，下面的纯 Core 基准则在脚本内显式激活。
 
 - **零下载 8 卡快速验通**：
 
 ```bash
 cd /path/to/training-musa-adaptor
 PYTHONPATH=$PWD/src \
-  /opt/venvs/py312/bin/python -m torch.distributed.run --standalone --nproc_per_node=8 \
+  python3 -m torch.distributed.run --standalone --nproc_per_node=8 \
   examples/multi_modal_hetero/run_colocated_bubble_benchmark.py \
   --pp 4 --dp 2 --steps 3 --num-microbatches 8
 ```

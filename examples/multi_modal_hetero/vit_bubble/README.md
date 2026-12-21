@@ -1,6 +1,8 @@
 # ViT-in-PP-Bubble：多模态流水线气泡计算重叠（Megatron-MIMO）
 
-本目录提供面向多模态大模型训练（**Qwen3.8-27B Dense** 与 **Qwen3.5-35B-A3B MoE**）的 **ViT-in-Bubble 在线气泡调度系统**、**跨 MB 视觉负载均衡**、**Schedule-Aware Offload v2** 以及 **MTT S5000 MUSA 算子优化**，帮助团队成员快速理解原理并一键复现实验。
+[多模态异构总览](../README.md) · [单机 8 卡示例](../qwen35/README.md) · [双机实验](#4-如何复现实验)
+
+本目录提供 Qwen3.8-27B Dense 与 Qwen3.5-35B-A3B MoE 的双机训练示例，展示如何在语言模型流水线的空闲时段执行视觉计算，并配合跨微批负载均衡与异步卸载。
 
 ---
 
@@ -13,15 +15,15 @@
 
 **ViT-in-Bubble** 通过四项协同技术解决上述瓶颈：
 
-- **离线标定 + 在线纯 CPU 动态排期（`planner/decoupled_winplan.py`）**：
+- **离线标定 + 在线纯 CPU 动态排期（[planner.py](../../../src/training_musa_adaptor/integrations/multi_modal_hetero/bubble_schedule/planner.py)）**：
   - **训练开始前（离线标定一次）**：按模型/切层标定各 Stage 四类气泡预算、各路径 ViT 单位墙钟速率（`ms/kpatch`）以及两层显存护栏；换模型或切层时只需调整环境变量，调度代码零改动。
   - **训练中每一步（在线纯 CPU 计算，`< 0.5 ms/步`，零跨卡控制通信）**：同副本各卡读取完全一致的主机侧图片尺寸（`grid_thw`），独立算出逐 bit 一致的 `StepSchedule` IR，并在发车前于 CPU 端静态校验计算 exact-once 守恒、因果依赖与 P2P 1-to-1 配对防死锁。
-- **零额外算量的前反向跨卡解耦（`schedule/engine.py`）**：
+- **零额外算量的前反向跨卡解耦（[engine.py](../../../src/training_musa_adaptor/integrations/multi_modal_hetero/bubble_schedule/engine.py)）**：
   - 由于默认 ViT 训练本身开启重算（总算量 $2F+1B$），解耦时浅层卡在气泡中只跑 `torch.no_grad()` 前向（$1F$，无需保存激活），把视觉 embedding 传给 LLM；深层卡收到梯度后利用排空阶段腾出的大块空闲显存，从原始像素本地重建前向并完成反向（$1F+1B$），**总计算量仍为 $2F+1B$ 分毫不增**，同时释放出完整的跨卡排期自由度；当同卡同时具备合适的前、反向窗口时，仍优先同卡留图复用以省去一次前向。
-- **四类窗口填充 + 跨 MB 视觉负载均衡（`planner/winplan.py`）**：
+- **四类窗口填充 + 跨 MB 视觉负载均衡（[colocated_winplan.py](../../../src/training_musa_adaptor/integrations/multi_modal_hetero/colocated_winplan.py)）**：
   - 按顺序填充**冷却短窗**（单微批按图片边界 min-max 切 1–4 块）、**排空尾窗**（精确 0/1 背包，填充率约 99%）、**首反向窗**与**首前向窗**；超出气泡容量的前反向平滑回流至 Phase 1/3，由**跨 MB 视觉负载均衡**按图片/帧粒度均摊至全卡。
 - **Schedule-Aware Offload v2 与 MUSA S5000 算子优化（`musa_ops/`）**：
-  - `BubbleVitOffload` 在 LLM 1F1B 期间将 ViT 激活、权重与梯度卸载至主机内存，并在每张卡首个 ViT 反向窗口到达前按调度表精准预取回显存；
+  - [BubbleEncoderOffload](../../../src/training_musa_adaptor/integrations/multi_modal_hetero/encoder_offload.py) 在 LLM 1F1B 期间将 ViT 激活、权重与梯度卸载至主机内存，并在每张卡首个 ViT 反向窗口到达前按调度表精准预取回显存；
   - 配合两层显存护栏（排期阶段拦截超大微批；执行阶段按 patch 量分 `≤29K` 免重算 / `29K–36K` 局部重算 / `>36K` 全均匀重算三档自适应降级）；
   - 集成 Direct TE Varlen FlashAttention、ViT Head-Dim `72→80` 对齐、线性 PatchEmbed、逐 Stage 选择性 LLM 重算（`VB_V2_STAGE_RC_INDICES`）、FP16 优化器状态、高水位显存缓存释放与每步精确有效算力统计（`metrics/tflops.py`）。
 
@@ -55,38 +57,14 @@
 
 ## 3. 目录结构
 
-```text
-vit_bubble/
-├── entry.py                    # 统一训练入口（算子补丁 + 气泡调度引擎 + TFLOPS 计时循环）
-├── config.py                   # 强类型配置（EngineConfig / MusaOpsConfig）
-├── event_logging.py            # 结构化事件日志
-├── planner/
-│   ├── decoupled_winplan.py    # 在线纯 CPU 前反向解耦 + 0/1 背包气泡调度器
-│   └── winplan.py              # 跨 MB 视觉负载均衡 & 图片边界 min-max 切块
-├── schedule/
-│   ├── ir.py                   # StepSchedule IR 与 CPU 静态合法性校验
-│   ├── engine.py               # BubbleScheduleEngine 执行引擎与自适应重算护栏
-│   ├── transport.py            # ReplicaTransport 跨卡 P2P、ChunkLedger、StepTimer
-│   └── data_pipeline.py        # 异步图像预取与非 packed 数据窗口 collate
-├── data/
-│   ├── b20_training.py         # DCVLM 8K B20 打包数据流与 packed GDN 绑定
-│   ├── cached_loader.py        # CachedPackedDataset 与在线图像解码
-│   └── packed_runtime.py       # Packed THD 序列与 GDN 运行时封装
-├── musa_ops/
-│   ├── vit_offload.py          # Schedule-Aware Offload v2（BubbleVitOffload）
-│   ├── patches.py              # MUSA ViT/LLM/优化器算子优化补丁
-│   ├── fp16scale_batch.py      # 批量 FP16 梯度缩放
-│   └── packed_warmup.py        # Rank-0 串行预热 TileLang packed GDN 缓存
-├── metrics/
-│   └── tflops.py               # Qwen3.8-27B & Qwen3.5-35B-A3B 精确有效算力统计
-├── scripts/
-│   ├── prepare_run.py          # 冻结 run_spec.json 配置生成器（5 个标准 preset）
-│   ├── run_node.sh             # 多机 MTT S5000 启动脚本
-│   ├── entry_trace.py          # 可选 torch profiler Trace 抓取包装器（--trace-step）
-│   └── plot_pp_gantt.py        # 基于 Trace 生成流水线甘特图
-└── tests/
-    └── test_vit_bubble.py      # 纯 CPU 单元测试套件
-```
+| 位置 | 内容 |
+|---|---|
+| [entry.py](entry.py)、[config.py](config.py) | 训练入口与配置 |
+| [TMA 调度实现](../../../src/training_musa_adaptor/integrations/multi_modal_hetero/bubble_schedule/) | 排期、校验、P2P 通信和执行引擎 |
+| [schedule/data_pipeline.py](schedule/data_pipeline.py)、[data/](data/) | 图像预取、打包与缓存 |
+| [musa_ops/](musa_ops/)、[metrics/](metrics/) | 算子适配、预热和有效算力统计 |
+| [scripts/](scripts/) | 配置生成、双机启动、跟踪和绘图 |
+| [CPU 测试](../../../tests/multi_modal_hetero/test_vit_bubble.py) | 单元测试 |
 
 ---
 
@@ -119,9 +97,17 @@ python3 -m pytest -v tests/multi_modal_hetero/test_vit_bubble.py
 | `qwen38-27b-dcvlm-nobubble` | Qwen3.8-27B（`PP8 × DP2`） | 128 | 16 | 无气泡 + 跨 MB 均衡对照组（全部气泡预算置 0） |
 | `qwen35-35b-dcvlm` | Qwen3.5-35B-A3B（`PP2 × DP8 × EP8`） | 128 | 12 | DeepEP SM60 + `pp_node` rankmap |
 
-以 **Qwen3.8-27B GBS 128**（假设 Node 0 IP 为 `10.20.35.20`）为例：
+以 **Qwen3.8-27B GBS 128** 为例。请先设置上文模型、数据及缓存的绝对路径，并将 `MASTER_ADDR` 改成两台机器都能访问的主节点地址。
+两个节点需能通过相同的路径访问仓库、输入、输出和环境脚本。启动器会执行 `source "$ENV_SCRIPT"`，请用 `--env-script` 指定可信的环境初始化脚本。如果两端已激活训练环境，可以使用 `/dev/null`。
 
 ```bash
+export MASTER_ADDR=192.0.2.1  # 改成主节点地址
+export MEGATRON_LM_PATH=/path/to/Megatron-LM
+export HF_MODEL=/path/to/Qwen3.8-27B
+export HF_PROC=/path/to/processor
+export PRETRAINED_CKPT=/path/to/mimo-checkpoint
+export DATASET_ROOT=/path/to/dcvlm
+export DCVLM_CACHE=/path/to/b20-cache
 PYTHONPATH=src:examples/multi_modal_hetero python3 -m vit_bubble.scripts.prepare_run \
   --preset qwen38-27b-dcvlm-gbs128 \
   --output ./runs/repro_27b_gbs128 \
@@ -130,7 +116,9 @@ PYTHONPATH=src:examples/multi_modal_hetero python3 -m vit_bubble.scripts.prepare
   --pretrained-checkpoint "${PRETRAINED_CKPT}" \
   --dataset-path "${DATASET_ROOT}" \
   --dcvlm-cache "${DCVLM_CACHE}" \
-  --master-addr 10.20.35.20 \
+  --megatron-lm "$MEGATRON_LM_PATH" \
+  --env-script /dev/null \
+  --master-addr "$MASTER_ADDR" \
   --master-port 36920 \
   --iters 16
 ```
