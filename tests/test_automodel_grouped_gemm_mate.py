@@ -2045,6 +2045,58 @@ ref_zm_vals = {
 for key in mate_zm_vals:
     assert torch.equal(mate_zm_vals[key], ref_zm_vals[key]), ("zerosync_mixed", key)
 
+# 5b) Extreme / inf invalid tail rows through moe_permute_zerosync + MATE (zero NaNs, parity with native).
+idx_zbad = torch.tensor(
+    [[0, 1], [4, 5], [0, 3], [1, 2]] * 8, device=device, dtype=torch.long
+)
+x_zbad_base = x_exp.detach().clone()
+x_zbad_base[::4] = 1e38
+x_zbad_base[1::4] = float("inf")
+p_zbad_base = probs_exp.detach().clone()
+p_zbad_base[::4] = float("inf")
+p_zbad_base[1::4] = float("nan")
+dy_zbad = dy_sac.detach().clone()
+dy_zbad[::4] = float("inf")
+dy_zbad[1::4] = float("inf")
+with torch.no_grad():
+    saved_w1 = experts_sac.gate_and_up_projs.detach().clone()
+    experts_sac.gate_and_up_projs.mul_(100.0)
+try:
+    experts_sac.zero_grad()
+    x_zbm = x_zbad_base.clone().requires_grad_(True)
+    p_zbm = p_zbad_base.clone().requires_grad_(True)
+    y_zbm = experts_sac(x_zbm, mask_mixed, p_zbm, idx_zbad)
+    y_zbm.backward(dy_zbad)
+    mate_zbad = {
+        "y": y_zbm.detach().clone(),
+        "dx": x_zbm.grad.detach().clone(),
+        "dp": p_zbm.grad.detach().clone(),
+        "dw1": experts_sac.gate_and_up_projs.grad.detach().clone(),
+        "dw2": experts_sac.down_projs.grad.detach().clone(),
+    }
+    experts_sac.zero_grad()
+    x_zbn = x_zbad_base.clone().requires_grad_(True)
+    p_zbn = p_zbad_base.clone().requires_grad_(True)
+    torch._grouped_mm = native_gmm
+    try:
+        y_zbn = experts_sac(x_zbn, mask_mixed, p_zbn, idx_zbad)
+        y_zbn.backward(dy_zbad)
+    finally:
+        torch._grouped_mm = mate_gmm_saved
+    ref_zbad = {
+        "y": y_zbn.detach().clone(),
+        "dx": x_zbn.grad.detach().clone(),
+        "dp": p_zbn.grad.detach().clone(),
+        "dw1": experts_sac.gate_and_up_projs.grad.detach().clone(),
+        "dw2": experts_sac.down_projs.grad.detach().clone(),
+    }
+    for key in mate_zbad:
+        assert torch.isfinite(mate_zbad[key]).all(), ("zerosync_bad_mate", key)
+        assert torch.equal(mate_zbad[key], ref_zbad[key]), ("zerosync_bad_parity", key)
+finally:
+    with torch.no_grad():
+        experts_sac.gate_and_up_projs.copy_(saved_w1)
+
 # Native reference after uninstall matches MATE save/recompute counts and numerics identically.
 tma.uninstall()
 nat_dec, nat_rec_nn, nat_dgrad_nt, nat_sac_vals = _measure_sac()

@@ -1194,7 +1194,7 @@ S5000 的 MATE 分页 kernel 在一次实测中把未写 KV 槽位里的 NaN 乘
 | `automodel.moe.require-ep` | [moe_public](../src/training_musa_adaptor/patches/automodel/moe_public.py) | 构造 `MoE` 前核验有效 `ep_size > 1` 与 `n_routed_experts % ep_size == 0`，独立构造时执行专家特性与 16 字节对齐准入检查 |
 | `automodel.moe.guard-from-config` | [moe_public](../src/training_musa_adaptor/patches/automodel/moe_public.py) | 在 `_BaseNeMoAutoModelClass.from_config` 绑定 mesh。EP/DeepEP、显式映射请求 `torch_mm` / `gmm` 及已识别的原生 MoE 配置做非量化预检；未知配置在首个原生 MoE 初始化前校验。EP1 默认 Dense、纯 HF 不额外限制精度；构造后对路由模型核验各分段、拓扑与 16 字节对齐。 |
 | `automodel.moe.guard-from-pretrained` | [moe_public](../src/training_musa_adaptor/patches/automodel/moe_public.py) | `_BaseNeMoAutoModelClass.from_pretrained` 复用 `from_config` 的作用域。检查传入配置或本地 `config.json`（含 `subfolder`、路由覆盖与 `text_config`，有 `revision` 时延迟至 NeMo `get_hf_config` 解析后校验实际配置），不额外联网。保留原生 MoE 构造边界和构造后检查。 |
-| `automodel.moe.torch-empty-gather` | [moe_permute_zerosync](../src/training_musa_adaptor/patches/automodel/moe_permute_zerosync.py) | `GroupedExperts._forward_grouped_mm` 唯一绑定。MUSA 物理零行以局部占位行修复并保留反向边，空本地路由与回退分支将 1D 占位矩阵乘提升为 2D `unsqueeze/mm` 以保护 2D Triton 激活与选择性检查点；符合条件的非空 MUSA 输入使用零同步排列，带 bias、MXFP8 或输出回调等情况走原派发。 |
+| `automodel.moe.torch-empty-gather` | [moe_permute_zerosync](../src/training_musa_adaptor/patches/automodel/moe_permute_zerosync.py) | `GroupedExperts._forward_grouped_mm` 唯一绑定。MUSA 物理零行以局部占位行修复并保留反向边，空本地路由与回退分支将 1D 占位矩阵乘提升为 2D `unsqueeze/mm` 以保护 2D Triton 激活与选择性检查点；符合条件的非空 MUSA 输入使用零同步排列，在首次 GEMM 前以 `torch.where` 将无效路由行归零并将两种 `after_down` 分支的无效尾行均路由至截断占位槽位以隔离极值/非有限输入与上游梯度，带 bias、MXFP8 或输出回调等情况走原派发。 |
 | `automodel.moe.lora-empty-matmul` | [moe_repairs](../src/training_musa_adaptor/patches/automodel/moe_repairs.py) | 在 `GroupedExpertsLoRA._forward_grouped_mm_lora` 的 MUSA 空分支中用非原地 `unsqueeze/mm/squeeze` 保护选择性激活检查点缓存，并支持零行聚集输入 |
 | `automodel.moe.lora-empty-receive` | [moe_repairs](../src/training_musa_adaptor/patches/automodel/moe_repairs.py) | 在 `GroupedExpertsDeepEPLoRA.forward` 中使用 `self._has_dispatched_rows` 判定：非空路径经 `ScopedAttributes` 复用分发结果委托上游；空接收路径通过 `empty_route_output` 保留四组 LoRA 参数与路由概率零边 |
 | `automodel.moe.public-torch-bias-edges` | [public_torch_bias](../src/training_musa_adaptor/patches/automodel/public_torch_bias.py) | **外部按需补丁（不在默认 `PATCHES` 列表）**：用于 `dispatcher="torch"` 且含可训练路由专家 bias 的场景，为空分片与零行聚集补齐 `gate_up_proj_bias`/`down_proj_bias` 零梯度边，复用 `ops.moe_routes.empty_route_row_matmul` 将 MUSA 空路由 1D 占位乘提升为 2D 以保护 2D Triton 激活与选择性检查点，并标记 `_tma_public_torch_bias` 防与下游同目标补丁叠加 |
@@ -1480,6 +1480,15 @@ skip_when 掩盖真漂移）。
 [test_automodel_kda_tilelang.py](../tests/test_automodel_kda_tilelang.py)
 两个子进程测试改用 only TOML 限定四 ID（ROOT_HOOK、kda 两补丁 ID、
 test root hook），与 DSA 测试同模式，激活范围收敛至被测切片。
+
+### 2026-12-22 · GroupedExperts 零同步派发无效路由行前置屏蔽
+
+修复 `automodel.moe.torch-empty-gather`（[moe_permute_zerosync.py](../src/training_musa_adaptor/patches/automodel/moe_permute_zerosync.py)）零同步排列路径中先对无效路由尾行执行首次 GEMM 再后置乘零导致的数值与梯度污染：当被掩码或远端路由的无效行包含大数值（在首次 BF16 GEMM 溢出为 `inf`）或非有限值（`inf` / `NaN`）时，后置乘零会触发 `inf * 0 = NaN`（`after_down=False` 时前向因截断占位行表现正常、反向梯度却全为 `NaN`）；同时 `after_down=True` 原先将无效尾行直接 `scatter_add_` 回真实槽位，上游对无效槽位传入 `inf` 梯度会在路由权重乘法反向中触发 `inf * 0 = NaN`。
+
+现改为在首次 `grouped_mm` 前以 `torch.where(valid_rows.unsqueeze(-1), x[sorted_token_ids], x.new_zeros(()))` 将无效行置零（复用已排序的 `valid_rows = bucket_sorted < n_local_experts`，移除首次 GEMM 后的全宽乘法），并在 `after_down=True` 与 `after_down=False` 两条分支中统一将无效尾行 `scatter_add_` 至截断的占位行。
+
+2026-12-22 验证：单卡 S5000（Python 3.12、Torch `2.13.0.post1`、torch_musa `2.13.0.post1+ea6d1ac`、`MATE_MUBIN_NO_DOWNLOAD=1`），在 [test_automodel_moe_permute_zerosync.py](../tests/test_automodel_moe_permute_zerosync.py)、[test_automodel_public_moe.py](../tests/test_automodel_public_moe.py) 与 [test_automodel_grouped_gemm_mate.py](../tests/test_automodel_grouped_gemm_mate.py) 补充极值（`1e38`）、`inf`/`NaN` 无效路由输入与 `inf` 上游梯度边界回归（覆盖 `after_down=True/False`、原生 `torch._grouped_mm` 与 MATE 路径，前向及全部 4 组叶梯度与上游实现 `torch.equal` 逐位一致），3 套件 129 passed / 0 failed / 0 skipped，15 套核心及 AutoModel 合约回归与 `check_docs.py` / `black` / `isort` 全量通过。
+
 ## Multi-Modal Hetero 套件（`multi_modal_hetero`，28 项）
 
 `multi_modal_hetero` 套件在零修改 Megatron-LM v0.20.1 与 Megatron-Bridge v0.7.1 源码的前提下，通过 `src/training_musa_adaptor/patches/multi_modal_hetero/` 的延迟导入 `AttrPatch` 与 `src/training_musa_adaptor/integrations/multi_modal_hetero/` 的独立核心运行期库提供 **Colocated MIMO + WinPlan + ViT-in-PP-Bubble + Async Encoder Offload** 能力；详见 [examples/multi_modal_hetero/README.md](../examples/multi_modal_hetero/README.md)。
