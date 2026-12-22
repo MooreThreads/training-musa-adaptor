@@ -1,0 +1,48 @@
+name: Preview wheel
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    env:
+      MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.MERGE_SHA }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Build and check preview wheel
+        run: |
+          python -m pip install build twine tomlkit
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          import tomlkit
+
+          path = Path("pyproject.toml")
+          doc = tomlkit.loads(path.read_text())
+          base = doc["project"]["version"].split("+")[0].split(".dev")[0]
+          doc["project"]["version"] = f"{base}.dev{os.environ['GITHUB_RUN_NUMBER']}+g{os.environ['MERGE_SHA'][:12]}"
+          path.write_text(tomlkit.dumps(doc))
+          PY
+          python -m build --wheel
+          python -m twine check --strict dist/*.whl
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wheel-pr-${{ github.event.number }}-${{ env.MERGE_SHA }}-${{ github.run_attempt }}
+          path: dist/*.whl
+          if-no-files-found: error
+          retention-days: 14
