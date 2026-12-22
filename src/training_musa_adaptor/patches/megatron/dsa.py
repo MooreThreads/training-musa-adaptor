@@ -1,10 +1,12 @@
-"""MP31 (S5000) DeepSeek Sparse Attention adaptation backed by mudnn_frontend.
+"""MP31 (S5000) DeepSeek Sparse Attention adaptation backed by mudnn_frontend & MATE.
 
 Routes Megatron-Core's native ``dsa_cudnn_kernels`` (``DSA_BACKEND=cudnn``,
 including PR #6793/#9414/#9059 CLI and zigzag CP) and Warmup Dense KL
 (``dsa_tilelang_kernels.run_fused_dense_indexer_loss``) directly to Moore
-Threads' ``mudnn.DSA`` MP31 kernels, plus provides the BF16 normalized
-Walsh-Hadamard transform when ``fast_hadamard_transform`` is unavailable.
+Threads' ``mudnn.DSA`` MP31 kernels (with MATE's 640-thread V3.2 sparse MLA
+forward and dedicated MP31 target-only owner CLI score-recompute acceleration),
+plus provides the BF16 normalized Walsh-Hadamard transform when
+``fast_hadamard_transform`` is unavailable.
 """
 
 from __future__ import annotations
@@ -12,6 +14,7 @@ from __future__ import annotations
 import functools
 import inspect
 import math
+import os
 from typing import Any
 
 from ..._engine import AttrPatch
@@ -36,6 +39,17 @@ def _import_mudnn_dsa():
     except ImportError:
         return None
     return DSA
+
+
+def _positive_env_int(name: str) -> int | None:
+    raw = os.getenv(name)
+    if not raw:
+        return None
+    try:
+        val = int(raw)
+    except ValueError:
+        return None
+    return val if val > 0 else None
 
 
 # ---------------------------------------------------------------------------
@@ -132,8 +146,9 @@ class _MudnnDsaAdapter:
         sk = index_k.size(1)
 
         # MP31 native indexer backward uses block_I=64 (default) and per-batch local IDs.
-        # Note: dsa_cudnn_kernels sets invalid slots to 0 AFTER adding batch offsets, so
-        # only subtract offsets where topk_indices >= offsets.
+        # Note: dsa_cudnn_kernels sets invalid slots to 0 AFTER adding batch offsets
+        # (b * sk). For b >= 1, any slot with topk_indices < offsets is guaranteed invalid
+        # and must map to -1 (not 0) so indexer_backward_mp31 marks valid_s = 0.
         if topk_indices_global and b > 1:
             offsets = (
                 torch.arange(b, device=topk_indices.device, dtype=topk_indices.dtype)
@@ -141,7 +156,9 @@ class _MudnnDsaAdapter:
                 .mul(sk)
             )
             local_ids = torch.where(
-                topk_indices >= offsets, topk_indices - offsets, topk_indices
+                topk_indices >= offsets,
+                topk_indices - offsets,
+                topk_indices.new_full((), -1),
             ).contiguous()
         else:
             local_ids = topk_indices
@@ -182,67 +199,22 @@ class _MudnnDsaAdapter:
         out=None,
         stream=None,
     ):
-        """Fast MP31 path: reuse absorbed sparse_attention_backward(dO=0) (~185x faster than PyTorch fallback)."""
-        import torch
+        """Fast MP31 path: dedicated target-only TileLang kernel (12.7x faster than dO=0 bwd)."""
+        if not topk_indices_global and os.getenv("TMA_DSA_DISABLE_TARGET_ONLY", "0") != "1":
+            from ...backends.dsa_mp31 import run_absorbed_target_only_mp31
 
-        if (
-            q_attn.ndim == 4
-            and k_attn.ndim == 3
-            and q_attn.dtype == torch.bfloat16
-            and k_attn.dtype == torch.bfloat16
-            and q_attn.size(2) in (32, 64)
-            and q_attn.size(3) in (512, 576)
-            and not topk_indices_global
-        ):
-            b, sq, h, _d = q_attn.shape
-            k_slots = topk_indices.size(-1)
-            real_heads = int(qhead_per_kv_head) if qhead_per_kv_head is not None else h
-            sink = q_attn.new_full((h,), float("-inf"), dtype=torch.float32)
-            out_targets = q_attn.new_empty((b, sq, k_slots), dtype=torch.float32)
-            dummy_out = q_attn.new_empty((sq, h, 512))
-            zero_do = torch.zeros_like(dummy_out)
-            for bi in range(b):
-                idx_b = topk_indices[bi].contiguous()
-                len_b = (
-                    topk_length[bi].to(dtype=torch.int32, device=idx_b.device).contiguous()
-                    if topk_length is not None
-                    else (idx_b >= 0).sum(dim=-1, dtype=torch.int32).contiguous()
-                )
-                if bool((len_b > 0).all().item()):
-                    res_b = self._dsa.sparse_attention_backward_wrapper(
-                        q_attn[bi].contiguous(),
-                        k_attn[bi].contiguous(),
-                        dummy_out,
-                        zero_do,
-                        lse[bi].contiguous(),
-                        sink,
-                        idx_b,
-                        softmax_scale=softmax_scale,
-                        topk_length=len_b,
-                        return_cli_target=True,
-                        cli_target_head_count=real_heads,
-                    )
-                    out_targets[bi].copy_(res_b["cli_target"])
-                else:
-                    out_targets[bi].zero_()
-                    valid_rows = torch.nonzero(len_b > 0, as_tuple=False).flatten()
-                    if valid_rows.numel() > 0:
-                        nv = valid_rows.numel()
-                        res_b = self._dsa.sparse_attention_backward_wrapper(
-                            q_attn[bi].index_select(0, valid_rows).contiguous(),
-                            k_attn[bi].contiguous(),
-                            dummy_out[:nv],
-                            zero_do[:nv],
-                            lse[bi].index_select(0, valid_rows).contiguous(),
-                            sink,
-                            idx_b.index_select(0, valid_rows).contiguous(),
-                            softmax_scale=softmax_scale,
-                            topk_length=len_b.index_select(0, valid_rows).contiguous(),
-                            return_cli_target=True,
-                            cli_target_head_count=real_heads,
-                        )
-                        out_targets[bi].index_copy_(0, valid_rows, res_b["cli_target"])
-            return {"target": out_targets}
+            res = run_absorbed_target_only_mp31(
+                q_attn,
+                k_attn,
+                lse,
+                topk_indices,
+                softmax_scale,
+                qhead_per_kv_head=qhead_per_kv_head,
+                topk_length=topk_length,
+                out=out,
+            )
+            if res is not None:
+                return res
         return self._dsa.sparse_attn_score_recompute_wrapper(
             q_attn,
             k_attn,
@@ -338,6 +310,21 @@ def _patch_ensure_flash_mla(original):
         topk_length=None,
         indexer_topk: int = 0,
     ):
+        if os.getenv("TMA_DSA_DISABLE_MATE_SPARSE_FWD", "0") != "1":
+            from ...backends.dsa_mp31 import run_mate_sparse_mla_fwd
+
+            mate_res = run_mate_sparse_mla_fwd(
+                q,
+                kv_3d,
+                indices,
+                softmax_scale,
+                d_v=d_v,
+                attn_sink=attn_sink,
+                topk_length=topk_length,
+                indexer_topk=indexer_topk,
+            )
+            if mate_res is not None:
+                return mate_res
         res = dsa_ns.sparse_attention_forward_wrapper(
             q,
             kv_3d.squeeze(1).contiguous(),
@@ -444,6 +431,13 @@ def _patch_warmup_dense_indexer_loss(original):
         dsa_kernels.log_fused_kernel_hit_once(
             "mudnn", "dense_indexer_kl_loss", f"sq={q.size(0)},sk={k.size(0)},b={q.size(1)}"
         )
+        chunk_kwargs: dict[str, int] = {}
+        q_chunk = _positive_env_int("MCORE_DSA_DENSE_KL_QUERY_CHUNK")
+        k_chunk = _positive_env_int("MCORE_DSA_DENSE_KL_KEY_CHUNK")
+        if q_chunk is not None:
+            chunk_kwargs["query_chunk_size"] = q_chunk
+        if k_chunk is not None:
+            chunk_kwargs["key_chunk_size"] = k_chunk
         return dsa_ns.dense_indexer_kl_loss_wrapper(
             q=q,
             k=k,
@@ -458,6 +452,7 @@ def _patch_warmup_dense_indexer_loss(original):
             query_valid_rows=query_valid_rows,
             calculate_per_token_loss=calculate_per_token_loss,
             use_relu=use_relu,
+            **chunk_kwargs,
         )
 
     return run_fused_dense_indexer_loss
@@ -490,7 +485,7 @@ PATCHES: tuple[AttrPatch, ...] = (
         rationale="Satisfy Megatron dsa_kernel_backend=cudnn dependency probe when mudnn.DSA is installed on MP31.",
         strategy="Return empty missing-dependency list on MP31 when mudnn.DSA is importable.",
         upstream="Megatron-Core 0.19.2 utils.py _missing_cudnn_dsa_kernel_dependencies.",
-        remove_when="Megatron-Core recognizes mudnn.DSA in _missing_cudnn_dsa_kernel_dependencies.",
+        remove_when="Megatron-Core recognizes mudnn.DSA natively in _missing_cudnn_dsa_kernel_dependencies.",
         version_gates=_GATES,
     ),
     AttrPatch(
@@ -498,10 +493,10 @@ PATCHES: tuple[AttrPatch, ...] = (
         target=f"{_MOD_CUDNN}:_ensure_dsa_namespace",
         rebind_prefixes=_REBIND,
         replace=_patch_ensure_dsa_namespace,
-        rationale="Bind Megatron dsa_cudnn_kernels._cudnn_dsa to mudnn.DSA on MP31.",
-        strategy="Inject thin _MudnnDsaAdapter adapting MP31 indexer_backward and sparse_attn_score_recompute.",
+        rationale="Bind Megatron dsa_cudnn_kernels._cudnn_dsa to mudnn.DSA MP31 adapter.",
+        strategy="Inject _MudnnDsaAdapter wrapping mudnn.DSA (with MP31 target-only owner recompute) into module globals.",
         upstream="Megatron-Core 0.19.2 experimental_attention_variant/dsa_cudnn_kernels.py _ensure_dsa_namespace.",
-        remove_when="Megatron-Core discovers mudnn.DSA natively.",
+        remove_when="Megatron-Core dispatches dsa_cudnn_kernels natively to mudnn.DSA.",
         version_gates=_GATES,
     ),
     AttrPatch(
@@ -509,8 +504,8 @@ PATCHES: tuple[AttrPatch, ...] = (
         target=f"{_MOD_CUDNN}:_cudnn_frontend_version",
         rebind_prefixes=_REBIND,
         replace=_patch_cudnn_frontend_version,
-        rationale="Report compatible cuDNN FE version (1, 33) for mudnn.DSA on MP31.",
-        strategy="Enable bottom-right q_causal_offsets alignment supported natively by mudnn.DSA.",
+        rationale="Report cuDNN Frontend 1.33-equivalent feature level for mudnn.DSA.",
+        strategy="Return (1, 33) on MP31 when mudnn.DSA is installed so q_causal_offsets stays enabled.",
         upstream="Megatron-Core 0.19.2 experimental_attention_variant/dsa_cudnn_kernels.py _cudnn_frontend_version.",
         remove_when="Megatron-Core queries mudnn version directly.",
         version_gates=_GATES,
@@ -542,10 +537,10 @@ PATCHES: tuple[AttrPatch, ...] = (
         target=f"{_MOD_CUDNN}:_ensure_flash_mla",
         rebind_prefixes=_REBIND,
         replace=_patch_ensure_flash_mla,
-        rationale="Route flash_mla_sparse_fwd to mudnn.DSA.sparse_attention_forward_wrapper on MP31.",
-        strategy="Return (out, None, lse) matching FlashMLA sparse forward tuple.",
+        rationale="Route flash_mla_sparse_fwd to MATE 640-thread V3.2 sparse MLA forward (with mudnn fallback) on MP31.",
+        strategy="Dispatch d_qk=576/d_v=512 to mate sparse_mla_prefill_fwd with H=32->64 padding and fall back to mudnn.DSA.sparse_attention_forward_wrapper.",
         upstream="Megatron-Core 0.19.2 experimental_attention_variant/dsa_cudnn_kernels.py _ensure_flash_mla.",
-        remove_when="Megatron-Core dispatches sparse MLA forward via mudnn.DSA directly.",
+        remove_when="Megatron-Core dispatches sparse MLA forward natively to MATE/mudnn.DSA.",
         version_gates=_GATES,
     ),
     AttrPatch(
@@ -553,8 +548,8 @@ PATCHES: tuple[AttrPatch, ...] = (
         target=f"{_MOD_CUDNN}:_flash_mla_head_padding",
         rebind_prefixes=_REBIND,
         replace=_patch_flash_mla_head_padding,
-        rationale="Use MP31 native H=32/64 without SM90 64-head padding overhead.",
-        strategy="Return num_heads unchanged for 32 and 64.",
+        rationale="Keep MP31 sparse backward at native H=32/64 without SM90 64-head padding overhead.",
+        strategy="Return num_heads unchanged for 32 and 64 (MATE forward handles its own 32->64 pad locally).",
         upstream="Megatron-Core 0.19.2 experimental_attention_variant/dsa_cudnn_kernels.py _flash_mla_head_padding.",
         remove_when="Megatron-Core queries native head support from backend.",
         version_gates=_GATES,
@@ -587,7 +582,7 @@ PATCHES: tuple[AttrPatch, ...] = (
         rebind_prefixes=_REBIND,
         replace=_patch_warmup_dense_indexer_loss,
         rationale="Route 021 Warmup Dense KL to mudnn.DSA.dense_indexer_kl_loss_wrapper on MP31.",
-        strategy="Delegate TP=1 dense warmup KL directly to mudnn.DSA.dense_indexer_kl_loss_wrapper.",
+        strategy="Delegate TP=1 dense warmup KL to mudnn.DSA.dense_indexer_kl_loss_wrapper while forwarding MCORE_DSA_DENSE_KL_{QUERY,KEY}_CHUNK.",
         upstream="021-dsa-warmup-4b4acac9a.patch dsa_tilelang_kernels.py run_fused_dense_indexer_loss.",
         remove_when="Megatron-Core supports mudnn.DSA warmup dense KL natively.",
         version_gates=_GATES,
