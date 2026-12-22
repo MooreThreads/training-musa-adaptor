@@ -2017,6 +2017,7 @@ with patch.object(Model, "_build_model", side_effect=AssertionError("reached mod
 
 
 _MUSA_GROUPED_MM_REGRESSION_SCRIPT = """
+import inspect
 import torch
 try:
     import torch_musa  # noqa: F401
@@ -2164,6 +2165,73 @@ y_cb = checkpoint(
 assert y_cb.shape == (4, 64) and torch.equal(y_cb, torch.zeros_like(y_cb))
 y_cb.backward(torch.ones_like(y_cb))
 _assert_zero_grads(empty_experts)
+
+# 2d) Real MUSA zerosync forward/backward isolation on extreme/non-finite invalid routes
+#     and inf upstream gradients (both after_down=False and after_down=True).
+orig_grouped_mm_fn = inspect.unwrap(experts_mod.GroupedExperts._forward_grouped_mm)
+for zs_after_down in (False, True):
+    zs_cfg = MoEConfig(
+        dim=64,
+        inter_dim=64,
+        moe_inter_dim=64,
+        n_routed_experts=4,
+        n_shared_experts=0,
+        n_activated_experts=2,
+        n_expert_groups=1,
+        n_limited_groups=1,
+        train_gate=True,
+        gate_bias_update_factor=0.0,
+        score_func="softmax",
+        route_scale=1.0,
+        aux_loss_coeff=0.0,
+        norm_topk_prob=False,
+        expert_activation="swiglu",
+        swiglu_limit=0.0,
+        apply_router_weight_after_down=zs_after_down,
+        dtype=torch.bfloat16,
+    )
+    zs_mod = experts_mod.GroupedExperts(
+        zs_cfg, backend=BackendConfig(dispatcher="torch", experts="torch_mm")
+    ).to(device=device, dtype=torch.bfloat16)
+    with torch.no_grad():
+        zs_mod.gate_and_up_projs.fill_(2.0)
+        zs_mod.down_projs.fill_(0.05)
+    zs_indices = torch.tensor(
+        [[0, 1], [0, 1], [2, 3], [0, 1]], device=device, dtype=torch.long
+    )
+    zs_mask = torch.tensor([True, True, True, False], device=device, dtype=torch.bool)
+    for bad_val in (1e38, float("inf"), float("nan")):
+        x_raw = torch.ones(4, 64, device=device, dtype=torch.bfloat16) * 0.25
+        # Row 2 routes only to remote experts [2, 3]; row 3 is masked out.
+        x_raw[2] = bad_val
+        x_raw[3] = bad_val
+        p_raw = torch.full((4, 2), 0.5, device=device, dtype=torch.float32)
+        p_raw[2] = bad_val
+        p_raw[3] = bad_val
+        results = {}
+        for tag, fn in (
+            ("zs", zs_mod._forward_grouped_mm),
+            ("ref", lambda *a: orig_grouped_mm_fn(zs_mod, *a)),
+        ):
+            x_t = x_raw.clone().requires_grad_(True)
+            p_t = p_raw.clone().requires_grad_(True)
+            w1_t = zs_mod.gate_and_up_projs[:2].detach().clone().requires_grad_(True)
+            w2_t = zs_mod.down_projs[:2].detach().clone().requires_grad_(True)
+            y_t = fn(x_t, zs_mask, p_t, zs_indices, w1_t, w2_t, None, None, 2, 0, None, None)
+            gy_t = torch.ones_like(y_t)
+            gy_t[2] = float("inf")
+            gy_t[3] = float("inf")
+            y_t.backward(gy_t)
+            results[tag] = (
+                y_t.detach(),
+                x_t.grad.detach(),
+                p_t.grad.detach(),
+                w1_t.grad.detach(),
+                w2_t.grad.detach(),
+            )
+        for idx_item, (got_v, ref_v) in enumerate(zip(results["zs"], results["ref"])):
+            assert torch.isfinite(got_v).all(), (zs_after_down, bad_val, idx_item)
+            assert torch.equal(got_v, ref_v), (zs_after_down, bad_val, idx_item)
 
 # 3) Single-variable torch vs torch_mm equivalence and operator-level bitwise determinism.
 mod_mm = experts_mod.GroupedExperts(

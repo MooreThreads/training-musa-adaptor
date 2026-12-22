@@ -25,14 +25,14 @@ into the dispatch while holding the reference's numbers bit-exact:
 * the invalid tail is absorbed into the LAST local expert for both grouped
   GEMMs: ``torch._grouped_mm`` leaves output rows past ``offs[-1]``
   uninitialized (up to 3e37 garbage on MUSA, input grads garbage/NaN in
-  backward), so every row must be covered.  The first GEMM's rows past the
-  valid prefix are multiplied by a device-side 0/1 mask BEFORE the
-  activation: a zero row leaves the activation as an exact zero (silu(0)*0
-  stays zero) and the down GEMM keeps it zero, so every tail row reaches
-  the router-weight epilogue as an exact zero on both the value and the
-  gradient side (grad_probs = grad_y * output2_raw = 0 dies at the source).
-  The non-after-down branch additionally sends tail rows to a sliced-off
-  dummy row of ``y`` because its probs multiply sits inside the activation;
+  backward), so every row must be covered.  Before the first GEMM, invalid
+  tail rows are replaced with exact zero via ``torch.where`` on the permuted
+  input (never ``x * 0`` or post-GEMM masking): extreme, ``inf``, or ``NaN``
+  values on masked or remote-routed slots cannot overflow the first GEMM or
+  poison backward via ``inf * 0 = NaN``.  A zero input row stays exact zero
+  through both GEMMs and activation, and both ``after_down`` branches route
+  tail rows to a sliced-off dummy row of ``y`` so upstream gradients on
+  invalid slots never reach the tail in backward;
 * the dispatch helpers (``select_grouped_mm(False)`` and
   ``_apply_router_weight_fp32``) are resolved through the original
   function's ``__globals__`` -- the live module namespace, the same objects
@@ -289,8 +289,9 @@ def _zerosync_dispatch(
     sorted_slot_ids = flat_pos[order]
     bucket_sorted = bucket[order]
     sorted_token_ids = sorted_slot_ids // topk
+    valid_rows = bucket_sorted < n_local_experts
     sorted_weights = torch.where(
-        bucket_sorted < n_local_experts,
+        valid_rows,
         flat_weights[order],
         flat_weights.new_zeros(()),
     )
@@ -306,21 +307,31 @@ def _zerosync_dispatch(
     activation_probs = torch.ones_like(permuted_probs) if after_down else permuted_probs
 
     grouped_mm = g["select_grouped_mm"](False)
-    output1 = grouped_mm(x[sorted_token_ids], gate_and_up_projs, offs_abs)
-    valid_rows = torch.arange(t_flat, device=device) < tokens_per_expert.sum()
-    output1 = output1 * valid_rows.to(output1.dtype).unsqueeze(-1)
+    permuted_x = torch.where(
+        valid_rows.unsqueeze(-1), x[sorted_token_ids], x.new_zeros(())
+    )
+    output1 = grouped_mm(permuted_x, gate_and_up_projs, offs_abs)
     output1 = self.expert_activation_grouped(output1, activation_probs)
     output2 = grouped_mm(output1, down_projs, offs_abs)
 
     if after_down:
         output2 = g["_apply_router_weight_fp32"](output2, permuted_probs, torch.float32)
-        y = torch.zeros(
-            (x.shape[0], weights.shape[1], x.size(1)),
+        y_ext = torch.zeros(
+            (t_flat + 1, x.size(1)),
             dtype=torch.float32,
             device=device,
         )
-        scatter_ids = sorted_slot_ids.unsqueeze(1).expand_as(output2)
-        y.view(-1, x.size(1)).scatter_add_(0, scatter_ids, output2.float())
+        scatter_ids = (
+            torch.where(
+                valid_rows,
+                sorted_slot_ids,
+                torch.full_like(sorted_slot_ids, t_flat),
+            )
+            .unsqueeze(1)
+            .expand_as(output2)
+        )
+        y_ext.scatter_add_(0, scatter_ids, output2.float())
+        y = y_ext[:t_flat].view(num_tokens, topk, x.size(1))
     else:
         y_ext = torch.zeros(
             (num_tokens + 1, x.size(1)), dtype=torch.float32, device=device

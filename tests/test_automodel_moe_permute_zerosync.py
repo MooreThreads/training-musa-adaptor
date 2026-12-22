@@ -819,3 +819,171 @@ def test_exception_parity(checkout, monkeypatch, caplog):
         ]
     finally:
         _support.clear()
+
+
+@pytest.mark.parametrize("after_down", [True, False])
+@pytest.mark.parametrize(
+    "invalid_kind",
+    [
+        "masked_overflow",
+        "masked_inf",
+        "masked_nan",
+        "remote_overflow",
+        "remote_inf",
+        "empty_valid_overflow",
+    ],
+)
+def test_invalid_route_extreme_and_nonfinite_inputs_parity(
+    checkout, monkeypatch, after_down, invalid_kind
+):
+    root, experts_py = checkout
+    model = _install_synthetic(monkeypatch, root, experts_py)
+    original = model.GroupedExperts._forward_grouped_mm
+    try:
+        wrapper = _mp.replace_torch_grouped(original)
+        expert = model.GroupedExperts(apply_after=after_down)
+
+        def _make_inputs():
+            torch.manual_seed(17)
+            x_base = torch.randn(N_TOKENS, HIDDEN, dtype=torch.bfloat16)
+            weights_base = torch.rand(N_TOKENS, TOP_K, dtype=torch.float32)
+            # Rows 0..3 route to local experts [START, START + N_LOCAL); rows 4..5 are invalid/remote.
+            indices = torch.tensor(
+                [
+                    [START, START + 1],
+                    [START + 1, START + 2],
+                    [START, START + 2],
+                    [START + 2, START + N_LOCAL],
+                    [START + N_LOCAL, START + N_LOCAL + 1],
+                    [START, START + 1],
+                ],
+                dtype=torch.int64,
+            )
+            token_mask = torch.tensor(
+                [True, True, True, True, True, False], dtype=torch.bool
+            )
+            bad_val = (
+                1e38
+                if invalid_kind.endswith("overflow")
+                else (float("inf") if invalid_kind.endswith("inf") else float("nan"))
+            )
+            if invalid_kind.startswith("masked_"):
+                x_base[5] = bad_val
+                weights_base[5] = bad_val
+            elif invalid_kind.startswith("remote_"):
+                x_base[4] = bad_val
+                weights_base[4] = bad_val
+            else:
+                token_mask = torch.zeros(N_TOKENS, dtype=torch.bool)
+                x_base[:] = bad_val
+                weights_base[:] = bad_val
+            # Scale up W1 so finite 1e38 overflows BF16 if unmasked before GEMM1.
+            w1_base = torch.full(
+                (N_LOCAL, HIDDEN, 2 * INTER), 2.0, dtype=torch.bfloat16
+            )
+            w2_base = torch.full((N_LOCAL, INTER, HIDDEN), 0.1, dtype=torch.bfloat16)
+            leaves = tuple(
+                t.clone().requires_grad_(True)
+                for t in (x_base, weights_base, w1_base, w2_base)
+            )
+            return leaves, token_mask, indices
+
+        def _run(fn):
+            (x, weights, w1, w2), token_mask, indices = _make_inputs()
+            out = fn(
+                expert,
+                x,
+                token_mask,
+                weights,
+                indices,
+                w1,
+                w2,
+                None,
+                None,
+                N_LOCAL,
+                START,
+                None,
+            )
+            out.sum().backward()
+            return out, (x.grad, weights.grad, w1.grad, w2.grad)
+
+        ref_out, ref_grads = _run(original)
+        got_out, got_grads = _run(wrapper)
+        assert torch.isfinite(got_out).all()
+        assert torch.equal(got_out, ref_out)
+        for got, ref in zip(got_grads, ref_grads, strict=True):
+            assert got is not None and torch.isfinite(got).all()
+            assert torch.equal(got, ref)
+    finally:
+        _support.clear()
+
+
+@pytest.mark.parametrize("after_down", [True, False])
+def test_invalid_route_inf_upstream_grad_parity(checkout, monkeypatch, after_down):
+    root, experts_py = checkout
+    model = _install_synthetic(monkeypatch, root, experts_py)
+    original = model.GroupedExperts._forward_grouped_mm
+    try:
+        wrapper = _mp.replace_torch_grouped(original)
+        expert = model.GroupedExperts(apply_after=after_down)
+
+        def _run(fn):
+            torch.manual_seed(23)
+            x = torch.randn(N_TOKENS, HIDDEN, dtype=torch.bfloat16, requires_grad=True)
+            weights = torch.rand(
+                N_TOKENS, TOP_K, dtype=torch.float32, requires_grad=True
+            )
+            indices = torch.tensor(
+                [
+                    [START, START + 1],
+                    [START + 1, START + 2],
+                    [START, START + N_LOCAL],
+                    [START + N_LOCAL, START + N_LOCAL + 1],
+                    [START + N_LOCAL, START + N_LOCAL + 1],
+                    [START, START + 1],
+                ],
+                dtype=torch.int64,
+            )
+            token_mask = torch.tensor(
+                [True, True, True, True, True, False], dtype=torch.bool
+            )
+            w1 = torch.randn(
+                N_LOCAL, HIDDEN, 2 * INTER, dtype=torch.bfloat16, requires_grad=True
+            )
+            w2 = torch.randn(
+                N_LOCAL, INTER, HIDDEN, dtype=torch.bfloat16, requires_grad=True
+            )
+            out = fn(
+                expert,
+                x,
+                token_mask,
+                weights,
+                indices,
+                w1,
+                w2,
+                None,
+                None,
+                N_LOCAL,
+                START,
+                None,
+            )
+            grad_out = torch.ones_like(out)
+            # Inject inf upstream gradients onto remote-only and masked rows.
+            grad_out[3] = float("inf")
+            grad_out[4] = float("inf")
+            grad_out[5] = float("inf")
+            if after_down:
+                # Slot (2, 1) is remote while (2, 0) is local.
+                grad_out[2, 1] = float("inf")
+            out.backward(grad_out)
+            return out, (x.grad, weights.grad, w1.grad, w2.grad)
+
+        ref_out, ref_grads = _run(original)
+        got_out, got_grads = _run(wrapper)
+        assert torch.isfinite(got_out).all()
+        assert torch.equal(got_out, ref_out)
+        for got, ref in zip(got_grads, ref_grads, strict=True):
+            assert got is not None and torch.isfinite(got).all()
+            assert torch.equal(got, ref)
+    finally:
+        _support.clear()
