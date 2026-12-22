@@ -204,7 +204,11 @@ bash scripts/ci/pre-push.sh
 `quick-check.sh` / `lint.sh` 同时执行 `check_docs.py`，检查本地链接、锚点和现行示例语法。
 `fast-tests.sh` 用显式文件列表跑不依赖设备的快速核心（引擎、生命周期、激活、门控、台账、
 导入顺序、签名等）；它是全量测试的子集，通过不代表完整 UT 通过。
-GitHub 的 PR 和 `main` 推送只运行 `lint.sh`。官方仓库发布 GitHub Release 时，
+GitHub 的 PR 和 `main` 推送运行 `lint.sh`。`main` 和 `release` 只允许通过 PR 以
+Rebase and merge 合入，合入前须同步目标分支并通过 `lint`。
+每次 PR 合入后，[临时 wheel 工作流](.github/workflows/preview-wheel.yml) 构建合入提交，
+产物保留 14 天，见[下载与安装](CONTRIBUTING.md#合并-pr-与验证临时-wheel)。
+官方仓库发布 GitHub Release 时，
 独立工作流会从对应 `vX.Y.Z` tag 构建并检查 wheel，详见
 [发布流程](CONTRIBUTING.md#发布到-pypi)。未要求发版时保留现有版本号。
 GitLab 的单机无卡 Job 自动收集整个 `tests/`，仅以 `-m "not musa and not multinode"`

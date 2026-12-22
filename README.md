@@ -1,6 +1,6 @@
 # Training MUSA Adaptor (TMA)
 
-[English](https://github.com/MooreThreads/training-musa-adaptor/blob/main/README.en.md) · [PyPI](https://pypi.org/project/training-musa-adaptor/) · [文档与示例](https://github.com/MooreThreads/training-musa-adaptor/blob/main/docs/README.md) · [贡献指南](https://github.com/MooreThreads/training-musa-adaptor/blob/main/CONTRIBUTING.md)
+[English](https://github.com/MooreThreads/training-musa-adaptor/blob/main/README.en.md) · [PyPI](https://pypi.org/project/training-musa-adaptor/) · [临时 wheel](https://github.com/MooreThreads/training-musa-adaptor/actions/workflows/preview-wheel.yml) · [文档与示例](https://github.com/MooreThreads/training-musa-adaptor/blob/main/docs/README.md) · [贡献指南](https://github.com/MooreThreads/training-musa-adaptor/blob/main/CONTRIBUTING.md)
 
 **用原来的 CUDA 训练脚本，在摩尔线程 MUSA GPU 上训练。** TMA 在运行时适配 Megatron-Bridge、ms-swift、LLaMA-Factory 等开源框架，无需修改框架源码。
 

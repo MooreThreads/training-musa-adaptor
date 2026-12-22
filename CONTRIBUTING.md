@@ -275,10 +275,20 @@ python3 -m pip wheel --no-deps --no-build-isolation --no-cache-dir \
 
 相关回归见[启动引导测试](tests/test_site_bootstrap.py)和[构建后端测试](tests/test_build_backend.py)。
 
+### 合并 PR 与验证临时 wheel
+
+`main` 和 `release` 只允许通过 PR 以 Rebase and merge 合入。合入前须同步目标分支并通过
+`lint`。[`quality.yml`](.github/workflows/quality.yml) 在 PR 和 `main` 推送上只运行
+`bash scripts/ci/lint.sh`。它不安装 Torch/MUSA，也不运行全量测试。
+
+每次 PR 合入后，[`preview-wheel.yml`](.github/workflows/preview-wheel.yml) 从合入提交构建
+临时 wheel，保留 14 天，不发布到 PyPI。登录 GitHub 后，在
+[Preview wheel](https://github.com/MooreThreads/training-musa-adaptor/actions/workflows/preview-wheel.yml)
+打开对应运行，在 Artifacts 中核对 PR 编号和提交 SHA，下载并解压到空目录。
+在该目录中运行 `python -m pip install --no-deps ./*.whl`，保留现有依赖版本。
+
 ### 发布到 PyPI
 
-[`quality.yml`](.github/workflows/quality.yml) 在 PR 和 `main` 推送上只运行
-`bash scripts/ci/lint.sh`。它不安装 Torch/MUSA，也不运行全量测试。
 [`release-pypi.yml`](.github/workflows/release-pypi.yml) 只响应已发布的 GitHub Release。
 构建任务 checkout 该 Release 的 tag，核对 tag 与 `pyproject.toml` 的版本完全一致，
 构建并检查 wheel，再把同一个构建产物交给发布任务。工作流不上传 sdist。

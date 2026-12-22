@@ -1,6 +1,6 @@
 # Training MUSA Adaptor (TMA)
 
-[中文](README.md) · [PyPI](https://pypi.org/project/training-musa-adaptor/) · [Docs and examples](docs/README.md) · [Contributing](CONTRIBUTING.md)
+[中文](README.md) · [PyPI](https://pypi.org/project/training-musa-adaptor/) · [Preview wheels](https://github.com/MooreThreads/training-musa-adaptor/actions/workflows/preview-wheel.yml) · [Docs and examples](docs/README.md) · [Contributing](CONTRIBUTING.md)
 
 **Run your existing CUDA training scripts on Moore Threads MUSA GPUs.** TMA adapts Megatron-Bridge, ms-swift, LLaMA-Factory and other open-source frameworks at runtime without changing their source code.
 
