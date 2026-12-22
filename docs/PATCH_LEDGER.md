@@ -707,6 +707,9 @@ Megatron-Bridge 与 mcore-bridge 是不同项目。支持的发行版为 0.4.2�
 | `megatron.dsa.mudnn-native-target-heads` | [patches/megatron/dsa.py](../src/training_musa_adaptor/patches/megatron/dsa.py) | 已实现（MP31 原生 H=32/64 owner target 重算免 padding） | ✅S5000 单元与 8 卡端到端验证 |
 | `megatron.dsa.mudnn-native-indexer-heads` | [patches/megatron/dsa.py](../src/training_musa_adaptor/patches/megatron/dsa.py) | 已实现（MP31 SQMMA indexer 反向原生 8 倍数头数免 padding） | ✅S5000 单元与 8 卡端到端验证 |
 | `megatron.dsa.mudnn-warmup-dense-kl` | [patches/megatron/dsa.py](../src/training_musa_adaptor/patches/megatron/dsa.py) | 已实现（将 021 Warmup Dense KL 路由至 mudnn.DSA.dense_indexer_kl_loss_wrapper） | ✅S5000 单元与 8 卡端到端验证 |
+| `te.cp.mla-allgather-forward` | [patches/transformer_engine.py](../src/training_musa_adaptor/patches/transformer_engine.py) | 已实现（TE 2.13 异维 MLA `qk=192/v=128` 下 `AttnFuncWithCPAndKVAllGather.forward` 输出张量按 `v.shape[-1]` 分配；AST 定点改写 + `>=2.13,<2.14` 门控） | ✅单元；✅S5000 4 卡 `CP=4` 与 8 卡 128K 实测 |
+| `te.cp.mla-allgather-backward` | [patches/transformer_engine.py](../src/training_musa_adaptor/patches/transformer_engine.py) | 已实现（TE 2.13 异维 MLA 下 `AttnFuncWithCPAndKVAllGather.backward` 的 `dout` view 与 `dv` 分配改按 `v.shape`；AST 定点改写 + `>=2.13,<2.14` 门控） | ✅单元；✅S5000 4 卡 `CP=4` 与 8 卡 128K 实测 |
+| `te.cp.mla-allgather-allow` | [patches/transformer_engine.py](../src/training_musa_adaptor/patches/transformer_engine.py) | 已实现（TE 2.13 `attn_forward_func_with_cp` 放行 `enable_mla + cp_comm_type=all_gather` 并重绑 `backends.py` 导入；AST 定点改写 + `>=2.13,<2.14` 门控） | ✅单元；✅S5000 4 卡 `CP=4` 与 8 卡 128K 实测 |
 
 ### peft
 

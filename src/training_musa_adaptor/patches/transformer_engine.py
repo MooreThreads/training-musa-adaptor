@@ -1318,3 +1318,168 @@ PATCHES += (
         remove_when="Remove when vendor TE reads the MUSA dtype and BF16/FP16 mixed precision plus checkpoint tests pass with the patch disabled.",
     ),
 )
+_TE_CP_MODULE = (
+    "transformer_engine.pytorch.attention.dot_product_attention.context_parallel"
+)
+
+
+def _rewrite_te_cp_statements(
+    original: Any,
+    replacements: tuple[tuple[str, str], ...],
+    *,
+    allow_staticmethod_decorator: bool = False,
+) -> Any:
+    import ast
+    import inspect
+    import textwrap
+    from types import FunctionType
+
+    if (
+        type(original) is not FunctionType
+        or original.__module__ != _TE_CP_MODULE
+        or original.__closure__
+    ):
+        return None
+    try:
+        lines, start = inspect.getsourcelines(original)
+    except (OSError, TypeError):
+        return None
+    tree = ast.parse(textwrap.dedent("".join(lines)))
+    if not tree.body or not isinstance(tree.body[0], ast.FunctionDef):
+        return None
+    definition = tree.body[0]
+    if definition.decorator_list:
+        if (
+            allow_staticmethod_decorator
+            and len(definition.decorator_list) == 1
+            and isinstance(definition.decorator_list[0], ast.Name)
+            and definition.decorator_list[0].id == "staticmethod"
+        ):
+            definition.decorator_list = []
+        else:
+            return None
+
+    target_map: dict[int, ast.stmt] = {}
+    for old_src, new_src in replacements:
+        expected = ast.dump(ast.parse(old_src).body[0])
+        matches = [
+            node
+            for node in ast.walk(definition)
+            if isinstance(node, ast.stmt) and ast.dump(node) == expected
+        ]
+        if len(matches) != 1:
+            return None
+        target_map[id(matches[0])] = ast.parse(new_src).body[0]
+
+    ast.increment_lineno(tree, start - 1)
+
+    class _StatementRewriter(ast.NodeTransformer):
+        def generic_visit(self, node):
+            replacement_stmt = target_map.get(id(node))
+            if replacement_stmt is not None:
+                return ast.copy_location(replacement_stmt, node)
+            return super().generic_visit(node)
+
+    definition = _StatementRewriter().visit(definition)
+    tree.body = [definition]
+    ast.fix_missing_locations(tree)
+
+    namespace: dict[str, Any] = {}
+    exec(
+        compile(tree, original.__code__.co_filename, "exec", dont_inherit=True),
+        original.__globals__,
+        namespace,
+    )
+    replacement = namespace[definition.name]
+    if inspect.signature(replacement, follow_wrapped=False) != inspect.signature(
+        original, follow_wrapped=False
+    ):
+        return None
+    functools.update_wrapper(replacement, original)
+    return replacement
+
+
+def replace_te_cp_mla_allgather_forward(original: Any) -> Any:
+    return _rewrite_te_cp_statements(
+        original,
+        (
+            (
+                "out = torch.empty_like(q)",
+                "out = torch.empty((*q.shape[:-1], v.shape[-1]), dtype=q.dtype, device=q.device)",
+            ),
+        ),
+        allow_staticmethod_decorator=True,
+    )
+
+
+def replace_te_cp_mla_allgather_backward(original: Any) -> Any:
+    return _rewrite_te_cp_statements(
+        original,
+        (
+            (
+                "dout = dout.view(q.shape)",
+                "dout = dout.view((*q.shape[:-1], v.shape[-1]))",
+            ),
+            (
+                "dv = torch.zeros_like(dk)",
+                "dv = torch.zeros((v.shape[0] * cp_size, *v.shape[1:]), dtype=v.dtype, device=v.device)",
+            ),
+        ),
+        allow_staticmethod_decorator=True,
+    )
+
+
+def replace_te_cp_mla_allgather_allow(original: Any) -> Any:
+    return _rewrite_te_cp_statements(
+        original,
+        (
+            (
+                'assert not enable_mla or cp_comm_type in ["p2p", "a2a+p2p"], f"Context parallelism does not support MLA with {cp_comm_type=}!"',
+                'assert not enable_mla or cp_comm_type in ["p2p", "a2a+p2p", "all_gather"], f"Context parallelism does not support MLA with {cp_comm_type=}!"',
+            ),
+        ),
+    )
+
+
+PATCHES += (
+    AttrPatch(
+        id="te.cp.mla-allgather-forward",
+        target=f"{_TE_CP_MODULE}:AttnFuncWithCPAndKVAllGather.forward",
+        replace=replace_te_cp_mla_allgather_forward,
+        version_gates=(
+            "transformer-engine>=2.13,<2.14",
+            "torch_musa>=2.9.0,<2.10.0",
+        ),
+        rationale="TE 2.13 AttnFuncWithCPAndKVAllGather.forward allocates output with empty_like(q), which mismatches V head_dim for heterogeneous MLA (qk=192, v=128) under CP all_gather.",
+        strategy="AST-rewrite only the single output buffer allocation to use v.shape[-1] while keeping non-MLA shapes identical and declining if upstream already fixed it.",
+        upstream="MUSA TE 2.13.0+496599c8 context_parallel.py:2916; fixed natively in TE >=2.20.",
+        remove_when="Remove when installed TE natively allocates MLA output with v.shape[-1] in AttnFuncWithCPAndKVAllGather.forward.",
+    ),
+    AttrPatch(
+        id="te.cp.mla-allgather-backward",
+        target=f"{_TE_CP_MODULE}:AttnFuncWithCPAndKVAllGather.backward",
+        replace=replace_te_cp_mla_allgather_backward,
+        version_gates=(
+            "transformer-engine>=2.13,<2.14",
+            "torch_musa>=2.9.0,<2.10.0",
+        ),
+        rationale="TE 2.13 AttnFuncWithCPAndKVAllGather.backward views dout as q.shape and allocates dv via zeros_like(dk), failing for heterogeneous MLA (qk=192, v=128) under CP all_gather.",
+        strategy="AST-rewrite only the dout view and dv buffer allocation to use v.shape[-1] / v.shape, keeping non-MLA behavior identical and declining on already-fixed builds.",
+        upstream="MUSA TE 2.13.0+496599c8 context_parallel.py:3087,3090; fixed natively in TE >=2.20.",
+        remove_when="Remove when installed TE natively supports heterogeneous MLA head dims in AttnFuncWithCPAndKVAllGather.backward.",
+    ),
+    AttrPatch(
+        id="te.cp.mla-allgather-allow",
+        target=f"{_TE_CP_MODULE}:attn_forward_func_with_cp",
+        replace=replace_te_cp_mla_allgather_allow,
+        version_gates=(
+            "transformer-engine>=2.13,<2.14",
+            "torch_musa>=2.9.0,<2.10.0",
+        ),
+        rebind_prefixes=("transformer_engine.pytorch.attention.dot_product_attention",),
+        rationale="TE 2.13 attn_forward_func_with_cp asserts cp_comm_type in [p2p, a2a+p2p] when enable_mla=True, blocking CP all_gather even after the forward/backward shape fixes.",
+        strategy="AST-rewrite only the single enable_mla assertion list to include all_gather and rebind dot_product_attention.backends direct import.",
+        upstream="MUSA TE 2.13.0+496599c8 context_parallel.py:4059; fixed natively in TE >=2.20.",
+        remove_when="Remove when installed TE natively permits all_gather for MLA in attn_forward_func_with_cp.",
+    ),
+)
