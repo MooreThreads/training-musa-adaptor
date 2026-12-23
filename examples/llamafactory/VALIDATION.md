@@ -29,6 +29,26 @@
 
 五个 Transformers 版本不是连续支持区间，也不代表每个版本都完成同样的验收。`5.16.0`、`5.20.0` 是版本拒绝边界，不计为正向验证。各组合使用独立环境；主组合高于 LF 发行元数据上限，按[安装说明](README.md#选择安装环境)准备，不要全局关闭版本检查。
 
+### PEFT 0.21.0
+
+社区 LF `0.9.5` 的发行元数据要求 PEFT ≤ `0.18.1`，而 [训练入口的版本检查](https://github.com/hiyouga/LlamaFactory/blob/7af909522a951e3ad9f022ea6f88b6755257eaa5/src/llamafactory/extras/misc.py#L95-L101)要求 `peft>=0.18.0,<=0.20.0`。按[安装说明](README.md#选择安装环境)使用 `--no-deps` 后，原入口仍会拒绝 `0.21.0`。TMA 仅在下表最后一行的组合上将这一条运行期要求替换为 `peft==0.21.0`。LF、Transformers 和 TRL 按公开版本匹配。PEFT 版本字符串必须恰为 `0.21.0`，带 `+local`、预发布或后发布后缀的构建沿用 LF 原检查。保持 `DISABLE_VERSION_CHECK` 未设置。
+
+LF 导入训练入口时会执行 `check_dependencies()`。TMA 在检查对应要求时通过 `torch.musa.is_available()` 判断当前进程是否有可见且可用的 MUSA 设备。即使随后指定 CPU 训练，导入阶段也可能已经改写了版本要求。
+
+2026-12-23 在 S5000 上使用 Qwen2-1.5B-Instruct、torch / torch-musa `2.13.0.post1+musa5.3.0`、Accelerate `1.11.0`、torchada `0.1.121`、本地构建的 MUSA TE `2.20.2` 及社区 DeepSpeed `0.20.3`。设置 `TORCHADA_TRANSFORMER_ENGINE_FA2=0` 规避导入递归。六组都通过 LF 入口导入、单卡 BF16 LoRA SFT 3 步及新进程重载。
+
+| Transformers | TRL | PEFT | 本轮额外验证 |
+| --- | --- | --- | --- |
+| `5.6.0` | `0.24.0` | `0.18.1` | `pip check` 通过 |
+| `5.16.1` | `0.29.1` | `0.18.1`、`0.20.0` | 保留 LF 的 PEFT 检查 |
+| `5.17.0` | `0.29.1` | `0.20.0` | 与 Megatron-Bridge 双向导入 |
+| `5.16.1`、`5.17.0` | `0.29.1` | `0.21.0` | 下列单卡及双卡验证 |
+
+- 单卡通过 NF4 QLoRA、Neat Packing、DPO、RM、PPO 短训及重载。两组双卡 v1 Ulysses CP2 均完成训练和重载，另用小型 Qwen3 各通过 4 组 logits、loss 和梯度对照。
+- 使用 LF 的 `ds_z2_config.json` 和 `ds_z3_config.json`，保留 ZeRO-3 默认预取。每组双卡各跑 7 项，覆盖 ZeRO-2 和 ZeRO-3 的 LoRA SFT、DPO、SFT 续训，以及 ZeRO-2 PPO。两个 rank 均实际使用 DeepSpeedEngine、MUSA 和 MCCL。各任务均能重载并前向。这里的 DPO 从头训练，未验证分片续训。
+- 单卡和双卡 SFT 均从第 2 步断点在新进程续训到第 3 步。首次更新前，单卡 adapter、双卡各分片的 FP32 主权重、优化器和随机数状态与断点一致。在上述训练矩阵中，续训一步后与连续训练的 loss 绝对差最大为 `3.58e-7`。按 Transformers `5.16.1`、`5.17.0` 的顺序，ZeRO-2 保存的 adapter 相对 L2 差异为 `2.80e-5` 和 `0`，ZeRO-3 均约为 `4.93e-6`。另用原生 CLI 重跑 ZeRO-3，从同一断点恢复后的 loss 绝对差最大为 `4.77e-7`。独立从头训练的对照也有波动，末步 loss 绝对差最大为 `1.20e-3`。本轮确认可恢复训练，未证明逐位可复现。
+- 在两组 `5.17.0` 环境中验证了 Megatron-Bridge `0.7.1` / Core `0.20.1` 和 LF 的两个导入顺序。未覆盖 Bridge 训练、普通 pip 联合解析、TE 默认导入或此组合下的 FP8。
+
 ## 3. 采集和检查回执
 
 ### 准备独立验证目录
@@ -342,6 +362,22 @@ TMA `3.1.0.dev4` 的 `5lfquality` 开发构建，S5000、Transformers `5.6.0` / 
 - **区分 FA2 路径**：`2.8.3.post4` 的等长 GQA 走厂商原生实现，不再为 `2.6.3` 提供 LF 专用路由。Transformers `5.6.0` 的空 sink 兼容作用于 FA2 分发表，不改 FA3、FA4 或直接调用的集成函数。缓存过旧后端状态时请重启进程。
 
 ## 6. 维护者检查
+
+**PEFT 0.21.0 训练入口专项验收。** 在[两组目标环境](#peft-0210)中分别安装待验 TMA 构建，从仓库根目录运行。每次使用一张已分配的空闲卡，无需模型或数据。两组都使用 LF `0.9.5`、PEFT `0.21.0` 和 TRL `0.29.1`。请按任务指定预期的 Transformers 版本，避免从当前环境反推预期值。
+
+```bash
+# Transformers 5.16.1
+MUSA_VISIBLE_DEVICES=0 TMA_RUN_INTEGRATION=1 TMA_LF_EXPECTED_TRANSFORMERS=5.16.1 \
+  python -m tests.test_llamafactory_peft_integration
+
+# Transformers 5.17.0
+MUSA_VISIBLE_DEVICES=0 TMA_RUN_INTEGRATION=1 TMA_LF_EXPECTED_TRANSFORMERS=5.17.0 \
+  python -m tests.test_llamafactory_peft_integration
+```
+
+每组都要在两个独立进程中通过 `lf-first` 和 `torch-first`。测试核对真实 LF 入口交给 Transformers 的版本要求及原检查器的拒绝行为。专用命令在缺包、版本不符、未启用集成测试、跳过或漏跑任一导入顺序时返回非零。父进程与隔离子进程的依赖版本或模块路径不同也会失败，请检查虚拟环境和 `PYTHONPATH`。
+
+普通 pytest 回归无需设置 `TMA_LF_EXPECTED_TRANSFORMERS`。未启用集成测试或环境不在适用范围内时，允许跳过这两项。此类跳过不计入专项验收。
 
 **只做静态检查，不训练。** 改动 LF 配方或验收工具后，在 TMA 仓库根目录单独执行，不扩展公共 CI 的检查范围。
 

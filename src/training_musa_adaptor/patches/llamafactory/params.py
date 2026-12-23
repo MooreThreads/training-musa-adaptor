@@ -25,15 +25,27 @@ def _reviewed() -> bool:
 def replace_check_version(original: Any) -> Any:
     if not _reviewed():
         return None
+    from ...integrations.llamafactory.trl_api import public_version
+
+    version = compat.distribution_version
     # HF compares full Version objects, including local tags at inclusive bounds.
     requirements = {}
     for package, upper, requirement in (
         ("transformers", "5.6.0", "transformers>=4.55.0,<=5.6.0"),
         ("trl", "0.24.0", "trl>=0.18.0,<=0.24.0"),
     ):
-        installed = compat.distribution_version(package)
+        installed = version(package)
         if installed and installed != upper:
             requirements[requirement] = f"{package}=={installed}"
+    # PEFT was verified on a subset of the reviewed trainer pairs. Preserve
+    # LF's own bounds for every other build, including PEFT local variants.
+    if (
+        version("peft") == "0.21.0"
+        and public_version(version("llamafactory")) == "0.9.5"
+        and public_version(version("transformers")) in {"5.16.1", "5.17.0"}
+        and public_version(version("trl")) == "0.29.1"
+    ):
+        requirements["peft>=0.18.0,<=0.20.0"] = "peft==0.21.0"
     if not requirements:
         return None
 
@@ -213,10 +225,10 @@ PATCHES = (
         target="llamafactory.extras.misc:check_version",
         replace=replace_check_version,
         version_gates=(_LF, "transformers >=5.6,<5.20", _TORCH_MUSA),
-        rationale="LF 0.9.5 dependency checks exclude TrainingSuite 3.0.0 and the reviewed Transformers 5.17-5.19 releases.",
-        strategy="Adapt only LF's two literal requirements for reviewed builds. Require TRL 0.29.1 for the added releases. Keep pip metadata and unrelated checks intact.",
-        upstream="LF v0.9.5 (7af9095) extras/misc.py:check_dependencies; HF dependency checks are not patched.",
-        remove_when="Remove once LF declares the extended versions; start the real CLI with this ID disabled.",
+        rationale="LF 0.9.5 caps Transformers at 5.6.0, TRL at 0.24.0 and PEFT at 0.20.0 at runtime.",
+        strategy="Match LF's literal checks on reviewed MUSA stacks. Admit PEFT 0.21.0 only with Transformers 5.16.1 or 5.17.0 and TRL 0.29.1. Preserve pip metadata and unrelated checks.",
+        upstream="LF v0.9.5 (7af9095) extras/misc.py:check_dependencies and check_version.",
+        remove_when="Retire each rewrite when LF accepts that dependency. Verify CLI startup and LoRA training with the patch disabled.",
     ),
     AttrPatch(
         id="llamafactory.hparams.warmup-ratio-to-steps",

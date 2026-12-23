@@ -22,7 +22,11 @@ bash scripts/llamafactory/run_case.sh --env "$VIRTUAL_ENV" \
   --run-root "$RUN_ROOT" --case cp --world-size 2 --devices 0,1
 ```
 
-运行器只为 `cp` 选择 v1 `sft`，其余任务使用 v0 `train`。它会清除继承的 v1 和强制启动设置，多卡进程数取自 `--world-size`。脚本不会强制指定 DeepSpeed 加速器，调用前请检查已有 `DS_ACCELERATOR`。LLaMA-Factory 联合验证使用社区 DeepSpeed 0.19.9。[DeepSpeed 0.20.3 的独立验证](../../docs/PATCH_LEDGER.md#deepspeed-0203-续验2026-12-16)未覆盖这组配方。
+运行器会先清除继承的 `USE_V1`、`FORCE_TORCHRUN` 和 `NPROC_PER_NODE` 设置。上下文并行（`cp`）任务通过 `USE_V1=1` 启用新版训练入口 `llamafactory-cli sft`，其余任务使用默认训练入口 `llamafactory-cli train`。
+
+多卡进程数由 `--world-size` 指定。脚本不会强制指定 DeepSpeed 加速器，调用前请检查已有的 `DS_ACCELERATOR` 设置。
+
+原配方与社区 DeepSpeed `0.19.9` 做过联合验证。另在 [PEFT 0.21.0 的两组环境](../../examples/llamafactory/VALIDATION.md#peft-0210)中验证了社区 DeepSpeed `0.20.3`。Transformers `5.16.1` 和 `5.17.0` 分别搭配 TRL `0.29.1`，各完成 7 项双卡任务，覆盖 ZeRO-2 和 ZeRO-3 的 LoRA SFT、DPO、SFT 续训，以及 ZeRO-2 PPO。DPO 分片续训未验证，SFT 续训后观察到数值差异。其他 DeepSpeed 验证见[独立记录](../../docs/PATCH_LEDGER.md#deepspeed-0203-续验2026-12-16)。
 
 ## 选择验证入口
 

@@ -33,6 +33,7 @@ TMA 与 TrainingSuite 的[版本号相互独立](../CONTRIBUTING.md#本包自身
   Bridge 侧另要求 0.7.x。Colocated MIMO、WinPlan、ViT 流水线调度和异步卸载需按[示例](../examples/multi_modal_hetero/README.md)配置。
   可单独禁用该套件，见[配置参考](configuration.md)和[验证记录](PATCH_LEDGER.md#multi-modal-hetero-套件multi_modal_hetero28-项)。
 - **LLaMA-Factory。** 已有原生 CLI/YAML 的文本 SFT、DPO、PPO、neat packing、NF4、CP2 和 TE FP8 记录。
+  LF `0.9.5` 的 [PEFT `0.21.0` 验证](../examples/llamafactory/VALIDATION.md#peft-0210)限 Transformers `5.16.1` 或 `5.17.0` 配 TRL `0.29.1`，包含双卡 DeepSpeed `0.20.3`。TMA 不改变 pip 依赖解析。
   NF4 使用 PyPI torchada 0.1.121。FA2、TE 等扩展还需匹配当前环境的 ABI。
 - **AutoModel。** 默认 MoE 路径只接入非量化 BF16 的 `torch` 和 `deepep` 分发，拒绝 FP8、NVFP4、MXFP8 与 `nccl_ep`。
   `torch` 分发含可训练专家 bias 时需额外注册 `automodel.moe.public-torch-bias-edges`。

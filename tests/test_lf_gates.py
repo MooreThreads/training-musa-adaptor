@@ -143,6 +143,42 @@ def test_attr_gate(
     assert target.fn is original
 
 
+@pytest.mark.parametrize("disable", [False, True])
+def test_peft_check_follows_patch_lifecycle(
+    engine, stub_module, board, monkeypatch, disable
+):
+    spec = params.PATCHES[0]
+    board["peft"] = "0.21.0"
+    if disable:
+        monkeypatch.setenv("TRAINING_MUSA_ADAPTOR_DISABLE", spec.id)
+    requirement = "peft>=0.18.0,<=0.20.0"
+
+    original = Mock()
+    target = stub_module("lf_gate_target", check_version=original)
+    engine.register([replace(spec, target="lf_gate_target:check_version")])
+    engine.install()
+
+    def assert_upstream_check():
+        original.reset_mock()
+        original.side_effect = ImportError("upstream PEFT check")
+        with pytest.raises(ImportError, match="upstream PEFT check"):
+            target.check_version(requirement, mandatory=True)
+        original.assert_called_once_with(requirement, mandatory=True)
+
+    if disable:
+        assert target.check_version is original
+    else:
+        target.check_version(requirement, mandatory=True)
+        original.assert_called_once_with("peft==0.21.0", mandatory=True)
+        monkeypatch.setattr(params, "musa_available", lambda: False)
+    assert_upstream_check()
+
+    engine.uninstall()
+    assert target.check_version is original
+    monkeypatch.setattr(params, "musa_available", lambda: True)
+    assert_upstream_check()
+
+
 @pytest.mark.parametrize(
     "specs,prerequisite,consumer",
     [(checkpoint_rng.PATCHES, 0, 1), (fp8.PATCHES, 2, 1)],
