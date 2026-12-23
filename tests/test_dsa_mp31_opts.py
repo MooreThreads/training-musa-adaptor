@@ -145,6 +145,32 @@ def test_s18_topk_return_val_uses_fast_nv_and_gathers_exact_values():
     assert torch.isneginf(res["values"][2]).all()
 
 
+def test_s21_topk_return_val_passes_through_to_native_kernel():
+    torch = pytest.importorskip("torch")
+    seen = {}
+
+    class _FakeS21Dsa:
+        accumulate_cli_target_ = object()
+        finalize_cli_target_ = object()
+
+        def indexer_top_k_wrapper(self, input_values, seq_lens, **kwargs):
+            seen["return_val"] = kwargs["return_val"]
+            seen["tie_break"] = kwargs["tie_break"]
+            seen["deterministic"] = kwargs["deterministic"]
+            idx = torch.arange(2048, dtype=torch.int32).unsqueeze(0)
+            vals = input_values[:, :2048].clone()
+            return {"indices": idx, "values": vals}
+
+    adapter = dsa_patch._MudnnDsaAdapter(_FakeS21Dsa())
+    scores = torch.arange(4096, dtype=torch.float32).unsqueeze(0)
+    seq_lens = torch.tensor([4096], dtype=torch.int32)
+    res = adapter.indexer_top_k_wrapper(
+        scores, seq_lens, top_k=2048, next_n=1, return_val=True, tie_break=1, deterministic=True
+    )
+    assert seen == {"return_val": True, "tie_break": 1, "deterministic": True}
+    assert torch.equal(res["values"], scores[:, :2048])
+
+
 def test_s18_prefers_native_teacher_recompute_over_tma_fallback(monkeypatch):
     called = []
 

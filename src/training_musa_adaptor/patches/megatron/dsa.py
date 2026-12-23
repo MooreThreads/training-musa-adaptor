@@ -49,6 +49,14 @@ def _has_native_mp31_fast_dsa(dsa_ns: Any) -> bool:
     )
 
 
+def _has_native_mp31_topk_return_val(dsa_ns: Any) -> bool:
+    """Detect S21+ mudnn.DSA builds where ``_prefix_mp31`` natively supports ``return_val=True``."""
+    return dsa_ns is not None and (
+        hasattr(dsa_ns, "finalize_cli_target_")
+        or hasattr(dsa_ns, "sparse_indexer_predict_from_logits")
+    )
+
+
 def _positive_env_int(name: str) -> int | None:
     raw = os.getenv(name)
     if not raw:
@@ -208,17 +216,19 @@ class _MudnnDsaAdapter:
         *,
         starts=None,
     ):
-        """Unlock S18's 13.8x faster MP31 prefix Top-2048 kernel when return_val=True.
+        """Unlock S18's fast MP31 prefix Top-2048 kernel when return_val=True; pass through on S21+.
 
-        S18's ``_prefix_mp31`` kernel only activates for ``return_val=False``; when
-        Megatron requests ``return_val=True`` (e.g. sparse indexer loss), run the
-        fast ``return_val=False`` path and gather the exact selected values on device.
+        S18's ``_prefix_mp31`` kernel only activates for ``return_val=False``; on S18
+        run the fast ``return_val=False`` path and gather exact values on device.
+        S21+ natively writes ``values`` inside ``_prefix_mp31`` (faster and zero extra
+        gather), so pass ``return_val=True`` straight through.
         """
         import torch
 
         if (
             return_val
             and _has_native_mp31_fast_dsa(self._dsa)
+            and not _has_native_mp31_topk_return_val(self._dsa)
             and os.getenv("TMA_DSA_DISABLE_TOPK_GATHER_FAST", "0") != "1"
             and top_k == 2048
             and next_n == 1
