@@ -19,11 +19,13 @@
 
 **A · 先核对预装版本。** 主组合实测 MTT S5000、MUSA SDK 5.3.0、torch 和 torch-musa `2.13.0.post1+musa5.3.0`、Accelerate `1.11.0`、PEFT `0.18.1`。
 
+若其他框架已安装 **PEFT `0.21.0`**，可保留它，配合 Transformers `5.16.1` 或 `5.17.0` 和 TRL `0.29.1`。这两组需要包含[本次适配](VALIDATION.md#peft-0210)的 TMA 构建。Transformers `5.18.0` 和 `5.19.0` 仍沿用 LF 原有的 PEFT 检查。
+
 ```bash
 python -m pip show torch torch-musa transformers trl accelerate peft datasets
 ```
 
-**安装依赖。** 仅当 LF 的其他依赖已备齐，才用 `--no-deps` 安装 LF，避免降级镜像组件。不要全局关闭版本检查。
+**A · 安装依赖。** 仅当 LF 的其他依赖已备齐，才用 `--no-deps` 安装 LF，避免降级镜像组件。不要全局关闭版本检查。
 
 ```bash
 python -m pip install --no-deps 'llamafactory==0.9.5'
@@ -39,13 +41,21 @@ python -m pip install 'llamafactory==0.9.5' 'transformers==5.6.0' \
 
 ### 安装与自检
 
-两种环境都需要包含 LF 适配的 TMA 版本。已安装 TMA 可直接自检，否则从 [PyPI](https://pypi.org/project/training-musa-adaptor/) 安装。
+两种环境都需要包含 LF 适配的 TMA 构建。已安装对应构建可直接自检。若 [PyPI](https://pypi.org/project/training-musa-adaptor/) 发行版已包含所需适配，使用以下命令安装或升级。省略 `--upgrade` 时，pip 可能保留已安装的旧版本。
 
 ```bash
-pip install training-musa-adaptor
+python -m pip install --upgrade training-musa-adaptor
 ```
 
-**检查当前解释器和安装内容，不启动训练。** 注意：A 环境的 `pip check` 预期返回非零，按下方说明判断。
+**使用本地候选 wheel 时**，请先核对构建来源和依赖。同一版本号可能对应不同构建，pip 可能跳过安装。用以下命令替换旧构建并保留现有依赖，路径应只匹配一个 wheel。
+
+```bash
+python -m pip install --force-reinstall --no-deps /path/to/training_musa_adaptor-*.whl
+```
+
+**TE 导入递归的临时处理。** 如果使用 torchada `0.1.121` 和本地构建的 MUSA Transformer Engine `2.20.2` 时遇到导入递归，可在当前会话中执行 `export TORCHADA_TRANSFORMER_ENGINE_FA2=0`。其他环境无需预设此开关。
+
+**安装后用新进程检查 LF 训练入口。** LF 在导入阶段检查版本，此时尚未解析训练设备参数。只有当前进程能看到并使用 MUSA 设备时，TMA 才会改写对应的版本要求。以下命令不启动训练。A 环境的 `pip check` 预期返回非零，请按下方说明判断。
 
 ```bash
 unset USE_V1 FORCE_TORCHRUN NPROC_PER_NODE DISABLE_VERSION_CHECK
@@ -53,12 +63,13 @@ export MUSA_VISIBLE_DEVICES=0  # 换成分配给你的单张卡
 export PYTHON_EXEC="$(python -c 'import sys; print(sys.executable)')"
 command -v llamafactory-cli
 llamafactory-cli version
+python -c 'from llamafactory.train.tuner import run_exp'
 training-musa-adaptor list --suite llamafactory
 python -m pip check
 ```
 
 - 确认 CLI 来自当前环境、LF 为 `0.9.5`，`list` 列出 LF 补丁。它只说明构建包含注册声明；另开终端运行 `report` 也看不到训练进程的实际状态。
-- A 中 `pip check` 预期返回非零，只应报告 LF 要求 Transformers ≤ `5.6.0` 和 TRL ≤ `0.24.0` 这两项冲突。B 应无冲突。其他异常先解决再训练。
+- A 的主组合会报告 LF 要求 Transformers ≤ `5.6.0` 和 TRL ≤ `0.24.0`。使用 PEFT `0.20.0` 或 `0.21.0` 时还会报告 PEFT ≤ `0.18.1`。这是 LF 发行包声明的上限，`--no-deps` 只跳过安装时的依赖解析。TMA 仅适配运行期检查，`pip check` 仍会返回非零。B 应无冲突。其他异常请单独排查。
 
 ### 准备模型、数据和一张卡
 
@@ -409,8 +420,7 @@ llamafactory-cli export --model_name_or_path "$MODEL" \
 
 ### 分布式训练
 
-- **DeepSpeed 设备选择**：需要时安装 `python -m pip install 'deepspeed==0.19.9'`。普通 LF 入口无需强设 `DS_ACCELERATOR`，不要照搬[独立 smoke 的环境设置](VALIDATION.md#6-维护者检查)。
-- 此处的 LLaMA-Factory 0.9.5 配方只验证了 **DeepSpeed `0.19.9`**。`0.20.3` 的[独立训练与恢复验证](../../docs/PATCH_LEDGER.md#deepspeed-0203-续验2026-12-16)未覆盖这组 LF 配方。
+- 普通 LF 入口无需强设 `DS_ACCELERATOR`。原配方使用社区 DeepSpeed `0.19.9`，另在 [PEFT 0.21.0 的两组环境](VALIDATION.md#peft-0210)验证了社区 DeepSpeed `0.20.3`。请按对应组合选择版本。
 - **ZeRO-3 首步后超时**：社区 `0.19.9` 在 S5000 双卡 Qwen2-1.5B 已用默认预取完成 SFT、DPO 和 SFT 续训。仅排查旧厂商栈时对照 `stage3_prefetch_bucket_size: 0`，不要无条件关闭预取。
 - **FSDP2 + SDPA + dropout 出现 `SIGFPE`**：保留日志，用相同数据和 dropout 做 eager 对照。eager 通过不代表 SDPA 已修复。
 

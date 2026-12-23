@@ -122,6 +122,50 @@ def test_only_known_literal_requirements_rewritten(monkeypatch, trl, expected):
     check.assert_called_with("trl>=0.8.6,<=0.9.6", mandatory=False)
 
 
+@pytest.mark.parametrize(
+    "overrides,admit",
+    [
+        ({}, True),
+        ({"transformers": "5.17.0"}, True),
+        ({"transformers": "5.17.0+local", "trl": "0.29.1+vendor"}, True),
+        ({"transformers": "5.18.0"}, False),
+        ({"transformers": "5.19.0"}, False),
+        ({"trl": "0.24.0"}, False),
+        ({"llamafactory": "0.9.5.post1"}, False),
+        ({"peft": None}, False),
+        ({"peft": "0.17.1"}, False),
+        ({"peft": "0.18.1"}, False),
+        ({"peft": "0.20.0"}, False),
+        ({"peft": "0.21.0rc1"}, False),
+        ({"peft": "0.21.0.dev1"}, False),
+        ({"peft": "0.21.0.post1"}, False),
+        ({"peft": "0.21.0+vendor"}, False),
+        ({"peft": "0.21.1"}, False),
+    ],
+)
+def test_peft_requires_its_own_reviewed_stack(monkeypatch, overrides, admit):
+    versions = {
+        "llamafactory": "0.9.5",
+        "torch-musa": "2.13.0",
+        "transformers": "5.16.1",
+        "trl": "0.29.1",
+        "peft": "0.21.0",
+        **overrides,
+    }
+    monkeypatch.setattr(params.compat, "distribution_version", versions.get)
+    monkeypatch.setattr(params, "musa_available", lambda: True)
+    original = Mock()
+    check = params.replace_check_version(original)
+    requirement = "peft>=0.18.0,<=0.20.0"
+    check(requirement, mandatory=True)
+    original.assert_called_once_with(
+        "peft==0.21.0" if admit else requirement, mandatory=True
+    )
+    for other in ("peft>=0.18.0,<=0.18.1", "peft>=0.22.0", "accelerate>=1.0"):
+        check(other)
+        original.assert_called_with(other, mandatory=False)
+
+
 def test_parser_marks_explicit_ppo_legacy_options(monkeypatch):
     import sys
     from types import ModuleType
