@@ -41,6 +41,14 @@ def _import_mudnn_dsa():
     return DSA
 
 
+def _has_native_mp31_fast_dsa(dsa_ns: Any) -> bool:
+    """Detect S17/S18+ mudnn.DSA builds that ship fast native MP31 DSA kernels."""
+    return dsa_ns is not None and (
+        hasattr(dsa_ns, "accumulate_cli_target_")
+        or hasattr(dsa_ns, "indexer_forward_top_k_cp_wrapper")
+    )
+
+
 def _positive_env_int(name: str) -> int | None:
     raw = os.getenv(name)
     if not raw:
@@ -186,6 +194,71 @@ class _MudnnDsaAdapter:
             res["d_weights"] = res["d_weights"].to(orig_w_dtype)
         return res
 
+    def indexer_top_k_wrapper(
+        self,
+        input_values,
+        seq_lens,
+        top_k: int,
+        next_n: int = 1,
+        return_val: bool = True,
+        num_copy_bits: int = 256,
+        stream=None,
+        tie_break: int = 0,
+        deterministic: bool = False,
+        *,
+        starts=None,
+    ):
+        """Unlock S18's 13.8x faster MP31 prefix Top-2048 kernel when return_val=True.
+
+        S18's ``_prefix_mp31`` kernel only activates for ``return_val=False``; when
+        Megatron requests ``return_val=True`` (e.g. sparse indexer loss), run the
+        fast ``return_val=False`` path and gather the exact selected values on device.
+        """
+        import torch
+
+        if (
+            return_val
+            and _has_native_mp31_fast_dsa(self._dsa)
+            and os.getenv("TMA_DSA_DISABLE_TOPK_GATHER_FAST", "0") != "1"
+            and top_k == 2048
+            and next_n == 1
+            and tie_break in (0, 1)
+            and num_copy_bits == 256
+            and starts is None
+            and isinstance(input_values, torch.Tensor)
+            and input_values.dtype == torch.float32
+            and input_values.ndim == 2
+            and 0 < input_values.size(1) <= 262144
+        ):
+            kw = {
+                "top_k": top_k,
+                "next_n": next_n,
+                "return_val": False,
+                "num_copy_bits": num_copy_bits,
+                "stream": stream,
+                "tie_break": tie_break,
+                "deterministic": deterministic,
+            }
+            res = self._dsa.indexer_top_k_wrapper(input_values, seq_lens, **kw)
+            idx = res["indices"]
+            safe_idx = idx.clamp_min(0).to(torch.int64)
+            vals = torch.gather(input_values, 1, safe_idx)
+            vals = vals.masked_fill(idx < 0, float("-inf"))
+            return {"indices": idx, "values": vals}
+
+        kw = {
+            "top_k": top_k,
+            "next_n": next_n,
+            "return_val": return_val,
+            "num_copy_bits": num_copy_bits,
+            "stream": stream,
+            "tie_break": tie_break,
+            "deterministic": deterministic,
+        }
+        if starts is not None:
+            kw["starts"] = starts
+        return self._dsa.indexer_top_k_wrapper(input_values, seq_lens, **kw)
+
     def sparse_attn_score_recompute_wrapper(
         self,
         q_attn,
@@ -199,8 +272,16 @@ class _MudnnDsaAdapter:
         out=None,
         stream=None,
     ):
-        """Fast MP31 path: dedicated target-only TileLang kernel (12.7x faster than dO=0 bwd)."""
-        if not topk_indices_global and os.getenv("TMA_DSA_DISABLE_TARGET_ONLY", "0") != "1":
+        """Prefer S18 native ``_teacher_mp31``; fall back to TMA target-only on older mudnn."""
+        use_tma_target_only = (
+            not topk_indices_global
+            and os.getenv("TMA_DSA_DISABLE_TARGET_ONLY", "0") != "1"
+            and (
+                os.getenv("TMA_DSA_FORCE_TARGET_ONLY", "0") == "1"
+                or not _has_native_mp31_fast_dsa(self._dsa)
+            )
+        )
+        if use_tma_target_only:
             from ...backends.dsa_mp31 import run_absorbed_target_only_mp31
 
             res = run_absorbed_target_only_mp31(
@@ -310,7 +391,11 @@ def _patch_ensure_flash_mla(original):
         topk_length=None,
         indexer_topk: int = 0,
     ):
-        if os.getenv("TMA_DSA_DISABLE_MATE_SPARSE_FWD", "0") != "1":
+        use_mate_fwd = os.getenv("TMA_DSA_DISABLE_MATE_SPARSE_FWD", "0") != "1" and (
+            os.getenv("TMA_DSA_FORCE_MATE_SPARSE_FWD", "0") == "1"
+            or not _has_native_mp31_fast_dsa(dsa_ns)
+        )
+        if use_mate_fwd:
             from ...backends.dsa_mp31 import run_mate_sparse_mla_fwd
 
             mate_res = run_mate_sparse_mla_fwd(
@@ -438,14 +523,15 @@ def _patch_warmup_dense_indexer_loss(original):
             chunk_kwargs["query_chunk_size"] = q_chunk
         if k_chunk is not None:
             chunk_kwargs["key_chunk_size"] = k_chunk
+        # Stage contiguous buffers so S18's native MP31 BF16 dense KL kernel always activates.
         return dsa_ns.dense_indexer_kl_loss_wrapper(
-            q=q,
-            k=k,
-            weights=weights,
+            q=q.contiguous(),
+            k=k.contiguous(),
+            weights=weights.contiguous(),
             starts=starts,
             ends=ends,
-            query=query,
-            key=key,
+            query=query.contiguous(),
+            key=key.contiguous(),
             softmax_scale=softmax_scale,
             loss_coeff=loss_coeff,
             pg_collection=pg_collection,

@@ -108,3 +108,59 @@ def test_positive_env_int(monkeypatch):
     assert dsa_patch._positive_env_int("MCORE_DSA_DENSE_KL_QUERY_CHUNK") is None
     monkeypatch.delenv("MCORE_DSA_DENSE_KL_QUERY_CHUNK", raising=False)
     assert dsa_patch._positive_env_int("MCORE_DSA_DENSE_KL_QUERY_CHUNK") is None
+
+
+def test_s18_topk_return_val_uses_fast_nv_and_gathers_exact_values():
+    import inspect
+
+    torch = pytest.importorskip("torch")
+    seen = {}
+
+    class _FakeS18Dsa:
+        accumulate_cli_target_ = object()
+
+        def indexer_top_k_wrapper(self, input_values, seq_lens, **kwargs):
+            seen["return_val"] = kwargs["return_val"]
+            seen["tie_break"] = kwargs["tie_break"]
+            seen["deterministic"] = kwargs["deterministic"]
+            # Row 0: 2048 valid cols; Row 1: short row with 3 valid cols + -1 padding; Row 2: empty row (all -1)
+            idx = torch.full((3, 2048), -1, dtype=torch.int32)
+            idx[0] = torch.arange(2048, dtype=torch.int32)
+            idx[1, :3] = torch.tensor([5, 10, 15], dtype=torch.int32)
+            return {"indices": idx, "values": None}
+
+    adapter = dsa_patch._MudnnDsaAdapter(_FakeS18Dsa())
+    params = inspect.signature(adapter.indexer_top_k_wrapper).parameters
+    assert "tie_break" in params and "deterministic" in params
+
+    scores = torch.arange(3 * 4096, dtype=torch.float32).view(3, 4096) * 0.25
+    seq_lens = torch.tensor([4096, 3, 0], dtype=torch.int32)
+    res = adapter.indexer_top_k_wrapper(
+        scores, seq_lens, top_k=2048, next_n=1, return_val=True, tie_break=1, deterministic=True
+    )
+    assert seen == {"return_val": False, "tie_break": 1, "deterministic": True}
+    assert torch.equal(res["values"][0], scores[0, :2048])
+    assert torch.equal(res["values"][1, :3], scores[1, torch.tensor([5, 10, 15])])
+    assert torch.isneginf(res["values"][1, 3:]).all()
+    assert torch.isneginf(res["values"][2]).all()
+
+
+def test_s18_prefers_native_teacher_recompute_over_tma_fallback(monkeypatch):
+    called = []
+
+    class _FakeS18Dsa:
+        accumulate_cli_target_ = object()
+
+        def sparse_attn_score_recompute_wrapper(self, *args, **kwargs):
+            called.append("native")
+            return {"target": "ok"}
+
+    monkeypatch.setattr(
+        dsa_mp31,
+        "run_absorbed_target_only_mp31",
+        lambda *a, **kw: called.append("tma_fallback") or {"target": "tma"},
+    )
+    adapter = dsa_patch._MudnnDsaAdapter(_FakeS18Dsa())
+    res = adapter.sparse_attn_score_recompute_wrapper(None, None, None, None, 0.1)
+    assert res == {"target": "ok"}
+    assert called == ["native"]
