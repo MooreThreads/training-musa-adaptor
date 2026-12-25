@@ -177,6 +177,11 @@ CONTRACTS = [
         "replace_get_orthogonal_matrix.get_orthogonal_matrix",
         "self, weights, rank, type",
     ),
+    (
+        "ms_swift.dummy_optim",
+        "replace_create_optimizer.create_optimizer",
+        "self, model=None",
+    ),
     ("megatron.pipeline_control", "replace_initializer.init", "self, pp_group, config"),
     (
         "megatron.pipeline_control",
