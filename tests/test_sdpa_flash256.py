@@ -426,3 +426,115 @@ def test_nonintegral_gqa_delegates(provider_runtime):
     original.assert_called_once_with(
         tensor, kv, kv, None, 0.0, False, scale=None, enable_gqa=False
     )
+
+
+def _bool_mask(tensor):
+    """Plain 4D bool mask, the object padding hands to SDPA.
+
+    It has to be the stub ``torch.Tensor``: the patch checks ``type(mask) is
+    torch.Tensor`` and ``dtype is torch.bool`` against that same stub.
+    """
+    mask = type(tensor)()
+    mask.dtype = "bool"
+    mask.shape = (1, 1, 16, 16)
+    return mask
+
+
+def _install_math_context(stub_module, seen):
+    import sys
+    from contextlib import contextmanager
+
+    @contextmanager
+    def sdpa_kernel(backends):
+        seen.append(tuple(getattr(item, "name", item) for item in backends))
+        yield {}
+
+    attention = stub_module(
+        "torch.nn.attention",
+        SDPBackend=SimpleNamespace(MATH=SimpleNamespace(name="MATH")),
+        sdpa_kernel=sdpa_kernel,
+    )
+    torch_module = sys.modules["torch"]
+    nn = getattr(torch_module, "nn", SimpleNamespace())
+    nn.attention = attention
+    torch_module.nn = nn
+    torch_module.bool = "bool"
+    parent = sys.modules.get("torch.nn")
+    if parent is None:
+        parent = stub_module("torch.nn")
+    parent.attention = attention
+
+
+def test_masked_grad_call_uses_math_once(provider_runtime, stub_module, monkeypatch):
+    wrapped, original, module, calls, tensor, _, flags, grad = provider_runtime
+    flags.update(math=True, efficient=True, cudnn=True)
+    grad["enabled"] = True
+    tensor.requires_grad = True
+    tensor.dtype = "bf16"
+    monkeypatch.setattr(patch, "_torch_musa_release_line", lambda: (2, 13))
+    seen = []
+    _install_math_context(stub_module, seen)
+    mask = _bool_mask(tensor)
+    assert wrapped(tensor, tensor, tensor, mask, scale=0.125) is original.return_value
+    assert seen == [("MATH",)]
+    assert calls == []
+    original.assert_called_once_with(
+        tensor, tensor, tensor, mask, 0.0, False, scale=0.125, enable_gqa=False
+    )
+
+
+def test_masked_call_does_not_change_later_unmasked_dispatch(
+    provider_runtime, stub_module, monkeypatch
+):
+    wrapped, original, module, calls, tensor, _, flags, grad = provider_runtime
+    flags.update(math=True, efficient=True, cudnn=True)
+    grad["enabled"] = True
+    tensor.requires_grad = True
+    tensor.dtype = "bf16"
+    monkeypatch.setattr(patch, "_torch_musa_release_line", lambda: (2, 13))
+    monkeypatch.setattr(
+        "training_musa_adaptor.ops.attention._mate_024_requires_varlen",
+        lambda: False,
+    )
+    seen = []
+    _install_math_context(stub_module, seen)
+    mask = _bool_mask(tensor)
+    assert wrapped(tensor, tensor, tensor, mask) is original.return_value
+    assert wrapped(tensor, tensor, tensor, scale=0.125) is tensor
+    assert seen == [("MATH",)]
+    assert calls == [(0.125, False)]
+
+
+@pytest.mark.parametrize(
+    "defect",
+    ["no_grad", "old_line", "not_bool", "not_4d", "flash_off", "head128"],
+)
+def test_masked_call_outside_fault_delegates(
+    provider_runtime, stub_module, monkeypatch, defect
+):
+    wrapped, original, module, calls, tensor, _, flags, grad = provider_runtime
+    flags.update(math=True, efficient=True, cudnn=True)
+    grad["enabled"] = True
+    tensor.requires_grad = True
+    tensor.dtype = "bf16"
+    line = (2, 13)
+    mask = _bool_mask(tensor)
+    if defect == "no_grad":
+        grad["enabled"] = False
+    elif defect == "old_line":
+        line = (2, 9)
+    elif defect == "not_bool":
+        mask.dtype = "long"
+    elif defect == "not_4d":
+        mask.ndim = 2
+    elif defect == "flash_off":
+        flags["flash"] = False
+    elif defect == "head128":
+        tensor.shape = (1, 8, 16, 128)
+    monkeypatch.setattr(patch, "_torch_musa_release_line", lambda: line)
+    seen = []
+    _install_math_context(stub_module, seen)
+    assert wrapped(tensor, tensor, tensor, mask) is original.return_value
+    assert seen == []
+    assert calls == []
+    original.assert_called_once()

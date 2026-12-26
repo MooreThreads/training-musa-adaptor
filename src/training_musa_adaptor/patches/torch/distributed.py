@@ -317,6 +317,96 @@ _NON_TENSOR_COLLECTIVE_ARGS = frozenset(
 )
 
 
+def _mccl_backend_refuses_split(group: Any) -> bool:
+    """True when the default group's accelerator backend is MCCL and cannot split.
+
+    DeviceMesh calls ``split_group`` whenever the default group has a
+    ``bound_device_id``. ProcessGroupMCCL hardcodes ``supportsSplitting()``
+    to false, so that call raises. The check uses the same backend object
+    DeviceMesh consults (``group._get_backend(current accelerator)``).
+    """
+    import torch
+
+    accelerator = getattr(torch, "accelerator", None)
+    current = getattr(accelerator, "current_accelerator", None)
+    get_backend = getattr(group, "_get_backend", None)
+    if not callable(current) or not callable(get_backend):
+        return False
+    try:
+        device = current()
+        backend = get_backend(device) if device is not None else None
+    except Exception:  # noqa: BLE001 - a missing accelerator backend is not this bug
+        return False
+    name = getattr(backend, "name", None)
+    try:
+        label = name() if callable(name) else name
+    except Exception:  # noqa: BLE001
+        return False
+    if str(label).lower() != "mccl":
+        return False
+    return getattr(backend, "supports_splitting", True) is False
+
+
+_MESH_GROUP_PARAMS = (
+    "sub_layout",
+    "rank_map",
+    "dim_name",
+    "backend_override",
+)
+
+
+def replace_device_mesh_init_group(original: Any) -> Any:
+    """Let DeviceMesh build MCCL subgroups with ``new_group``.
+
+    The captured method is the unwrapped static function. Its body imports
+    ``split_group`` by value, so wrapping c10d does not reach it. Clearing
+    ``bound_device_id`` for the call is what selects the ``new_group``
+    branch. The binding is restored before return, including on exception.
+    A backend that can split, a non-MCCL parent, an unbound parent, and a
+    method whose parameter list no longer matches are left untouched.
+    ``new_group`` redirects to ``split_group`` only when
+    ``torch.distributed.config.use_torchcomms`` is enabled. That flag
+    defaults to false (``TORCH_DISTRIBUTED_USE_TORCHCOMMS``), so the branch
+    this wrapper selects does not split again.
+    """
+    if not _is_musa_form():
+        return None
+    try:
+        signature = inspect.signature(original)
+    except (TypeError, ValueError):
+        return None
+    if tuple(signature.parameters) != _MESH_GROUP_PARAMS:
+        return None
+
+    @functools.wraps(original)
+    def init_one_process_group(sub_layout, rank_map, dim_name, backend_override):
+        if not _musa_device_available():
+            return original(sub_layout, rank_map, dim_name, backend_override)
+        c10d = sys.modules.get("torch.distributed.distributed_c10d")
+        get_default = getattr(c10d, "_get_default_group", None)
+        if not callable(get_default):
+            return original(sub_layout, rank_map, dim_name, backend_override)
+        try:
+            parent = get_default()
+        except Exception:  # noqa: BLE001 - an uninitialized world is not this bug
+            return original(sub_layout, rank_map, dim_name, backend_override)
+        if not _mccl_backend_refuses_split(parent):
+            return original(sub_layout, rank_map, dim_name, backend_override)
+        bound = getattr(parent, "bound_device_id", None)
+        if bound is None:
+            return original(sub_layout, rank_map, dim_name, backend_override)
+        try:
+            parent.bound_device_id = None
+        except Exception:  # noqa: BLE001 - an immutable binding cannot take this path
+            return original(sub_layout, rank_map, dim_name, backend_override)
+        try:
+            return original(sub_layout, rank_map, dim_name, backend_override)
+        finally:
+            parent.bound_device_id = bound
+
+    return init_one_process_group
+
+
 def _load_c10d() -> Any:
     loaded = sys.modules.get("torch.distributed.distributed_c10d")
     if loaded is not None:
@@ -537,6 +627,16 @@ PATCHES = (
             strategy="Preserve the exact (group=None, device=None, async_ops=False) signature. For synchronous MCCL/MUSA coalescing contexts, dispatch with async_ops=True onto mcclStreams_[key], call cm.wait() after exit, and clear cm.works to match the native sync state; Gloo/CPU and async_ops=True delegate unchanged.",
             upstream="torch_musa 2.13 ProcessGroupMCCL.cpp:3538,3734 (commit 7a60f270); pytorch torch/distributed/distributed_c10d.py:_coalescing_manager",
             remove_when="Remove together with the torch.distributed.*.mccl-single-stream patches once MCCL/torch_musa fixes cross-stream ordering on the same communicator.",
+        ),
+        AttrPatch(
+            id="torch.distributed.device-mesh.mccl-unbound-subgroup",
+            target="torch.distributed.device_mesh:DeviceMesh._init_one_process_group",
+            replace=replace_device_mesh_init_group,
+            version_gates=_MCCL_SINGLE_STREAM_GATES,
+            rationale="DeviceMesh calls split_group when the default process group has a bound_device_id. ProcessGroupMCCL hardcodes supportsSplitting() to false (ProcessGroupMCCL.h, 'TODO: Enable splitting later'), so sequence-parallel mesh init raises RuntimeError. DeepSpeed's MCCL local-rank binding is what sets that device id and must stay in place for multi-host rank selection.",
+            strategy="On a MUSA-only build, and only when the captured static method still takes (sub_layout, rank_map, dim_name, backend_override) and the default group's accelerator backend is MCCL with supports_splitting false, set bound_device_id to None around the original call so the method takes its new_group branch, then restore the binding in finally. An unbound parent, a backend that can split, a non-MCCL parent, a signature drift, and a failed assignment delegate unchanged. Backend override, timeout, pg_options, group description, and the world-sized early return stay inside the original method. new_group redirects to split_group only when torch.distributed.config.use_torchcomms is set, which defaults to false.",
+            upstream="pytorch torch/distributed/device_mesh.py DeviceMesh._init_one_process_group (vendor torch 2.13, staticmethod at device_mesh.py:499); torch_musa ProcessGroupMCCL.h supportsSplitting(); pytorch torch/csrc/distributed/c10d/init.cpp Backend.supports_splitting readonly.",
+            remove_when="Remove once ProcessGroupMCCL.supportsSplitting() is true and DeviceMesh split_group succeeds on a device-bound default MCCL group, then rerun sequence-parallel mesh init with this patch disabled.",
         ),
     )
 )

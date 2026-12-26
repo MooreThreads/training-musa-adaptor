@@ -602,3 +602,211 @@ def test_mccl_onerank_avg_version_gate(monkeypatch, version, allowed):
         assert (not blocked) is allowed, f"{spec.id} at torch_musa={version}: {detail}"
         if not allowed:
             assert "does not match" in detail
+
+
+class _Bound:
+    def __init__(self, name, splitting, device="musa:0"):
+        self._name = name
+        self.supports_splitting = splitting
+        self.device = device
+
+    def name(self):
+        return self._name
+
+
+class _Parent:
+    def __init__(self, backend):
+        self.backend = backend
+        self.bound_device_id = backend.device
+        self.assignments = []
+
+    def _get_backend(self, device):
+        self.seen_device = device
+        return self.backend
+
+
+def _mesh_world(monkeypatch, stub_module, parent):
+    import sys
+
+    c10d = stub_module(
+        "torch.distributed.distributed_c10d",
+        _get_default_group=lambda: parent,
+    )
+    # The wrapper reads the already-imported c10d module.
+    assert sys.modules["torch.distributed.distributed_c10d"] is c10d
+    monkeypatch.setattr(
+        torch,
+        "accelerator",
+        SimpleNamespace(current_accelerator=lambda: "musa"),
+        raising=False,
+    )
+    monkeypatch.setattr(
+        torch, "musa", SimpleNamespace(is_available=lambda: True), raising=False
+    )
+    monkeypatch.setattr(torch._C, "_has_cuda", False)
+
+
+def test_device_mesh_clears_binding_only_for_unsplittable_mccl(
+    monkeypatch, stub_module
+):
+    parent = _Parent(_Bound("mccl", False))
+    _mesh_world(monkeypatch, stub_module, parent)
+    seen = []
+
+    def original(sub_layout, rank_map, dim_name, backend_override):
+        seen.append(
+            (sub_layout, rank_map, dim_name, backend_override, parent.bound_device_id)
+        )
+        return "sequence"
+
+    wrapped = patch.replace_device_mesh_init_group(original)
+    assert wrapped is not None
+    assert wrapped("layout", "ranks", "sequence", ("mccl", "opts")) == "sequence"
+    assert seen == [("layout", "ranks", "sequence", ("mccl", "opts"), None)]
+    assert parent.seen_device == "musa"
+    assert parent.bound_device_id == "musa:0"
+
+
+def test_device_mesh_restores_binding_when_the_mesh_call_fails(
+    monkeypatch, stub_module
+):
+    parent = _Parent(_Bound("mccl", False, device="musa:2"))
+    _mesh_world(monkeypatch, stub_module, parent)
+
+    def original(sub_layout, rank_map, dim_name, backend_override):
+        assert parent.bound_device_id is None
+        raise RuntimeError("mesh failed")
+
+    wrapped = patch.replace_device_mesh_init_group(original)
+    with pytest.raises(RuntimeError, match="mesh failed"):
+        wrapped("layout", "ranks", "sequence", (None, None))
+    assert parent.bound_device_id == "musa:2"
+
+
+def test_device_mesh_delegates_when_split_is_available_or_not_mccl(
+    monkeypatch, stub_module
+):
+    def original(sub_layout, rank_map, dim_name, backend_override):
+        return parent.bound_device_id
+
+    for backend in (_Bound("mccl", True), _Bound("nccl", False), _Bound("gloo", False)):
+        parent = _Parent(backend)
+        _mesh_world(monkeypatch, stub_module, parent)
+        wrapped = patch.replace_device_mesh_init_group(original)
+        assert wrapped("layout", "ranks", "data", (None, None)) == backend.device
+        assert parent.bound_device_id == backend.device
+
+
+def test_device_mesh_delegates_an_unbound_parent(monkeypatch, stub_module):
+    parent = _Parent(_Bound("mccl", False))
+    parent.bound_device_id = None
+    _mesh_world(monkeypatch, stub_module, parent)
+    calls = []
+
+    def original(sub_layout, rank_map, dim_name, backend_override):
+        calls.append(parent.bound_device_id)
+        return "world"
+
+    wrapped = patch.replace_device_mesh_init_group(original)
+    assert wrapped("layout", "ranks", "data", (None, None)) == "world"
+    assert calls == [None]
+
+
+def test_device_mesh_factory_declines_on_cuda_or_signature_drift(monkeypatch):
+    monkeypatch.setattr(torch._C, "_has_cuda", True)
+
+    def original(sub_layout, rank_map, dim_name, backend_override):
+        return None
+
+    assert patch.replace_device_mesh_init_group(original) is None
+
+    monkeypatch.setattr(torch._C, "_has_cuda", False)
+    monkeypatch.setattr(
+        torch, "musa", SimpleNamespace(is_available=lambda: True), raising=False
+    )
+
+    def drifted(sub_layout, rank_map, dim_name):
+        return None
+
+    assert patch.replace_device_mesh_init_group(drifted) is None
+    assert patch.replace_device_mesh_init_group(original) is not None
+
+
+def test_device_mesh_rejects_unexpected_arguments(monkeypatch, stub_module):
+    parent = _Parent(_Bound("mccl", False))
+    _mesh_world(monkeypatch, stub_module, parent)
+
+    def original(sub_layout, rank_map, dim_name, backend_override):
+        return "ok"
+
+    wrapped = patch.replace_device_mesh_init_group(original)
+    with pytest.raises(TypeError):
+        wrapped("layout", "ranks", "sequence")
+    with pytest.raises(TypeError):
+        wrapped("layout", "ranks", "sequence", (None, None), extra=True)
+    assert parent.bound_device_id == "musa:0"
+
+
+def test_device_mesh_delegates_when_no_device_is_available(monkeypatch, stub_module):
+    parent = _Parent(_Bound("mccl", False))
+    _mesh_world(monkeypatch, stub_module, parent)
+    monkeypatch.setattr(
+        torch, "musa", SimpleNamespace(is_available=lambda: False), raising=False
+    )
+
+    def original(sub_layout, rank_map, dim_name, backend_override):
+        return parent.bound_device_id
+
+    wrapped = patch.replace_device_mesh_init_group(original)
+    assert wrapped("layout", "ranks", "sequence", (None, None)) == "musa:0"
+
+
+def test_device_mesh_delegates_when_the_binding_cannot_be_cleared(
+    monkeypatch, stub_module
+):
+    parent = _Parent(_Bound("mccl", False))
+
+    def _refuse(value):
+        raise AttributeError("read only")
+
+    type(parent).bound_device_id = property(lambda self: "musa:0", _refuse)
+    _mesh_world(monkeypatch, stub_module, parent)
+    calls = []
+
+    def original(sub_layout, rank_map, dim_name, backend_override):
+        calls.append(True)
+        return "delegated"
+
+    wrapped = patch.replace_device_mesh_init_group(original)
+    assert wrapped("layout", "ranks", "sequence", (None, None)) == "delegated"
+    assert calls == [True]
+    del type(parent).bound_device_id
+
+
+@pytest.mark.parametrize(
+    "version,allowed",
+    [
+        ("2.12.9", False),
+        ("2.13.0", True),
+        ("2.13.0.post1+ea6d1ac", True),
+        ("2.14.0", False),
+    ],
+)
+def test_device_mesh_unbound_subgroup_version_gate(monkeypatch, version, allowed):
+    from training_musa_adaptor._engine import compat
+
+    monkeypatch.setattr(
+        compat,
+        "distribution_version",
+        lambda name: version if name == "torch-musa" else None,
+    )
+    specs = [
+        p
+        for p in patch.PATCHES
+        if p.id == "torch.distributed.device-mesh.mccl-unbound-subgroup"
+    ]
+    assert len(specs) == 1
+    blocked, detail = compat.check_version_gate(specs[0].version_gates[0])
+    assert (not blocked) is allowed, detail
+    if not allowed:
+        assert "does not match" in detail

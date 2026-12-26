@@ -182,6 +182,21 @@ CONTRACTS = [
         "replace_create_optimizer.create_optimizer",
         "self, model=None",
     ),
+    (
+        "ms_swift.channel_loss",
+        "replace_per_token_loss_func_sp.per_token_loss_func_sp",
+        "outputs, labels, enable_dft_loss=False, return_labels=False, **kwargs",
+    ),
+    (
+        "ms_swift.channel_loss",
+        "replace_compute_loss.compute_loss",
+        "self, model, inputs, return_outputs=False, num_items_in_batch=None",
+    ),
+    (
+        "ms_swift.persistent_workers",
+        "replace_post_init.post_init",
+        "self",
+    ),
     ("megatron.pipeline_control", "replace_initializer.init", "self, pp_group, config"),
     (
         "megatron.pipeline_control",
@@ -637,6 +652,11 @@ CONTRACTS = [
         "group=None, device=None, async_ops=False",
     ),
     (
+        "torch.distributed",
+        "replace_device_mesh_init_group.init_one_process_group",
+        "sub_layout, rank_map, dim_name, backend_override",
+    ),
+    (
         "torch.double",
         "replace_jit_builtin_lookup.lookup",
         "fn",
@@ -954,6 +974,22 @@ AUDITED_VARIADIC = {
         "ms_swift/control_collectives.py",
         "_DistributedProxy.barrier",
     ): "namespace proxy binds the actual native barrier signature before routing only original argument-free safe_ddp_context calls; all other call forms are forwarded untouched",
+    (
+        "ms_swift/channel_loss.py",
+        "replace_per_token_loss_func_sp.per_token_loss_func_sp",
+    ): "ms-swift 4.5.3 per_token_loss_func_sp declares **kwargs and 4.6.0 adds return_labels beside it; fixed parameters are covered by CONTRACTS and every other keyword is forwarded once",
+    (
+        "ms_swift/channel_loss.py",
+        "_CapturedForward.__init__.compute_sft_loss",
+    ): "records the one template.compute_sft_loss call already made by the 4.5.3 body; the template method's own arguments are forwarded unchanged",
+    (
+        "ms_swift/channel_loss.py",
+        "_finish_without_channel",
+    ): "resumes the original compute_loss with the return_outputs and num_items_in_batch the failed call received; those two are forwarded, not rebound",
+    (
+        "ms_swift/channel_loss.py",
+        "_finish_without_channel.compute_sft_loss",
+    ): "replays the outputs the failed attempt already stored, so the resumed 4.5.3 body does not run the model again; the template method's own arguments are ignored for that one call",
     (
         "transformers/cache_offload.py",
         "replace_bart_cross_cache.forward",

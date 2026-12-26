@@ -92,11 +92,13 @@ from .megatron_bridge import qwen3_vl_vision as megatron_bridge_qwen3_vl_vision
 from .megatron_bridge import training as megatron_bridge_training
 from .megatron_bridge import wan as megatron_bridge_wan
 from .ms_swift import attention_backend as swift_attention_backend
+from .ms_swift import channel_loss as swift_channel_loss
 from .ms_swift import cli_cleanup as swift_cli_cleanup
 from .ms_swift import control_collectives as swift_control_collectives
 from .ms_swift import dummy_optim as swift_dummy_optim
 from .ms_swift import galore_svd as swift_galore_svd
 from .ms_swift import gradient_fusion as swift_gradient_fusion
+from .ms_swift import persistent_workers as swift_persistent_workers
 from .multi_modal_hetero import bridge_mimo_data as mmh_bridge_mimo_data
 from .multi_modal_hetero import bridge_mimo_model as mmh_bridge_mimo_model
 from .multi_modal_hetero import bridge_mimo_train as mmh_bridge_mimo_train
@@ -204,6 +206,8 @@ _REGISTRATION = (
     ("ms_swift", swift_attention_backend),
     ("ms_swift", swift_galore_svd),
     ("ms_swift", swift_dummy_optim),
+    ("ms_swift", swift_channel_loss),
+    ("ms_swift", swift_persistent_workers),
     ("platform", torch_sort),
     ("megatron", deterministic_embedding),
     ("megatron", device_arch),
