@@ -24,4 +24,7 @@ exec python3 -m pytest \
     tests/test_ms_swift_gradient_fusion.py \
     tests/test_ms_swift_attention_backend.py \
     tests/test_ms_swift_galore_svd.py \
+    tests/test_ms_swift_dummy_optim.py \
+    tests/test_ms_swift_channel_loss.py \
+    tests/test_ms_swift_persistent_workers.py \
     -q "$@"
